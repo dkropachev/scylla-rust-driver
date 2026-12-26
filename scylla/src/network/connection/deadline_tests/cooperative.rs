@@ -38,6 +38,7 @@ where
 
 #[tokio::test]
 async fn a_single_ready_poll_can_overrun_the_deadline() {
+    crate::test_utils::setup_tracing();
     let timeout = Duration::from_millis(1);
     let work = 10 * timeout;
     let started = Cell::new(None);
@@ -58,6 +59,7 @@ async fn a_single_ready_poll_can_overrun_the_deadline() {
 
 #[tokio::test(start_paused = true)]
 async fn a_runnable_request_can_wait_for_its_next_poll() {
+    crate::test_utils::setup_tracing();
     for delay in [Duration::ZERO, 100 * LIMIT] {
         let (connection, _queue) = fixture();
         let mut request = Box::pin(run(&connection, None, Some(LIMIT), false));
@@ -76,6 +78,7 @@ async fn a_runnable_request_can_wait_for_its_next_poll() {
 
 #[tokio::test(start_paused = true)]
 async fn timeout_return_waits_for_synchronous_cleanup() {
+    crate::test_utils::setup_tracing();
     const WORK: Duration = Duration::from_millis(10);
     struct Cleanup<'a>(&'a Cell<Option<Instant>>);
     impl Drop for Cleanup<'_> {
