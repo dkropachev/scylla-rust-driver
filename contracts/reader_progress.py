@@ -106,6 +106,28 @@ def _suffix(response, entry):
     return suffix
 
 
+# A turn can legitimately end in three ways. Constrain each decision by
+# its source and event, independently of the destination chosen in _turn.
+DECISIONS = {
+    ("dispatch", "matching-live-id"): "response",
+    ("dispatch", "reserved-or-unsubscribed"): "next",
+    ("lookup", "orphan-or-other-owner"): "next",
+    ("queue", "accepted"): "next",
+    ("header", "bad-header"): "failure",
+    ("header", "io-or-eof"): "failure",
+    ("body", "io-or-eof"): "failure",
+    ("parse", "unexpected-or-malformed"): "failure",
+    ("queue", "closed"): "failure",
+    ("lookup", "unsolicited-or-duplicate"): "failure",
+    ("error", "fail-all"): "failure",
+    ("shutdown", "continue.shutdown"): "failure",
+    ("frame", "continue.frame"): "response",
+    **{(state, event): "failure"
+       for state in ("start", "header", "body", "dispatch", "queue", "lookup", "parse")
+       for event in ("other-subtask-error", "guard-drop")},
+}
+
+
 def _check_handoffs(contract):
     # Eventual return alone would allow swapped continuations. Check each
     # decision against the independent set of permitted terminal labels.
@@ -122,8 +144,14 @@ def _check_handoffs(contract):
                 if not target <= source:
                     source.update(target)
                     changed = True
-        for state, label in (("frame", "response"), ("error", "failure"), ("shutdown", "failure")):
-            require(outcomes["turn/" + state] == {label}, "wrong continuation for " + state)
+        observed = set()
+        for edge in system["transitions"].values():
+            if edge["from"].startswith("turn/"):
+                key = (edge["from"].removeprefix("turn/"), edge["event"])
+                if key in DECISIONS:
+                    require(outcomes[edge["to"]] == {DECISIONS[key]}, f"wrong continuation for {side} {key}")
+                    observed.add(key)
+        require(observed == DECISIONS.keys(), f"missing reader decision in {side}")
 
 
 def compose_reader(driver, cql):

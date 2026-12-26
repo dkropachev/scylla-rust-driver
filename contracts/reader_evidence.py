@@ -3,6 +3,7 @@
 from cpp_contracts.rust_frontend.effects import at
 from cpp_contracts.rust_frontend.interference import async_constructor
 from cpp_contracts.rust_frontend.refinement import rust_source
+from cpp_contracts.rust_frontend.suspension import _await_paths
 from cpp_contracts.shared.schema import canonical_digest
 
 from async_paths import FRAME, RESULT, check_paths, require, yields
@@ -234,18 +235,27 @@ def _expressions(frames, body):
         "wrong event send result")
 
 
+def check_frame(role, frame):
+    name, classify, expected = CHECKS[role]
+    proof = check_paths(frame, lambda path: classify(path, frame), expected)
+    require(proof["passed"], f"unsupported {name}: {proof['reason']}")
+    # The first poll ends at a suspension. Independently link each resume
+    # to a poll of the saved future in promoted and lowered MIR.
+    resumes = _await_paths(frame, direct_drop=False)
+    require(resumes["status"] == "linked", f"unlinked resume in {name}: {resumes.get('reason')}")
+    return {"paths": proof, "resumes": resumes}
+
+
 def reader_paths(driver, cql, slots):
     """Use together with derive_request, which binds the CQL dependency and validates slot operations."""
     sources, frames, proofs, bodies = {}, {}, {}, {}
-    for role, (name, classify, expected) in CHECKS.items():
+    for role, (name, _, _) in CHECKS.items():
         inventory = cql if name.startswith("frame::") else driver
         unit, = [u for u in inventory["profiles"][0]["definitions"] if u["source_receipt"]["def_path"] == name]
         bodies[role] = body_source(unit)
         frame = frames[role] = async_constructor(unit["source_receipt"])
         sources[role] = rust_source(inventory, unit)
-        proof = check_paths(frame, lambda path: classify(path, frame), expected)
-        require(proof["passed"], f"unsupported {name}: {proof['reason']}")
-        proofs[role] = proof
+        proofs[role] = check_frame(role, frame)
     _expressions(frames, bodies["frame_decode"])
     for owner, child, count in (("reader", "event", 1), ("frame_decode", "body", 2)):
         targets = [b["def_hash"] for b in frames[owner]["blocks"] if b.get("callee") == sources[child]["def_path"]]
