@@ -95,3 +95,23 @@ Both use the corresponding production contract and a zero witness. The
 suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
+
+## Routing arithmetic
+
+Run the second suite with the same image and mounts.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/routing --verifier /workspace --suite routing
+```
+
+For every positive shard count, `route_port` must return the port remainder,
+and `scale_token` must return the mathematical product divided by 2^64,
+rounded down. Both results must be strictly less than the shard count.
+The production callers supply the count from `NonZeroU16`. The port range
+calculation uses the same remainder helper as `shard_of_source_port`.
+The negative cases substitute division for remainder and shift by 63 bits.
+
+The token proof starts after the variable shift. The surrounding shift still
+requires `msb_ignore < 64`. Differential tests exercise all valid shifts and
+all source ports for selected counts. These checks leave range selection,
+the caller preconditions and composition across helpers open.

@@ -12,3 +12,16 @@ fn wrong_bias(bits: u64) -> u64 {
 fn missing_floor(millis: u64) -> u64 {
     millis
 }
+
+#[cpp_contracts_macros::contract(requires(count > 0), ensures(result == port % count && result < count))]
+fn wrong_port(port: u16, count: u16) -> u16 {
+    port / count
+}
+
+#[cpp_contracts_macros::contract(
+    requires(count > 0),
+    ensures(result == token * count / 18446744073709551616 && result < count)
+)]
+fn wrong_scale(token: u64, count: u16) -> u32 {
+    (((token as u128) * (count as u128)) >> 63) as u32
+}

@@ -1,4 +1,4 @@
-"""Bind the two production scalar obligations and mutations to compiled definitions."""
+"""Bind production scalar obligations and mutations to compiled definitions."""
 
 import argparse
 import os
@@ -10,17 +10,24 @@ from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = (
-    ("token-bias", "scylla::routing::sharding::bias_token", "wrong_bias"),
-    ("timeout-floor", "scylla::client::driver_config::positive_timeout", "missing_floor"),
-)
+SUITES = {
+    "scalars": (
+        ("token-bias", "scylla::routing::sharding::bias_token", "wrong_bias", [0]),
+        ("timeout-floor", "scylla::client::driver_config::positive_timeout", "missing_floor", [0]),
+    ),
+    "routing": (
+        ("source-port", "scylla::routing::sharding::route_port", "wrong_port", [1, 2]),
+        ("token-scale", "scylla::routing::sharding::scale_token", "wrong_scale", [1 << 63, 1]),
+    ),
+}
 
 
-def plan(bundle):
+def plan(bundle, suite):
+    targets = SUITES[suite]
     profile = bundle["profiles"][0]
     cases = []
     witnesses = {}
-    for area, production, mutation in CASES:
+    for area, production, mutation, witness in targets:
         positive, negative = [
             next(u for u in profile["units"] if u["qualified_name"] == name)
             for name in (production, "scylla::contract_mutations::" + mutation)
@@ -29,8 +36,8 @@ def plan(bundle):
             raise ValueError(f"{mutation} must exercise the production contract")
         for unit, name, expected in ((positive, area, "proved"), (negative, mutation, "violated")):
             cases.append(Case(name, unit["target_id"], profile["id"], (area,), expected))
-        witnesses[negative["target_id"]] = [0]
-    return Suite("driver-scalars", tuple(c[0] for c in CASES), tuple(cases),
+        witnesses[negative["target_id"]] = witness
+    return Suite("driver-" + suite, tuple(c[0] for c in targets), tuple(cases),
                  require_negative_per_area=True), witnesses
 
 
@@ -38,6 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="fresh directory under the driver build/ directory")
     parser.add_argument("--verifier", type=Path, required=True)
+    parser.add_argument("--suite", choices=SUITES, default="scalars")
     args = parser.parse_args()
     verifier = args.verifier.resolve()
     os.environ["RUSTFLAGS"] = "--cfg scylla_contract_mutations"
@@ -45,7 +53,7 @@ def main():
                      target_dir=ROOT / "build/proof-target",
                      driver_binary=verifier / "rust/driver/target/debug/cpp-contracts-rustc-driver")
     manifest = ROOT / "Cargo.toml"
-    suite, witnesses = plan(extract_rust_shared_input(manifest, **selection))
+    suite, witnesses = plan(extract_rust_shared_input(manifest, **selection), args.suite)
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
     report = run_rust_suite(suite, manifest, verifier / "environment/toolchain.lock.json",

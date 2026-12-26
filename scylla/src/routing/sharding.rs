@@ -113,6 +113,19 @@ fn bias_token(bits: u64) -> u64 {
     bits.wrapping_add(0x8000_0000_0000_0000)
 }
 
+#[cpp_contracts_macros::contract(
+    requires(count > 0),
+    ensures(result == token * count / 18446744073709551616 && result < count)
+)]
+fn scale_token(token: u64, count: u16) -> Shard {
+    (((token as u128) * (count as u128)) >> 64) as Shard
+}
+
+#[cpp_contracts_macros::contract(requires(count > 0), ensures(result == port % count && result < count))]
+fn route_port(port: u16, count: u16) -> u16 {
+    port % count
+}
+
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -127,13 +140,13 @@ impl Sharder {
     pub fn shard_of(&self, token: Token) -> Shard {
         let mut biased_token = bias_token(token.value as u64);
         biased_token <<= self.msb_ignore;
-        (((biased_token as u128) * (self.nr_shards.get() as u128)) >> 64) as Shard
+        scale_token(biased_token, self.nr_shards.get())
     }
 
     /// If we connect to ScyllaDB using ScyllaDB's shard aware port, then ScyllaDB assigns a shard to the
     /// connection based on the source port. This calculates the assigned shard.
     pub fn shard_of_source_port(&self, source_port: u16) -> Shard {
-        (source_port % self.nr_shards) as Shard
+        Shard::from(route_port(source_port, self.nr_shards.get()))
     }
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
@@ -156,7 +169,7 @@ impl Sharder {
         let nr_shards = self.nr_shards.get();
 
         // Calculate how much we need to add to range_start to reach a port assigned to `shard`.
-        let shard_for_first_port = range_start % nr_shards;
+        let shard_for_first_port = route_port(range_start, nr_shards);
         // `as u16` is lossless, because the last operation is `% nr_shards` which is originally a u16.
         let offset = ((u32::from(nr_shards) - u32::from(shard_for_first_port) + u32::from(shard))
             % u32::from(nr_shards)) as u16;
@@ -364,6 +377,19 @@ mod tests {
                     let expected = ((u128::from(bias << shift) * u128::from(count)) >> 64) as Shard;
                     assert_eq!(sharder.shard_of(Token { value }), expected);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn source_port_routing_matches_nonzero_remainder() {
+        for count in [1, 2, 3, 7, 16, 256, 4095, 32768, u16::MAX] {
+            let shards = ShardCount::new(count).unwrap();
+            let sharder = Sharder::new(shards, 0);
+            for port in 0..=u16::MAX {
+                let shard = sharder.shard_of_source_port(port);
+                assert_eq!(shard, (port % shards) as Shard);
+                assert!(shard < Shard::from(count));
             }
         }
     }
