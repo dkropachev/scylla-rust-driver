@@ -339,9 +339,12 @@ still require their own correspondence checks.
 
 The `vint` suite checks the production encoder's width for every possible
 leading-zero count, including zero input and the nine-byte escape form.
-The encoder and decoder share the checked payload mask for zero to eight
-continuation bytes. The decoder consumes the suffix through `read_raw_bytes`.
-The mutations change the width numerator and remove one payload bit.
+The encoder and decoder share the checked flag calculation for zero to
+eight continuation bytes. The decoder reads the suffix through
+`read_raw_bytes`. The `vint-words` suite proves that packing and stripping
+preserve every payload disjoint from its length bits, including a zero flag
+word for the nine-byte escape. Mutations change the width, set the wrong
+flags, keep the flags instead of the payload or lose a payload bit.
 Unit tests cover all first-byte values and all shorter suffix lengths.
 These helper proofs leave byte assembly, buffer writes and the complete
 VInt round trip to differential tests.

@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["source","scalars","zigzag","vint","cursor","roundtrip","routing","ranges","consistency","retry","speculation","streams","stream-ids","benchmark"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["source","scalars","zigzag","vint","vint-words","cursor","roundtrip","routing","ranges","consistency","retry","speculation","streams","stream-ids","benchmark"]') }}
     runs-on: ${{ github.event_name != 'pull_request' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 150 }}
     env:

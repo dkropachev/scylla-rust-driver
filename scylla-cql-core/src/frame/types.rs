@@ -349,49 +349,78 @@ fn vint_width(zeros: u32) -> u32 {
     if width == 0 { 1 } else { width }
 }
 
+// The nine-byte representation stores all eight payload bytes after
+// the 0xff escape. Its payload word contains no length bits.
 #[cpp_contracts_macros::contract(
     requires(extra <= 8),
-    ensures(result == if extra == 8 { 0 } else { 255u8 >> extra })
+    ensures(result == if extra == 8 { 0 } else {
+        (255u64 ^ (255u64 >> extra)) << 8u32.wrapping_mul(extra)
+    })
 )]
-fn vint_payload_mask(extra: u32) -> u8 {
-    if extra == 8 { 0 } else { 0xffu8 >> extra }
+fn vint_flags(extra: u32) -> u64 {
+    if extra == 8 {
+        0
+    } else {
+        (0xffu64 ^ (0xffu64 >> extra)) << (8 * extra)
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (value | flags)))]
+fn vint_pack(value: u64, flags: u64) -> u64 {
+    value | flags
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == (word & (flags ^ 18446744073709551615u64)))
+)]
+fn vint_payload(word: u64, flags: u64) -> u64 {
+    word & !flags
+}
+
+#[cfg(any(test, scylla_contract_mutations))]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    requires((value & flags) == 0),
+    ensures(result == value)
+)]
+fn vint_word_round_trip(value: u64, flags: u64) -> u64 {
+    vint_payload(vint_pack(value, flags), flags)
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    requires((value & flags) == 0),
+    ensures(result == value)
+)]
+fn lost_payload_bit(value: u64, flags: u64) -> u64 {
+    vint_payload(vint_pack(value, flags), flags | 1)
 }
 
 pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
-    let mut v = v;
-    let mut number_of_bytes = vint_width(v.leading_zeros());
-    if number_of_bytes <= 1 {
+    let width = vint_width(v.leading_zeros());
+    if width == 1 {
         return buf.put_u8(v as u8);
     }
-
-    if number_of_bytes != 9 {
-        let extra_bytes = number_of_bytes - 1;
-        let length_bits = !vint_payload_mask(extra_bytes);
-        v |= (length_bits as u64) << (8 * extra_bytes);
-    } else {
+    if width == 9 {
         buf.put_u8(0xff);
-        number_of_bytes -= 1;
+        return buf.put_uint(v, 8);
     }
-    buf.put_uint(v, number_of_bytes as usize)
+    let word = vint_pack(v, vint_flags(width - 1));
+    buf.put_uint(word, width as usize)
 }
 
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
-    let first_byte = read_byte(buf)?;
-    let extra_bytes = first_byte.leading_ones() as usize;
-
-    let mut v = if extra_bytes != 8 {
-        let first_byte_bits = first_byte & vint_payload_mask(extra_bytes as u32);
-        (first_byte_bits as u64) << (8 * extra_bytes)
-    } else {
-        0
-    };
-
-    let extra = read_raw_bytes(extra_bytes, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
-    let mut be_bytes = [0; 8];
-    be_bytes[8 - extra_bytes..].copy_from_slice(extra);
-    v += u64::from_be_bytes(be_bytes);
-
-    Ok(v)
+    let first = read_byte(buf)?;
+    let extra = first.leading_ones();
+    let suffix =
+        read_raw_bytes(extra as usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
+    let mut bytes = [0; 8];
+    bytes[8 - extra as usize..].copy_from_slice(suffix);
+    if extra != 8 {
+        bytes[7 - extra as usize] = first;
+    }
+    Ok(vint_payload(u64::from_be_bytes(bytes), vint_flags(extra)))
 }
 
 pub(crate) fn vint_encode(v: i64, buf: &mut impl BufMut) {
@@ -439,8 +468,13 @@ fn vint_header_lengths_and_truncated_suffixes() {
     }
     for first in 0u8..=255 {
         let extra = first.leading_ones() as usize;
-        let expected_mask = if extra == 8 { 0 } else { 0xff >> extra };
-        assert_eq!(vint_payload_mask(extra as u32), expected_mask);
+        let expected_mask: u8 = if extra == 8 { 0 } else { 0xff >> extra };
+        let flags = vint_flags(extra as u32);
+        if extra == 8 {
+            assert_eq!(flags, 0);
+        } else {
+            assert_eq!(flags, u64::from(!expected_mask) << (8 * extra));
+        }
         let data = [first, 1, 2, 3, 4, 5, 6, 7, 8, 9];
         for available in 0..=extra {
             let mut cursor = &data[..1 + available];
@@ -458,6 +492,8 @@ fn vint_header_lengths_and_truncated_suffixes() {
                         (v << 8) | u64::from(*b)
                     });
                 assert_eq!(result.unwrap(), expected);
+                assert_eq!(expected & flags, 0);
+                assert_eq!(vint_word_round_trip(expected, flags), expected);
                 assert!(cursor.is_empty());
             }
         }
@@ -486,6 +522,9 @@ fn zig_zag_and_vint_boundary_round_trips() {
                     .div_ceil(7)
                     .clamp(1, 9)
             );
+            let flags = vint_flags((size - 1) as u32);
+            assert_eq!(encoded & flags, 0);
+            assert_eq!(vint_word_round_trip(encoded, flags), encoded);
             for end in 0..size {
                 let mut truncated = &bytes[..end];
                 assert_eq!(

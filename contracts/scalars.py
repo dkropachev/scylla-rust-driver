@@ -17,7 +17,12 @@ SUITES = {
     ),
     "vint": (
         ("vint-width", "scylla_cql_core::frame::types::vint_width", "wrong_width", [0]),
-        ("vint-mask", "scylla_cql_core::frame::types::vint_payload_mask", "wrong_mask", [0]),
+        ("vint-mask", "scylla_cql_core::frame::types::vint_flags", "wrong_mask", [0]),
+    ),
+    "vint-words": (
+        ("pack", "scylla_cql_core::frame::types::vint_pack", "lost_flags", [128, 32768]),
+        ("payload", "scylla_cql_core::frame::types::vint_payload", "kept_flags", [32896, 32768]),
+        ("word-round-trip", "scylla_cql_core::frame::types::vint_word_round_trip", "lost_payload_bit", [129, 32768]),
     ),
     "cursor": (
         ("value-length", "scylla_cql_core::frame::types::classify_length", "malformed_length", [-3]),
@@ -76,7 +81,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area in ("reset", "retry-limit"):
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length", "port-method", "token-shift"):
+        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length", "port-method", "token-shift", "word-round-trip"):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

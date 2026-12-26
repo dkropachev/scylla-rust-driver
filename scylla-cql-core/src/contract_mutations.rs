@@ -48,8 +48,26 @@ fn wrong_width(zeros: u32) -> u32 {
 
 #[cpp_contracts_macros::contract(
     requires(extra <= 8),
-    ensures(result == if extra == 8 { 0 } else { 255u8 >> extra })
+    ensures(result == if extra == 8 { 0 } else {
+        (255u64 ^ (255u64 >> extra)) << 8u32.wrapping_mul(extra)
+    })
 )]
-fn wrong_mask(extra: u32) -> u8 {
-    if extra == 8 { 0 } else { 0xfeu8 >> extra }
+fn wrong_mask(extra: u32) -> u64 {
+    if extra == 8 {
+        0
+    } else {
+        (0xfeu64 ^ (0xffu64 >> extra)) << (8 * extra)
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (value | flags)))]
+fn lost_flags(value: u64, flags: u64) -> u64 {
+    value & flags
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == (word & (flags ^ 18446744073709551615u64)))
+)]
+fn kept_flags(word: u64, flags: u64) -> u64 {
+    word & flags
 }
