@@ -52,7 +52,17 @@ async fn run(
             },
         )));
     }
-    let profile = builder.build();
+    let plan = (0..2).map(|_| SingleConnectionTarget::new(connection.clone()));
+    run_with_plan(statement, builder.build(), plan).await
+}
+
+mod ambiguous_writes;
+
+async fn run_with_plan(
+    statement: Statement,
+    profile: ExecutionProfile,
+    mut plan: impl Iterator<Item = SingleConnectionTarget>,
+) -> Result<(), RequestError> {
     let metrics = Arc::new(Metrics::new());
     let params = RequestExecutionParams::new_for_session_apis(
         &statement.config,
@@ -78,7 +88,6 @@ async fn run(
             .and_then(QueryResponse::into_non_error_query_response)
         },
     };
-    let mut plan = (0..2).map(|_| SingleConnectionTarget::new(connection.clone()));
     request
         .run_request_no_side_effects(&mut plan)
         .await
