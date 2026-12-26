@@ -68,6 +68,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod durability_tests;
 mod stream_slots;
+#[cfg(test)]
+mod writer_tests;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
 use stream_slots::{ResponseFuture, StreamSlots};
