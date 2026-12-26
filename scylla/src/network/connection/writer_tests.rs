@@ -11,6 +11,13 @@ fn frame(n: usize) -> SerializedRequest {
     req
 }
 
+// CQL v4 OPTIONS has no flags or body. Keep the wire oracle independent of
+// both the serializer and the writer's accessor.
+fn expected_options(n: usize) -> [u8; 9] {
+    let [hi, lo] = i16::try_from(n).unwrap().to_be_bytes();
+    [0x04, 0, hi, lo, 0x05, 0, 0, 0, 0]
+}
+
 fn delays() -> [Option<WriteCoalescingDelay>; 3] {
     [
         None,
@@ -29,6 +36,12 @@ fn queued(n: usize) -> mpsc::Receiver<SerializedRequest> {
     rx
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Failure {
+    Write,
+    Flush,
+}
+
 #[derive(Default)]
 struct Recorder {
     bytes: Vec<u8>,
@@ -36,8 +49,7 @@ struct Recorder {
     refill: Option<(mpsc::Sender<SerializedRequest>, std::ops::Range<usize>)>,
     short: bool,
     wait: bool,
-    fail_write: bool,
-    fail_flush: bool,
+    failure: Option<Failure>,
     first_flush: Option<Instant>,
 }
 
@@ -63,7 +75,7 @@ impl AsyncWrite for Recorder {
         if self.blocked(cx) {
             return Poll::Pending;
         }
-        if self.fail_write && !self.bytes.is_empty() {
+        if self.failure == Some(Failure::Write) && !self.bytes.is_empty() {
             return Poll::Ready(Err(io::Error::other("write")));
         }
         let n = if self.short {
@@ -92,7 +104,7 @@ impl AsyncWrite for Recorder {
         self.first_flush.get_or_insert_with(Instant::now);
         let count = self.bytes.len();
         self.flushes.push(count);
-        if self.fail_flush {
+        if self.failure == Some(Failure::Flush) {
             Poll::Ready(Err(io::Error::other("flush")))
         } else {
             Poll::Ready(Ok(()))
@@ -116,10 +128,10 @@ async fn continuous_refill() {
             ..Default::default()
         };
         Connection::writer(&mut sink, &mut rx, delay).await.unwrap();
-        let bytes = frame(0).get_data().len();
+        let bytes = expected_options(0).len();
         assert_eq!(sink.flushes, [64 * bytes, 128 * bytes, 129 * bytes]);
         for (i, chunk) in sink.bytes.chunks(bytes).enumerate() {
-            assert_eq!(chunk, frame(i).get_data());
+            assert_eq!(chunk, expected_options(i));
         }
     }
 }
@@ -127,7 +139,7 @@ async fn continuous_refill() {
 #[tokio::test(start_paused = true)]
 async fn buffered_boundaries() {
     crate::test_utils::setup_tracing();
-    let bytes = frame(0).get_data().len();
+    let bytes = expected_options(0).len();
     for delay in delays() {
         for n in [0, 1, 63, 64, 65, 128, 129] {
             let mut sink = Recorder {
@@ -147,7 +159,7 @@ async fn buffered_boundaries() {
                 .collect();
             assert_eq!(sink.flushes, expected);
             for (i, chunk) in sink.bytes.chunks(bytes).enumerate() {
-                assert_eq!(chunk, frame(i).get_data());
+                assert_eq!(chunk, expected_options(i));
             }
         }
     }
@@ -195,7 +207,7 @@ async fn coalescing_window_and_waiting_sender() {
             drop(tx);
             writer.await.unwrap();
         }
-        let bytes = frame(0).get_data().len();
+        let bytes = expected_options(0).len();
         if delay.is_some() {
             assert_eq!(sink.flushes, [2 * bytes]);
         } else {
@@ -215,25 +227,24 @@ fn check_error(error: &BrokenConnectionError, expected: &str) {
 async fn no_prefetch_on_failure() {
     crate::test_utils::setup_tracing();
     for delay in delays() {
-        for fail_write in [true, false] {
+        for failure in [Failure::Write, Failure::Flush] {
             let mut rx = queued(65);
             let mut sink = Recorder {
                 short: true,
-                fail_flush: !fail_write,
-                fail_write,
+                failure: Some(failure),
                 ..Default::default()
             };
             let error = Connection::writer(&mut sink, &mut rx, delay.clone())
                 .await
                 .unwrap_err();
-            if fail_write {
+            if failure == Failure::Write {
                 check_error(&error, "write");
-                assert_eq!(sink.bytes, frame(0).get_data()[..4]);
+                assert_eq!(sink.bytes, expected_options(0)[..4]);
                 assert!(sink.flushes.is_empty());
                 assert_eq!(rx.len(), 64);
             } else {
                 check_error(&error, "flush");
-                assert_eq!(sink.flushes, [64 * frame(0).get_data().len()]);
+                assert_eq!(sink.flushes, [64 * expected_options(0).len()]);
                 assert_eq!(rx.len(), 1);
             }
         }
@@ -253,7 +264,7 @@ impl AsyncRead for Recorder {
 #[tokio::test(start_paused = true)]
 async fn router_reports_failure_to_admitted_and_blocked_requests() {
     crate::test_utils::setup_tracing();
-    for fail_write in [true, false] {
+    for failure in [Failure::Write, Failure::Flush] {
         let (submit_channel, receiver) = mpsc::channel(65);
         let handle = Arc::new(RouterHandle {
             submit_channel,
@@ -272,8 +283,7 @@ async fn router_reports_failure_to_admitted_and_blocked_requests() {
         let (errors, result) = tokio::sync::oneshot::channel();
         let sink = Recorder {
             short: true,
-            fail_write,
-            fail_flush: !fail_write,
+            failure: Some(failure),
             ..Default::default()
         };
         let router = Connection::router(
@@ -289,7 +299,11 @@ async fn router_reports_failure_to_admitted_and_blocked_requests() {
         tokio::time::timeout(Duration::from_secs(1), router)
             .await
             .unwrap();
-        let reason = if fail_write { "write" } else { "flush" };
+        let reason = if failure == Failure::Write {
+            "write"
+        } else {
+            "flush"
+        };
         let ConnectionError::BrokenConnection(error) = result.await.unwrap() else {
             panic!("missing connection error")
         };
@@ -320,6 +334,6 @@ async fn ready_flush_yields_before_the_next_batch() {
         let mut writer = std::pin::pin!(Connection::writer(&mut sink, &mut rx, None));
         assert!(futures::poll!(&mut writer).is_pending());
     }
-    assert_eq!(sink.flushes, [64 * frame(0).get_data().len()]);
+    assert_eq!(sink.flushes, [64 * expected_options(0).len()]);
     assert_eq!(rx.len(), 1);
 }
