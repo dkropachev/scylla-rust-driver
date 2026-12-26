@@ -277,3 +277,40 @@ tracks the returned prefix and the suffix assigned to the cursor through
 the original `split_at` call. The mutation returns the prefix but forgets
 to advance the cursor. Reading one of two available bytes exposes it.
 The existing boundary test also checks pointer identity and error fields.
+
+## Bounded and scheduled verification
+
+The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
+job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
+also select each full safety suite and the benchmark with a 150-minute limit
+per job. The jobs keep reports, assumptions, inventory gaps, generated
+obligations, kernel logs and retained verdicts for 14 days. The workflow
+needs the exact verifier commit in `contracts/verifier.rev` to be available
+from `dkropachev/cpp-contracts`. Until it is published, use that revision
+from a local checkout. GitHub schedules run from the fork's default branch
+once the workflow is present there. For larger runs select a runner with
+sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
+A full run on this host used up to 8.3 GiB of Bazel scratch space per case
+in addition to the image, toolchain and shared dependencies.
+
+For a clean experimental checkout without Cargo.lock, reproduce the tested
+dependency set before mounting the source read-only.
+
+```sh
+cp contracts/baseline.lock Cargo.lock
+git apply contracts/experiment.patch
+cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
+```
+
+In the pinned image run the bounded job with a fresh output path.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
+```
+
+The combined `summary.json` records all inventory targets, per-case kernel
+results, negative witnesses and separate progress claims. A passing positive
+case in this bounded job has a checked source contract and an overall
+`unproved` outcome because Rattle did not run. Only the full safety suite
+can return `proved`. The progress checker reports conditional models
+separately and never upgrades a Rust safety verdict.
