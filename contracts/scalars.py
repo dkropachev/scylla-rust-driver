@@ -28,6 +28,11 @@ SUITES = {
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
+    "ranges": (
+        ("token-shift", "scylla::routing::sharding::shard_for_bits", "wrong_shift", [0, 63, 1]),
+        ("first-port", "scylla::routing::sharding::first_candidate", "wrong_candidate", [1024, 0, 2]),
+        ("range-end", "scylla::routing::sharding::within_range", "wrong_range", [65536, 65535]),
+    ),
     "routing": (
         ("source-port", "scylla::routing::sharding::route_port", "wrong_port", [1, 2]),
         ("token-scale", "scylla::routing::sharding::scale_token", "wrong_scale", [1 << 63, 1]),

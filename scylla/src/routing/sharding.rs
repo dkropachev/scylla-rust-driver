@@ -126,6 +126,33 @@ fn route_port(port: u16, count: u16) -> u16 {
     port % count
 }
 
+#[cpp_contracts_macros::contract(
+    requires(count > 0 && ignore < 64),
+    ensures(result == (bits.wrapping_add(9223372036854775808u64) << ignore) * count / 18446744073709551616 && result < count)
+)]
+fn shard_for_bits(bits: u64, ignore: u8, count: u16) -> Shard {
+    scale_token(bias_token(bits) << ignore, count)
+}
+
+#[cpp_contracts_macros::contract(
+    requires(count > 0 && shard < count),
+    ensures(result >= start && result < start + count && result % count == shard)
+)]
+fn first_candidate(start: u16, shard: u16, count: u16) -> u32 {
+    let current = route_port(start, count);
+    let offset = if current <= shard {
+        shard as u32 - current as u32
+    } else {
+        count as u32 - current as u32 + shard as u32
+    };
+    start as u32 + offset
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (candidate <= end)))]
+fn within_range(candidate: u32, end: u16) -> bool {
+    candidate <= end as u32
+}
+
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -137,10 +164,10 @@ impl Sharder {
     }
 
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
+    ///
+    /// Requires `msb_ignore < 64` to shift a 64-bit token.
     pub fn shard_of(&self, token: Token) -> Shard {
-        let mut biased_token = bias_token(token.value as u64);
-        biased_token <<= self.msb_ignore;
-        scale_token(biased_token, self.nr_shards.get())
+        shard_for_bits(token.value as u64, self.msb_ignore, self.nr_shards.get())
     }
 
     /// If we connect to ScyllaDB using ScyllaDB's shard aware port, then ScyllaDB assigns a shard to the
@@ -168,14 +195,10 @@ impl Sharder {
         let (range_start, range_end) = (*port_range.0.start(), *port_range.0.end());
         let nr_shards = self.nr_shards.get();
 
-        // Calculate how much we need to add to range_start to reach a port assigned to `shard`.
-        let shard_for_first_port = route_port(range_start, nr_shards);
-        // `as u16` is lossless, because the last operation is `% nr_shards` which is originally a u16.
-        let offset = ((u32::from(nr_shards) - u32::from(shard_for_first_port) + u32::from(shard))
-            % u32::from(nr_shards)) as u16;
-
-        let first_valid_port = range_start.checked_add(offset)?;
-        (first_valid_port <= range_end).then_some(first_valid_port)
+        // Compare before narrowing. A candidate above u16::MAX cannot
+        // lie in any valid port range.
+        let candidate = first_candidate(range_start, shard, nr_shards);
+        within_range(candidate, range_end).then_some(candidate as u16)
     }
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
@@ -390,6 +413,29 @@ mod tests {
                 let shard = sharder.shard_of_source_port(port);
                 assert_eq!(shard, (port % shards) as Shard);
                 assert!(shard < Shard::from(count));
+            }
+        }
+    }
+
+    #[test]
+    fn lowest_port_matches_original_checked_offset() {
+        for count in [1u16, 2, 3, 7, 16, 257, 32768, u16::MAX] {
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            for start in 1024..=u16::MAX {
+                for shard in [0, start % count, count / 2, count - 1] {
+                    let offset = (u32::from(count) - u32::from(start % count) + u32::from(shard))
+                        % u32::from(count);
+                    for end in [start, start.saturating_add(1), u16::MAX] {
+                        let range = ShardAwarePortRange::new(start..=end).unwrap();
+                        let expected = start.checked_add(offset as u16).filter(|&p| p <= end);
+                        let actual =
+                            sharder.calculate_lowest_port_for_shard_in_range(shard, &range);
+                        assert_eq!(actual, expected);
+                        if let Some(port) = actual {
+                            assert_eq!(sharder.shard_of_source_port(port), u32::from(shard));
+                        }
+                    }
+                }
             }
         }
     }

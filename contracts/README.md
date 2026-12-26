@@ -111,10 +111,22 @@ The production callers supply the count from `NonZeroU16`. The port range
 calculation uses the same remainder helper as `shard_of_source_port`.
 The negative cases substitute division for remainder and shift by 63 bits.
 
-The token proof starts after the variable shift. The surrounding shift still
-requires `msb_ignore < 64`. Differential tests exercise all valid shifts and
-all source ports for selected counts. These checks leave range selection,
-the caller preconditions and composition across helpers open.
+The `ranges` suite checks the composed arithmetic including the variable
+shift, the least candidate port and the inclusive upper bound.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/ranges --verifier /workspace --suite ranges
+```
+
+The token calculation requires `msb_ignore < 64`. The constructor and
+server options parser do not enforce that assumption. A mutation shifts by
+64 at the boundary. The candidate theorem states that the first matching
+port is in the half-open interval from the range start to that start plus
+the shard count. Arithmetic stays wide until the inclusive end check.
+The mutations skip a valid start or truncate the candidate too early.
+Differential tests compare the original checked offset against the actual
+range method for every allowed start and representative counts, shards and ends.
+The public wrappers, random draw and iterator remain outside these proofs.
 
 ## CQL zig-zag conversion
 
