@@ -36,6 +36,7 @@ from scalars import ROOT, SUITES, plan
 from slot_loops import slot_loops
 from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
+from test_poll_work import check_poll_rejections
 
 # Theorems that compose production functions live alongside the negative
 # fixtures. They have no counterpart in an ordinary driver build.
@@ -232,6 +233,7 @@ def main():
     write(root / "awaits.json", live)
     print("live poll paths and retry rank", live["passed"])
     work = verify_work(driver, cql, scan, live, lock, root / "poll-work", tools)
+    work["negatives"] = check_poll_rejections(driver, live)
     write(root / "poll-work/binding.json", work)
     print("per-poll work and cooperative wake", work["passed"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
