@@ -89,3 +89,12 @@ fn duplicate_claim(previous: u64, bit: u64) -> bool {
 fn wrong_clear(word: &AtomicU64, keep: u64) -> u64 {
     word.fetch_or(keep, Ordering::Release)
 }
+
+#[cpp_contracts_macros::contract(
+    modifies(remaining),
+    ensures(result == (old(remaining) > 0) &&
+        remaining == if result { old(remaining) - 1 } else { 0 })
+)]
+fn free_retry(remaining: &mut usize) -> bool {
+    *remaining > 0
+}

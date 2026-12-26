@@ -361,3 +361,13 @@ block path on failure. No matching final event is a failure too.
 These checks concern control flow. They do not establish object identity,
 poison handling, successful lock acquisition, visibility between threads,
 or that every outstanding request eventually receives a wake.
+
+The `speculation` suite checks that a timer consumes exactly one remaining
+retry before starting another attempt. The negative case admits another
+attempt at budget one without spending it. The bounded job also traces
+the return value of this helper in the compiled `execute` coroutine. After
+one initial push, each further push into FuturesUnordered requires its own
+successful reservation. The check follows resume edges and revisits the
+loop with the updated permission. This establishes control flow. It leaves
+the identity and evolution of the saved counter, the outstanding attempts
+and the fairness premises of the temporal theorem open.

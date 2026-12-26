@@ -34,6 +34,9 @@ SUITES = {
     "consistency": (
         ("serial", "scylla_cql_core::frame::types::Consistency::is_serial", "missing_local_serial", [9]),
     ),
+    "speculation": (
+        ("launch-budget", "scylla::policies::speculative_execution::reserve_retry", "free_retry", [1]),
+    ),
     "retry": (
         ("reset", "scylla::<policies::retry::default::DefaultRetrySession as policies::retry::retry_policy::RetrySession>::reset",
          "partial_reset", [False, False, True]),

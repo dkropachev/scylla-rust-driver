@@ -32,3 +32,21 @@ def slot_order(inventory):
                                unit_fingerprint=unit["unit_fingerprint"]))
     return {"scope": "normal MIR paths", "checks": checks,
             "passed": all(c["status"] == "checked" for c in checks)}
+
+
+def launch_order(inventory):
+    from cpp_contracts.rust_frontend.suspension import check_reservations
+
+    def find(name):
+        unit, = [u for u in inventory["profiles"][0]["definitions"]
+                 if u["qualified_name"] == "scylla::policies::speculative_execution::" + name]
+        return unit
+
+    reserve = find("reserve_retry")
+    execute = find("execute")
+    frame, = execute["source_receipt"]["coroutines"]
+    push, = {b["def_hash"] for b in frame["blocks"]
+             if b.get("callee") == "futures::stream::FuturesUnordered::<Fut>::push"}
+    result = check_reservations(frame, reserve["source_receipt"]["def_hash"], push, initial=1)
+    return dict(result, caller=execute["target_id"], reserve_target=reserve["target_id"],
+                caller_fingerprint=execute["unit_fingerprint"], passed=result["status"] == "checked")
