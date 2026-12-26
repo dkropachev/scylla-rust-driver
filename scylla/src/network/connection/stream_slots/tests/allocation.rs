@@ -52,3 +52,44 @@ fn alternating_claimants_cannot_strand_a_permit() {
     assert!(streams.complete(1, task_response(Bytes::new())));
     assert_eq!(streams.used[0].load(Ordering::Relaxed), !3);
 }
+
+#[test]
+#[ignore = "local timing experiment"]
+fn measure_stream_allocator() {
+    use std::sync::Barrier;
+    use std::time::Instant;
+
+    setup_tracing();
+    const COUNT: usize = 100_000;
+    for workers in [1, 4] {
+        let streams = &StreamSlots::new();
+        let barrier = &Barrier::new(workers + 1);
+        let mut times = vec![vec![0_u128; COUNT]; workers];
+        let start = std::thread::scope(|scope| {
+            for sample in &mut times {
+                scope.spawn(move || {
+                    barrier.wait();
+                    for value in sample {
+                        let start = Instant::now();
+                        let stream = streams.allocate().unwrap();
+                        *value = start.elapsed().as_nanos();
+                        assert!(streams.complete(stream.id, task_response(Bytes::new())));
+                        drop(stream);
+                    }
+                });
+            }
+            let start = Instant::now();
+            barrier.wait();
+            start
+        });
+        let elapsed = start.elapsed();
+        let mut samples = times.concat();
+        samples.sort_unstable();
+        println!(
+            "{workers} workers, {:.0} operations/s, p50 {} ns, p99 {} ns",
+            samples.len() as f64 / elapsed.as_secs_f64(),
+            samples[samples.len() / 2],
+            samples[samples.len() * 99 / 100]
+        );
+    }
+}
