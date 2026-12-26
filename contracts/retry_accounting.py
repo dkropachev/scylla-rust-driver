@@ -1,6 +1,7 @@
 """Account for the attempts supplied to the speculative selector."""
 
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 import time
 
@@ -11,9 +12,10 @@ from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification.temporal import ProgressClaim, verify_progress_model
 
 from async_paths import require
+from decisions import SESSION as DEFAULT_SESSION, decision_paths
 from poll_work import BODIES, REVIEW, _checkpoint, _graph, _select
 from speculation_refinement import RANK, _correspondence, _events, _helpers as check_launch, _select as select_launch
-from timeout_evidence import REVIEWED, ROLES
+from timeout_evidence import REVIEWED, ROLES, ROOT
 
 HERE = Path(__file__).parent
 SESSION = "client::execution::ExecuteRequestContext::<'_>::retry_session"
@@ -37,6 +39,63 @@ CLAIMS = (
                    "ownership": "The stream removes exactly one member per Ready and drops all survivors."},
                   {"debit": "free_launch", "ownership": "detached"}),
 )
+
+
+# The frontend has no effects graph for these two trait-object casts.
+# Restrict the entire factory body, then check the resolved call targets.
+FACTORIES = {
+    "default": ("DefaultRetry", "DefaultRetrySession::new()", 2),
+    "fallthrough": ("FallthroughRetry", "FallthroughRetrySession", 0),
+}
+
+
+def _factory(module, body, dependencies, constructor):
+    _, value, _ = FACTORIES[module]
+    expected = "fn new_session(&self) -> Box<dyn RetrySession> { Box::new(" + value + ") }"
+    require(body.split() == expected.split(), f"unexpected {module} session factory")
+    calls = [(d["kind"], d["qualified_name"]) for d in dependencies]
+    expected_calls = [("external", "alloc::std::boxed::Box::<T>::new")]
+    if module == "default":
+        expected_calls.insert(0, ("internal", constructor["qualified_name"]))
+        require(dependencies and dependencies[0]["target_id"] == constructor["target_id"],
+                "wrong default constructor identity")
+    require(calls == expected_calls, f"wrong {module} factory calls")
+
+
+def _factories(driver):
+    definitions = driver["profiles"][0]["definitions"]
+
+    def select(path):
+        unit, = [u for u in definitions if u["source_receipt"]["def_path"] == path]
+        require(unit["qualified_name"] == "scylla::" + path, "wrong retry implementation")
+        return unit
+
+    constructor = select(DEFAULT_SESSION + "::new")
+    require(_events(constructor["source_receipt"]["effects"]) == {
+        (("return", ("construct", DEFAULT_SESSION, "DefaultRetrySession", False, False, False)),)
+    }, "default allowances are not fresh")
+    dispatch = decision_paths(driver)
+    bindings = {}
+    for module, (name, _, allowance) in FACTORIES.items():
+        prefix = "<policies::retry::" + module + "::" + name
+        factory = select(prefix + "Policy as " + RETRY + "RetryPolicy>::new_session")
+        callback = select(prefix + "Session as " + RETRY + "RetrySession>::decide_should_retry")
+        source = rust_source(driver, factory)
+        begin, end = (factory["source"][k] for k in ("begin", "end"))
+        require(begin["file"] == end["file"] == f"scylla/src/policies/retry/{module}.rs", "wrong factory file")
+        body = (ROOT / begin["file"]).read_bytes().replace(b"\r\n", b"\n")[begin["offset"]:end["offset"]]
+        require(sha256(body).hexdigest() == source["source_sha256"], "stale session factory")
+        _factory(module, body.decode(), factory["dependencies"], constructor)
+        if module == "default":
+            require(dispatch["passed"] and dispatch["caller"] == callback["target_id"],
+                    "wrong default retry dispatch")
+        else:
+            require(_events(callback["source_receipt"]["effects"]) == {
+                (("return", ("construct", RETRY + "RetryDecision", "DontRetry")),)
+            }, "fallthrough retried")
+        bindings[module] = dict(factory=source, callback=rust_source(driver, callback), same_target=allowance)
+    bindings["default"]["constructor"] = rust_source(driver, constructor)
+    return bindings
 
 
 def _helpers(units):
@@ -89,12 +148,9 @@ def _branches(frame, blocks, graph):
     return labels
 
 
-def _fiber(frame, units):
+def _saved_receivers(frame, units, graph, root, labels):
+    """Bind saved context, target and iterator accesses before tracing the retry routes."""
     blocks = frame["poll_blocks"]
-    graph = _graph(blocks, resume=True)
-    _, state = _checkpoint(frame, graph, units)
-    root = state["pin"]["frame"]
-    labels = _branches(frame, blocks, graph)
 
     def call(name):
         i, = [i for i in graph if blocks[i].get("callee") == name]
@@ -145,11 +201,20 @@ def _fiber(frame, units):
         6: [(next(i for i, name in labels[blocks[advance]["normal"]].items() if name == "Some"),
              "assign", [[["project", dest(advance)]]])],
     }, "context, iterator or target replaced")
+    return advance, call(BODIES["charge"])
+
+
+def _fiber(frame, units):
+    blocks = frame["poll_blocks"]
+    graph = _graph(blocks, resume=True)
+    _, state = _checkpoint(frame, graph, units)
+    root = state["pin"]["frame"]
+    labels = _branches(frame, blocks, graph)
+    advance, charge = _saved_receivers(frame, units, graph, root, labels)
     paths = _await_paths(frame, direct_drop=False)
     require(paths["status"] == "linked", "unlinked await")
     polls = {s["repoll"]: s["variant"] for s in paths["states"]}
     require(list(polls.values()) == [3, 4, 5, 6], "unexpected fiber suspensions")
-    charge = call(BODIES["charge"])
     cuts = {advance: "plan", charge: "debit", **{i: f"poll{v}" for i, v in polls.items()}}
     events = {"get_connection", "retry_session", "decide_should_retry", "inc_retries_num", "set_boxed",
               "on_attempt_success", "on_attempt_failure", "into_iter", "new", "map"}
@@ -249,7 +314,7 @@ def inspect_retry(driver):
     drop = _drops(spec, evidence["ready"])
     units.update({k: u["source_receipt"] for k, u in helpers.items()})
     return dict(source_revision=driver["source_revision"], sources={k: canonical_digest(v) for k, v in units.items()},
-                routes=routes, selection=actions, cancellation=drop)
+                routes=routes, selection=actions, cancellation=drop, policies=_factories(driver))
 
 
 def verify_retry(driver, lock, output, tools):
@@ -263,6 +328,7 @@ def verify_retry(driver, lock, output, tools):
         "-- SPECULATION RELATION", relation[relation.index("pub data State"):]))
     model = verify_progress_model(source, CLAIMS, lock, output / "model", tools,
                                   context=[Path(__file__), RANK, HERE / "Retry.antt", HERE / "poll_work.py",
-                                           HERE / "speculation_refinement.py", HERE / "timeout_evidence.py"])
+                                           HERE / "speculation_refinement.py", HERE / "decisions.py",
+                                           HERE / "timeout_evidence.py"])
     return dict(passed=model["passed"], model=canonical_digest(model), claims=model["claims"], binding=binding,
                 source_correspondence="checked", wall_seconds=round(time.monotonic() - started, 3))

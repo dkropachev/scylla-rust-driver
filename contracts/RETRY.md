@@ -41,6 +41,14 @@ policy's sampled `max_retry_count`. A plain request has S = 0.
   of at most S + 1 launches. This gives **P + (S + 1) R** charge entries
   across the whole request. Arithmetic is over natural numbers.
 
+The compiler inventory has no effects graph for the two built-in
+`new_session` casts checked here. The adapter checks each complete
+factory body against its resolved dependencies. For the default policy
+it also checks the constructor identity and all three initial flags.
+For fallthrough it checks the fieldless session and its unconditional
+`DontRetry` return. These bindings assume ordinary Rust trait dispatch
+and `Box::new` semantics.
+
 For the default policy, the existing decision adapter and `take_retry`
 source contract give R = 2. Each same-target decision spends one unused
 read or write timeout flag. Repeated next-target decisions still need
