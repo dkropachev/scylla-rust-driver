@@ -51,7 +51,7 @@ def annotation_cost(output):
     target = str(output / "stable")
     env = {**os.environ, "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
     args = ["cargo", "+stable", "check", "--locked", "--lib", "-p", "scylla", "--target-dir", target]
-    annotations = re.compile(r"(?ms)^#\[cpp_contracts_macros::contract\(.*?\)\]\n")
+    annotations = re.compile(r"(?ms)^[ \t]*#\[cpp_contracts_macros::contract\(.*?\)\]\n")
     files = {}
     for path in (source / "scylla/src").rglob("*.rs"):
         if path.name == "contract_mutations.rs":
