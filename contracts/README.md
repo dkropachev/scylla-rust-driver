@@ -241,3 +241,26 @@ queue, a silent peer, an undetected failure, a lost wake, a starved task,
 lock starvation, a retained connection, a frozen timer and a pending attempt.
 These are conditional model results. Establishing correspondence to the
 compiled Rust futures and their cleanup paths remains open.
+
+## Measuring verification and annotation costs
+
+Run in the pinned image with stable Rust available and the same Cargo lockfile.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/benchmark.py /driver/build/measure --verifier /workspace
+```
+
+Each phase runs in a fresh process. The benchmark clones the local revision
+under the output directory and edits only that copy. It checks all annotated
+production functions in `scylla` without mutation cfg. It requires complete
+warm reuse and invalidation of both token bias and its caller after a literal
+edit. The report lists every additional recheck, including source span changes.
+The peak is the largest single-process RSS measured for the phase. It does
+not sum simultaneous child processes. The default checks both source kernels.
+Pass `--scope full` for the more expensive Rattle path.
+
+The final four measurements alternate stable `cargo check` runs with the
+attributes present, removed, removed and present. All use the same warmed
+dependencies and force a rebuild of the driver crate. The proc macro stays
+in the dependency graph. These observations measure the marginal compilation
+cost of applying the annotations. They do not measure application latency.
