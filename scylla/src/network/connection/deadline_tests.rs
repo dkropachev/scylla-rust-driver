@@ -250,6 +250,7 @@ async fn silent_prefix(timeout: Option<Duration>, reply_late: bool) -> scylla_pr
 
 #[tokio::test(start_paused = true)]
 async fn silent_peer_and_late_success_share_the_same_deadline_outcome() {
+    crate::test_utils::setup_tracing();
     for timeout in [None, Some(LIMIT)] {
         let silent = silent_prefix(timeout, false).await;
         let delayed = silent_prefix(timeout, true).await;
