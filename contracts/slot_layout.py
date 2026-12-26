@@ -99,9 +99,9 @@ def scan_coverage(words):
             candidates.append(stream)
     require(candidates == list(range(32768)), "missing allocation choice")
     return {"full_prefixes": words + 1, "choices": len(candidates), "digest": canonical_digest(candidates),
-            "full": "Only an all-ones observation advances past each word. Iterator exhaustion returns None.",
+            "full": "A word advances when the accumulated mask is full. Iterator exhaustion returns None.",
             "quiescent": "The first non-full word selects its first zero and wins if the word stays unchanged.",
-            "concurrent": "A lost claim retries from the returned word. Different full observations need not coexist."}
+            "concurrent": "A loss unions the previous mask with the returned word. The observations need not coexist."}
 
 
 def check_layout(inventory):

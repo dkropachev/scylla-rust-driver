@@ -150,8 +150,8 @@ def _submission(graph, facts):
         require(outcomes == {"rejected", "pending", "resolved", "failed"}, "incomplete response continuation")
         add(source, route, route + ".permit", frame)
         add(route + ".permit", "submit", "allocate", "submit")
-    # Other allocators can win forever. Neither pre-submission loop
-    # creates an obligation to deliver a response.
+    # This response-only projection forgets the finite scan rank.
+    # Allocation.antt bounds repetitions separately before submission.
     add("allocate", "lost-race", "allocate", "allocate")
     add("allocate", "exhausted", "none", "allocate")
     add("none", "allocation-error", "rejected", "submit")
