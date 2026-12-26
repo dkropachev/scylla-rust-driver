@@ -896,4 +896,6 @@ mod tests {
         drop(router);
         assert!(storage.upgrade().is_none());
     }
+
+    mod runtime_trust;
 }
