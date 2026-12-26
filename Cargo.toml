@@ -23,6 +23,7 @@ unreachable_pub = "warn"
 missing_docs = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(scylla_unstable)',
+    'cfg(scylla_contract_mutations)',
     'cfg(cassandra_tests)',
 ] }
 

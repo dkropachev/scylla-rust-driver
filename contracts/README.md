@@ -1,0 +1,97 @@
+# Rust driver contract experiment
+
+## Unmodified baseline
+
+The fork's previous main was `44b5159fa61dba0912cfc2f60cecf78b0d75bd28`.
+Upstream main was `66dfe00aed579b8e04ae7e34f858cfa88cdbfda2`.
+The fork had zero unique commits and was 2,698 commits behind.
+A single atomic, non-forced push fast-forwarded the fork's main and created
+`experiments/cpp-contracts` at that upstream commit. All four other fork
+branch tips were unchanged. Upstream is read-only.
+
+Repeat the baseline from the experiment checkout with a new worktree.
+Use x86_64 Linux, Rust 1.98.1 (stable for this run), Rust 1.96.0 (MSRV),
+cargo-nextest 0.9.137 and Compose. The saved Cargo dependency resolution
+has SHA-256 `eb8f1630dde022e2bd37f59656d5b448dde4a8cff6bcd2dc6161f6a210a15238`.
+
+```sh
+git merge-base --is-ancestor 44b5159fa61dba0912cfc2f60cecf78b0d75bd28 66dfe00aed579b8e04ae7e34f858cfa88cdbfda2
+git worktree add --detach ../driver-baseline 66dfe00aed579b8e04ae7e34f858cfa88cdbfda2
+cp contracts/baseline.lock ../driver-baseline/Cargo.lock
+cd ../driver-baseline
+export CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0
+cargo +1.98.1 build --locked -p scylla -p scylla-cql -p scylla-cql-core
+cargo +1.96.0 build --locked -p scylla -p scylla-cql -p scylla-cql-core --target-dir target/msrv
+cargo +1.98.1 nextest run --locked --all-features -E 'not binary_id(scylla::integration)'
+docker compose -p driver107 -f test/cluster/docker-compose.yml up -d --wait
+cargo +1.98.1 nextest run --locked --all-features --no-fail-fast -j 6 -E 'binary_id(scylla::integration)'
+docker compose -p driver107 -f test/cluster/docker-compose.yml down
+```
+
+Both builds passed. All 705 unit tests and 169 selected integration tests
+passed with ScyllaDB 2026.4.1 on three nodes. The default profile excludes
+30 CCM tests, which require separate cluster management. No nightly compiler,
+annotation dependency or proof tooling was used for those checks.
+
+On this host rootless Podman 5.7.0 and Compose 5.3.1 split the CQL query
+in the healthcheck into separate arguments. While Compose waited, the
+following local override preserved the original query. Prefix the integration
+test command with `podman unshare --rootless-netns` to access the bridge.
+
+```sh
+for i in 3 2 1; do
+    podman update --health-cmd="cqlsh 172.42.0.$((i+1)) -e \"SELECT * FROM system.local WHERE key='local'\"" "driver107-scylla$i-1"
+done
+```
+
+## Compiler inventory
+
+Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
+Install its pinned nightly and compiler components as described in
+`docs/rust-extractor.md`. Set `VERIFIER` to the absolute verifier checkout path.
+Run from the experiment root with a fresh output path.
+
+```sh
+python3 contracts/inventory.py build/inventory --cargo-contracts "$VERIFIER/rust/cargo-contracts/target/debug/cargo-contracts"
+```
+
+The initial default-feature dev inventories were generated twice with
+nightly-2026-08-20 on the unmodified baseline. Both runs matched byte for
+byte per package. The 31 production targets in `inventory.py` each resolved
+to one definition. The report records their identities and blockers in
+`backlog.json`. Each package's `inventory.json` retains all rows and compiler
+arguments. Release and other feature combinations remain unexamined.
+
+| Package | Definitions | Supported bodies | Unsupported bodies | Pending annotations |
+| --- | ---: | ---: | ---: | ---: |
+| scylla | 1,884 | 0 | 1,884 | 1,884 |
+| scylla-cql | 252 | 0 | 252 | 252 |
+| scylla-cql-core | 1,185 | 0 | 1,185 | 1,185 |
+
+Seven bodies lowered to scalar MIR but their signatures fell outside the
+supported proof boundary. Annotation status is independent of body support.
+
+## Scalar safety suite
+
+The production sharder calls `bias_token` after casting the token to `u64`.
+The proof concerns adding the sign bit modulo 2^64. The signed cast, shift
+and widened product are separate obligations. The configuration reporter
+calls `positive_timeout` on the saturated millisecond count. Its proof covers
+the floor at one. Conversion from `Duration` and saturation are outside that
+helper. Differential tests check the original expressions at both call sites.
+
+Run in a clean experiment checkout in the pinned proof image with the driver
+mounted at `/driver`, its `build/` directory writable and the built verifier
+at `/workspace`. Supply the pinned Rust sysroot and Cargo dependencies as
+for the downstream Rust example. Use a new output directory for each run.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/scalars --verifier /workspace
+```
+
+The script enables `scylla_contract_mutations` only for proof extraction.
+One mutant adds the wrong high bit and the other drops the floor at one.
+Both use the corresponding production contract and a zero witness. The
+suite requires full correspondence for all four definitions, checked
+positive theorems and checked counterexamples. A failed proof alone is
+insufficient. The safety suite leaves asynchronous progress open.

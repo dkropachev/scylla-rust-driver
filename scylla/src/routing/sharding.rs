@@ -107,6 +107,12 @@ impl ShardInfo {
     }
 }
 
+// Translate the two's complement bit pattern into unsigned token order.
+#[cpp_contracts_macros::contract(ensures(result == bits.wrapping_add(9223372036854775808u64)))]
+fn bias_token(bits: u64) -> u64 {
+    bits.wrapping_add(0x8000_0000_0000_0000)
+}
+
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -119,7 +125,7 @@ impl Sharder {
 
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
     pub fn shard_of(&self, token: Token) -> Shard {
-        let mut biased_token = (token.value as u64).wrapping_add(1u64 << 63);
+        let mut biased_token = bias_token(token.value as u64);
         biased_token <<= self.msb_ignore;
         (((biased_token as u128) * (self.nr_shards.get() as u128)) >> 64) as Shard
     }
@@ -345,6 +351,21 @@ mod tests {
         }
         // Test invalid range (too low)
         assert!(ShardAwarePortRange::new(0..=65535).is_err());
+    }
+
+    #[test]
+    fn token_bias_preserves_original_routing() {
+        for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+            let bias = (value as u64).wrapping_add(1u64 << 63);
+            assert_eq!(super::bias_token(value as u64), bias);
+            for count in [1, 2, 3, 16, u16::MAX] {
+                for shift in 0..64 {
+                    let sharder = Sharder::new(ShardCount::new(count).unwrap(), shift);
+                    let expected = ((u128::from(bias << shift) * u128::from(count)) >> 64) as Shard;
+                    assert_eq!(sharder.shard_of(Token { value }), expected);
+                }
+            }
+        }
     }
 
     #[test]

@@ -489,9 +489,12 @@ fn serial_consistency_name(consistency: SerialConsistency) -> &'static str {
 /// of truncating - `u64` milliseconds is half a billion years, so the clamp is
 /// unreachable in practice.
 fn positive_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis())
-        .unwrap_or(u64::MAX)
-        .max(1)
+    positive_timeout(non_negative_millis(duration))
+}
+
+#[cpp_contracts_macros::contract(ensures(result == if millis == 0 { 1 } else { millis }))]
+fn positive_timeout(millis: u64) -> u64 {
+    if millis == 0 { 1 } else { millis }
 }
 
 /// Milliseconds of a duration, verbatim: truncating as [`Duration::as_millis`]

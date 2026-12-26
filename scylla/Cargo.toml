@@ -89,6 +89,7 @@ unstable-strong-consistency = []
 
 
 [dependencies]
+cpp-contracts-macros = { git = "https://github.com/dkropachev/cpp-contracts.git", rev = "5fae426e6cd99eaaf0675e95bcbc85e2654e5d20" }
 ###########################
 # Main, public dependencies
 ###########################
