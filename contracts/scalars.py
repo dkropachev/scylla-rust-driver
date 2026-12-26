@@ -72,6 +72,18 @@ SUITES = {
 }
 
 
+# Additional faults exercise exactly the same positive obligation.
+EXTRA_MUTATIONS = {
+    "raw-bytes": (("reject_exact_length", [1, 1]),),
+    "value-length": (("swapped_sentinels", [-1]),),
+    "token-scale": (("narrow_product", [1 << 63, 2]),),
+    "retry-limit": (
+        ("wrong_flag", [False, False, False, False, 3]),
+        ("missing_serial_guard", [False, False, False, True, 1]),
+    ),
+}
+
+
 def plan(bundle, suite):
     targets = SUITES[suite]
     profile = bundle["profiles"][0]
@@ -85,15 +97,14 @@ def plan(bundle, suite):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"
-        positive, negative = [
-            next(u for u in profile["units"] if u["qualified_name"] == name)
-            for name in (production, mutation_module + "::" + mutation)
-        ]
-        if positive["contract"]["contract_fingerprint"] != negative["contract"]["contract_fingerprint"]:
-            raise ValueError(f"{mutation} must exercise the production contract")
-        for unit, name, expected in ((positive, area, "proved"), (negative, mutation, "violated")):
-            cases.append(Case(name, unit["target_id"], profile["id"], (area,), expected))
-        witnesses[negative["target_id"]] = witness
+        positive, = [u for u in profile["units"] if u["qualified_name"] == production]
+        cases.append(Case(area, positive["target_id"], profile["id"], (area,), "proved"))
+        for name, example in ((mutation, witness), *EXTRA_MUTATIONS.get(area, ())):
+            negative, = [u for u in profile["units"] if u["qualified_name"] == mutation_module + "::" + name]
+            if positive["contract"]["contract_fingerprint"] != negative["contract"]["contract_fingerprint"]:
+                raise ValueError(f"{name} must exercise the production contract")
+            cases.append(Case(name, negative["target_id"], profile["id"], (area,), "violated"))
+            witnesses[negative["target_id"]] = example
     return Suite("driver-" + suite, tuple(c[0] for c in targets), tuple(cases),
                  require_negative_per_area=True), witnesses
 

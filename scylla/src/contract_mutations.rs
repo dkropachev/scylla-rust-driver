@@ -26,6 +26,14 @@ fn wrong_scale(token: u64, count: u16) -> u32 {
     (((token as u128) * (count as u128)) >> 63) as u32
 }
 
+#[cpp_contracts_macros::contract(
+    requires(count > 0),
+    ensures(result == token * count / 18446744073709551616 && result < count)
+)]
+fn narrow_product(token: u64, count: u16) -> u32 {
+    ((token.wrapping_mul(count as u64) as u128) >> 64) as u32
+}
+
 #[cpp_contracts_macros::contract(ensures(result == (received >= required && !data_present)))]
 fn missing_reply(received: i32, required: i32, data_present: bool) -> bool {
     received > required && !data_present

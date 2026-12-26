@@ -147,6 +147,76 @@ impl DefaultRetrySession {
             _ => RetryTarget::None,
         }
     }
+
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(result == if serial { 0 } else {
+            if candidate.tag == 1 || (candidate.tag == 2 && !old(self.was_unavailable_retry)) { 2 }
+            else { if (candidate.tag == 3 && !old(self.was_read_timeout_retry)) ||
+                      (candidate.tag == 4 && !old(self.was_write_timeout_retry)) { 1 } else { 0 } }
+        } &&
+        self.was_unavailable_retry == (old(self.was_unavailable_retry) || (!serial && candidate.tag == 2)) &&
+        self.was_read_timeout_retry == (old(self.was_read_timeout_retry) || (!serial && candidate.tag == 3)) &&
+        self.was_write_timeout_retry == (old(self.was_write_timeout_retry) || (!serial && candidate.tag == 4)))
+    )]
+    fn wrong_flag(&mut self, serial: bool, candidate: RetryCandidate) -> RetryTarget {
+        if serial {
+            return RetryTarget::None;
+        }
+        match candidate {
+            RetryCandidate::Never => RetryTarget::None,
+            RetryCandidate::Next => RetryTarget::Next,
+            RetryCandidate::Unavailable if !self.was_unavailable_retry => {
+                self.was_unavailable_retry = true;
+                RetryTarget::Next
+            }
+            RetryCandidate::ReadTimeout if !self.was_read_timeout_retry => {
+                self.was_write_timeout_retry = true;
+                RetryTarget::Same
+            }
+            RetryCandidate::WriteTimeout if !self.was_write_timeout_retry => {
+                self.was_write_timeout_retry = true;
+                RetryTarget::Same
+            }
+            _ => RetryTarget::None,
+        }
+    }
+
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(result == if serial { 0 } else {
+            if candidate.tag == 1 || (candidate.tag == 2 && !old(self.was_unavailable_retry)) { 2 }
+            else { if (candidate.tag == 3 && !old(self.was_read_timeout_retry)) ||
+                      (candidate.tag == 4 && !old(self.was_write_timeout_retry)) { 1 } else { 0 } }
+        } &&
+        self.was_unavailable_retry == (old(self.was_unavailable_retry) || (!serial && candidate.tag == 2)) &&
+        self.was_read_timeout_retry == (old(self.was_read_timeout_retry) || (!serial && candidate.tag == 3)) &&
+        self.was_write_timeout_retry == (old(self.was_write_timeout_retry) || (!serial && candidate.tag == 4)))
+    )]
+    fn missing_serial_guard(&mut self, serial: bool, candidate: RetryCandidate) -> RetryTarget {
+        let _ = serial;
+        match candidate {
+            RetryCandidate::Never => RetryTarget::None,
+            RetryCandidate::Next => RetryTarget::Next,
+            RetryCandidate::Unavailable if !self.was_unavailable_retry => {
+                self.was_unavailable_retry = true;
+                RetryTarget::Next
+            }
+            RetryCandidate::ReadTimeout if !self.was_read_timeout_retry => {
+                self.was_read_timeout_retry = true;
+                RetryTarget::Same
+            }
+            RetryCandidate::WriteTimeout if !self.was_write_timeout_retry => {
+                self.was_write_timeout_retry = true;
+                RetryTarget::Same
+            }
+            _ => RetryTarget::None,
+        }
+    }
 }
 
 #[cpp_contracts_macros::contract(ensures(result == (received >= required && !data_present)))]

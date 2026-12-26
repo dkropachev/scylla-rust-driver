@@ -310,6 +310,22 @@ fn malformed_length(len: i32) -> ValueLength {
     }
 }
 
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn swapped_sentinels(len: i32) -> ValueLength {
+    match len {
+        -2 => ValueLength::Null,
+        -1 => ValueLength::Unset,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Invalid,
+    }
+}
+
 pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeserializationError> {
     let len = read_int(buf)?;
     match classify_length(len) {

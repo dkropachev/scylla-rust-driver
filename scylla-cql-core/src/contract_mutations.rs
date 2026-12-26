@@ -33,6 +33,25 @@ fn missing_consume<'a>(
 }
 
 #[cpp_contracts_macros::contract(
+    modifies(buf),
+    ensures(result == (count <= old(buf.len)) && buf.len == if result { old(buf.len) - count } else { old(buf.len) })
+)]
+fn reject_exact_length<'a>(
+    count: usize,
+    buf: &mut &'a [u8],
+) -> Result<&'a [u8], LowLevelDeserializationError> {
+    if buf.len() <= count {
+        return Err(LowLevelDeserializationError::TooFewBytesReceived {
+            expected: count,
+            received: buf.len(),
+        });
+    }
+    let (ret, rest) = buf.split_at(count);
+    *buf = rest;
+    Ok(ret)
+}
+
+#[cpp_contracts_macros::contract(
     requires(zeros <= 64),
     ensures(result >= 1 && result <= 9 &&
         if zeros == 64 { result == 1 } else {
