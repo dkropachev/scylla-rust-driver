@@ -450,3 +450,23 @@ records any unsupported coroutine shapes elsewhere in the package. It
 also checks the direct submission and abort call edges. This does not
 prove channel or executor semantics, queue fairness or the correspondence
 between Rust execution and the infinite progress traces.
+
+## Stream safety model
+
+The bounded job retains `lifecycle.json` with the reachable per-ID state
+space, transition relation, assumptions and shortest negative traces.
+It separates the bitmap claim from installation, closure publication
+from the scan, and retirement from clearing the bit. The model uses
+the observed completion relation and requires the ownership and loop
+checks to pass. The other transitions are protocol rules. The checker
+explores until the reachable set stops growing. Exhausting its resource
+budget is an unsupported result.
+
+The model checks reservation and tracker consistency, unique ownership,
+at-most-once acceptance and delivery, wake issuance and absence of a
+waiter stranded after the scan. Counterexamples remove claim exclusion,
+release an orphan early, accept a second response, lose a wake or miss
+the close publication. The rules assume per-bit linearization, serialized
+slot updates, publication visibility, no panic and no stale response from
+a previous generation of the same ID. The closure does not establish
+these premises, Rust refinement or eventual progress.

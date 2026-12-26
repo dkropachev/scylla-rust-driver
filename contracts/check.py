@@ -18,6 +18,7 @@ from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
 from readers import reader_paths
+from lifecycle import lifecycle
 from synchronization import completion_paths, launch_order, request_paths, slot_order
 from scalars import ROOT, SUITES, plan
 from slot_loops import slot_loops
@@ -95,6 +96,9 @@ def main():
     print("retry dispatch", decisions["paths"], decisions["passed"])
     completions = completion_paths(driver)
     print("completion paths", len(completions["paths"]), "passed", completions["passed"])
+    safety = lifecycle(completions, transfers, loops)
+    write(root / "lifecycle.json", safety)
+    print("stream safety model", safety["passed"])
     order = slot_order(driver)
     launches = launch_order(driver)
     print("speculative launch order", launches["status"])
@@ -107,6 +111,10 @@ def main():
         "guarantee": "Source kernel checks only. Rattle correspondence and Rust progress remain separate.",
         "coverage": coverage, "stream_order": order, "launch_order": launches,
         "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "ownership_paths": transfers, "decision_paths": decisions,
+        "stream_model": {"digest": canonical_digest(safety), "scope": safety["scope"],
+                         "status": safety.get("closure", {}).get("status", "unsupported"),
+                         "source_correspondence": safety["source_correspondence"],
+                         "assumptions": safety["assumptions"], "passed": safety["passed"]},
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     write(root / "summary.json", summary)
@@ -175,7 +183,7 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=(requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
+        passed=(safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
