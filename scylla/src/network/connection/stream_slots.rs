@@ -546,6 +546,8 @@ mod tests {
         );
     }
 
+    mod starvation;
+
     #[tokio::test]
     async fn stream_slots_queued_requests_wake_on_capacity_and_shutdown() {
         use super::super::{RouterGuard, RouterHandle};
