@@ -1,5 +1,6 @@
-//! Run the ordinary request runner and real submission futures. The test controls
-//! the writer queue and acts as the reader, so no real I/O races paused time.
+//! Run the ordinary request runner and real submission futures. Each test controls
+//! the writer queue and acts as the reader, or uses an in-memory proxy to
+//! exercise both sides of the router without real I/O racing paused time.
 
 use super::*;
 use crate::client::execution_profile::ExecutionProfile;
@@ -156,5 +157,103 @@ async fn ready_response_wins_at_expiry_and_no_timeout_waits() {
             poll!(&mut request),
             std::task::Poll::Ready(Ok(()))
         ));
+    }
+}
+
+/// Play the same INSERT against a silent peer or one that acknowledges it late.
+/// Feedback is a test-only observation. The driver sees only the eventual reply.
+async fn silent_prefix(timeout: Option<Duration>, reply_late: bool) -> scylla_proxy::RequestFrame {
+    use crate::cluster::node::ResolvedContactPoint;
+    use crate::test_utils::dry_mode_handshake_rules;
+    use scylla_proxy::{
+        Condition, Node, Proxy, Reaction, RequestFrame, RequestOpcode, RequestReaction,
+        RequestRule, ResponseFrame,
+    };
+
+    let address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let (tx, mut received) = mpsc::unbounded_channel();
+    let reaction = if reply_late {
+        RequestReaction::forge_response_with_delay(
+            2 * LIMIT,
+            Arc::new(|frame: RequestFrame| ResponseFrame::forged_void(frame.params)),
+        )
+    } else {
+        RequestReaction::drop_frame()
+    };
+    let mut rules = dry_mode_handshake_rules();
+    rules.push(RequestRule(
+        Condition::RequestOpcode(RequestOpcode::Query),
+        reaction.with_feedback_when_performed(tx),
+    ));
+    let proxy = Proxy::builder()
+        .with_node(
+            Node::builder()
+                .proxy_address(address)
+                .request_rules(rules)
+                .build_dry_mode(),
+        )
+        .build()
+        .run()
+        .await
+        .unwrap();
+    let (connection, mut failure) = open_connection(
+        &UntranslatedEndpoint::ContactPoint(ResolvedContactPoint { address }),
+        None,
+        &HostConnectionConfig {
+            keepalive_interval: None,
+            transport_factory: Some(proxy.transport_factory()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let connection = Arc::new(connection);
+    let streams = &connection.router_handle.streams;
+    let mut request = Box::pin(run(&connection, None, timeout, false));
+    assert!(poll!(&mut request).is_pending());
+    let (frame, _) = tokio::time::timeout(LIMIT / 2, received.recv())
+        .await
+        .expect("the peer must receive the query before expiry")
+        .unwrap();
+
+    assert!(poll!(&mut request).is_pending());
+    advance(LIMIT).await;
+    if timeout.is_some() {
+        assert!(matches!(
+            poll!(&mut request),
+            std::task::Poll::Ready(Err(RequestError::RequestTimeout(LIMIT)))
+        ));
+        advance(2 * OLD_AGE_ORPHAN_THRESHOLD).await;
+        assert_eq!(streams.old_orphans_count(), 1);
+    } else {
+        assert!(poll!(&mut request).is_pending());
+    }
+
+    // Let the proxy and reader run at intermediate timer ticks before
+    // observing the late result. A single advance can outrun those tasks.
+    tokio::time::sleep(3 * LIMIT).await;
+    if timeout.is_some() {
+        assert_eq!(streams.old_orphans_count(), usize::from(!reply_late));
+    } else if reply_late {
+        assert!(matches!(
+            poll!(&mut request),
+            std::task::Poll::Ready(Ok(()))
+        ));
+    } else {
+        assert!(poll!(&mut request).is_pending());
+    }
+    assert!(received.is_empty(), "unexpected additional query");
+    assert!(poll!(&mut failure).is_pending());
+    proxy.finish().await.unwrap();
+    frame
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_peer_and_late_success_share_the_same_deadline_outcome() {
+    crate::test_utils::setup_tracing();
+    for timeout in [None, Some(LIMIT)] {
+        let silent = silent_prefix(timeout, false).await;
+        let delayed = silent_prefix(timeout, true).await;
+        assert_eq!(silent, delayed);
     }
 }
