@@ -131,14 +131,23 @@ fn register(waiter: &mut ResponseFuture<'_>) -> Arc<Count> {
 
 #[tokio::test]
 async fn router_propagates_original_failure_once_to_each_live_waiter() {
+    enum Case {
+        HeaderEof,
+        BodyEof,
+        Duplicate,
+        Unsolicited,
+        MalformedEvent,
+        UnexpectedEventResponse,
+    }
+
     crate::test_utils::setup_tracing();
-    for tail in [
-        frame(1, ResponseOpcode::Result, VOID)[..6].to_vec(),
-        frame(1, ResponseOpcode::Result, VOID)[..11].to_vec(),
-        frame(0, ResponseOpcode::Result, VOID), // duplicate
-        frame(i16::MAX, ResponseOpcode::Result, VOID), // unsolicited
-        frame(-1, ResponseOpcode::Event, b""),
-        frame(-1, ResponseOpcode::Result, VOID),
+    for case in [
+        Case::HeaderEof,
+        Case::BodyEof,
+        Case::Duplicate,
+        Case::Unsolicited,
+        Case::MalformedEvent,
+        Case::UnexpectedEventResponse,
     ] {
         let (submit_channel, receiver) = mpsc::channel(1);
         let handle = Arc::new(RouterHandle {
@@ -160,12 +169,20 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
         };
         let (id, mut delivered) = waiting(&handle.streams);
         let delivered_wakes = register(&mut delivered);
-        let (_, mut pending) = waiting(&handle.streams);
+        let (pending_id, mut pending) = waiting(&handle.streams);
         let (_, mut other) = waiting(&handle.streams);
         let wakes = [register(&mut pending), register(&mut other)];
         let (mut peer, stream) = tokio::io::duplex(1024);
         let mut batch = frame(id, ResponseOpcode::Result, VOID);
-        batch.extend(&tail);
+        let tail = match case {
+            Case::HeaderEof => frame(pending_id, ResponseOpcode::Result, VOID)[..6].to_vec(),
+            Case::BodyEof => frame(pending_id, ResponseOpcode::Result, VOID)[..11].to_vec(),
+            Case::Duplicate => frame(id, ResponseOpcode::Result, VOID),
+            Case::Unsolicited => frame(i16::MAX, ResponseOpcode::Result, VOID),
+            Case::MalformedEvent => frame(-1, ResponseOpcode::Event, b""),
+            Case::UnexpectedEventResponse => frame(-1, ResponseOpcode::Result, VOID),
+        };
+        batch.extend(tail);
         peer.write_all(&batch).await.unwrap();
         peer.shutdown().await.unwrap();
         let (errors, _rx) = tokio::sync::oneshot::channel();
@@ -186,26 +203,38 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             assert_eq!(count.0.load(Relaxed), 1);
             let error = waiter.now_or_never().unwrap().err().unwrap();
             let kind = error.downcast_ref::<BrokenConnectionErrorKind>().unwrap();
-            match (tail.len(), i16::from_be_bytes([tail[2], tail[3]])) {
-                (6, _) => assert!(matches!(
+            match case {
+                Case::HeaderEof => assert!(matches!(
                     kind,
                     BrokenConnectionErrorKind::FrameHeaderParseError(
                         FrameHeaderParseError::HeaderIoError(_)
                     )
                 )),
-                (11, _) => assert!(matches!(
+                Case::BodyEof => assert!(matches!(
                     kind,
                     BrokenConnectionErrorKind::FrameHeaderParseError(
                         FrameHeaderParseError::ConnectionClosed(2, 4)
                     )
                 )),
-                (_, -1) => assert!(matches!(
+                Case::MalformedEvent => assert!(matches!(
                     kind,
-                    BrokenConnectionErrorKind::CqlEventHandlingError(_)
+                    BrokenConnectionErrorKind::CqlEventHandlingError(
+                        CqlEventHandlingError::CqlEventParseError(_)
+                    )
                 )),
-                (_, expected) => assert!(
-                    matches!(kind, BrokenConnectionErrorKind::UnexpectedStreamId(actual) if *actual == expected)
+                Case::UnexpectedEventResponse => assert!(matches!(
+                    kind,
+                    BrokenConnectionErrorKind::CqlEventHandlingError(
+                        CqlEventHandlingError::UnexpectedResponse(_)
+                    )
+                )),
+                Case::Duplicate => assert!(
+                    matches!(kind, BrokenConnectionErrorKind::UnexpectedStreamId(actual) if *actual == id)
                 ),
+                Case::Unsolicited => assert!(matches!(
+                    kind,
+                    BrokenConnectionErrorKind::UnexpectedStreamId(i16::MAX)
+                )),
             }
         }
     }
