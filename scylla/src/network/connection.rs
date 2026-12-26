@@ -64,6 +64,8 @@ use tokio::sync::{Notify, mpsc};
 use tracing::{debug, error, trace, warn};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod durability_tests;
 mod stream_slots;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
