@@ -514,6 +514,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn allocation_exhausts_and_reuses_exactly_the_completed_id() {
+        let streams = StreamSlots::new();
+        let mut owners = (0..super::MAX_IN_FLIGHT_REQUESTS)
+            .map(|id| {
+                let stream = streams.allocate().unwrap();
+                assert_eq!(stream.id, id as i16);
+                stream
+            })
+            .collect::<Vec<_>>();
+        assert!(streams.allocate().is_none());
+        for id in [0, 63, 64, 127, 128, 16384, 32767] {
+            let owner = owners.swap_remove(owners.iter().position(|s| s.id == id).unwrap());
+            drop(owner);
+            assert!(streams.allocate().is_none());
+            assert!(streams.complete(id, task_response(Bytes::new())));
+            assert!(!streams.complete(id, task_response(Bytes::new())));
+            let next = streams.allocate().unwrap();
+            assert_eq!(next.id, id);
+            owners.push(next);
+            assert!(streams.allocate().is_none());
+        }
+        streams.fail_all(&BrokenConnectionErrorKind::ChannelError.into());
+        drop(owners);
+        assert!(
+            streams
+                .used
+                .iter()
+                .all(|word| word.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        );
+    }
+
     #[tokio::test]
     async fn stream_slots_queued_requests_wake_on_capacity_and_shutdown() {
         use super::super::{RouterGuard, RouterHandle};
