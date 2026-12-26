@@ -56,7 +56,7 @@ def allocate():
         ("branch", result(3), "Some"),
         core("sync::atomic::Atomic::<u64>::load", word, ("construct", ORDER, "Relaxed")),
     )
-    available = ("ne", result(5), ("u64", (1 << 64) - 1))
+    available = ("Ne", result(5), ("u64", (1 << 64) - 1))
     yield load + (("branch", available, False),), 3, ()
     claim = load + (
         ("branch", available, True),

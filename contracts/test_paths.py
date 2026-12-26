@@ -10,41 +10,54 @@ from ownership import ownership_paths
 from slot_loops import slot_loops
 
 
-def check_rejections(inventory):
-    def altered(method, suffix):
-        original, = [u for u in inventory["profiles"][0]["definitions"]
-                     if u["qualified_name"].endswith(method)]
-        unit = deepcopy(original)
-        data = {"profiles": [{"definitions": [unit if u is original else u
-                                             for u in inventory["profiles"][0]["definitions"]]}]}
-        block, = [b for b in unit["source_receipt"]["effects"]["blocks"] if b.get("callee", "").endswith(suffix)]
-        return data, block
+def altered(inventory, method, suffix):
+    definitions = inventory["profiles"][0]["definitions"]
+    original, = [u for u in definitions if u["qualified_name"].endswith(method)]
+    unit = deepcopy(original)
+    data = {"profiles": [{"definitions": [unit if u is original else u for u in definitions]}]}
+    block, = [b for b in unit["source_receipt"]["effects"]["blocks"] if b.get("callee", "").endswith(suffix)]
+    return data, block
 
-    data, winner = altered("StreamSlots::allocate", "stream_slots::won_claim")
+
+def check_rejections(inventory):
+    data, winner = altered(inventory, "StreamSlots::allocate", "stream_slots::won_claim")
     winner["args"].reverse()
     if slot_loops(data)["passed"]:
         raise AssertionError("swapped winning claim inputs passed")
 
-    data, wake = altered("StreamSlots::fail_all", "Waker::wake")
+    data, wake = altered(inventory, "StreamSlots::fail_all", "Waker::wake")
     wake["callee"] = "std::mem::drop"
     if slot_loops(data)["passed"]:
         raise AssertionError("lost shutdown wake passed")
 
-    data, read = altered("DefaultRetrySession as policies::retry::retry_policy::RetrySession>::decide_should_retry",
+    data, read = altered(inventory, "DefaultRetrySession as policies::retry::retry_policy::RetrySession>::decide_should_retry",
                          "default::retry_read")
     read["args"][0], read["args"][1] = read["args"][1], read["args"][0]
     if decision_paths(data)["passed"]:
         raise AssertionError("interchanged received and required counts passed")
 
-    data, update = altered("AllocatedStream::<'_>::poll_response", "Clone::clone_from")
+    data, update = altered(inventory, "AllocatedStream::<'_>::poll_response", "Clone::clone_from")
     update["callee"] = "std::mem::drop"
     if ownership_paths(data)["passed"]:
         raise AssertionError("lost waker update passed")
 
-    data, insert = altered("AllocatedStream<'_> as std::ops::Drop>::drop", "OrphanageTracker::insert")
+    data, insert = altered(inventory, "AllocatedStream<'_> as std::ops::Drop>::drop", "OrphanageTracker::insert")
     insert["args"][1] = {"copy": [1, "*", ".different_id"]}
     if ownership_paths(data)["passed"]:
         raise AssertionError("unrelated orphan id passed")
+
+
+def check_wire_rejections(inventory):
+    from wire import wire_paths
+
+    changed, read = altered(inventory, "::read_byte", "::read_array")
+    read["constants"] = ["2"]
+    if wire_paths(changed)["passed"]:
+        raise AssertionError("wrong header width passed")
+    changed, assemble = altered(inventory, "::unsigned_vint_decode", "::from_be_bytes")
+    assemble["callee"] = "core::num::<impl u64>::from_le_bytes"
+    if wire_paths(changed)["passed"]:
+        raise AssertionError("little-endian assembly passed")
 
 
 if __name__ == "__main__":

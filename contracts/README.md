@@ -131,7 +131,9 @@ the shard count. Arithmetic stays wide until the inclusive end check.
 The mutations skip a valid start or truncate the candidate too early.
 Differential tests compare the original checked offset against the actual
 range method for every allowed start and representative counts, shards and ends.
-The outer range method, random draw and iterator remain outside these proofs.
+The bounded job also checks the range method's exact calls, the
+identity of both endpoints and that the original wide candidate is tested
+before narrowing. The random draw and iterator remain outside these proofs.
 
 ## CQL zig-zag conversion
 
@@ -346,8 +348,21 @@ preserve every payload disjoint from its length bits, including a zero flag
 word for the nine-byte escape. Mutations change the width, set the wrong
 flags, keep the flags instead of the payload or lose a payload bit.
 Unit tests cover all first-byte values and all shorter suffix lengths.
-These helper proofs leave byte assembly, buffer writes and the complete
-VInt round trip to differential tests.
+The bounded job matches the MIR for the signed wrappers, the unsigned
+encoder and decoder and the one-byte reader. It checks the slice extent,
+the offset and value of the first-byte write and the timing of the
+big-endian snapshot. The job rejects wrong header width and reversed
+byte order in altered compiler receipts.
+
+The separate `wire.json` model partitions all unsigned values into 65
+leading-zero classes. Each variable bit has a distinct symbol. It checks
+that no flags overlap the payload, the first byte selects exactly the
+encoded length and the restored bit vector equals the input. It also
+checks decoding of all 256 possible first bytes, including noncanonical
+forms. These results assume the observed scalar contracts, leading-bit
+counts, big-endian byte operations and sufficient output capacity.
+Neither the model nor the path checks prove external buffer behavior
+or full Rust refinement.
 
 The `consistency` suite checks the actual `Consistency::is_serial` method
 used by `decide_should_retry` to supply the serial guard. Its tag is the wire
