@@ -743,6 +743,11 @@ inspecting that slot. Each waits for the other. The second weakens the
 registration fence, allowing two stale reads. The kernel logs, source
 receipts, contract and normal path projections are under `stream/`.
 
+### Reader progress
+
+[Reader dispatch and failure publication](READER.md) traces partial reads,
+event service and router termination to the live waiter continuations.
+
 ### Nested request progress
 
 Run this check in the pinned image after preparing the experiment lockfile.
