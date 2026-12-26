@@ -394,7 +394,7 @@ fn vint_payload(word: u64, flags: u64) -> u64 {
 }
 
 #[cfg(any(test, scylla_contract_mutations))]
-#[allow(dead_code)]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
 #[cpp_contracts_macros::contract(
     requires((value & flags) == 0),
     ensures(result == value)
@@ -448,14 +448,14 @@ pub(crate) fn vint_decode(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
 }
 
 #[cfg(any(test, scylla_contract_mutations))]
-#[allow(dead_code)]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
 #[cpp_contracts_macros::contract(ensures(result == v))]
 fn zig_zag_round_trip(v: i64) -> i64 {
     zig_zag_decode(zig_zag_encode(v))
 }
 
 #[cfg(any(test, scylla_contract_mutations))]
-#[allow(dead_code)]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
 #[cpp_contracts_macros::contract(ensures(result == v))]
 fn zig_zag_reverse(v: u64) -> u64 {
     zig_zag_encode(zig_zag_decode(v))
