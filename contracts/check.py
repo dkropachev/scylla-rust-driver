@@ -25,7 +25,7 @@ from readers import reader_paths, verify_readers
 from lifecycle import lifecycle
 from ports import port_paths, range_path, verify_ports
 from wire import wire_model, wire_paths
-from synchronization import completion_paths, launch_order, request_paths, slot_order
+from synchronization import completion_paths, launch_order, request_paths, shutdown_publication, slot_order
 from scalars import ROOT, SUITES, plan
 from slot_loops import slot_loops
 from test_paths import check_rejections, check_wire_rejections
@@ -182,6 +182,8 @@ def main():
     write(root / "lifecycle.json", safety)
     print("stream safety and fair progress model", safety["passed"])
     order = slot_order(driver)
+    visibility = shutdown_publication(driver)
+    print("shutdown publication and two weaker fences", visibility["passed"])
     launches = launch_order(driver)
     print("speculative launch order", launches["status"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
@@ -195,6 +197,7 @@ def main():
         "guarantee": ("Selected source contracts and Rattle correspondence. Progress is model-only."
                       if args.scope == "full" else "Source kernels only. Rattle correspondence remains open."),
         "coverage": coverage, "stream_order": order, "launch_order": launches,
+        "shutdown_publication": visibility,
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
         "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
                          "claims": cursor["claims"]},
@@ -313,7 +316,7 @@ def main():
         passed=(full_ok and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
-                and order["passed"] and launches["passed"] and completions["passed"]
+                and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
                 and all(c["binding_status"] == "checked" for c in claims)),

@@ -578,3 +578,13 @@ of value. Kernel receipts are in `readers/report.json`. The result assumes
 the library split and decoding semantics and the observed dispatch.
 The report distinguishes it from the checked contracts on the Rust
 classifier and raw reader and the normal MIR path checks.
+
+For a registration racing shutdown, `shutdown_publication` also checks the
+two possible SC fence orders against both observations. It uses the slot
+and loop checks for initialization and the segment scan. The conditional
+model assumes that these operations publish and observe the same two
+one-way locations, and that both misses impose opposite coherence
+constraints on SC fence order. Weakening either fence to AcqRel in a
+copy of the selected graph admits a joint miss. The model records both
+counterexamples separately from the execution tests. This check leaves
+the library implementation and cross-thread object identity unproved.

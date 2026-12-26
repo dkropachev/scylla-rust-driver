@@ -147,3 +147,31 @@ def request_paths(inventory):
         checks[method] = (graph[0].get("callee") == sender + method
                           and sum(b.get("def_hash") == submit["source_receipt"]["def_hash"] for b in graph) == 1)
     return dict(report, checks=checks, passed=all(checks.values()))
+
+
+def shutdown_publication(inventory):
+    """Use the slot/loop checks to identify both publication and observation sites."""
+    from copy import deepcopy
+    from cpp_contracts.rust_frontend.synchronization import publication_pair
+
+    def graph(method):
+        unit, = [u for u in inventory["profiles"][0]["definitions"]
+                 if u["qualified_name"] == "scylla::" + MODULE + "StreamSlots::" + method]
+        return unit["source_receipt"]["synchronization"]
+
+    # The loop check binds filter_map to OnceLock::get on the segment list.
+    # The slot check binds the call to get_or_init before returning the slot.
+    register = (graph("allocate"), SLOT, "once-read")
+    scan = (graph("fail_all"), "once-init", "call:std::iter::Iterator::filter_map")
+    observed = publication_pair(register, scan)
+    result = {"observed": observed, "mutations": {}, "passed": False}
+    if observed["status"] != "conditional":
+        return result
+    for side, name in enumerate(("registration", "scan")):
+        pair = deepcopy((register, scan))
+        index = observed["sides"][side]["fence"]
+        pair[side][0][index]["event"] = "fence-acqrel"
+        result["mutations"][name] = publication_pair(*pair)
+    result["passed"] = all(m["status"] == "violated" and m["counterexample"]
+                           for m in result["mutations"].values())
+    return result
