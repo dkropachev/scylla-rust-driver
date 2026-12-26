@@ -33,6 +33,7 @@ TARGETS = {
 def backlog(directory):
     summary = {"packages": {}, "targets": [], "gaps": []}
     definitions = []
+    versions = set()
     for package in PACKAGES:
         report = json.loads((directory / package / "inventory.json").read_text())
         selected, other = report["profiles"]
@@ -40,10 +41,17 @@ def backlog(directory):
                 or selected["configuration"]["package"] != package or selected["id"] != "rust-dev"
                 or other["status"] != "unexamined" or other["id"] != "rust-release"):
             raise ValueError(f"unexpected inventory selection for {package}")
+        # Macro versions are observations of annotated functions. A crate
+        # without contracts has none even with the same compiler and driver.
+        observed = report["frontend"]["compiler_identity"].pop("macro_versions")
+        versions.update(observed)
+        if len(versions) > 1:
+            raise ValueError("inconsistent annotation macro versions")
         for field in ("source_revision", "source_dirty", "frontend"):
             if summary.setdefault(field, report[field]) != report[field]:
                 raise ValueError(f"inconsistent {field} across Cargo runs")
         summary["packages"][package] = {
+            "macro_versions": observed,
             "configuration": selected["configuration"],
             "counts": selected["counts"],
             "unexamined": [other["id"]],
