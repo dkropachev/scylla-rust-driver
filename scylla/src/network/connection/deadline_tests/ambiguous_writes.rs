@@ -110,6 +110,7 @@ async fn run_pair(query: &str, idempotent: bool, failure: Failure) -> (Observati
 
 #[tokio::test(start_paused = true)]
 async fn counter_cannot_be_guaranteed_exactly_once() {
+    crate::test_utils::setup_tracing();
     let (observation, peers) = run_pair(INCREMENT, false, Failure::Disconnect).await;
     assert_eq!(observation, Observation::Disconnected);
     assert_eq!(peers.map(|p| p.value), [0, 1]);
@@ -122,6 +123,7 @@ async fn counter_cannot_be_guaranteed_exactly_once() {
 
 #[tokio::test(start_paused = true)]
 async fn idempotent_replay_preserves_value_but_can_execute_twice() {
+    crate::test_utils::setup_tracing();
     let (observation, [missed, applied]) = run_pair(ASSIGN, true, Failure::Disconnect).await;
     assert_eq!(observation, Observation::RetriedSuccessfully);
     assert_eq!([missed.value, applied.value], [7, 7]);
@@ -130,6 +132,7 @@ async fn idempotent_replay_preserves_value_but_can_execute_twice() {
 
 #[tokio::test(start_paused = true)]
 async fn timeout_does_not_imply_rollback() {
+    crate::test_utils::setup_tracing();
     for (query, idempotent, value) in [(INCREMENT, false, 1), (ASSIGN, true, 7)] {
         let (observation, peers) = run_pair(query, idempotent, Failure::Timeout).await;
         assert_eq!(observation, Observation::TimedOut);
