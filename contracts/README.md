@@ -334,3 +334,8 @@ The mutations change the width numerator and remove one payload bit.
 Unit tests cover all first-byte values and all shorter suffix lengths.
 These helper proofs leave byte assembly, buffer writes and the complete
 VInt round trip to differential tests.
+
+The `consistency` suite checks the actual `Consistency::is_serial` method
+used by the first guard in `decide_should_retry`. Its tag is the wire
+discriminant. Only 8 and 9 are serial. The mutation omits LocalSerial and
+is rejected on code 9. Unit tests exercise all eleven consistency codes.

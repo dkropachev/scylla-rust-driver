@@ -30,6 +30,9 @@ SUITES = {
         ("decode-encode", "scylla_cql_core::frame::types::zig_zag_round_trip", "wrong_round_trip", [0]),
         ("encode-decode", "scylla_cql_core::frame::types::zig_zag_reverse", "wrong_reverse", [0]),
     ),
+    "consistency": (
+        ("serial", "scylla_cql_core::frame::types::Consistency::is_serial", "missing_local_serial", [9]),
+    ),
     "retry": (
         ("reset", "scylla::<policies::retry::default::DefaultRetrySession as policies::retry::retry_policy::RetrySession>::reset",
          "partial_reset", [False, False, True]),
@@ -64,7 +67,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area == "reset":
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite == "roundtrip" or area == "orphan":
+        elif suite in ("roundtrip", "consistency") or area == "orphan":
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

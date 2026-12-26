@@ -101,8 +101,26 @@ impl TryFrom<i16> for SerialConsistency {
 
 impl Consistency {
     /// Checks if the consistency is a serial consistency.
+    #[cpp_contracts_macros::contract(ensures(result == (self.tag == 8 || self.tag == 9)))]
     pub fn is_serial(&self) -> bool {
         matches!(self, Consistency::Serial | Consistency::LocalSerial)
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+impl Consistency {
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(ensures(result == (self.tag == 8 || self.tag == 9)))]
+    fn missing_local_serial(&self) -> bool {
+        matches!(self, Consistency::Serial)
+    }
+}
+
+#[test]
+fn serial_guard_matches_the_wire_codes() {
+    for code in 0..=10 {
+        let level = Consistency::try_from(code).unwrap();
+        assert_eq!(level.is_serial(), matches!(code, 8 | 9));
     }
 }
 
