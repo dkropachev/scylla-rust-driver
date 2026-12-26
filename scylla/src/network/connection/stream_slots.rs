@@ -450,6 +450,8 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use tokio::sync::mpsc;
 
+    mod stale_responses;
+
     fn task_response(body: Bytes) -> TaskResponse {
         TaskResponse {
             params: FrameParams::default(),
