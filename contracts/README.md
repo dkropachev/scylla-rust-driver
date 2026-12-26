@@ -133,3 +133,41 @@ Run `cargo +stable test -p scylla-cql-core --lib frame::types` for boundary
 round trips, truncated VInts, suffix preservation and length sentinels.
 The suite covers the scalar conversions. Tests on buffers do not establish
 formal properties of VInt encoding or raw value consumption.
+
+## Retry limits and timeout eligibility
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/retry --verifier /workspace --suite retry
+```
+
+All three limited branches of `DefaultRetrySession` use `take_retry`. Its
+contract relates the decision and final flag to the old flag and eligibility.
+The read and write helpers specify the response threshold, data presence,
+idempotency and batch-log requirements. The negative cases allow a second
+retry, reject a read with exactly enough responses or skip idempotency.
+
+The production test `limited_retry_decisions_preserve_independent_session_state`
+checks all eight initial flag combinations, both serial consistencies,
+ordinary consistency and both idempotency settings. It checks decisions,
+all flags and an independent session after each error, including after
+reset. Dispatch, flag selection, serial refusal and reset are still tested
+outside the individual helper proofs.
+
+## Stable annotation dependency
+
+The experiment uses the stable proc-macro crate in
+`contracts/vendor/cpp-contracts-macros`. Only formatting and trailing whitespace differ.
+Its source revision in
+`dkropachev/cpp-contracts` is recorded in `REVISION`. This keeps the
+experimental clauses available without a published crate or a nightly
+toolchain. No verifier or proof checker is linked into the driver.
+To compare the vendored files with the corresponding local verifier revision,
+set `VERIFIER` to its checkout and run the following commands at the driver root.
+
+```sh
+vendor=contracts/vendor/cpp-contracts-macros
+rev=$(cat "$vendor/REVISION")
+git -C "$VERIFIER" show "${rev}:rust/contracts-macros/Cargo.toml" | cmp - "$vendor/Cargo.toml"
+git -C "$VERIFIER" show "${rev}:rust/contracts-macros/src/lib.rs" | rustfmt +stable --edition 2021 --style-edition 2024 --emit stdout | cmp - "$vendor/src/lib.rs"
+git -C "$VERIFIER" show "${rev}:LICENSE" | sed '${/^$/d;}' | cmp - "$vendor/LICENSE"
+```

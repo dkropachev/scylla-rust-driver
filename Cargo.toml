@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["contracts/vendor/cpp-contracts-macros"]
 members = [
     "benchmarks",
     "examples",

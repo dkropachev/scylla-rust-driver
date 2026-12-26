@@ -59,6 +59,31 @@ impl Default for DefaultRetrySession {
     }
 }
 
+// Each error class has a separate one-retry allowance. A denied attempt
+// leaves that allowance available for the next eligible request.
+#[cpp_contracts_macros::contract(
+    modifies(used),
+    ensures(result == (!old(used) && eligible) && used == (old(used) || eligible))
+)]
+fn take_retry(used: &mut bool, eligible: bool) -> bool {
+    if !*used && eligible {
+        *used = true;
+        true
+    } else {
+        false
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (received >= required && !data_present)))]
+fn retry_read(received: i32, required: i32, data_present: bool) -> bool {
+    received >= required && !data_present
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (idempotent && batch_log)))]
+fn retry_write(idempotent: bool, batch_log: bool) -> bool {
+    idempotent && batch_log
+}
+
 impl RetrySession for DefaultRetrySession {
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
         if request_info.consistency.is_serial() {
@@ -99,8 +124,7 @@ impl RetrySession for DefaultRetrySession {
                     // Perform at most one retry - it's unlikely that two nodes
                     // have network problems at the same time
                     DbError::Unavailable { .. } => {
-                        if !self.was_unavailable_retry {
-                            self.was_unavailable_retry = true;
+                        if take_retry(&mut self.was_unavailable_retry, true) {
                             RetryDecision::RetryNextTarget(None)
                         } else {
                             RetryDecision::DontRetry
@@ -118,8 +142,10 @@ impl RetrySession for DefaultRetrySession {
                         data_present,
                         ..
                     } => {
-                        if !self.was_read_timeout_retry && received >= required && !*data_present {
-                            self.was_read_timeout_retry = true;
+                        if take_retry(
+                            &mut self.was_read_timeout_retry,
+                            retry_read(*received, *required, *data_present),
+                        ) {
                             RetryDecision::RetrySameTarget(None)
                         } else {
                             RetryDecision::DontRetry
@@ -130,11 +156,13 @@ impl RetrySession for DefaultRetrySession {
                     // Coordinator probably didn't detect the nodes as dead.
                     // By the time we retry they should be detected as dead.
                     DbError::WriteTimeout { write_type, .. } => {
-                        if !self.was_write_timeout_retry
-                            && request_info.is_idempotent
-                            && *write_type == WriteType::BatchLog
-                        {
-                            self.was_write_timeout_retry = true;
+                        if take_retry(
+                            &mut self.was_write_timeout_retry,
+                            retry_write(
+                                request_info.is_idempotent,
+                                *write_type == WriteType::BatchLog,
+                            ),
+                        ) {
                             RetryDecision::RetrySameTarget(None)
                         } else {
                             RetryDecision::DontRetry
@@ -320,6 +348,98 @@ mod tests {
             policy.decide_should_retry(make_request_info(&error, true)),
             RetryDecision::RetryNextTarget(None)
         );
+    }
+
+    #[test]
+    fn limited_retry_decisions_preserve_independent_session_state() {
+        use super::{DefaultRetrySession, RetrySession};
+
+        fn flags(s: &DefaultRetrySession) -> [bool; 3] {
+            [
+                s.was_unavailable_retry,
+                s.was_read_timeout_retry,
+                s.was_write_timeout_retry,
+            ]
+        }
+
+        let unavailable = DbError::Unavailable {
+            consistency: Consistency::Two,
+            required: 2,
+            alive: 1,
+        };
+        let read = |received, data_present| DbError::ReadTimeout {
+            consistency: Consistency::Two,
+            received,
+            required: 2,
+            data_present,
+        };
+        let write = |write_type| DbError::WriteTimeout {
+            consistency: Consistency::Two,
+            received: 1,
+            required: 2,
+            write_type,
+        };
+        // Reference eligibility from the original three match arms.
+        let cases = [
+            (unavailable, 0, true),
+            (read(1, false), 1, false),
+            (read(2, true), 1, false),
+            (read(2, false), 1, true),
+            (read(3, false), 1, true),
+            (write(WriteType::Simple), 2, false),
+            (write(WriteType::BatchLog), 2, true),
+        ];
+        let other = DefaultRetrySession::new();
+        for mask in 0..8 {
+            for consistency in [
+                Consistency::Serial,
+                Consistency::LocalSerial,
+                Consistency::One,
+            ] {
+                for idempotent in [false, true] {
+                    let mut session = DefaultRetrySession {
+                        was_unavailable_retry: mask & 1 != 0,
+                        was_read_timeout_retry: mask & 2 != 0,
+                        was_write_timeout_retry: mask & 4 != 0,
+                    };
+                    let mut expected = flags(&session);
+                    for round in 0..3 {
+                        if round == 2 {
+                            session.reset();
+                            expected = [false; 3];
+                            assert_eq!(flags(&session), expected);
+                        }
+                        for (error, index, eligible) in &cases {
+                            let error = RequestAttemptError::DbError(error.clone(), String::new());
+                            let allowed = consistency == Consistency::One
+                                && !expected[*index]
+                                && *eligible
+                                && (*index != 2 || idempotent);
+                            let decision = if allowed {
+                                expected[*index] = true;
+                                if *index == 0 {
+                                    RetryDecision::RetryNextTarget(None)
+                                } else {
+                                    RetryDecision::RetrySameTarget(None)
+                                }
+                            } else {
+                                RetryDecision::DontRetry
+                            };
+                            assert_eq!(
+                                session.decide_should_retry(RequestInfo {
+                                    error: &error,
+                                    is_idempotent: idempotent,
+                                    consistency,
+                                }),
+                                decision
+                            );
+                            assert_eq!(flags(&session), expected);
+                            assert_eq!(flags(&other), [false; 3]);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // On Unavailable error we retry one time no matter the idempotence

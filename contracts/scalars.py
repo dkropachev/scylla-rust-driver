@@ -19,6 +19,11 @@ SUITES = {
         ("zigzag-encode", "scylla_cql_core::frame::types::zig_zag_encode", "wrong_encode", [-(1 << 63)]),
         ("zigzag-decode", "scylla_cql_core::frame::types::zig_zag_decode", "wrong_decode", [1]),
     ),
+    "retry": (
+        ("retry-limit", "scylla::policies::retry::default::take_retry", "second_retry", [True, True]),
+        ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
+        ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
+    ),
     "routing": (
         ("source-port", "scylla::routing::sharding::route_port", "wrong_port", [1, 2]),
         ("token-scale", "scylla::routing::sharding::scale_token", "wrong_scale", [1 << 63, 1]),
