@@ -499,6 +499,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     pub(super) mod allocation;
+    mod orphan_expiry;
     mod stale_responses;
 
     fn task_response(body: Bytes) -> TaskResponse {
