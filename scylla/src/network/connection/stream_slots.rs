@@ -172,6 +172,8 @@ impl StreamSlots {
             while used != u64::MAX {
                 let offset = used.trailing_ones();
                 let bit = stream_mask(offset);
+                #[cfg(test)]
+                tests::allocation::before_claim(self, bit);
                 // `Acquire` pairs with the `Release` in `release`, so the previous
                 // owner's reset of the slot happens before this request uses it.
                 used = claim_bit(block, bit);
@@ -450,6 +452,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use tokio::sync::mpsc;
 
+    pub(super) mod allocation;
     mod stale_responses;
 
     fn task_response(body: Bytes) -> TaskResponse {
