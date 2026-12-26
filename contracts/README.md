@@ -281,7 +281,9 @@ preservation and other driver paths open.
   the stream encoding in the ordinary `scylla-cql` build. Response and
   repoll also depend on waker registration and shutdown.
 * Cancellation checks both generation safety and eventual retirement.
-  Channel closure alone does not retire an orphan.
+  Channel closure alone does not retire an orphan. The separate
+  [lifetime check](cancellation_refinement.md#individual-orphan-lifetime)
+  covers a silent peer when a per-connection limit is enabled.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
