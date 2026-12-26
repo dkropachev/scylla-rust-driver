@@ -14,10 +14,17 @@ from cpp_contracts.shared.verify import assess_shared_source
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from inventory import PACKAGES, backlog
+from decisions import decision_paths
+from ownership import ownership_paths
 from progress import CLAIMS
 from readers import reader_paths
 from synchronization import completion_paths, launch_order, slot_order
 from scalars import ROOT, SUITES, plan
+from test_paths import check_rejections
+
+# Theorems that compose production functions live alongside the negative
+# fixtures. They have no counterpart in an ordinary driver build.
+LEMMAS = {"zig_zag_reverse", "zig_zag_round_trip", "vint_word_round_trip"}
 
 
 def write(path, value):
@@ -65,13 +72,20 @@ def main():
             raise ValueError("proof checks require a clean driver revision")
         return bundle
 
+    ordinary = {}
     for package in PACKAGES:
         selected = extract(package, inventory=True)
-        if package == "scylla-cql-core":
-            core = selected
+        ordinary.update({u["target_id"]: u for u in selected["profiles"][0]["units"]
+                         if u["contract"]["status"] != "pending"})
         inv = inventory_from_bundle(selected)
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
+    transfers = ownership_paths(driver)
+    decisions = decision_paths(driver)
+    if transfers["passed"] and decisions["passed"]:
+        check_rejections(driver)
+    print("ownership transfers", transfers["passed"])
+    print("retry dispatch", decisions["paths"], decisions["passed"])
     completions = completion_paths(driver)
     print("completion paths", len(completions["paths"]), "passed", completions["passed"])
     order = slot_order(driver)
@@ -85,6 +99,7 @@ def main():
         "scope": "source-contracts", "source_revision": coverage["source_revision"],
         "guarantee": "Source kernel checks only. Rattle correspondence and Rust progress remain separate.",
         "coverage": coverage, "stream_order": order, "launch_order": launches,
+        "ownership_paths": transfers, "decision_paths": decisions,
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     write(root / "summary.json", summary)
@@ -109,7 +124,7 @@ def main():
         summary["reports"][package] = canonical_digest(report)
         items = {f["target_id"]: f for f in report["profiles"][0]["functions"]}
         if package == "scylla-cql-core":
-            summary["reader_paths"] = reader_paths(core, items)
+            summary["reader_paths"] = reader_paths(json.loads((root / "inventory" / package / "inventory.json").read_text()))
             print("CQL reader paths", summary["reader_paths"]["checks"])
         if set(items) != {case.target_id for selection in selections.values() for case in selection.cases}:
             raise ValueError("every annotated definition needs a suite case")
@@ -118,14 +133,27 @@ def main():
             for case in selection.cases:
                 item = items[case.target_id]
                 stages = item["evidence_stages"]
+                witness = witnesses.get(case.target_id)
+                match = None
+                role = "mutation" if witness is not None else "production"
+                if item["qualified_name"] in {"scylla_cql_core::frame::types::" + n for n in LEMMAS}:
+                    role = "composition"
+                if role == "production":
+                    # The proof build includes mutation fixtures. The production
+                    # definitions must agree with the ordinary build.
+                    unit = ordinary.get(case.target_id)
+                    binding = item["binding"]
+                    match = bool(unit and binding["source_receipt"]["def_hash"] == unit["source_receipt"]["def_hash"]
+                                 and all(binding["freshness"][k] == unit["freshness"][k]
+                                         for k in ("source_fingerprint", "ir_fingerprint", "contract_fingerprint")))
                 row = {
                     "name": case.name, "target_id": case.target_id, "function": item["qualified_name"],
                     "outcome": item["outcome"], "reason": item.get("reason"),
                     "source_contract": stages["source_contract"]["status"],
                     "mir": stages["ir_to_rattle_mir"]["status"], "binding": item["binding"]["fingerprint"],
                     "assumptions": item["binding"]["external_assumptions"],
-                    "witness": witnesses.get(case.target_id),
-                    "passed": verdict(item, witnesses.get(case.target_id)),
+                    "witness": witness, "role": role, "ordinary_build_match": match,
+                    "passed": verdict(item, witness) and match is not False,
                 }
                 cases.append(row)
                 rows.append(row)
@@ -143,7 +171,8 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=(order["passed"] and launches["passed"] and completions["passed"]
+        passed=(transfers["passed"] and decisions["passed"]
+                and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
     )

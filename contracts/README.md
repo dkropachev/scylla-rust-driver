@@ -406,3 +406,30 @@ and remainder used on release. Both operations select the mask through
 bit. A differential test compares every legal id against the previous
 trailing-zero calculation. The loop that chooses the first free bit from
 a contended word remains outside these scalar proofs.
+
+## Dispatch and ownership checks
+
+The bounded job compares compiler identities and source, IR and contract
+fingerprints of production cases across the ordinary and mutation builds.
+It records three composition lemmas separately because they only exist in
+the verification build. It also checks the following normal MIR paths.
+
+- Retry dispatch enumerates each request and database error, each write
+  type, idempotency tests and the received, required and data-present
+  fields. It checks calls to the eligibility routines, the serial guard,
+  the session update and the translation of each possible retry target.
+  The external consistency method is matched by crate and path. The
+  separate core-package extraction has a different Cargo crate identity.
+- Polling takes the stream, restores the same value on Pending, and calls
+  release on Ready. The inner poll stores or updates the context waker or
+  takes a Ready response. The release path consumes the handle through
+  forget and forwards its original owner and ID.
+- Cancellation uses the same ID for the slot and orphan insertion, or
+  writes Free before unlocking and releasing the ID.
+
+These are structural checks with symbolic calls. Only returning paths
+supply return guarantees. Poisoning, panics, memory visibility and
+eventual wake delivery remain outside these checks. The bounded job also
+alters copies of the MIR receipts to check that it rejects swapped read
+counts, a lost waker update and an unrelated orphan ID. These regression
+tests are separate from the kernel-checked source mutations.

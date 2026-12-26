@@ -76,25 +76,12 @@ def normalize(item):
     return path(events, item["return"])
 
 
-def reader_paths(bundle, items):
+def reader_paths(inventory):
     leaves = ("read_raw_bytes", "classify_length")
     units = {}
     for name in (*leaves, "read_array", "read_int", "read_value"):
-        units[name], = [u for u in bundle["profiles"][0]["units"] if u["qualified_name"] == PREFIX + name]
+        units[name], = [u for u in inventory["profiles"][0]["definitions"] if u["qualified_name"] == PREFIX + name]
     checks = {}
-    for name in leaves:
-        unit = units[name]
-        proof = items[unit["target_id"]]
-        binding = proof["binding"]
-        # The proof job enables mutation fixtures. Require identical production
-        # bodies and contracts in that build and the ordinary inventory build.
-        checks[name] = (
-            binding["source_revision"] == bundle["source_revision"]
-            and binding["source_receipt"]["def_hash"] == unit["source_receipt"]["def_hash"]
-            and all(binding["freshness"][key] == unit["freshness"][key]
-                    for key in ("source_fingerprint", "ir_fingerprint", "contract_fingerprint"))
-            and proof["evidence_stages"]["source_contract"]["status"] == "checked"
-        )
     checks["tags"] = units["classify_length"]["source_receipt"]["result_variants"] == [
         {"name": tag, "tag": i} for i, tag in enumerate(("Bytes", "Null", "Unset", "Invalid"))]
     checks["width"] = units["read_value"]["source_receipt"]["pointer_width"] >= 32

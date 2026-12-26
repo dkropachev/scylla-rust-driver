@@ -221,7 +221,7 @@ impl RetrySession for DefaultRetrySession {
                     DbError::WriteTimeout { write_type, .. } => {
                         if retry_write(
                             request_info.is_idempotent,
-                            *write_type == WriteType::BatchLog,
+                            matches!(write_type, WriteType::BatchLog),
                         ) {
                             RetryCandidate::WriteTimeout
                         } else {
