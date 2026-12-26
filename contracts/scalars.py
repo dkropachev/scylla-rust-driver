@@ -15,6 +15,9 @@ SUITES = {
         ("token-bias", "scylla::routing::sharding::bias_token", "wrong_bias", [0]),
         ("timeout-floor", "scylla::client::driver_config::positive_timeout", "missing_floor", [0]),
     ),
+    "cursor": (
+        ("raw-bytes", "scylla_cql_core::frame::types::read_raw_bytes", "missing_consume", [1, 2]),
+    ),
     "zigzag": (
         ("zigzag-encode", "scylla_cql_core::frame::types::zig_zag_encode", "wrong_encode", [-(1 << 63)]),
         ("zigzag-decode", "scylla_cql_core::frame::types::zig_zag_decode", "wrong_decode", [1]),

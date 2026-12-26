@@ -264,3 +264,16 @@ attributes present, removed, removed and present. All use the same warmed
 dependencies and force a rebuild of the driver crate. The proc macro stays
 in the dependency graph. These observations measure the marginal compilation
 cost of applying the annotations. They do not measure application latency.
+
+## Borrowed byte cursor
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/cursor --verifier /workspace --suite cursor
+```
+
+The production `read_raw_bytes` contract checks success exactly when the
+count fits and the remaining cursor length on both outcomes. The verifier
+tracks the returned prefix and the suffix assigned to the cursor through
+the original `split_at` call. The mutation returns the prefix but forgets
+to advance the cursor. Reading one of two available bytes exposes it.
+The existing boundary test also checks pointer identity and error fields.
