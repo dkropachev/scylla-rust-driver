@@ -257,6 +257,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod retry_accounting;
+
     #[test]
     fn launch_consumes_exactly_one_retry() {
         for initial in [0, 1, 2, 255, usize::MAX] {
