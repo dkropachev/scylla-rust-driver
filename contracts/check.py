@@ -16,6 +16,7 @@ from cpp_contracts.suites import Suite
 from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
+from bindings import bind_claims
 from inventory import PACKAGES, backlog
 from decisions import decision_paths
 from ownership import ownership_paths
@@ -92,6 +93,11 @@ def save_summary(root, summary):
               "Rust refinement remains unproved. Test outcomes are separate.", ""]
     for claim in summary.get("model_claims", ()):
         lines += [f"### {claim['theorem']} ({claim['model_status']})", ""]
+        binding = claim["source_binding"]
+        lines += [f"Production binding **{claim['binding_status']}** across "
+                  f"{len(binding['definitions'])} definitions and {len(binding['edges'])} call edges. "
+                  f"Rust correspondence **{claim['source_correspondence']}**. "
+                  f"Open obligations include {binding['remaining']}.", ""]
         lines.extend(f"- {name} — {text}" for name, text in claim["premises"].items())
         lines.append("")
     lines += ["[Progress receipts](progress/report.json) · [Machine-readable results](summary.json)"]
@@ -278,13 +284,17 @@ def main():
         context=[ROOT / "contracts/progress.py", src / "network/connection.rs",
                  src / "network/connection/stream_slots.rs", src / "policies/speculative_execution.rs"],
     )
+    claims = bind_claims(progress, driver, summary)
+    for claim in claims:
+        print(claim["theorem"], "binding", claim["binding_status"], "model", claim["model_status"],
+              "Rust correspondence", claim["source_correspondence"])
     counts = Counter(row["outcome"] for row in rows)
     elapsed = time.monotonic() - started
     over_budget = args.budget_seconds is not None and elapsed > args.budget_seconds
     full_ok = args.scope != "full" or (summary.get("full_suites", {}).keys() == summary["reports"].keys()
                                         and all(r["passed"] for r in summary["full_suites"].values()))
     summary.update(
-        model_claims=progress["claims"], progress_report=canonical_digest(progress),
+        model_claims=claims, progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
         passed=(full_ok and not over_budget and not summary["remaining_suites"]
@@ -292,7 +302,8 @@ def main():
                 and safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
-                and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
+                and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
+                and all(c["binding_status"] == "checked" for c in claims)),
     )
     save_summary(root, summary)
     return 0 if summary["passed"] else 1

@@ -8,6 +8,7 @@ from pathlib import Path
 from decisions import decision_paths
 from ownership import ownership_paths
 from slot_loops import slot_loops
+from synchronization import launch_order, request_paths
 
 
 def altered(inventory, method, suffix):
@@ -19,7 +20,32 @@ def altered(inventory, method, suffix):
     return data, block
 
 
+def altered_coroutine(inventory, method, suffix):
+    definitions = inventory["profiles"][0]["definitions"]
+    original, = [u for u in definitions if u["qualified_name"].endswith(method)]
+    unit = deepcopy(original)
+    data = {"profiles": [{"definitions": [unit if u is original else u for u in definitions]}]}
+    frame = min(unit["source_receipt"]["coroutines"], key=lambda f: len(f["def_path"]))
+    block, = [b for b in frame["blocks"] if b.get("callee", "").endswith(suffix)]
+    return data, block["facts"]
+
+
 def check_rejections(inventory):
+    data, submit = altered_coroutine(inventory, "RouterHandle::send_request", "RouterHandle::submit")
+    submit["args"][1], submit["args"][2] = submit["args"][2], submit["args"][1]
+    if request_paths(data)["passed"]:
+        raise AssertionError("a different permit passed")
+
+    data, reserve = altered_coroutine(inventory, "speculative_execution::execute", "::reserve_retry")
+    reserve["args"] = [{"copy": [1, 0]}]
+    if launch_order(data)["passed"]:
+        raise AssertionError("an unrelated retry counter passed")
+
+    data, reset = altered_coroutine(inventory, "speculative_execution::execute", "Pin::<Ptr>::set")
+    reset["args"].reverse()
+    if launch_order(data)["passed"]:
+        raise AssertionError("an unrelated timer passed")
+
     data, winner = altered(inventory, "StreamSlots::allocate", "stream_slots::won_claim")
     winner["args"].reverse()
     if slot_loops(data)["passed"]:

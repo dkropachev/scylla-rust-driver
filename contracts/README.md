@@ -419,9 +419,13 @@ attempt at budget one without spending it. The bounded job also traces
 the return value of this helper in the compiled `execute` coroutine. After
 one initial push, each further push into FuturesUnordered requires its own
 successful reservation. The check follows resume edges and revisits the
-loop with the updated permission. This establishes control flow. It leaves
-the identity and evolution of the saved counter, the outstanding attempts
-and the fairness premises of the temporal theorem open.
+loop with the updated permission. On the first traversal the path check follows the policy's budget into
+the mutable reservation call and the zero test, the original task set
+through pushes and selection, and the fused timer through reset. It
+also checks immediate return, ignored errors, setting the budget to
+zero after plan exhaustion and both final emptiness tests. Calls remain
+symbolic. The select closure, repeated poll invariants, task accounting
+and runtime premises of the temporal theorem remain open.
 
 The bounded job also checks normal paths after the guarded take in
 `StreamSlots::complete`. It binds the derived Free default, checks that
@@ -484,7 +488,11 @@ The request check covers both coroutines of `RouterHandle::send_request`.
 It follows the boxed capacity wait, the inner channel reservation and the
 response await from resume to repoll, Pending and cancellation. The job
 records any unsupported coroutine shapes elsewhere in the package. It
-also checks the direct submission and abort call edges. This does not
+checks the direct submission and abort call edges. It follows the immediate
+permit to submission, the full-channel branch to the exact nested coroutine
+with its captured request, and the queued permit to submission. Each normal
+path must propagate the selected error or poll the resulting response.
+These observations cover entry to return or suspension. This does not
 prove channel or executor semantics, queue fairness or the correspondence
 between Rust execution and the infinite progress traces.
 
@@ -522,3 +530,14 @@ each fairness premise individually must produce a path to a violating
 cycle that still honors the other premises. These witnesses are recorded
 in `lifecycle.json`. This complements the kernel-checked progress theorems
 and uses the same model-only scope.
+
+## Progress bindings
+
+For each model claim, `summary.json` records the ordinary compiler identities,
+required internal calls, digests of relevant path checks, selected contract
+receipts and theorem logs. Direct calls in promoted coroutines must match
+the callee's compiler definition hash and path. A missing edge, failed
+observation or mismatched production contract fails the binding. The report
+keeps the binding check, the conditional kernel theorem and the unresolved
+Rust correspondence separate. The driver and verifier revisions, profile,
+inputs, model, claim and listed dependencies enter the binding fingerprint.

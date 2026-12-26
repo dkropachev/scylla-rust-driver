@@ -1,6 +1,7 @@
 """Normal MIR paths for slot registration, notification and teardown."""
 
 from cpp_contracts.rust_frontend.synchronization import check_order
+from async_paths import speculation_paths, submission_paths
 
 MODULE = "network::connection::stream_slots::"
 SLOT = "call:" + MODULE + "StreamSlots::slot"
@@ -48,8 +49,9 @@ def launch_order(inventory):
     push, = {b["def_hash"] for b in frame["blocks"]
              if b.get("callee") == "futures::stream::FuturesUnordered::<Fut>::push"}
     result = check_reservations(frame, reserve["source_receipt"]["def_hash"], push, initial=1)
-    return dict(result, caller=execute["target_id"], reserve_target=reserve["target_id"],
-                caller_fingerprint=execute["unit_fingerprint"], passed=result["status"] == "checked")
+    paths = speculation_paths(frame)
+    return dict(result, paths=paths, caller=execute["target_id"], reserve_target=reserve["target_id"],
+                caller_fingerprint=execute["unit_fingerprint"], passed=result["status"] == "checked" and paths["passed"])
 
 
 def completion_paths(inventory):
@@ -119,6 +121,7 @@ def request_paths(inventory):
               "awaits": observations, "coverage": coverage, "passed": False}
     if len(frames) != 2 or any(r["status"] != "checked" for r in observations):
         return report
+    report["paths"] = submission_paths(*frames)
     outer, inner = observations
     if len(outer["states"]) != 2 or len(inner["states"]) != 1:
         return report
@@ -131,6 +134,7 @@ def request_paths(inventory):
                    for d in unit["dependencies"])
 
     checks = {
+        "routes": all(p["passed"] for p in report["paths"]),
         "capacity": capacity["lowered_type"].startswith("std::pin::Pin<std::boxed::Box<{async block@"),
         "permit": "tokio::sync::mpsc::Sender<" in reserve["lowered_type"]
                   and reserve["lowered_type"].endswith("::reserve()}"),
