@@ -52,6 +52,7 @@ async fn ready_errors_preserve_allowance_across_polls_and_targets() {
                 .build();
             let attempts = Cell::new(0);
             let request = Request {
+                attempts: Default::default(),
                 params: RequestExecutionParams::new_for_session_apis(
                     &statement.config,
                     &profile.0,
@@ -60,7 +61,7 @@ async fn ready_errors_preserve_allowance_across_polls_and_targets() {
                 ),
                 routing_info: RoutingInfo::default(),
                 span: &span,
-                run_once: |_, _| {
+                run_once: |_, _, _| {
                     let n = attempts.get() + 1;
                     assert!(n <= remaining + 1, "policy allowance replenished");
                     attempts.set(n);
@@ -110,6 +111,7 @@ async fn two_fibers_use_independent_default_allowances_and_one_shared_plan() {
     let counts = Cell::new([0; 3]);
     let release = Notify::new();
     let request = Request {
+        attempts: Default::default(),
         params: RequestExecutionParams::new_for_session_apis(
             &statement.config,
             &profile.0,
@@ -118,7 +120,7 @@ async fn two_fibers_use_independent_default_allowances_and_one_shared_plan() {
         ),
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: async |connection: Arc<Connection>, consistency| {
+        run_once: async |connection: Arc<Connection>, consistency, _| {
             let target = targets
                 .iter()
                 .position(|(candidate, _)| Arc::ptr_eq(candidate, &connection))
