@@ -3149,3 +3149,7 @@ impl Session {
 #[cfg(test)]
 #[path = "session_shutdown_tests.rs"]
 mod shutdown_tests;
+
+#[cfg(test)]
+#[path = "session_agreement_tests.rs"]
+mod agreement_tests;
