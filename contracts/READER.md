@@ -37,18 +37,23 @@ cargo +stable test --locked -p scylla --lib reader_tests
   without a registered waker can poll and take the result directly.
 * `turn/report.json` separates source adapter replay from the temporal
   certificate. The adapter checks promoted compiler paths through the
-  first suspension, return or backedge. It checks header byte order,
-  length, both body buffers, event and response arguments, zero reads,
-  error propagation and loop restarts. It checks source spans for opaque
+  first suspension, return or backedge. For each suspension it also
+  checks that resume reaches the poll of the saved future and that the
+  generated poll restores the same suspension on Pending. This live
+  progress check leaves cancellation drop glue to the ownership checks.
+  It checks header byte order, length, both body buffers, zero reads,
+  event and response arguments, error propagation and loop restarts. It checks source spans for opaque
   operands and closures. The external decoder must use the same CQL
   dependency as the request encoder.
 * The adapter reuses the [request checks](request_refinement.md) for
   layout, mutex ordering, closure publication, the initialized segment
   scan, router error and guard paths, and the waiter continuations.
   The earlier network and detection waits precede the selected suffixes.
-  Both kernels check the composed progress transfer. A separate check
-  rejects swapped success and failure continuations even though both
-  would still terminate.
+  Both kernels check the composed progress transfer. On each side of
+  the projection, every matching dispatch must reach the response, every
+  detected error must reach failure, and handling an unrelated frame
+  must return to the next read. The check follows the destination of
+  each deciding event to its reachable terminal labels.
 
 Relating model predicates to Rust, contracting finite chunks into one
 read and interpreting a loop restart as a prefix step rely on the source
@@ -84,6 +89,7 @@ Controls show a concrete stall after each service condition is removed.
 Countermodels cover silent or unrelated peers, misrouting, skipped
 waiters and repeated publication. Compiler controls alter the dispatch
 ID, remove the router broadcast and change buffer and event arguments
-before any freshness rejection. Removing the explicit broadcast still
-invokes guard cleanup, so the router test checks the original error
+before any freshness rejection. Additional controls loop each suspension
+back to itself and swap outcomes on either or both sides of the projection.
+Removing the explicit broadcast still invokes guard cleanup, so the router test checks the original error
 along with wake counts.
