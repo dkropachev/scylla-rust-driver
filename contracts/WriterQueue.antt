@@ -27,8 +27,15 @@ fill : (f q : ℕ) → f + q ≡ 1024 → Channel f zero q
 fill f zero h = subst (λ n. Channel n zero zero) omega empty
 fill f (suc q) h = send (reserve (fill (suc f) q omega))
 
-pub duplicate : Channel zero 1 1023 × (1024 < 1 + 1024)
-duplicate = (reserve (fill 1 1023 omega), omega)
+pub data FaultySend : ℕ → ℕ → ℕ → Type 0 where
+  retain : {f r q : ℕ} → Channel f (suc r) q → FaultySend f (suc r) (suc q)
+
+pub data Overbooked : Type 0 where
+  excess : {f r q : ℕ} → FaultySend f r q → 1024 < f + r + q →
+    0 < r → 1024 ≤ q → Overbooked
+
+pub duplicate : Overbooked
+duplicate = excess (retain (reserve (fill 1 1023 omega))) omega omega omega
 
 -- write_all advances its cursor on short writes and preserves it on Pending.
 -- This cursor measures acceptance into the buffered writer, not the network.
@@ -44,5 +51,14 @@ cursor (write k p) = omega (cursor p)
 
 -- A four-byte partial write followed by replay of the whole frame
 -- duplicates a prefix, violating cursor conservation.
-pub replay : Bytes 9 4 5 × (9 < 4 + 9)
-replay = (write 3 begin, omega)
+pub data FaultyWrite (size : ℕ) : ℕ → ℕ → Type 0 where
+  restart : {i j : ℕ} → Bytes size (suc i) j → FaultyWrite size (suc i + size) zero
+
+pub data Duplicated : Type 0 where
+  tooMany : {size i j : ℕ} → FaultyWrite size i j → size < i + j → Duplicated
+
+partial : Bytes 9 4 5
+partial = write 3 begin
+
+pub replay : Duplicated
+replay = tooMany (restart partial) omega

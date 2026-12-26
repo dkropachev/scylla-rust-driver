@@ -1,6 +1,7 @@
 """Bind the writer model to the ordinary driver and recompile the unbounded loop."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
@@ -14,9 +15,14 @@ from cpp_contracts.verification.temporal import ModelClaim, ProgressClaim, verif
 
 from async_paths import require
 from cancellation_refinement import EXTRA, _storage
-from request_evidence import ROOT, body_source, inspect_request, selected
+from request_evidence import ROOT, _span, body_source, inspect_request, selected, wire_binding
 
 SOURCE = Path("scylla/src/network/connection.rs")
+CQL_FRAME = Path("scylla-cql/src/frame/mod.rs")
+GETTER = """pub fn get_data(&self) -> &[u8] {
+        &self.data[..]
+    }"""
+GET_DATA = "scylla_cql::frame::SerializedRequest::get_data"
 HERE = Path(__file__).parent
 CUTOFF = """if num_requests == Self::WRITE_BATCH_LIMIT {
                     break;
@@ -60,7 +66,7 @@ WRITE = "tokio::io::AsyncWriteExt::"
 EVENT = {
     RECV + "recv": "recv", RECV + "try_recv": "try",
     WRITE + "write_all": "write", WRITE + "flush": "flush",
-    "scylla_cql::frame::SerializedRequest::get_data": "frame",
+    GET_DATA: "frame",
     "tokio::time::sleep": "sleep", "tokio::task::yield_now": "yield",
     "std::ops::FromResidual::from_residual": "error",
     "std::result::Result::<T, E>::map_err": "map",
@@ -156,7 +162,19 @@ def expected():
     return paths
 
 
-def correspondence(inventory):
+def getter(cql):
+    profile, = [p for p in cql["profiles"] if p["status"] == "extracted"]
+    unit, = [u for u in profile["definitions"] if u["qualified_name"] == GET_DATA]
+    return unit
+
+
+def full_buffer(unit):
+    # Borrowed slice MIR has no effects receipt. Restrict the entire
+    # compiler-selected expression, including the range and field name.
+    return unit["freshness"]["source_fingerprint"] == sha256(GETTER.encode()).hexdigest()
+
+
+def correspondence(inventory, cql):
     # Follow the sender/receiver pair, the reservation and submission paths,
     # and both the router's explicit fail_all and its guard fallback.
     units = selected(inventory)
@@ -166,14 +184,25 @@ def correspondence(inventory):
     _storage(units)
     request = inspect_request(inventory)
     writer, frame = writer_frame(inventory)
+    # wire_binding checks the local dependency, revision, features, MIR
+    # profile and the stream ID write before the request is published.
+    _, header = wire_binding(inventory, cql, units["slots"])
+    unit = getter(cql)
+    call, = [b for b in frame["blocks"] if b.get("callee") == GET_DATA]
+    require(call["facts"]["crate"] == "scylla_cql" and call["def_hash"]
+            and unit["source"]["begin"]["file"] == str(CQL_FRAME), "unexpected get_data target")
+    _span(unit)  # Recheck the selected fingerprint against the working tree.
+    require(full_buffer(unit), "writer must borrow the entire published frame")
     require(body_source(writer) == BODY, "unsupported writer expression")
     actual = routes(frame)
     require(actual == expected(), "wrong writer paths")
     return dict(source_revision=inventory["source_revision"], request=request["checks"],
+                header=header, getter=dict(call=call["def_hash"], package=unit["target_id"],
+                                           source=unit["freshness"]["source_fingerprint"]),
                 writer=writer["receipt_sha256"], paths=sorted(actual))
 
 
-def unbounded(output, target):
+def controls(output, target):
     # Recompile a real driver with only the prefetch check removed. A cycle
     # through get_data, write_all and successful try_recv can now repeat
     # with a continuously replenished channel and no intervening flush.
@@ -189,7 +218,19 @@ def unbounded(output, target):
         actual = routes(frame)
         cycle = "frame write map try frame"
         require("recv frame" in actual and cycle in actual and actual != expected(), "missing unbounded cycle")
-        return dict(writer=writer["receipt_sha256"], prefix="recv frame", cycle=cycle)
+        unbounded = dict(writer=writer["receipt_sha256"], prefix="recv frame", cycle=cycle)
+
+        file.write_text(source)
+        frame_file = root / CQL_FRAME
+        cql_source = frame_file.read_text()
+        truncated = GETTER.replace("[..]", "[1..]")
+        require(cql_source.count(GETTER) == 1, "missing getter mutation site")
+        frame_file.write_text(cql_source.replace(GETTER, truncated))
+        unit = getter(inventory_rust(root / "Cargo.toml", package="scylla-cql", target_dir=target))
+        fingerprint = unit["freshness"]["source_fingerprint"]
+        require(fingerprint == sha256(truncated.encode()).hexdigest() and not full_buffer(unit),
+                "truncated getter escaped the full-buffer check")
+        return dict(unbounded=unbounded, truncated=fingerprint)
 
 
 CHANNEL = "Tokio mpsc transfers each capacity credit once, in FIFO publication order."
@@ -224,14 +265,15 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     target = out / "target"
     inventory = inventory_rust(ROOT / "Cargo.toml", package="scylla", target_dir=target)
-    checks = correspondence(inventory)
-    checks["unbounded"] = unbounded(out, target)
+    cql = inventory_rust(ROOT / "Cargo.toml", package="scylla-cql", target_dir=target)
+    checks = correspondence(inventory, cql)
+    checks["controls"] = controls(out, target)
     evidence = out / "source.json"
     evidence.write_text(json.dumps(checks, indent=2) + "\n")
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
-    context = (Path(__file__), ROOT / SOURCE, HERE / "request_evidence.py", HERE / "cancellation_refinement.py",
-               evidence)
+    context = (Path(__file__), ROOT / SOURCE, ROOT / CQL_FRAME,
+               HERE / "request_evidence.py", HERE / "cancellation_refinement.py", evidence)
     safety = verify_safety_model(HERE / "WriterQueue.antt", SAFETY, args.lock, out / "safety", tools, context=context)
     progress = verify_progress_model(HERE / "Writer.antt", PROGRESS, args.lock, out / "progress", tools, context=context)
     require(safety["passed"] and progress["passed"], "writer proof failed")

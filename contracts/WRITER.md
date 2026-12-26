@@ -69,8 +69,13 @@ The source check follows the ordinary driver build from channel
 construction to the router, submission and error paths. It checks
 the compiler-selected writer expression, counter operands, all six
 Pending/repoll links and 14 normal paths between frame boundaries.
-The lowered cancellation drop graph and dependency implementations are
-outside this check. The two kernel reports prove the safety and temporal
+The matching `scylla-cql` inventory binds the stream ID write and the
+writer's `get_data` call. Borrowed slices have no effects receipt, so
+the source check requires the selected getter to return `&self.data[..]`.
+An isolated recompile that skips the first byte must fail this check.
+The recorder compares actual bytes to an independent CQL v4 OPTIONS
+header. The lowered cancellation drop graph and Tokio implementation
+are outside this check. The two kernel reports prove the safety and temporal
 models separately. The mapping from these source checks to the model
 assumes FIFO and the Tokio I/O rules above. No whole-driver or binary
 verdict follows.
@@ -80,8 +85,10 @@ through successful write and immediate receive back to frame access
 without a flush. A one-slot queue replenished at each write realizes this
 cycle. The infinite witness uses mathematical batch counts. A debug
 counter overflow in the mutant would be a panic, also outside the service
-guarantee. The other controls cover duplicate permit use, replay of a
-partial prefix and a permanently stalled write.
+guarantee. In the queue controls a faulty send retains the last permit
+and a faulty write restarts after four bytes. Their resulting counts
+violate the slot and byte conservation laws respectively. The stalled
+write control removes transport service.
 
 ## Reproduction and local measurements
 
