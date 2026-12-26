@@ -515,6 +515,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stream_slots_queued_requests_wake_on_capacity_and_shutdown() {
+        use super::super::{RouterGuard, RouterHandle};
+        use crate::errors::InternalRequestError;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::task::Wake;
+
+        #[derive(Default)]
+        struct Signal(AtomicBool);
+
+        impl Wake for Signal {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let (submit_channel, receiver) = mpsc::channel(1);
+        let router = Arc::new(RouterHandle {
+            submit_channel,
+            streams: StreamSlots::new(),
+            keepalive_hint: tokio::sync::Notify::new(),
+        });
+        let mut guard = RouterGuard {
+            router_handle: router.clone(),
+            receiver,
+        };
+        let request = || SerializedRequest::make(&Options, None, false).unwrap();
+        let send = || Box::pin(router.send_request(request()));
+        let used = || router.streams.used[0].load(Ordering::Relaxed);
+        let signal = Arc::new(Signal::default());
+        let waker = Waker::from(signal.clone());
+        let cx = &mut Context::from_waker(&waker);
+
+        router.submit_channel.try_send(request()).unwrap();
+        let mut cancelled = send();
+        let mut live = send();
+        assert!(cancelled.as_mut().poll(cx).is_pending());
+        assert!(live.as_mut().poll(cx).is_pending());
+        assert_eq!(used(), 0);
+        drop(cancelled);
+        assert!(!signal.0.swap(false, Ordering::Relaxed));
+        guard.receiver.try_recv().unwrap();
+        assert!(signal.0.swap(false, Ordering::Relaxed));
+        assert!(live.as_mut().poll(cx).is_pending());
+        assert_eq!(used(), 1);
+
+        // Repoll with a replacement waker. Only the new one should fire.
+        let replacement = Arc::new(Signal::default());
+        let next = Waker::from(replacement.clone());
+        assert!(
+            live.as_mut()
+                .poll(&mut Context::from_waker(&next))
+                .is_pending()
+        );
+        assert!(router.streams.complete(0, task_response(Bytes::new())));
+        assert!(replacement.0.load(Ordering::Relaxed));
+        assert!(!signal.0.load(Ordering::Relaxed));
+        assert!(matches!(live.as_mut().poll(cx), Poll::Ready(Ok(_))));
+        assert_eq!(used(), 0);
+
+        // The writer has not drained the submitted frame. Closing the
+        // channel must also unblock a waiter that has no stream yet.
+        let mut queued = send();
+        assert!(queued.as_mut().poll(cx).is_pending());
+        drop(guard);
+        assert!(signal.0.load(Ordering::Relaxed));
+        for mut pending in [queued, send()] {
+            assert!(matches!(
+                pending.as_mut().poll(cx),
+                Poll::Ready(Err(InternalRequestError::BrokenConnection(_)))
+            ));
+        }
+        assert_eq!(used(), 0);
+    }
+
+    #[tokio::test]
     async fn stream_slots_hand_over_responses() {
         setup_tracing();
         let streams = StreamSlots::new();
