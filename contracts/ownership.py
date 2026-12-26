@@ -42,6 +42,25 @@ def some(origin):
     return ("construct", OPTION, "Some", origin)
 
 
+def submit():
+    permit, request = ("arg", 2), ("arg", 3)
+    allocate = (local("StreamSlots::allocate", borrow(SELF)), core("ops::Try::branch", result(0)))
+    yield allocate + (
+        ("branch", result(1), "Break"),
+        core("ops::FromResidual::from_residual", at(result(1), "Break", 0)),
+        ("drop", request), ("drop", permit), ("return", result(3)),
+    )
+    handle = at(result(1), "Continue", 0)
+    future = ("construct", MODULE + "ResponseFuture", "ResponseFuture", some(handle))
+    yield allocate + (
+        ("branch", result(1), "Continue"),
+        ("call", "scylla_cql", "scylla_cql::frame::SerializedRequest::set_stream",
+         ("mut", request), at(handle, ".id")),
+        ("call", "tokio", "tokio::sync::mpsc::Permit::<'_, T>::send", permit, request),
+        ("return", some(future)),
+    )
+
+
 def poll():
     pin = core("ops::DerefMut::deref_mut", ("mut", SELF))
     taken = (
@@ -159,7 +178,7 @@ def ownership_paths(inventory):
     units = inventory["profiles"][0]["definitions"]
     hashes = {u["source_receipt"]["def_path"]: u["source_receipt"]["def_hash"] for u in units}
     checks = []
-    for name, expected in (("StreamSlots::complete", complete), (POLL, poll), (DROP, cancel), (STREAM + "release", release),
+    for name, expected in (("StreamSlots::submit", submit), ("StreamSlots::complete", complete), (POLL, poll), (DROP, cancel), (STREAM + "release", release),
                            (STREAM + "poll_response", poll_response)):
         unit, = [u for u in units if u["qualified_name"].endswith(MODULE + name)]
         graph = unit["source_receipt"]["effects"]

@@ -521,6 +521,32 @@ FuturesUnordered, fused timer, branch selection and counter assumptions.
 Their implementation and the full Rust correspondence to the separate
 AnTT protocol theorems remain open.
 
+## Slot layout and exhaustion
+
+The ordinary dev profile records the two paths through `locate`, the
+segment size passed to `get_or_init`, its nested initializer, the lookup
+closure in `complete` and the segment scan in `fail_all`. The layout check
+matches those graphs before checking every nonnegative i16 ID. Each ID
+has a distinct in-bounds slot and matching bitmap position. Changing the
+offset base to 63 or 65 breaks the mapping at ID 64. A missing final
+bitmap word leaves ID 32704 without a bit. The negative checks change
+copies of the ordinary compiler graphs.
+
+The allocation check considers every possible full prefix of the bitmap
+and every first zero in the next word. With no competing changes a non-full
+word wins that bit. A full scan returns None. With concurrent releases
+the scan can observe different words full at different times. It supplies
+no atomic snapshot or starvation guarantee. The stable exhaustion test
+fills all 32768 slots and checks late responses at segment boundaries.
+
+The submission check follows the allocated ID into the outgoing frame,
+the permit and request into send, and the handle into the response future.
+It checks the drop of both inputs when the allocation fails. The guard
+check follows the lock result through unwrap and matches explicit and
+implicit releases on normal paths and backedges. A wake requires all
+these guards to have been dropped. Standard library iteration, atomic
+linearization, mutex handoff and OnceLock semantics remain premises.
+
 ## Stream safety model
 
 The bounded job retains `lifecycle.json` with the reachable per-ID state

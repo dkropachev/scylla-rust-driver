@@ -106,13 +106,13 @@ def transitions(s, completion, fault):
             yield "scan-other", update(shutdown="scanned")
 
 
-def lifecycle(completions, transfers, loops):
-    inputs = [completions, transfers, loops]
+def lifecycle(completions, transfers, loops, layout):
+    inputs = [completions, transfers, loops, layout]
     report = {
         "scope": "finite per-ID safety and fair progress model", "source_correspondence": "unproved",
         "inputs": [canonical_digest(obj) for obj in inputs], "fields": Slot._fields,
         "assumptions": [
-            "Every ID selects one slot and one bit. The bitmap initially contains only zeros.",
+            *layout["assumptions"],
             "Fetch-or and fetch-and linearize for this bit. Only a winning claim creates a handle.",
             "Slot and tracker operations serialize under their locks. No panic interrupts a transition.",
             "The registration and closing scan observe publication according to the shutdown fence and lock premises.",

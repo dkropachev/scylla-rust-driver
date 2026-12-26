@@ -29,6 +29,7 @@ from wire import wire_model, wire_paths
 from synchronization import completion_paths, launch_order, request_paths, shutdown_publication, slot_order
 from scalars import ROOT, SUITES, plan
 from slot_loops import slot_loops
+from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
 
 # Theorems that compose production functions live alongside the negative
@@ -89,7 +90,11 @@ def save_summary(root, summary):
     lines.append(f"- Unmatched planned targets {len(summary['coverage']['gaps'])}")
     if summary["remaining_suites"]:
         lines.append("- Unfinished suites " + ", ".join(summary["remaining_suites"]))
-    lines += ["", "## Live control flow", "",
+    layout = summary["slot_layout"]
+    lines += ["", "## Stream layout", "",
+              f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
+              f"Checked {len(layout.get('negatives', {}))} layout mutations.",
+              "", "## Live control flow", "",
               "The [poll paths](awaits.json) cover uncancelled invocations under the listed runtime premises.",
               ""]
     for name, result in summary["live_awaits"]["checks"].items():
@@ -185,7 +190,9 @@ def main():
     print("retry dispatch", decisions["paths"], decisions["passed"])
     completions = completion_paths(driver)
     print("completion paths", len(completions["paths"]), "passed", completions["passed"])
-    safety = lifecycle(completions, transfers, loops)
+    layout = layout_controls(driver, loops)
+    print("slot mapping and index mutations", layout["passed"])
+    safety = lifecycle(completions, transfers, loops, layout)
     write(root / "lifecycle.json", safety)
     print("stream safety and fair progress model", safety["passed"])
     order = slot_order(driver)
@@ -220,7 +227,7 @@ def main():
         "wire_model": {"scope": wire["scope"], "digest": canonical_digest(wire),
                        "assumptions": wire["assumptions"], "source_correspondence": wire["source_correspondence"],
                        "passed": wire["passed"]},
-        "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "ownership_paths": transfers, "decision_paths": decisions,
+        "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "slot_layout": layout, "ownership_paths": transfers, "decision_paths": decisions,
         "stream_model": {"digest": canonical_digest(safety), "scope": safety["scope"],
                          "status": safety.get("closure", {}).get("status", "unsupported"),
                          "source_correspondence": safety["source_correspondence"],

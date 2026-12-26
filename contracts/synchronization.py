@@ -1,6 +1,6 @@
 """Normal MIR paths for slot registration, notification and teardown."""
 
-from cpp_contracts.rust_frontend.synchronization import check_order
+from cpp_contracts.rust_frontend.synchronization import check_mutex_guards, check_order
 from async_paths import speculation_paths, submission_paths
 
 MODULE = "network::connection::stream_slots::"
@@ -22,17 +22,21 @@ ORDER = {
 
 
 def slot_order(inventory):
-    checks = []
+    checks, guards = [], []
     for method, sequences in ORDER.items():
         unit, = [u for u in inventory["profiles"][0]["definitions"]
                  if u["qualified_name"].endswith(MODULE + method)]
+        graph = unit["source_receipt"]["effects"]
+        if any("mutex-lock" in seq for seq in sequences):
+            guards.append(dict(check_mutex_guards(graph), target_id=unit["target_id"],
+                               unit_fingerprint=unit["unit_fingerprint"]))
         for sequence in sequences:
             result = check_order(unit["source_receipt"]["synchronization"], sequence,
                                  persistent=sequence[-1] == "mutex-lock")
             checks.append(dict(result, method=unit["qualified_name"], target_id=unit["target_id"],
                                unit_fingerprint=unit["unit_fingerprint"]))
-    return {"scope": "normal MIR paths", "checks": checks,
-            "passed": all(c["status"] == "checked" for c in checks)}
+    return {"scope": "normal MIR paths", "checks": checks, "guards": guards,
+            "passed": all(c["status"] == "checked" for c in checks + guards)}
 
 
 def launch_order(inventory):

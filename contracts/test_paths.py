@@ -85,6 +85,11 @@ def check_rejections(inventory):
     if launch_order(data)["passed"]:
         raise AssertionError("an unrelated timer passed")
 
+    data, assign = altered(inventory, "StreamSlots::submit", "SerializedRequest::set_stream")
+    assign["args"][1] = {"copy": [1, "*", ".different_id"]}
+    if ownership_paths(data)["passed"]:
+        raise AssertionError("unrelated ID used during submission passed")
+
     data, winner = altered(inventory, "StreamSlots::allocate", "stream_slots::won_claim")
     winner["args"].reverse()
     if slot_loops(data)["passed"]:
