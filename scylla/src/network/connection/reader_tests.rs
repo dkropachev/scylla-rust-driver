@@ -1,11 +1,12 @@
 //! Drive the real reader one poll at a time. No IO timeout or task scheduling
 //! decision determines which frame has been consumed at an assertion.
 
+use super::test_support::WakeCount;
 use super::*;
 use crate::frame::frame_errors::FrameHeaderParseError;
 use futures::poll;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::task::{Context, Wake, Waker};
+use std::sync::atomic::Ordering::Relaxed;
+use std::task::{Context, Waker};
 
 fn waiting(streams: &StreamSlots) -> (i16, ResponseFuture<'_>) {
     let (sender, mut receiver) = mpsc::channel(1);
@@ -109,17 +110,8 @@ async fn full_event_queue_stalls_dispatch_until_dequeue_or_close() {
     }
 }
 
-#[derive(Default)]
-struct Count(AtomicUsize);
-
-impl Wake for Count {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Relaxed);
-    }
-}
-
-fn register(waiter: &mut ResponseFuture<'_>) -> Arc<Count> {
-    let count = Arc::<Count>::default();
+fn register(waiter: &mut ResponseFuture<'_>) -> Arc<WakeCount> {
+    let count = Arc::<WakeCount>::default();
     let waker = Waker::from(count.clone());
     assert!(
         std::pin::Pin::new(waiter)
