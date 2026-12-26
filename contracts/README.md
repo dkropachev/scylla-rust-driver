@@ -254,8 +254,61 @@ that implementation events satisfy the predicates in the model.
 The negative scenarios use infinite constant traces. They cover a full
 queue, a silent peer, an undetected failure, missed publication, a lost wake, a starved task,
 lock starvation, a retained connection, a frozen timer and a pending attempt.
-These are conditional model results. Establishing correspondence to the
-compiled Rust futures and their cleanup paths remains open.
+These statements remain conditional model results. The separate source
+gate below uses its own transfer theorems and progress premises.
+
+## Rust async evidence
+
+Both verification scopes run the ordinary dev build before enabling the
+negative scalar fixtures. Each adapter checks selected driver paths,
+derives the Rust transition system, and calls the verifier to check its
+projection, fairness and temporal conclusion. A model verdict, source
+location match or isolated transfer cannot satisfy the source gate.
+The checks require the actual adapter results, supporting lemmas and
+both AnTT kernels. The source adapter, pinned rustc and its MIR extraction,
+AnTT elaborator, kernels and native extensions are trusted. These results
+are conditional on the listed library and environment contracts. They
+cover selected normal Rust executions and cleanup, leaving executable
+preservation and other driver paths open.
+
+* Capacity, response and repoll have separate proofs. Submission includes
+  the stream encoding in the ordinary `scylla-cql` build. Response and
+  repoll also depend on waker registration and shutdown.
+* Cancellation checks both generation safety and eventual retirement.
+  Channel closure alone does not retire an orphan.
+* Speculation combines a productive selection proof with induction over
+  arbitrary finite work. The frozen-clock and stuck-attempt examples
+  retain the workload at the start of the stall.
+* The timed and untimed unpaged runner proofs have different premises.
+  A silent peer can coexist with a timed caller returning RequestTimeout.
+  The timer and scheduling assumptions give no wall-clock bound.
+  A dropped attempt can still own an orphan reservation. The untimed
+  theorem requires a matching response or detected failure or teardown.
+
+Read `summary.md` or `summary.json` under `async_progress` for identities,
+goals, outcomes, costs, supporting proofs and per-theorem premises.
+The `async/` directories contain the complete relations in `spec.json`,
+generated AnTT sources, tool and driver evidence in `report.json`,
+and kernel logs. In the speculation directory, `selection/` covers one
+selection and `rank/` checks the induction and negative scenarios with
+both kernels. `speculation.json` records the composition. The inventory
+and pinned revisions identify the compiler inputs.
+
+To check a retained artifact, mount its `async/` directory read-only at
+`/prior/async` and repeat the bounded job in the pinned image on the same
+clean revisions with the same dependency artifacts.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/recheck --verifier /workspace --replay-async /prior/async
+```
+
+The job regenerates every proof in a new directory and compares retained
+projects, receipts and kernel logs. Output paths and elaborator timings
+can differ. Missing or weaker evidence, changed premises, different MIR,
+dependencies, build configuration or proof tools invalidate the run.
+Full verification repeats extraction and all async proofs with an empty
+proof cache. The scalar benchmark below measures incremental reuse
+separately. Async verdicts always require fresh evidence.
 
 ## Measuring verification and annotation costs
 
