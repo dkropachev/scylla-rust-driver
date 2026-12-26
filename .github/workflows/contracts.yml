@@ -62,7 +62,7 @@ jobs:
             *) exit 2 ;;
           esac
           rc=0
-          docker run --rm --user "$(id -u):$(id -g)" --cpus 4 \
+          docker run --rm --init --user "$(id -u):$(id -g)" --cpus 4 \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
             -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
             -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo:/host-cargo:ro" \
