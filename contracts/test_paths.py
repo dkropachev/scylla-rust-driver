@@ -7,6 +7,7 @@ from pathlib import Path
 
 from decisions import decision_paths
 from ownership import ownership_paths
+from slot_loops import slot_loops
 
 
 def check_rejections(inventory):
@@ -18,6 +19,16 @@ def check_rejections(inventory):
                                              for u in inventory["profiles"][0]["definitions"]]}]}
         block, = [b for b in unit["source_receipt"]["effects"]["blocks"] if b.get("callee", "").endswith(suffix)]
         return data, block
+
+    data, winner = altered("StreamSlots::allocate", "stream_slots::won_claim")
+    winner["args"].reverse()
+    if slot_loops(data)["passed"]:
+        raise AssertionError("swapped winning claim inputs passed")
+
+    data, wake = altered("StreamSlots::fail_all", "Waker::wake")
+    wake["callee"] = "std::mem::drop"
+    if slot_loops(data)["passed"]:
+        raise AssertionError("lost shutdown wake passed")
 
     data, read = altered("DefaultRetrySession as policies::retry::retry_policy::RetrySession>::decide_should_retry",
                          "default::retry_read")
@@ -40,6 +51,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path)
     data = json.loads(parser.parse_args().inventory.read_text())
-    if not (ownership_paths(data)["passed"] and decision_paths(data)["passed"]):
+    if not (slot_loops(data)["passed"] and ownership_paths(data)["passed"] and decision_paths(data)["passed"]):
         raise AssertionError("ordinary inventory failed")
     check_rejections(data)

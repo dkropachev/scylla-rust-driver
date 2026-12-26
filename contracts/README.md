@@ -404,8 +404,16 @@ nonnegativity and exact recovery of the block and offset by the division
 and remainder used on release. Both operations select the mask through
 `stream_mask`. Negative cases use 63 as the stride and shift the wrong
 bit. A differential test compares every legal id against the previous
-trailing-zero calculation. The loop that chooses the first free bit from
-a contended word remains outside these scalar proofs.
+trailing-zero calculation. The bounded job checks the first traversal of the bitmap and
+shutdown loops separately from these scalar proofs. A failed claim must
+feed the observed word back to the availability test, a full word must
+advance the iterator, and a winning claim must use the same offset for the
+mask and ID. The release path must divide the ID by 64 to select the
+word and clear the complemented remainder mask. For shutdown it checks
+that only Waiting changes, that Ready stores the failure and that a
+registered waker is invoked after unlocking. These checks leave the
+iterator and closure bodies, assertion safety and cross-thread visibility
+open.
 
 ## Dispatch and ownership checks
 
@@ -431,5 +439,6 @@ These are structural checks with symbolic calls. Only returning paths
 supply return guarantees. Poisoning, panics, memory visibility and
 eventual wake delivery remain outside these checks. The bounded job also
 alters copies of the MIR receipts to check that it rejects swapped read
-counts, a lost waker update and an unrelated orphan ID. These regression
+counts, a lost waker update, an unrelated orphan ID, a swapped claim
+test and a missing shutdown wake. These regression
 tests are separate from the kernel-checked source mutations.

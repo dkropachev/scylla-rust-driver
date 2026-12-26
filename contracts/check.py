@@ -20,6 +20,7 @@ from progress import CLAIMS
 from readers import reader_paths
 from synchronization import completion_paths, launch_order, slot_order
 from scalars import ROOT, SUITES, plan
+from slot_loops import slot_loops
 from test_paths import check_rejections
 
 # Theorems that compose production functions live alongside the negative
@@ -78,11 +79,15 @@ def main():
         ordinary.update({u["target_id"]: u for u in selected["profiles"][0]["units"]
                          if u["contract"]["status"] != "pending"})
         inv = inventory_from_bundle(selected)
+        if package == "scylla-cql-core":
+            readers = reader_paths(inv)
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
+    loops = slot_loops(driver)
+    print("bitmap and shutdown paths", loops["passed"])
     transfers = ownership_paths(driver)
     decisions = decision_paths(driver)
-    if transfers["passed"] and decisions["passed"]:
+    if loops["passed"] and transfers["passed"] and decisions["passed"]:
         check_rejections(driver)
     print("ownership transfers", transfers["passed"])
     print("retry dispatch", decisions["paths"], decisions["passed"])
@@ -99,7 +104,7 @@ def main():
         "scope": "source-contracts", "source_revision": coverage["source_revision"],
         "guarantee": "Source kernel checks only. Rattle correspondence and Rust progress remain separate.",
         "coverage": coverage, "stream_order": order, "launch_order": launches,
-        "ownership_paths": transfers, "decision_paths": decisions,
+        "reader_paths": readers, "slot_loops": loops, "ownership_paths": transfers, "decision_paths": decisions,
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     write(root / "summary.json", summary)
@@ -123,9 +128,6 @@ def main():
             raise RuntimeError("the Cargo selection changed during proof checking")
         summary["reports"][package] = canonical_digest(report)
         items = {f["target_id"]: f for f in report["profiles"][0]["functions"]}
-        if package == "scylla-cql-core":
-            summary["reader_paths"] = reader_paths(json.loads((root / "inventory" / package / "inventory.json").read_text()))
-            print("CQL reader paths", summary["reader_paths"]["checks"])
         if set(items) != {case.target_id for selection in selections.values() for case in selection.cases}:
             raise ValueError("every annotated definition needs a suite case")
         for suite, selection in selections.items():
@@ -171,7 +173,7 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=(transfers["passed"] and decisions["passed"]
+        passed=(loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
