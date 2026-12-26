@@ -379,3 +379,12 @@ successful reservation. The check follows resume edges and revisits the
 loop with the updated permission. This establishes control flow. It leaves
 the identity and evolution of the saved counter, the outstanding attempts
 and the fairness premises of the temporal theorem open.
+
+The bounded job also checks normal paths after the guarded take in
+`StreamSlots::complete`. It binds the derived Free default, checks that
+Free and Ready are restored intact on rejection, and requires the Waiting
+case to publish Ready and wake the registered waker exactly once if present.
+For Orphaned it checks that tracker removal precedes release and the slot
+keeps the Free default. The report includes each observed block sequence,
+including alternatives introduced by drop elaboration. This does not check
+response contents, the id arguments to the two calls, or unwinding.

@@ -15,7 +15,7 @@ from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from inventory import PACKAGES, backlog
 from progress import CLAIMS
-from synchronization import launch_order, slot_order
+from synchronization import completion_paths, launch_order, slot_order
 from scalars import ROOT, SUITES, plan
 
 
@@ -68,6 +68,8 @@ def main():
         inv = inventory_from_bundle(extract(package, inventory=True))
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
+    completions = completion_paths(driver)
+    print("completion paths", len(completions["paths"]), "passed", completions["passed"])
     order = slot_order(driver)
     launches = launch_order(driver)
     print("speculative launch order", launches["status"])
@@ -78,7 +80,8 @@ def main():
     summary = {
         "scope": "source-contracts", "source_revision": coverage["source_revision"],
         "guarantee": "Source kernel checks only. Rattle correspondence and Rust progress remain separate.",
-        "coverage": coverage, "stream_order": order, "launch_order": launches, "suites": {}, "reports": {}, "passed": False,
+        "coverage": coverage, "stream_order": order, "launch_order": launches,
+        "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     write(root / "summary.json", summary)
     rows = []
@@ -133,7 +136,8 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=order["passed"] and launches["passed"] and bool(rows) and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"],
+        passed=(order["passed"] and launches["passed"] and completions["passed"] and bool(rows)
+                and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
     )
     write(root / "summary.json", summary)
     return 0 if summary["passed"] else 1
