@@ -1,28 +1,20 @@
 //! Drive the production request runner without waiting for real I/O.
 
+use super::super::test_support::WakeCount;
 use super::*;
 use crate::policies::retry::{RequestInfo, RetryDecision, RetryPolicy, RetrySession};
 use crate::utils::poll_budget::{PollBudget, QUANTUM};
 use std::cell::Cell;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Poll, Wake, Waker};
-
-#[derive(Default)]
-struct Wakes(AtomicUsize);
-
-impl Wake for Wakes {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-}
+use std::task::{Context, Poll, Waker};
 
 #[test]
 fn exhaustion_wakes_only_the_current_task_and_refills_once() {
     crate::test_utils::setup_tracing();
     let mut budget = PollBudget::new();
-    let previous = Arc::new(Wakes::default());
-    let current = Arc::new(Wakes::default());
+    let previous = Arc::new(WakeCount::default());
+    let current = Arc::new(WakeCount::default());
     for (turn, wakes) in [&previous, &current].into_iter().enumerate() {
         let waker = Waker::from(wakes.clone());
         let mut cx = Context::from_waker(&waker);

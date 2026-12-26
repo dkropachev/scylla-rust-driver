@@ -3676,3 +3676,19 @@ mod tests {
 mod callback_tests;
 #[cfg(test)]
 mod deadline_tests;
+
+#[cfg(test)]
+mod test_support {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    #[derive(Default)]
+    pub(super) struct WakeCount(pub(super) AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
