@@ -90,3 +90,56 @@ def completion_paths(inventory):
         result["paths"].append(dict(path, final=tag, effects=effects, passed=expected.get(key) == actual))
     result["passed"] = observed == expected.keys() and all(p["passed"] for p in result["paths"])
     return result
+
+
+def request_paths(inventory):
+    """Check both await stages of submission and the awaited response."""
+    from cpp_contracts.rust_frontend.suspension import check_await_paths
+
+    units = inventory["profiles"][0]["definitions"]
+
+    def find(method):
+        unit, = [u for u in units if u["qualified_name"].endswith(method)]
+        return unit
+
+    send = find("network::connection::RouterHandle::send_request")
+    submit = find("network::connection::RouterHandle::submit")
+    guard = find("network::connection::RouterGuard as std::ops::Drop>::drop")
+    slots = find(MODULE + "StreamSlots::submit")
+    frames = sorted(send["source_receipt"]["coroutines"], key=lambda f: len(f["def_path"]))
+    observations = [check_await_paths(frame) for frame in frames]
+    coverage = []
+    for unit in units:
+        for frame in unit["source_receipt"]["coroutines"]:
+            checked = check_await_paths(frame)
+            coverage.append({"frame": frame["def_path"], "status": checked["status"],
+                             "states": len(checked["states"]), "reason": checked.get("reason")})
+    report = {"scope": "MIR poll, saved state, cancellation and direct call observations",
+              "target": send["target_id"], "fingerprint": send["unit_fingerprint"],
+              "awaits": observations, "coverage": coverage, "passed": False}
+    if len(frames) != 2 or any(r["status"] != "checked" for r in observations):
+        return report
+    outer, inner = observations
+    if len(outer["states"]) != 2 or len(inner["states"]) != 1:
+        return report
+    capacity, response = outer["states"]
+    reserve, = inner["states"]
+    sender = "tokio::sync::mpsc::Sender::<T>::"
+
+    def calls(unit, callee):
+        return any(d["kind"] == "internal" and d["target_id"] == callee["target_id"]
+                   for d in unit["dependencies"])
+
+    checks = {
+        "capacity": capacity["lowered_type"].startswith("std::pin::Pin<std::boxed::Box<{async block@"),
+        "permit": "tokio::sync::mpsc::Sender<" in reserve["lowered_type"]
+                  and reserve["lowered_type"].endswith("::reserve()}"),
+        "response": response["lowered_type"] == MODULE + "ResponseFuture<'_>",
+        "handoff": calls(submit, slots) and calls(slots, find(MODULE + "StreamSlots::allocate")),
+        "abort": calls(guard, find(MODULE + "StreamSlots::fail_all")),
+    }
+    for frame, method in zip(frames, ("try_reserve", "reserve")):
+        graph = frame["blocks"]
+        checks[method] = (graph[0].get("callee") == sender + method
+                          and sum(b.get("def_hash") == submit["source_receipt"]["def_hash"] for b in graph) == 1)
+    return dict(report, checks=checks, passed=all(checks.values()))

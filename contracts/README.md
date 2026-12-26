@@ -442,3 +442,11 @@ alters copies of the MIR receipts to check that it rejects swapped read
 counts, a lost waker update, an unrelated orphan ID, a swapped claim
 test and a missing shutdown wake. These regression
 tests are separate from the kernel-checked source mutations.
+
+The request check covers both coroutines of `RouterHandle::send_request`.
+It follows the boxed capacity wait, the inner channel reservation and the
+response await from resume to repoll, Pending and cancellation. The job
+records any unsupported coroutine shapes elsewhere in the package. It
+also checks the direct submission and abort call edges. This does not
+prove channel or executor semantics, queue fairness or the correspondence
+between Rust execution and the infinite progress traces.

@@ -18,7 +18,7 @@ from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
 from readers import reader_paths
-from synchronization import completion_paths, launch_order, slot_order
+from synchronization import completion_paths, launch_order, request_paths, slot_order
 from scalars import ROOT, SUITES, plan
 from slot_loops import slot_loops
 from test_paths import check_rejections
@@ -83,6 +83,8 @@ def main():
             readers = reader_paths(inv)
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
+    requests = request_paths(driver)
+    print("request suspension and drop", requests["passed"])
     loops = slot_loops(driver)
     print("bitmap and shutdown paths", loops["passed"])
     transfers = ownership_paths(driver)
@@ -104,7 +106,7 @@ def main():
         "scope": "source-contracts", "source_revision": coverage["source_revision"],
         "guarantee": "Source kernel checks only. Rattle correspondence and Rust progress remain separate.",
         "coverage": coverage, "stream_order": order, "launch_order": launches,
-        "reader_paths": readers, "slot_loops": loops, "ownership_paths": transfers, "decision_paths": decisions,
+        "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "ownership_paths": transfers, "decision_paths": decisions,
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     write(root / "summary.json", summary)
@@ -173,7 +175,7 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=(loops["passed"] and transfers["passed"] and decisions["passed"]
+        passed=(requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
