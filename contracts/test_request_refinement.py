@@ -10,7 +10,7 @@ from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.check import file_hash
 
 from request_evidence import _closed_errors, body_source, check_header, inspect_request, selected, wire_binding
-from request_refinement import CLAIMS, derive_request, omissions, verify_requests
+from request_refinement import CLAIMS, _frames, _waker, derive_request, omissions, verify_requests
 
 
 def check_rejections(inventory):
@@ -61,6 +61,33 @@ def check_rejections(inventory):
     raise AssertionError("accepted a changed error closure with a decoy comment")
 
 
+def replay_stalls(spec, claim, expected):
+    """Replay each omitted-premise trace and check exactly what its cycle violates."""
+    graph = spec["concrete"]
+    goal = spec["claims"][claim]
+    alpha = spec["abstraction"]
+    witnesses = omissions(spec, claim)
+    assert witnesses.keys() == expected
+    for missing, witness in witnesses.items():
+        state = graph["initial"]
+        for part in ("prefix", "suffix", "cycle"):
+            if part == "suffix":
+                assert state == witness["trigger"] and alpha[state] in goal["trigger"]
+                assert alpha[state] not in goal["outcome"]
+            start = state
+            for src, key, dst in witness[part]:
+                step = graph["transitions"][key]
+                assert state == src == step["from"] and dst == step["to"]
+                state = dst
+                if part != "prefix":
+                    assert alpha[state] not in goal["outcome"]
+        assert state == start and witness["cycle"]
+        recurring = {key for _, key, _ in witness["cycle"]}
+        failed = {name for name, edges in graph["fairness"].items() if recurring.isdisjoint(edges)}
+        assert failed == {missing}
+        assert set(witness["justice"]) == expected - failed
+
+
 def check_requests(inventory, tools, *, cql):
     facts = inspect_request(inventory)
     assert set(facts["boxed"]) == {"waiting", "closed", "submitted"}
@@ -81,6 +108,12 @@ def check_requests(inventory, tools, *, cql):
     else:
         raise AssertionError("encoded another stream in set_stream")
 
+    # The underlying handoff also permits cancellation. Replay it separately
+    # from the live request, where cancellation is outside the claim.
+    units = selected(inventory)
+    handoff = _waker(inventory, units, _frames(units)["frame"], tools)
+    replay_stalls(make_obligations(**handoff), "repoll", {"delivery", "scheduler"})
+
     expected = {
         "capacity": {"queue", "delivery", "scheduler"},
         "repoll": {"acquisition", "delivery", "scheduler"},
@@ -91,7 +124,7 @@ def check_requests(inventory, tools, *, cql):
         spec = make_obligations(**inputs)
         plan = check_obligations(spec, **{k: inputs[k] for k in ("sources", "operations", "claims", "premises")})
         assert plan["status"] == "complete", plan
-        assert omissions(spec, claim).keys() == expected[claim]
+        replay_stalls(spec, claim, expected[claim])
         if claim == "response":
             edges = inputs["concrete"]["transitions"].values()
             assert {(e["from"], e["to"]) for e in edges if e["to"] in ("response", "failure")} == {
