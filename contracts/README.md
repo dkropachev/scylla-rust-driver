@@ -209,3 +209,35 @@ selection of a single bit and the lifetime of the allocated stream open.
 `cargo +stable test --locked -p scylla --lib stream_slots` exercises every
 bit position, duplicate claims, release and reallocation, real response
 delivery, cancellation and shutdown. The race test can also run under Miri.
+
+## Conditional progress models
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/progress.py /driver/build/progress --verifier /workspace
+```
+
+The five statements in `Progress.antt` quantify over traces indexed by
+natural time. Each eventuality has a finite witness with no common upper
+bound. The progress model checker elaborates in a fresh directory and checks
+the named positive and negative theorems with both kernels. The report
+includes each premise and a separate Rust correspondence field. The file
+hashes detect changes to the relevant implementation. They do not establish
+that implementation events satisfy the predicates in the model.
+
+* Submission needs a reserved slot or closure, notification, eventual
+  polling and the reserve future's poll rule.
+* A submitted live request needs a matching response or detected failure,
+  eventual access to its slot and publication under that lock.
+* A resolved pending registration needs a wake, delivery and a fair poll.
+* An orphan needs either a late response and access to the tracker or
+  eventual destruction of the connection. Shutdown alone does not release it.
+* Speculation uses twice the remaining retry count plus outstanding attempts
+  as a natural rank. Starting another attempt reduces the rank by one.
+  Settling an attempt also reduces it by one. The proof requires productive
+  timers or completions, fair branch selection and the stated transition rules.
+
+The negative scenarios use infinite constant traces. They cover a full
+queue, a silent peer, an undetected failure, a lost wake, a starved task,
+lock starvation, a retained connection, a frozen timer and a pending attempt.
+These are conditional model results. Establishing correspondence to the
+compiled Rust futures and their cleanup paths remains open.
