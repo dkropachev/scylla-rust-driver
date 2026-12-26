@@ -357,9 +357,15 @@ is rejected on code 9. Unit tests exercise all eleven consistency codes.
 The `cursor` suite also checks the classification of all signed 32-bit
 lengths used by `read_value`. The compiler receipt maps the unsigned
 discriminants back to Bytes, Null, Unset and Invalid. The negative control
-accepts -3 as unset. The caller still needs a proof of header assembly
-and propagation of the prefix read and error outcomes. Unit tests check
-the returned sentinel, error fields and suffix pointer for these cases.
+accepts -3 as unset. The bounded check links both checked bodies
+to the ordinary build by compiler identity, source, IR and contract.
+It checks both paths through `read_array`, the four-byte big-endian
+conversion in `read_int`, and all six normal paths through `read_value`.
+This includes forwarding short header and payload errors, returning the
+two sentinels, preserving the invalid length and advancing only on the
+data path after the header. Core calls such as `split_first_chunk`,
+`from_be_bytes` and residual conversion remain symbolic. Unit tests check
+the returned sentinel, error fields and suffix pointer.
 
 ## Stream event order
 

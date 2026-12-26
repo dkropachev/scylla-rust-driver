@@ -15,6 +15,7 @@ from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from inventory import PACKAGES, backlog
 from progress import CLAIMS
+from readers import reader_paths
 from synchronization import completion_paths, launch_order, slot_order
 from scalars import ROOT, SUITES, plan
 
@@ -65,7 +66,10 @@ def main():
         return bundle
 
     for package in PACKAGES:
-        inv = inventory_from_bundle(extract(package, inventory=True))
+        selected = extract(package, inventory=True)
+        if package == "scylla-cql-core":
+            core = selected
+        inv = inventory_from_bundle(selected)
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
     completions = completion_paths(driver)
@@ -104,6 +108,9 @@ def main():
             raise RuntimeError("the Cargo selection changed during proof checking")
         summary["reports"][package] = canonical_digest(report)
         items = {f["target_id"]: f for f in report["profiles"][0]["functions"]}
+        if package == "scylla-cql-core":
+            summary["reader_paths"] = reader_paths(core, items)
+            print("CQL reader paths", summary["reader_paths"]["checks"])
         if set(items) != {case.target_id for selection in selections.values() for case in selection.cases}:
             raise ValueError("every annotated definition needs a suite case")
         for suite, selection in selections.items():
@@ -136,7 +143,8 @@ def main():
         model_claims=progress["claims"], progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(time.monotonic() - started, 3),
-        passed=(order["passed"] and launches["passed"] and completions["passed"] and bool(rows)
+        passed=(order["passed"] and launches["passed"] and completions["passed"]
+                and summary["reader_paths"]["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]),
     )
     write(root / "summary.json", summary)
