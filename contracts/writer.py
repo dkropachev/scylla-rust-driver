@@ -174,6 +174,16 @@ def full_buffer(unit):
     return unit["freshness"]["source_fingerprint"] == sha256(GETTER.encode()).hexdigest()
 
 
+def _getter_target(frame, slots):
+    # The standalone CQL capture has a different crate disambiguator.
+    # Compare both uses in the driver against the checked stream setter.
+    setter, = [b for b in slots["source_receipt"]["effects"]["blocks"]
+               if b.get("callee") == "scylla_cql::frame::SerializedRequest::set_stream"]
+    lowered, = [b for b in frame["poll_blocks"] if b.get("callee") == GET_DATA]
+    crate, _ = setter["def_hash"].split("-")
+    return lowered["def_hash"] if lowered["def_hash"].startswith(crate + "-") else None
+
+
 def correspondence(inventory, cql):
     # Follow the sender/receiver pair, the reservation and submission paths,
     # and both the router's explicit fail_all and its guard fallback.
@@ -190,6 +200,7 @@ def correspondence(inventory, cql):
     unit = getter(cql)
     call, = [b for b in frame["blocks"] if b.get("callee") == GET_DATA]
     require(call["facts"]["crate"] == "scylla_cql" and call["def_hash"]
+            and call["def_hash"] == _getter_target(frame, units["slots"])
             and unit["source"]["begin"]["file"] == str(CQL_FRAME), "unexpected get_data target")
     _span(unit)  # Recheck the selected fingerprint against the working tree.
     require(full_buffer(unit), "writer must borrow the entire published frame")
@@ -268,6 +279,15 @@ def main():
     cql = inventory_rust(ROOT / "Cargo.toml", package="scylla-cql", target_dir=target)
     checks = correspondence(inventory, cql)
     checks["controls"] = controls(out, target)
+    _, frame = writer_frame(inventory)
+    original = checks["getter"]["call"]
+    _, method = original.split("-")
+    for label, changed in (("substituted_crate", "other-" + method), ("substituted_method", original + "0")):
+        altered = [dict(b, def_hash=changed) if b.get("callee") == GET_DATA else b
+                   for b in frame["poll_blocks"]]
+        require(_getter_target(dict(frame, poll_blocks=altered), selected(inventory)["slots"]) != original,
+                "accepted " + label)
+        checks["controls"][label] = changed
     evidence = out / "source.json"
     evidence.write_text(json.dumps(checks, indent=2) + "\n")
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
