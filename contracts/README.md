@@ -858,6 +858,12 @@ include scheduling variation on a shared host, so they cannot isolate
 the cost of the additional local OR on a loss. The test hook compiles out
 of production.
 
+## Writer queue and flush service
+
+[Writer service](WRITER.md) covers admission order, queued permits,
+partial writes, failure propagation and the frame bound before a flush.
+It includes the saturated writer comparison and proof commands.
+
 ## Bounded synchronous work
 
 [Work in one request poll](POLL_WORK.md) describes the per-frame costs,

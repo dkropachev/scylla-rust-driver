@@ -1,0 +1,121 @@
+-- Observe one published frame. Count writes, not scheduler ticks or bytes.
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, Choice, first, second, compose, now, descend, absent
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌≤◌, ◌<◌
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl
+
+pub data Phase : Type 0 where
+  queued : ℕ → Phase       -- older frames including an in-progress write
+  buffered : ℕ → Phase     -- additional frames allowed before flush
+
+abbrev pub rank : Phase → ℕ
+rank (queued n) = n + 65
+rank (buffered n) = suc n
+
+-- Receive, a possible preceding flush, wakeups, and a complete write_all
+-- of one frame are a single service opportunity. After the target write,
+-- every additional write spends a credit. Early flush is always legal.
+pub data Step : Phase → Phase → Type 0 where
+  older : (n : ℕ) → Step (queued (suc n)) (queued n)
+  target : (n : ℕ) → n < 64 → Step (queued zero) (buffered n)
+  more : (n : ℕ) → Step (buffered (suc n)) (buffered n)
+
+pub decreases : {p q : Phase} → Step p q → rank q < rank p
+decreases (older n) = omega
+decreases (target n cap) = omega
+decreases (more n) = omega
+
+pub data Prefix (p : Phase) : Phase → ℕ → Type 0 where
+  start : Prefix p p zero
+  extend : {q r : Phase} → {k : ℕ} → Prefix p q k → Step q r → Prefix p r (suc k)
+
+remaining : {p q : Phase} → {k : ℕ} → Prefix p q k → k + rank q ≤ rank p
+remaining start = omega
+remaining (extend p s) = omega (remaining p, decreases s)
+
+-- The queue has at most 1023 predecessors plus one outside the queue.
+pub bound : (n k : ℕ) → n ≤ 1024 → (q : Phase) → Prefix (queued n) q k → k ≤ 1088
+bound n k h (queued i) p = omega (remaining p)
+bound n k h (buffered i) p = omega (remaining p)
+
+pub tail_bound : (n k : ℕ) → n < 64 → (q : Phase) → Prefix (buffered n) q k → k ≤ 63
+tail_bound n k h (queued i) p = omega (remaining p)
+tail_bound n k h (buffered i) p = omega (remaining p)
+
+pub data Result (live : Phase → ℕ → Type 0) (flushed failed : ℕ → Type 0) :
+    Phase → ℕ → Type 0 where
+  written : {p q : Phase} → {t : ℕ} → Step p q → live q t → Result live flushed failed p t
+  drain : {n t : ℕ} → flushed t → Result live flushed failed (buffered n) t
+  error : {p : Phase} → {t : ℕ} → failed t → Result live flushed failed p t
+
+pub data Budget (live : Phase → ℕ → Type 0) (flushed failed : ℕ → Type 0)
+    (r t : ℕ) : Type 0 where
+  under : (p : Phase) → rank p ≤ r → live p t → Budget live flushed failed r t
+  done : Choice flushed failed t → Budget live flushed failed r t
+
+mod _ (live : Phase → ℕ → Type 0) (flushed failed : ℕ → Type 0) where
+  lower : (p : Phase) → (r : ℕ) → rank p ≤ suc r → (t : ℕ) →
+    Result live flushed failed p t → Budget live flushed failed r t
+  lower p r h t (written s next) = under _ (omega (decreases s)) next
+  lower p r h t (drain ok) = done (first ok)
+  lower p r h t (error err) = done (second err)
+
+  consume : ((p : Phase) → Leads (live p) (Result live flushed failed p)) →
+    (r : ℕ) → Leads (Budget live flushed failed (suc r)) (Budget live flushed failed r)
+  consume service r t (done outcome) = now (done outcome)
+  consume service r t (under p h state) =
+    compose (service p) (λ u q. now (lower p r h u q)) t state
+
+  finish : (t : ℕ) → Budget live flushed failed zero t → Choice flushed failed t
+  finish t (done outcome) = outcome
+  finish t (under (queued n) h state) = absurd omega
+  finish t (under (buffered n) h state) = absurd omega
+
+  pub writer : ((p : Phase) → Leads (live p) (Result live flushed failed p)) →
+    (n : ℕ) → n ≤ 1024 → Leads (live (queued n)) (Choice flushed failed)
+  writer service n h t state =
+    compose (descend (Budget live flushed failed) (consume service) 1089)
+      (λ u b. now (finish u b)) t (under (queued n) omega state)
+
+abbrev off : ℕ → Type 0
+off t = false ≡ true
+
+neither : (t : ℕ) → Choice off off t → false ≡ true
+neither t (first p) = p
+neither t (second p) = p
+
+-- Without the cutoff a one-slot queue can refill at each write.
+-- The target stays buffered with no limit on the batch length.
+pub data Batch : Type 0 where
+  openBatch : ℕ → Batch
+  resolved : Batch
+
+pub data Unlimited : Batch → Batch → Type 0 where
+  refill : (n : ℕ) → Unlimited (openBatch (suc n)) (openBatch (suc (suc n)))
+  stop : (n : ℕ) → Unlimited (openBatch (suc n)) resolved
+
+abbrev trace : ℕ → Batch
+trace t = openBatch (suc t)
+
+abbrev complete : Batch → Type 0
+complete (openBatch n) = false ≡ true
+complete resolved = true ≡ true
+
+pub starvation : ((t : ℕ) → Unlimited (trace t) (trace (suc t))) ×
+  (Eventually (λ t. complete (trace t)) zero → false ≡ true)
+starvation = (refill, absent (λ t p. p) zero)
+
+-- If the first write never settles, admission alone cannot imply a flush.
+abbrev blocked : Phase → ℕ → Type 0
+blocked (queued n) t = true ≡ true
+blocked (buffered n) t = off t
+
+noWrite : (t : ℕ) → Result blocked off off (queued zero) t → false ≡ true
+noWrite t (written (target n h) p) = p
+noWrite t (error p) = p
+
+pub stalled : blocked (queued zero) zero ×
+  (Leads (blocked (queued zero)) (Result blocked off off (queued zero)) → false ≡ true) ×
+  (Eventually (Choice off off) zero → false ≡ true)
+stalled = (refl, λ service. absent noWrite zero (service zero refl), absent neither zero)
