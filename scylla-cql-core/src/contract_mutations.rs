@@ -31,3 +31,25 @@ fn missing_consume<'a>(
     let (ret, _rest) = buf.split_at(count);
     Ok(ret)
 }
+
+#[cpp_contracts_macros::contract(
+    requires(zeros <= 64),
+    ensures(result >= 1 && result <= 9 &&
+        if zeros == 64 { result == 1 } else {
+            if zeros < 8 { result == 9 } else {
+                (result - 1) * 7 < 64 - zeros && 64 - zeros <= result * 7
+            }
+        })
+)]
+fn wrong_width(zeros: u32) -> u32 {
+    let width = (640 - 9 * zeros) >> 6;
+    if width == 0 { 1 } else { width }
+}
+
+#[cpp_contracts_macros::contract(
+    requires(extra <= 8),
+    ensures(result == if extra == 8 { 0 } else { 255u8 >> extra })
+)]
+fn wrong_mask(extra: u32) -> u8 {
+    if extra == 8 { 0 } else { 0xfeu8 >> extra }
+}

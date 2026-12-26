@@ -277,16 +277,40 @@ fn zig_zag_decode(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
+// One to eight bytes carry seven data bits per byte. The ninth-byte
+// form has a full 0xff header and all eight bytes of the original value.
+#[cpp_contracts_macros::contract(
+    requires(zeros <= 64),
+    ensures(result >= 1 && result <= 9 &&
+        if zeros == 64 { result == 1 } else {
+            if zeros < 8 { result == 9 } else {
+                (result - 1) * 7 < 64 - zeros && 64 - zeros <= result * 7
+            }
+        })
+)]
+fn vint_width(zeros: u32) -> u32 {
+    let width = (639 - 9 * zeros) >> 6;
+    if width == 0 { 1 } else { width }
+}
+
+#[cpp_contracts_macros::contract(
+    requires(extra <= 8),
+    ensures(result == if extra == 8 { 0 } else { 255u8 >> extra })
+)]
+fn vint_payload_mask(extra: u32) -> u8 {
+    if extra == 8 { 0 } else { 0xffu8 >> extra }
+}
+
 pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     let mut v = v;
-    let mut number_of_bytes = (639 - 9 * v.leading_zeros()) >> 6;
+    let mut number_of_bytes = vint_width(v.leading_zeros());
     if number_of_bytes <= 1 {
         return buf.put_u8(v as u8);
     }
 
     if number_of_bytes != 9 {
         let extra_bytes = number_of_bytes - 1;
-        let length_bits = !(0xff >> extra_bytes);
+        let length_bits = !vint_payload_mask(extra_bytes);
         v |= (length_bits as u64) << (8 * extra_bytes);
     } else {
         buf.put_u8(0xff);
@@ -300,15 +324,13 @@ pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Erro
     let extra_bytes = first_byte.leading_ones() as usize;
 
     let mut v = if extra_bytes != 8 {
-        let first_byte_bits = first_byte & (0xffu8 >> extra_bytes);
+        let first_byte_bits = first_byte & vint_payload_mask(extra_bytes as u32);
         (first_byte_bits as u64) << (8 * extra_bytes)
     } else {
         0
     };
 
-    let extra = buf
-        .split_off(..extra_bytes)
-        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+    let extra = read_raw_bytes(extra_bytes, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
     let mut be_bytes = [0; 8];
     be_bytes[8 - extra_bytes..].copy_from_slice(extra);
     v += u64::from_be_bytes(be_bytes);
@@ -351,6 +373,39 @@ fn wrong_round_trip(v: i64) -> i64 {
 #[cpp_contracts_macros::contract(ensures(result == v))]
 fn wrong_reverse(v: u64) -> u64 {
     zig_zag_encode(zig_zag_decode(v) ^ i64::MIN)
+}
+
+#[test]
+fn vint_header_lengths_and_truncated_suffixes() {
+    for zeros in 0..=64 {
+        let previous = (639 - 9 * zeros) >> 6;
+        assert_eq!(vint_width(zeros), previous.max(1));
+    }
+    for first in 0u8..=255 {
+        let extra = first.leading_ones() as usize;
+        let expected_mask = if extra == 8 { 0 } else { 0xff >> extra };
+        assert_eq!(vint_payload_mask(extra as u32), expected_mask);
+        let data = [first, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        for available in 0..=extra {
+            let mut cursor = &data[..1 + available];
+            let result = unsigned_vint_decode(&mut cursor);
+            if available < extra {
+                assert_eq!(
+                    result.unwrap_err().kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                );
+                assert!(std::ptr::eq(cursor, &data[1..1 + available]));
+            } else {
+                let expected = data[1..1 + extra]
+                    .iter()
+                    .fold(u64::from(first & expected_mask), |v, b| {
+                        (v << 8) | u64::from(*b)
+                    });
+                assert_eq!(result.unwrap(), expected);
+                assert!(cursor.is_empty());
+            }
+        }
+    }
 }
 
 #[test]

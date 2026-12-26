@@ -15,6 +15,10 @@ SUITES = {
         ("token-bias", "scylla::routing::sharding::bias_token", "wrong_bias", [0]),
         ("timeout-floor", "scylla::client::driver_config::positive_timeout", "missing_floor", [0]),
     ),
+    "vint": (
+        ("vint-width", "scylla_cql_core::frame::types::vint_width", "wrong_width", [0]),
+        ("vint-mask", "scylla_cql_core::frame::types::vint_payload_mask", "wrong_mask", [0]),
+    ),
     "cursor": (
         ("raw-bytes", "scylla_cql_core::frame::types::read_raw_bytes", "missing_consume", [1, 2]),
     ),

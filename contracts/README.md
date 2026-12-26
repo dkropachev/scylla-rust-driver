@@ -323,3 +323,14 @@ negative case selects a ready slot and would release the reservation
 prematurely on tag 1. The proof observes the discriminant under the
 existing shared borrow. The subsequent tracker mutation and lock release
 still require their own correspondence checks.
+
+## VInt wire format
+
+The `vint` suite checks the production encoder's width for every possible
+leading-zero count, including zero input and the nine-byte escape form.
+The encoder and decoder share the checked payload mask for zero to eight
+continuation bytes. The decoder consumes the suffix through `read_raw_bytes`.
+The mutations change the width numerator and remove one payload bit.
+Unit tests cover all first-byte values and all shorter suffix lengths.
+These helper proofs leave byte assembly, buffer writes and the complete
+VInt round trip to differential tests.
