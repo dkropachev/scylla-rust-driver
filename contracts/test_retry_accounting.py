@@ -4,7 +4,10 @@ from copy import deepcopy
 
 from cpp_contracts.rust_frontend.refinement import rust_source
 
-from retry_accounting import check_launch, select_launch, _drops, _fiber, _helpers, _units
+from retry_accounting import (
+    DEFAULT_SESSION, FACTORIES, RETRY, _drops, _factory, _fiber, _helpers, _units, check_launch, select_launch,
+)
+from timeout_evidence import ROOT
 from speculation_refinement import _correspondence
 
 
@@ -19,6 +22,26 @@ def check_retry_rejections(driver):
             rejected[name] = str(error)
             return
         raise AssertionError("accepted " + name)
+
+    # Exercise body and compiler target checks separately. A source
+    # freshness failure cannot satisfy either of these controls.
+    definitions = {u["source_receipt"]["def_path"]: u for u in driver["profiles"][0]["definitions"]}
+    constructor = definitions[DEFAULT_SESSION + "::new"]
+    for module, (name, value, _) in FACTORIES.items():
+        factory = definitions[f"<policies::retry::{module}::{name}Policy as {RETRY}RetryPolicy>::new_session"]
+        begin, end = (factory["source"][key] for key in ("begin", "end"))
+        text = (ROOT / begin["file"]).read_bytes().replace(b"\r\n", b"\n")
+        body = text[begin["offset"]:end["offset"]].decode()
+        dependencies = deepcopy(factory["dependencies"])
+        _factory(module, body, dependencies, constructor)
+        other = "fallthrough" if module == "default" else "default"
+        reject(module + "-wrong-session", _factory, module, body.replace(value, FACTORIES[other][1]),
+               dependencies, constructor)
+        if module == "default":
+            dependencies[0]["target_id"] = factory["target_id"]
+        else:
+            dependencies.insert(0, dict(kind="internal", qualified_name=constructor["qualified_name"]))
+        reject(module + "-wrong-dependency", _factory, module, body, dependencies, constructor)
 
     session = deepcopy(units["session"])
     session["effects"]["blocks"][0]["callee"] = "std::option::Option::<T>::insert"
