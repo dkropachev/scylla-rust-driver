@@ -47,6 +47,34 @@ def check_rejections(inventory):
     if request_paths(data)["passed"]:
         raise AssertionError("a different permit passed")
 
+    from cpp_contracts.rust_frontend.progress import check_poll_progress
+    from awaits import QUEUE, RESPONSE, SELECTION, retry_rank
+
+    def coroutine(suffix):
+        unit, = [u for u in inventory["profiles"][0]["definitions"] if u["qualified_name"].endswith(suffix)]
+        return deepcopy(min(unit["source_receipt"]["coroutines"], key=lambda f: len(f["def_path"])))
+
+    outer = coroutine("RouterHandle::send_request")
+    first = next(b for b in outer["poll_blocks"] if b.get("saved_pin"))
+    first["saved_pin"]["field"] += 1
+    if check_poll_progress(outer, {3: QUEUE, 4: RESPONSE})["status"] == "conditional":
+        raise AssertionError("cancellation of another field passed")
+
+    outer = coroutine("RouterHandle::send_request")
+    done, = [b for b in outer["poll_blocks"] if b.get("result_variant") == "Ready"]
+    done.update(kind="goto", successors=[done["block"]])
+    if check_poll_progress(outer, {3: QUEUE, 4: RESPONSE})["status"] == "conditional":
+        raise AssertionError("nonterminating Ready continuation passed")
+
+    frame = coroutine("speculative_execution::execute")
+    choice = check_poll_progress(frame, {3: SELECTION}, one_step=True)
+    routes = launch_order(inventory)["paths"]
+    for path in routes["paths"]:
+        if path["route"] == "spent":
+            path["route"] = "launch"
+    if retry_rank(choice, routes)["status"] != "unsupported":
+        raise AssertionError("a spent timer counted as a launch passed")
+
     data, reserve = altered_coroutine(inventory, "speculative_execution::execute", "::reserve_retry")
     reserve["args"] = [{"copy": [1, 0]}]
     if launch_order(data)["passed"]:

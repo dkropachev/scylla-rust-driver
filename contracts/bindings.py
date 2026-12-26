@@ -33,20 +33,20 @@ LAUNCH = ((SPEC + "execute", SPEC + "reserve_retry"), (SPEC + "execute", SPEC + 
 # Each entry specifies the required compiler edges, concrete observations
 # and remaining refinement obligations. None of the latter are axioms.
 PROTOCOLS = {
-    "capacity": (HANDOFF, ("request_paths",),
+    "capacity": (HANDOFF, ("request_paths", "live_awaits"),
                  "Tokio permit queue, service order, notification and closure semantics"),
-    "response": (HANDOFF + CLAIM + CLOSE + DELIVER, ("request_paths", "slot_loops", "completion_paths",
+    "response": (HANDOFF + CLAIM + CLOSE + DELIVER, ("request_paths", "live_awaits", "slot_loops", "completion_paths",
                                                    "stream_order", "ownership_paths", "stream_model", "shutdown_publication"),
                  "transport matching and failure detection, slot identity and visibility"),
     "shutdown": (CLAIM + CLOSE, ("slot_loops", "stream_order", "stream_model", "shutdown_publication"),
                  "OnceLock publication, cross-location visibility and mutex handoff"),
-    "repoll": (POLLING + DELIVER + CLOSE, ("request_paths", "ownership_paths", "completion_paths",
+    "repoll": (POLLING + DELIVER + CLOSE, ("request_paths", "live_awaits", "ownership_paths", "completion_paths",
                                          "stream_order", "slot_loops", "stream_model"),
                "runtime wake delivery, task identity and executor scheduling"),
     "cancellation": (CANCEL + DELIVER + CLEAR, ("ownership_paths", "completion_paths", "slot_loops",
                                               "request_paths", "stream_order", "stream_model"),
                      "unwinding, final connection destruction and protocol generation matching"),
-    "speculation": (LAUNCH, ("launch_order",),
+    "speculation": (LAUNCH, ("launch_order", "live_awaits"),
                     "select closure, fused timers, attempt accounting and saved values across polls"),
 }
 

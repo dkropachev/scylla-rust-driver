@@ -496,6 +496,31 @@ These observations cover entry to return or suspension. This does not
 prove channel or executor semantics, queue fairness or the correspondence
 between Rust execution and the infinite progress traces.
 
+## Conditional live control flow
+
+Both jobs retain `awaits.json`. The checker follows the pin from each
+lowered frame field into poll and checks normal cancellation drops.
+It compares the normal calls, discriminant choices and outcomes of
+promoted and generated MIR between poll boundaries. It checks eventual
+Ready for both request futures, including arbitrarily many spurious
+repolls. Each await has separate resolution, wake issuance, delivery
+and scheduling premises. Dropping each premise produces a reachable
+infinite starvation cycle. A successful response and an error both
+count as Ready. The check assumes a live task, valid registration,
+sticky resolution and normal termination of calls and destructors.
+
+The selection future has a weaker goal of returning or reaching the
+next selection after Ready. Each generated continuation must match an
+origin-checked path. For every backedge the checker bounds the change
+in `2 * retries + active + armed` over natural numbers. A launch spends
+a retry and adds one task. A completed attempt removes one task. Plan
+exhaustion can discard extra retries. A spent timer consumes its armed
+bit and cannot fire again without a reset. These steps strictly decrease
+the rank even for a spent timer. This argument requires the stated
+FuturesUnordered, fused timer, branch selection and counter assumptions.
+Their implementation and the full Rust correspondence to the separate
+AnTT protocol theorems remain open.
+
 ## Stream safety model
 
 The bounded job retains `lifecycle.json` with the reachable per-ID state

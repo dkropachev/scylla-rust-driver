@@ -16,6 +16,7 @@ from cpp_contracts.suites import Suite
 from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
+from awaits import live_awaits
 from bindings import bind_claims
 from inventory import PACKAGES, backlog
 from decisions import decision_paths
@@ -88,6 +89,12 @@ def save_summary(root, summary):
     lines.append(f"- Unmatched planned targets {len(summary['coverage']['gaps'])}")
     if summary["remaining_suites"]:
         lines.append("- Unfinished suites " + ", ".join(summary["remaining_suites"]))
+    lines += ["", "## Live control flow", "",
+              "The [poll paths](awaits.json) cover uncancelled invocations under the listed runtime premises.",
+              ""]
+    for name, result in summary["live_awaits"]["checks"].items():
+        lines.append(f"- {name} — {result['status']}, {result['cycles']} premise omission cycles, "
+                     f"{result['steps']} ranked or terminal paths")
     lines += ["", "## Conditional models", "",
               f"The [cursor model](readers/report.json) has {len(summary['reader_model']['claims'])} "
               f"theorems. Model checks passed {summary['reader_model']['passed']}.", "",
@@ -186,6 +193,9 @@ def main():
     print("shutdown publication and two weaker fences", visibility["passed"])
     launches = launch_order(driver)
     print("speculative launch order", launches["status"])
+    live = live_awaits(driver, requests, launches)
+    write(root / "awaits.json", live)
+    print("live poll paths and retry rank", live["passed"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
@@ -194,10 +204,14 @@ def main():
         "scope": args.scope, "source_revision": coverage["source_revision"],
         "verifier_revision": revision,
         "budget_seconds": args.budget_seconds, "remaining_suites": list(SUITES),
-        "guarantee": ("Selected source contracts and Rattle correspondence. Progress is model-only."
+        "guarantee": ("Selected source contracts and Rattle correspondence. Live control flow is conditional on runtime premises."
                       if args.scope == "full" else "Source kernels only. Rattle correspondence remains open."),
         "coverage": coverage, "stream_order": order, "launch_order": launches,
         "shutdown_publication": visibility,
+        "live_awaits": {"digest": canonical_digest(live), "passed": live["passed"],
+                        "checks": {k: {"status": r["status"], "cycles": len(r.get("omitted", {})),
+                                       "steps": len(r.get("steps", []))}
+                                   for k, r in live["checks"].items()}},
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
         "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
                          "claims": cursor["claims"]},
@@ -297,7 +311,7 @@ def main():
     src = ROOT / "scylla/src"
     progress = verify_progress_model(
         ROOT / "contracts/Progress.antt", CLAIMS, lock, root / "progress", tools,
-        context=[ROOT / "contracts/progress.py", src / "network/connection.rs",
+        context=[ROOT / "contracts/progress.py", ROOT / "contracts/awaits.py", src / "network/connection.rs",
                  src / "network/connection/stream_slots.rs", src / "policies/speculative_execution.rs"],
     )
     claims = bind_claims(progress, driver, summary)
@@ -315,7 +329,7 @@ def main():
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
         passed=(full_ok and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
-                and safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
+                and safety["passed"] and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]

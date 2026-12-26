@@ -64,7 +64,7 @@ def main():
     src = ROOT / "scylla/src"
     report = verify_progress_model(
         ROOT / "contracts/Progress.antt", CLAIMS, args.verifier / "environment/toolchain.lock.json",
-        args.output, tools, context=[__file__, src / "network/connection.rs",
+        args.output, tools, context=[__file__, ROOT / "contracts/awaits.py", src / "network/connection.rs",
                                      src / "network/connection/stream_slots.rs",
                                      src / "policies/speculative_execution.rs"],
     )
