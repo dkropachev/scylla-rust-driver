@@ -41,7 +41,7 @@ async fn a_delivered_wake_does_not_poll_the_waiter() {
     setup_tracing();
     let (router, mut guard) = router();
     let mut first = Box::pin(router.send_request(request()));
-    let mut queued = Box::pin(router.send_request(request()));
+    let mut queued = std::pin::pin!(router.send_request(request()));
     let runnable = Arc::new(Runnable::default());
     let waker = Waker::from(runnable.clone());
     let cx = &mut Context::from_waker(&waker);
