@@ -100,6 +100,21 @@ enum SlotState {
     Orphaned,
 }
 
+// A cancelled waiter must retain its reservation until the late response.
+// The logical tag is the variant index in SlotState, independent of layout.
+#[inline]
+#[cpp_contracts_macros::contract(ensures(result == (state.tag == 1)))]
+fn needs_orphan_tracking(state: &SlotState) -> bool {
+    matches!(state, SlotState::Waiting(_))
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (state.tag == 1)))]
+fn premature_release(state: &SlotState) -> bool {
+    matches!(state, SlotState::Ready(_))
+}
+
 impl StreamSlots {
     pub(super) fn new() -> Self {
         Self {
@@ -351,7 +366,7 @@ impl AllocatedStream<'_> {
 impl Drop for AllocatedStream<'_> {
     fn drop(&mut self) {
         let mut state = self.streams.slot(self.id).lock().unwrap();
-        if matches!(*state, SlotState::Waiting(_)) {
+        if needs_orphan_tracking(&state) {
             // The reader releases the stream id when the response arrives.
             *state = SlotState::Orphaned;
             self.streams.orphans.lock().unwrap().insert(self.id);

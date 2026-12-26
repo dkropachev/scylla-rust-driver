@@ -34,6 +34,7 @@ SUITES = {
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
     "streams": (
+        ("orphan", "scylla::network::connection::stream_slots::needs_orphan_tracking", "premature_release", [1]),
         ("claim", "scylla::network::connection::stream_slots::claim_bit", "relaxed_claim", [0, 1]),
         ("unique-winner", "scylla::network::connection::stream_slots::won_claim", "duplicate_claim", [1, 1]),
         ("release", "scylla::network::connection::stream_slots::clear_bit", "wrong_clear", [1, (1 << 64) - 2]),
@@ -59,7 +60,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area == "reset":
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite == "roundtrip":
+        elif suite == "roundtrip" or area == "orphan":
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

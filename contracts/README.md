@@ -316,3 +316,10 @@ case in this bounded job has a checked source contract and an overall
 `unproved` outcome because Rattle did not run. Only the full safety suite
 can return `proved`. The progress checker reports conditional models
 separately and never upgrades a Rust safety verdict.
+
+The `streams` suite also checks the cancellation decision used in
+`AllocatedStream::drop`. Only a waiting slot needs orphan tracking. The
+negative case selects a ready slot and would release the reservation
+prematurely on tag 1. The proof observes the discriminant under the
+existing shared borrow. The subsequent tracker mutation and lock release
+still require their own correspondence checks.
