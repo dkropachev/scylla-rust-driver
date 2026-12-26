@@ -2,6 +2,7 @@
 # Run in the locked proof image. Keep compiler and model evidence separate.
 set -euo pipefail
 cd /driver
+python3 contracts/test_stream_interference.py build/check/interference --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public
 python3 contracts/public_api.py prove build/check/public
