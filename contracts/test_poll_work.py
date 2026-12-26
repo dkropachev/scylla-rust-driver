@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from poll_work import BODIES, BUDGETED, REVIEW, _budget, _frame, _select
+from poll_work import BODIES, BUDGETED, REVIEW, _budget, _frame, _select, _side_effects
 from timeout_evidence import REVIEWED, ROLES, _drops
 
 
@@ -60,6 +60,22 @@ def check_poll_rejections(driver, live):
             _, first, _ = _drops(frame, role)[0]
             frame["drop_blocks"][first]["drop_type"] = "QueryFut"
             reject("wrong checkpoint owner", _drops, frame, role)
+
+    _side_effects(units)
+    role = "await_schema_agreement_with_required_node"
+    handler = deepcopy(units[role])
+    frame, = handler["coroutines"]
+    timer, = [b for b in frame["poll_blocks"] if b.get("callee") == "tokio::time::timeout"]
+    inputs = timer["ownership"]["inputs"]
+    inputs[1] = inputs[0]
+    reject("wrong schema timeout child", _side_effects, {**units, role: handler})
+
+    role = "read_node_schema_version"
+    frame, = deepcopy(units[role]["coroutines"])
+    (tail, _), = _frame(role, frame, units, live)["backedges"]
+    start, = [b for b in frame["poll_blocks"] if b.get("callee") == "std::iter::IntoIterator::into_iter"]
+    frame["poll_blocks"][tail]["successors"] = [start["block"]]
+    reject("restart schema connection iterator", _frame, role, frame, units, live)
 
     role = "execute_raw_with_consistency"
     frame, = deepcopy(units[role]["coroutines"])
