@@ -3666,3 +3666,6 @@ mod tests {
         assert_too_many_orphaned_streams_error(err);
     }
 }
+
+#[cfg(test)]
+mod deadline_tests;

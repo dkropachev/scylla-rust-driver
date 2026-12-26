@@ -297,6 +297,53 @@ mod tests {
     ));
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn zero_retries_drain_after_timer_is_spent() {
+        let policy = SimpleSpeculativeExecutionPolicy {
+            max_retry_count: 0,
+            retry_interval: Duration::from_secs(1),
+        };
+        let result = super::execute(&policy, &EMPTY_CONTEXT, |retry| async move {
+            assert!(!retry);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            IGNORABLE_ERROR.clone()
+        })
+        .await;
+        assert_matches!(
+            result,
+            Err(RequestError::LastAttemptError(
+                RequestAttemptError::UnableToAllocStreamId
+            ))
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn winning_retry_cancels_original_attempt() {
+        let policy = SimpleSpeculativeExecutionPolicy {
+            max_retry_count: 1,
+            retry_interval: Duration::from_secs(1),
+        };
+        let (sender, mut receiver) = tokio::sync::oneshot::channel::<()>();
+        let mut original = Some(sender);
+        let result = super::execute(&policy, &EMPTY_CONTEXT, |retry| {
+            let guard = original.take();
+            async move {
+                if retry {
+                    assert!(guard.is_none());
+                    return Some(Ok(()));
+                }
+                let _sender = guard.unwrap();
+                std::future::pending().await
+            }
+        })
+        .await;
+        result.unwrap();
+        assert_matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_exhausted_plan_with_running_fibers() {
         let policy = SimpleSpeculativeExecutionPolicy {
             max_retry_count: 5,
