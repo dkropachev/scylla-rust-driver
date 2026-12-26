@@ -77,3 +77,28 @@ fn wrong_candidate(start: u16, shard: u16, count: u16) -> u32 {
 fn wrong_range(candidate: u32, end: u16) -> bool {
     (candidate as u16) <= end
 }
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cpp_contracts_macros::contract(
+    ordering(Acquire),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) | bit) && (word & bit) == bit)
+)]
+fn relaxed_claim(word: &AtomicU64, bit: u64) -> u64 {
+    word.fetch_or(bit, Ordering::Relaxed)
+}
+
+#[cpp_contracts_macros::contract(ensures(result == ((previous & bit) == 0)))]
+fn duplicate_claim(previous: u64, bit: u64) -> bool {
+    previous & bit == bit
+}
+
+#[cpp_contracts_macros::contract(
+    ordering(Release),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) & keep))
+)]
+fn wrong_clear(word: &AtomicU64, keep: u64) -> u64 {
+    word.fetch_or(keep, Ordering::Release)
+}

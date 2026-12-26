@@ -192,3 +192,20 @@ git -C "$VERIFIER" show "${rev}:rust/contracts-macros/Cargo.toml" | cmp - "$vend
 git -C "$VERIFIER" show "${rev}:rust/contracts-macros/src/lib.rs" | rustfmt +stable --edition 2021 --style-edition 2024 --emit stdout | cmp - "$vendor/src/lib.rs"
 git -C "$VERIFIER" show "${rev}:LICENSE" | sed '${/^$/d;}' | cmp - "$vendor/LICENSE"
 ```
+
+## Stream bitmap
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/streams --verifier /workspace --suite streams
+```
+
+The claim and release contracts specify the observed word and the update at
+one atomic operation. The winner test examines the word returned by the
+claim. A duplicate allocation, a relaxed claim and a release that sets
+bits each have a negative case. The order check compares compiler-resolved
+orderings. The proofs leave cross-thread synchronization, slot locking,
+selection of a single bit and the lifetime of the allocated stream open.
+
+`cargo +stable test --locked -p scylla --lib stream_slots` exercises every
+bit position, duplicate claims, release and reallocation, real response
+delivery, cancellation and shutdown. The race test can also run under Miri.

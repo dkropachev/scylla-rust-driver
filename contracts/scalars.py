@@ -28,6 +28,11 @@ SUITES = {
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
+    "streams": (
+        ("claim", "scylla::network::connection::stream_slots::claim_bit", "relaxed_claim", [0, 1]),
+        ("unique-winner", "scylla::network::connection::stream_slots::won_claim", "duplicate_claim", [1, 1]),
+        ("release", "scylla::network::connection::stream_slots::clear_bit", "wrong_clear", [1, (1 << 64) - 2]),
+    ),
     "ranges": (
         ("token-shift", "scylla::routing::sharding::shard_for_bits", "wrong_shift", [0, 63, 1]),
         ("first-port", "scylla::routing::sharding::first_candidate", "wrong_candidate", [1024, 0, 2]),

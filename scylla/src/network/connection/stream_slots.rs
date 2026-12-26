@@ -38,6 +38,34 @@ const _: () = {
     assert!(FIRST_SEGMENT_SIZE << (SEGMENT_COUNT - 1) == MAX_IN_FLIGHT_REQUESTS);
 };
 
+// The observed value is the previous word at the atomic operation.
+// No other load can tell the caller whether it won the allocation.
+#[inline]
+#[cpp_contracts_macros::contract(
+    ordering(Acquire),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) | bit) && (word & bit) == bit)
+)]
+fn claim_bit(word: &AtomicU64, bit: u64) -> u64 {
+    word.fetch_or(bit, atomic::Ordering::Acquire)
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(ensures(result == ((previous & bit) == 0)))]
+fn won_claim(previous: u64, bit: u64) -> bool {
+    previous & bit == 0
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(
+    ordering(Release),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) & keep))
+)]
+fn clear_bit(word: &AtomicU64, keep: u64) -> u64 {
+    word.fetch_and(keep, atomic::Ordering::Release)
+}
+
 /// Stream ids of a connection, and the slots through which responses reach the
 /// requests waiting for them.
 ///
@@ -110,8 +138,8 @@ impl StreamSlots {
                 let bit = 1 << used.trailing_ones();
                 // `Acquire` pairs with the `Release` in `release`, so the previous
                 // owner's reset of the slot happens before this request uses it.
-                used = block.fetch_or(bit, atomic::Ordering::Acquire);
-                if used & bit == 0 {
+                used = claim_bit(block, bit);
+                if won_claim(used, bit) {
                     let id = (block_index * BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
                     {
                         let mut state = self.slot(id).lock().unwrap();
@@ -140,7 +168,7 @@ impl StreamSlots {
         let id = id as usize;
         // `Release` makes the slot's reset to `Free` visible to the next owner of
         // the id, see `allocate`.
-        self.used[id / BLOCK_BITS].fetch_and(!(1 << (id % BLOCK_BITS)), atomic::Ordering::Release);
+        clear_bit(&self.used[id / BLOCK_BITS], !(1 << (id % BLOCK_BITS)));
     }
 
     /// Returns the segment holding the slot of stream `id`, and the slot's index in it.
@@ -412,6 +440,25 @@ mod tests {
             let frame = self.receiver.try_recv().unwrap();
             assert_eq!(frame.get_data()[2..4], id.to_be_bytes());
             response
+        }
+    }
+
+    #[test]
+    fn stream_slots_atomic_claim_and_release_match_bitmap_operations() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        for index in 0..64 {
+            let bit = 1u64 << index;
+            for initial in [0, bit, !bit, u64::MAX, 0xaaaa_aaaa_aaaa_aaaa] {
+                let word = AtomicU64::new(initial);
+                let previous = super::claim_bit(&word, bit);
+                assert_eq!(previous, initial);
+                assert_eq!(super::won_claim(previous, bit), initial & bit == 0);
+                assert!(!super::won_claim(super::claim_bit(&word, bit), bit));
+                assert_eq!(super::clear_bit(&word, !bit), initial | bit);
+                assert_eq!(word.load(Ordering::Relaxed), initial & !bit);
+                assert!(super::won_claim(super::claim_bit(&word, bit), bit));
+            }
         }
     }
 
