@@ -10,12 +10,21 @@ from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification.temporal import ProgressClaim, verify_progress_model
 
 from async_paths import require
-from timeout_evidence import CONNECTION, REVIEWED, ROLES, ROOT
+from timeout_evidence import CONNECTION, REVIEWED, ROLES, ROOT, SESSION
 
 COUNTER = "utils::poll_budget::PollBudget"
 CHARGE = "utils::poll_budget::Charge<'_>"
-BUDGETED = {"fiber", "batch", "pages", "fetch"}
+BUDGETED = {"fiber", "batch", "pages", "fetch", "retry_schema_agreement"}
 BODIES = {
+    **{k: SESSION + k for k in ("handle_response_side_effects", "handle_set_keyspace_response", "do_use_keyspace",
+                               "handle_auto_await_schema_agreement", "await_schema_agreement_with_required_node",
+                               "do_refresh_metadata", "retry_schema_agreement", "check_schema_agreement_with_required_node",
+                               "read_node_schema_version", "fetch_connection_schema_version")},
+    "cluster_keyspace": "cluster::worker::Cluster::use_keyspace",
+    "cluster_refresh": "cluster::worker::Cluster::refresh_metadata",
+    "pools": "cluster::state::ClusterState::iter_working_connections_per_node",
+    "internal_query": CONNECTION + "query_unpaged",
+    "internal_raw": CONNECTION + "query_raw_unpaged",
     "new": COUNTER + "::new",
     "charge": COUNTER + "::charge",
     "poll": "<" + CHARGE + " as futures::Future>::poll",
@@ -47,6 +56,21 @@ CQL = {
 
 # Reviewed fragments include opaque iterator and CQL bodies. See POLL_WORK.md.
 REVIEW = {
+    "handle_response_side_effects": "0796cdd4b8dfb9f1fb412f94791fd0757b270867b0491f28ba75f0616ee26946",
+    "handle_set_keyspace_response": "5d118e74b69be18fcb74103916f53997791aa50b17336b6a73cdd524fe79d58d",
+    "do_use_keyspace": "23bd5743b5b9cc849650b92b917862cab92aaf371f0c245922a2815575dd1881",
+    "handle_auto_await_schema_agreement": "b07a70e6c90b3ccee9a894e23e93ece8a420b5162caf4ca9d95a75ade319edda",
+    "await_schema_agreement_with_required_node": "6d6626470f60a31cc0c8c28edd2725998f4510f5c63182e14f20f9c23b36955d",
+    "do_refresh_metadata": "7ad0afcdd4faa990369a04a9a8d5d4c3b0b36a74a642b586ccf6233f68de82dd",
+    "retry_schema_agreement": "9dba99d2c79d6b02876cb8d01a8e59cb93f1c118e34b600ab82b13eb7accd64d",
+    "check_schema_agreement_with_required_node": "de47a0605a7ab9da40215ae75fb79fcc23182370ed5589545a26b2735d2c0e7b",
+    "read_node_schema_version": "07b4abbcbaa211ff0b42101069bcf2e001d9db7246113f9fcc10984169a11b95",
+    "fetch_connection_schema_version": "b7bcb09bf2f8700a78dac0eebaa3a59ecce2b730b8a08b7520ac46341e14a736",
+    "cluster_keyspace": "6bb4992fec24df3b183dd29068a585886f1051d117d9ac6da55898a4c7b749d2",
+    "cluster_refresh": "baf7ca1cf61bb1797d2ee0dad0adf8ec7a61336f4c1ad852421db4fe1d6b0e25",
+    "pools": "ffb1f6b33a8f046585476a11d82fd63be88178bdedd82b12374d462d7428b37b",
+    "internal_query": "550b0f353d0ba8c9b3f47d5277224564ad95369221e55ea30ec5eab0f5d05345",
+    "internal_raw": "9377204936bf042b74fd7dec976583305fd7bd86a9d6f3b9dc6c122de72b4c7f",
     "new": "50d70c36726b28ef64fa395e8e572620f784c4b12ad449aaff3168e97a725124",
     "charge": "b72689e0019ee0c0b08126390e0a760a3652038c6ead1ee2c9e87f39bcf2ae81",
     "poll": "1666193dc5eea09573ce5d3a9d095cb441c2bfea406b52718bef896c74fee8ed",
@@ -300,13 +324,15 @@ def _frame(role, frame, units, live):
     elif role == "execute_raw_with_consistency":
         _reprepare(blocks, graph, backedges)
         rank, cuts = 1, backedges
-    elif role == "prepare_batch":
-        require(len(backedges) == 2 and all(blocks[j].get("callee") == "std::iter::Iterator::next"
-                                            for _, j in backedges), "unexpected batch iteration")
+    elif role in ("prepare_batch", "read_node_schema_version"):
+        count = 2 if role == "prepare_batch" else 1
+        require(len(backedges) == count and all(blocks[j].get("callee") == "std::iter::Iterator::next"
+                                                for _, j in backedges), "unexpected iterator recurrence")
         init = [i for i in graph if blocks[i].get("callee") == "std::iter::IntoIterator::into_iter"]
-        require(len(init) == 2 and all(i not in _reachable(graph, blocks[i]["normal"]) for i in init),
-                "reinitialized batch iterator")
-        rank, cuts = "distinct statements to prepare + batch length", backedges
+        require(len(init) == count and all(i not in _reachable(graph, blocks[i]["normal"]) for i in init),
+                "reinitialized iterator")
+        rank = "distinct statements to prepare + batch length" if count == 2 else "connection snapshot length"
+        cuts = backedges
     elif role == "spec":
         proof = live["checks"]["retry_rank"]
         require(len(backedges) == 1 and proof["status"] == "conditional" and proof["steps"]
@@ -317,6 +343,61 @@ def _frame(role, frame, units, live):
     return dict(source=frame["def_hash"], backedges=backedges, cuts=cuts, rank=rank, checkpoint=checkpoint,
                 segment_blocks=length, poll_blocks=(rank + 1) * length if isinstance(rank, int) else None,
                 drop_blocks=_segments(_graph(frame["drop_blocks"])))
+
+
+def _side_effects(units):
+    """Follow inline response handling through the timeout and its check factory."""
+    links = []
+    for parent, child in (
+        ("run_request", "handle_response_side_effects"),
+        ("handle_response_side_effects", "handle_set_keyspace_response"),
+        ("handle_set_keyspace_response", "do_use_keyspace"),
+        ("do_use_keyspace", "cluster_keyspace"),
+        ("handle_response_side_effects", "handle_auto_await_schema_agreement"),
+        ("handle_auto_await_schema_agreement", "await_schema_agreement_with_required_node"),
+        ("handle_auto_await_schema_agreement", "do_refresh_metadata"),
+        ("do_refresh_metadata", "cluster_refresh"),
+        ("await_schema_agreement_with_required_node", "retry_schema_agreement"),
+        ("check_schema_agreement_with_required_node", "read_node_schema_version"),
+        ("read_node_schema_version", "fetch_connection_schema_version"),
+        ("fetch_connection_schema_version", "internal_query"),
+        ("internal_query", "internal_raw"),
+        ("internal_raw", "query_raw_with_consistency"),
+    ):
+        target = units[child]
+        (frame, call), = [(f, b) for f in units[parent]["coroutines"] for b in f["poll_blocks"]
+                          if b.get("def_hash") == target["def_hash"] and b.get("callee") == target["def_path"]]
+        blocks = frame["poll_blocks"]
+        require(call["block"] in _graph(blocks, resume=True), "unreachable side effect")
+        report = _await_paths(frame, direct_drop=False)
+        require(report["status"] == "linked", "unlinked side effect")
+        state, = [s for s in report["states"] if "async fn body of " + target["def_path"] in s["lowered_type"]]
+        if child == "retry_schema_agreement":
+            timer = blocks[call["normal"]]
+            require(timer["callee"] == "tokio::time::timeout"
+                    and timer["ownership"]["inputs"][1] == ["move", call["ownership"]["term"]["dest"]]
+                    and state["lowered_type"].startswith("tokio::time::Timeout<"), "wrong schema timeout child")
+            check, delay = sorted(frame["closures"], key=lambda c: c["def_path"])
+            require(check["blocks"][0]["def_hash"] == units["check_schema_agreement_with_required_node"]["def_hash"]
+                    and delay["blocks"][0]["callee"] == "tokio::time::sleep", "wrong schema check or interval")
+        elif child == "read_node_schema_version":
+            outer, = [f for f in units[parent]["coroutines"] if f != frame]
+            calls = outer["poll_blocks"]
+            snapshot, = [b for b in calls if b.get("def_hash") == units["pools"]["def_hash"]]
+            join, = [b for b in calls if b.get("callee") == "futures::future::join_all"]
+            mapped, = [b for b in calls if b.get("callee") == "std::iter::Iterator::map"
+                       and b["normal"] == join["block"]]
+            source = mapped["ownership"]["term"]["dest"]
+            argument, = join["ownership"]["inputs"]
+            joined, = _await_paths(outer, direct_drop=False)["states"]
+            require(snapshot["block"] in _graph(calls, resume=True)
+                    and join["ownership"]["statements"][-1] == ["assign", argument[1], [["move", source]]]
+                    and joined["lowered_type"].startswith("futures::future::JoinAll<")
+                    and "read_node_schema_version<std::vec::IntoIter<" in state["lowered_type"],
+                    "schema checks require a finite pool snapshot")
+        links.append(dict(parent=parent, child=child, frame=frame["def_hash"], call=call["block"],
+                          poll=state["repoll"]))
+    return links
 
 
 def inspect_work(driver, cql, scan, live):
@@ -336,7 +417,7 @@ def inspect_work(driver, cql, scan, live):
     for role in ("fill", "next", "response", "cancel", "serialize"):
         effects = units[role]["effects"]
         synchronous[role] = _segments(_graph(effects["blocks"]))
-    return dict(source_revision=revision, frames=frames, synchronous=synchronous,
+    return dict(source_revision=revision, frames=frames, synchronous=synchronous, side_effects=_side_effects(units),
                 scan=canonical_digest(scan), retry=canonical_digest(live["checks"]["retry_rank"]),
                 reviewed={**REVIEWED, **REVIEW}, serialization=SERIALIZATION,
                 codecs={k: v["def_hash"] for k, v in codecs.items()})

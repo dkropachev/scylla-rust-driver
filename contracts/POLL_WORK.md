@@ -31,6 +31,8 @@ state discriminant and branch tags must be valid.
 | Request fiber | At most 32 Ready charges across same-target and next-target retries, including failures to acquire a connection. A plan can be infinite if each individual next call returns. |
 | Connection batch | At most 32 Ready charges across repeated Unprepared responses, including lookup and reprepare. |
 | Session and single-connection paging workers | At most 32 Ready charges per worker poll, even if producer and consumer always keep up. |
+| Schema agreement | At most 32 Ready charges per poll of the retry loop. Every disagreement and transient failure goes through the same checkpoint even if the interval is zero. |
+| Schema version for one node | At most one backedge per connection in that node's snapshot vector. |
 | Prepared execute | At most one backedge. It sets the saved flag. A second traversal requires the flag to be false. |
 | Batch preparation | At most the size of the set to prepare plus the number of original statements. Each loop consumes one element of an immutable collection. |
 | Speculative selection | At most `2 * retries + active + armed` backedges by the checked selection routes in `awaits.json`, initially at most `2 * max_retry_count + 2`. Only decreases on continuing Ready paths are needed here. |
@@ -73,6 +75,27 @@ does not assign machine instruction counts to opaque library calls.
   A timeout polls the runner at most once per invocation. No service by
   a peer or timer is required for the poll itself to finish.
 
+## Inline response handling
+
+A successful request can still handle keyspace and schema changes in
+the same session poll. These handlers run after the request timer has
+finished. The adapter follows the boxed handler, both response branches,
+the cluster channel handoffs and the separate agreement timeout. The
+timeout takes the checked retry loop as its child. On exhaustion the
+loop leaves the most recent completed check available for timeout error
+selection. Neither a check nor an interval has to suspend for this to work.
+
+One check maps a finite cluster snapshot to at most N per-node futures,
+where N is the number of known nodes. Each node iterates its own vector
+of working connections and uses the internal unpaged query path. Charge
+snapshot construction, filtering and agreement comparison to the sizes
+and capacities of those collections. Assume a finite cost for one
+`join_all` poll and drop, including its queues. For example, if each
+inner stream poll visits at most N children and each Ready item consumes
+a node, at most `N (N + 1)` child polls suffice including a final Pending.
+Include cancellation of up to N children. Cluster workers servicing the
+handoffs run separately.
+
 ## Checkpoints and premises
 
 The adapter checks both effects traces of `Charge::poll`, including
@@ -100,6 +123,5 @@ routing and connection choice, callbacks including retry decisions,
 history and tracing, waker operations and all destructors. A blocking
 callback or an iterator that never produces its next item can still
 stall the poll. Independent background writer, reader and shutdown
-tasks, agreement loops outside the runner and general user futures are
-outside this result. Whole-request progress with finite plans and retry
+tasks and general user futures are outside this result. Whole-request progress with finite plans and retry
 limits has additional [deadline premises](TIMEOUT.md).
