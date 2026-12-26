@@ -12,6 +12,8 @@ use crate::policies::speculative_execution::SimpleSpeculativeExecutionPolicy;
 use futures::poll;
 use tokio::time::advance;
 
+mod cooperative;
+
 const LIMIT: Duration = Duration::from_secs(10);
 
 fn fixture() -> (Arc<Connection>, mpsc::Receiver<SerializedRequest>) {
