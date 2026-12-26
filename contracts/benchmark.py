@@ -123,7 +123,7 @@ def main():
         print(phase, result, flush=True)
         if phase == "warm" and changed:
             raise RuntimeError("identical warm run lost evidence")
-        if phase == "edit" and not {"scylla::routing::sharding::" + n for n in ("bias_token", "shard_for_bits")} <= set(changed):
+        if phase == "edit" and not {"scylla::routing::sharding::" + n for n in ("bias_token", "Sharder::shard_of")} <= set(changed):
             raise RuntimeError("edit did not invalidate both helper and caller")
         summary["phases"][phase] = result
         (output / "benchmark.json").write_text(json.dumps(summary, indent=2) + "\n")

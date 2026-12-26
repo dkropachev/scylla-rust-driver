@@ -111,8 +111,12 @@ The production callers supply the count from `NonZeroU16`. The port range
 calculation uses the same remainder helper as `shard_of_source_port`.
 The negative cases substitute division for remainder and shift by 63 bits.
 
-The `ranges` suite checks the composed arithmetic including the variable
-shift, the least candidate port and the inclusive upper bound.
+The `ranges` suite checks both public methods, `Sharder::shard_of` and
+`Sharder::shard_of_source_port`. The receiver supplies a positive count
+through the compiler-recognized NonZero field. The token contract treats
+the signed value as an unsigned bit pattern, biases the sign bit and scales
+the shifted value. The port contract checks the remainder and shard bound.
+The suite also checks the least candidate port and the inclusive upper bound.
 
 ```sh
 PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/ranges --verifier /workspace --suite ranges
@@ -120,13 +124,14 @@ PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/ranges 
 
 The token calculation requires `msb_ignore < 64`. The constructor and
 server options parser do not enforce that assumption. A mutation shifts by
-64 at the boundary. The candidate theorem states that the first matching
+64 at the boundary. Another adds one to the public port result.
+The candidate theorem states that the first matching
 port is in the half-open interval from the range start to that start plus
 the shard count. Arithmetic stays wide until the inclusive end check.
 The mutations skip a valid start or truncate the candidate too early.
 Differential tests compare the original checked offset against the actual
 range method for every allowed start and representative counts, shards and ends.
-The public wrappers, random draw and iterator remain outside these proofs.
+The outer range method, random draw and iterator remain outside these proofs.
 
 ## CQL zig-zag conversion
 

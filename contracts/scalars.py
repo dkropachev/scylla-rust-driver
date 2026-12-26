@@ -51,7 +51,8 @@ SUITES = {
         ("release", "scylla::network::connection::stream_slots::clear_bit", "wrong_clear", [1, (1 << 64) - 2]),
     ),
     "ranges": (
-        ("token-shift", "scylla::routing::sharding::shard_for_bits", "wrong_shift", [0, 63, 1]),
+        ("port-method", "scylla::routing::sharding::Sharder::shard_of_source_port", "wrong_source_port", [2, 0, 1]),
+        ("token-shift", "scylla::routing::sharding::Sharder::shard_of", "wrong_shift", [1, 63, 0]),
         ("first-port", "scylla::routing::sharding::first_candidate", "wrong_candidate", [1024, 0, 2]),
         ("range-end", "scylla::routing::sharding::within_range", "wrong_range", [65536, 65535]),
     ),
@@ -71,7 +72,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area in ("reset", "retry-limit"):
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length"):
+        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length", "port-method", "token-shift"):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

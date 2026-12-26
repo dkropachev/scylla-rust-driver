@@ -127,14 +127,6 @@ fn route_port(port: u16, count: u16) -> u16 {
 }
 
 #[cpp_contracts_macros::contract(
-    requires(count > 0 && ignore < 64),
-    ensures(result == (bits.wrapping_add(9223372036854775808u64) << ignore) * count / 18446744073709551616 && result < count)
-)]
-fn shard_for_bits(bits: u64, ignore: u8, count: u16) -> Shard {
-    scale_token(bias_token(bits) << ignore, count)
-}
-
-#[cpp_contracts_macros::contract(
     requires(count > 0 && shard < count),
     ensures(result >= start && result < start + count && result % count == shard)
 )]
@@ -153,6 +145,28 @@ fn within_range(candidate: u32, end: u16) -> bool {
     candidate <= end as u32
 }
 
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+impl Sharder {
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
+    fn wrong_shift(&self, token: Token) -> Shard {
+        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
+        scale_token(shifted, self.nr_shards.get())
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
+    fn wrong_source_port(&self, source_port: u16) -> Shard {
+        route_port(source_port, self.nr_shards.get()) as Shard + 1
+    }
+}
+
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -166,14 +180,24 @@ impl Sharder {
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
     ///
     /// Requires `msb_ignore < 64` to shift a 64-bit token.
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
     pub fn shard_of(&self, token: Token) -> Shard {
-        shard_for_bits(token.value as u64, self.msb_ignore, self.nr_shards.get())
+        let shifted = bias_token(token.value as u64) << self.msb_ignore;
+        scale_token(shifted, self.nr_shards.get())
     }
 
     /// If we connect to ScyllaDB using ScyllaDB's shard aware port, then ScyllaDB assigns a shard to the
     /// connection based on the source port. This calculates the assigned shard.
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
     pub fn shard_of_source_port(&self, source_port: u16) -> Shard {
-        Shard::from(route_port(source_port, self.nr_shards.get()))
+        route_port(source_port, self.nr_shards.get()) as Shard
     }
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.

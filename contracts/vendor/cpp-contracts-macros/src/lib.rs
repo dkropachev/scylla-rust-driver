@@ -458,6 +458,15 @@ impl<'a> ExprParser<'a> {
                 expr = format!("{expr}.{method_name}");
                 continue;
             }
+            if method_name == "cast_unsigned" {
+                if !matches!(self.toks.get(self.pos + 1), Some(Tok { kind: TokKind::LParen(args), .. }) if args.is_empty())
+                {
+                    return Err(Error::new(method_sp, "cast_unsigned takes no arguments"));
+                }
+                self.pos += 2;
+                expr = format!("{expr}.cast_unsigned()");
+                continue;
+            }
             if !matches!(
                 method_name.as_str(),
                 "wrapping_add" | "wrapping_sub" | "wrapping_mul"
@@ -465,7 +474,7 @@ impl<'a> ExprParser<'a> {
                 return Err(Error::new(
                     method_sp,
                     format!(
-                        "unsupported method `.{method_name}(...)` in contract expression (supported: wrapping_add, wrapping_sub, wrapping_mul)"
+                        "unsupported method `.{method_name}(...)` in contract expression (supported: cast_unsigned, wrapping_add, wrapping_sub, wrapping_mul)"
                     ),
                 ));
             }

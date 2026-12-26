@@ -38,15 +38,6 @@ fn missing_idempotency(idempotent: bool, batch_log: bool) -> bool {
 }
 
 #[cpp_contracts_macros::contract(
-    requires(count > 0 && ignore < 64),
-    ensures(result == (bits.wrapping_add(9223372036854775808u64) << ignore) * count / 18446744073709551616 && result < count)
-)]
-fn wrong_shift(bits: u64, ignore: u8, count: u16) -> u32 {
-    let shifted = bits.wrapping_add(1u64 << 63) << (ignore + 1);
-    (((shifted as u128) * (count as u128)) >> 64) as u32
-}
-
-#[cpp_contracts_macros::contract(
     requires(count > 0 && shard < count),
     ensures(result >= start && result < start + count && result % count == shard)
 )]
