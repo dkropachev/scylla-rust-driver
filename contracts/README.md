@@ -485,3 +485,14 @@ the close publication. The rules assume per-bit linearization, serialized
 slot updates, publication visibility, no panic and no stale response from
 a previous generation of the same ID. The closure does not establish
 these premises, Rust refinement or eventual progress.
+
+The same model permits arbitrary scheduler delays through a self-loop at
+each state. A separate check quantifies over infinite paths. It checks
+that a waiter resolves or is cancelled, a ready handle is polled or
+cancelled, an orphan is released or torn down, and a retiring handle
+clears its bit. Each claim states the weak fairness it needs for message
+handling, shutdown, polling, teardown or the final atomic clear. Removing
+each fairness premise individually must produce a path to a violating
+cycle that still honors the other premises. These witnesses are recorded
+in `lifecycle.json`. This complements the kernel-checked progress theorems
+and uses the same model-only scope.

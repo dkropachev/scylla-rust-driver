@@ -108,7 +108,7 @@ def main():
     print("completion paths", len(completions["paths"]), "passed", completions["passed"])
     safety = lifecycle(completions, transfers, loops)
     write(root / "lifecycle.json", safety)
-    print("stream safety model", safety["passed"])
+    print("stream safety and fair progress model", safety["passed"])
     order = slot_order(driver)
     launches = launch_order(driver)
     print("speculative launch order", launches["status"])
@@ -128,6 +128,9 @@ def main():
         "stream_model": {"digest": canonical_digest(safety), "scope": safety["scope"],
                          "status": safety.get("closure", {}).get("status", "unsupported"),
                          "source_correspondence": safety["source_correspondence"],
+                         "progress": [{"claim": r["claim"], "fair_paths": r["fair_paths"],
+                                       "omissions": len(r["omitted"]), "passed": r["passed"]}
+                                      for r in safety.get("progress", [])],
                          "assumptions": safety["assumptions"], "passed": safety["passed"]},
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
