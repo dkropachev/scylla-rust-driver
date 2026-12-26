@@ -5,7 +5,7 @@
 //! stream id bitmap are kept here.
 
 use super::{OLD_AGE_ORPHAN_THRESHOLD, TaskResponse};
-use crate::errors::BrokenConnectionError;
+use crate::errors::{BrokenConnectionError, BrokenConnectionErrorKind};
 use crate::frame::SerializedRequest;
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
@@ -13,7 +13,8 @@ use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{self, AtomicU64};
 use std::task::{Context, Poll, Waker};
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
 /// Number of stream ids usable on one connection, i.e. the maximum number of
@@ -100,11 +101,13 @@ pub(super) struct StreamSlots {
     /// Segment 0 holds the slots of stream ids `0..FIRST_SEGMENT_SIZE`, and
     /// segment `k > 0` those of `(FIRST_SEGMENT_SIZE << (k - 1))..(FIRST_SEGMENT_SIZE << k)`.
     segments: [OnceLock<Box<[StdMutex<SlotState>]>>; SEGMENT_COUNT],
-    // Locked only while holding a slot lock, never the other way around.
+    // Writers hold a slot lock first. Readers never acquire a slot lock here.
     orphans: StdMutex<OrphanageTracker>,
     /// Set by the first [`fail_all`](Self::fail_all). After it, a request
     /// that allocates a stream id fails with this error at once.
     closed: OnceLock<BrokenConnectionError>,
+    /// Initialized by the lifetime monitor before its first snapshot.
+    orphan_inserted: OnceLock<Notify>,
 }
 
 #[derive(Default)]
@@ -144,6 +147,7 @@ impl StreamSlots {
             segments: Default::default(),
             orphans: StdMutex::new(OrphanageTracker::new()),
             closed: OnceLock::new(),
+            orphan_inserted: OnceLock::new(),
         }
     }
 
@@ -316,6 +320,40 @@ impl StreamSlots {
         }
     }
 
+    fn notify_orphan(&self) {
+        if let Some(signal) = self.orphan_inserted.get() {
+            signal.notify_one();
+        }
+    }
+
+    fn remaining_lifetime(&self, limit: Duration) -> Option<Duration> {
+        let tracker = self.orphans.lock().unwrap();
+        let (since, _) = tracker.by_orphaning_times.first()?;
+        Some(limit.saturating_sub(since.elapsed()))
+    }
+
+    /// One monitor per connection. An insert before the first snapshot
+    /// is visible under the mutex. Later inserts see the initialized signal.
+    /// A notification between the empty snapshot and the wait leaves a
+    /// permit, so even a single orphan can never lose its wake.
+    pub(super) async fn expire_orphan(&self, limit: Duration) -> Result<(), BrokenConnectionError> {
+        let signal = self.orphan_inserted.get_or_init(Notify::new);
+        loop {
+            match self.remaining_lifetime(limit) {
+                None => signal.notified().await,
+                Some(delay) => {
+                    if delay.is_zero() {
+                        return Err(BrokenConnectionErrorKind::OrphanLifetimeExceeded(limit).into());
+                    }
+                    // All later inserts have deadlines at least as late as
+                    // this one. Always recheck after sleep, because a reply
+                    // could have retired the oldest orphan in the meantime.
+                    tokio::time::sleep(delay).await;
+                }
+            }
+        }
+    }
+
     pub(super) fn old_orphans_count(&self) -> usize {
         self.orphans
             .lock()
@@ -401,6 +439,9 @@ impl Drop for AllocatedStream<'_> {
             // The reader releases the stream id when the response arrives.
             *state = SlotState::Orphaned;
             self.streams.orphans.lock().unwrap().insert(self.id);
+            // Never invoke a wake callback with either mutex held.
+            drop(state);
+            self.streams.notify_orphan();
         } else {
             *state = SlotState::Free;
             drop(state);
