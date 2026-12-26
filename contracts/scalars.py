@@ -27,6 +27,8 @@ SUITES = {
         ("encode-decode", "scylla_cql_core::frame::types::zig_zag_reverse", "wrong_reverse", [0]),
     ),
     "retry": (
+        ("reset", "scylla::<policies::retry::default::DefaultRetrySession as policies::retry::retry_policy::RetrySession>::reset",
+         "partial_reset", [False, False, True]),
         ("retry-limit", "scylla::policies::retry::default::take_retry", "second_retry", [True, True]),
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
@@ -55,7 +57,12 @@ def plan(bundle, suite):
     witnesses = {}
     for area, production, mutation, witness in targets:
         crate = production.split("::", 1)[0]
-        mutation_module = production.rsplit("::", 1)[0] if suite == "roundtrip" else crate + "::contract_mutations"
+        if area == "reset":
+            mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
+        elif suite == "roundtrip":
+            mutation_module = production.rsplit("::", 1)[0]
+        else:
+            mutation_module = crate + "::contract_mutations"
         positive, negative = [
             next(u for u in profile["units"] if u["qualified_name"] == name)
             for name in (production, mutation_module + "::" + mutation)

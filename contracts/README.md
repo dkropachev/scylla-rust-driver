@@ -171,8 +171,10 @@ The production test `limited_retry_decisions_preserve_independent_session_state`
 checks all eight initial flag combinations, both serial consistencies,
 ordinary consistency and both idempotency settings. It checks decisions,
 all flags and an independent session after each error, including after
-reset. Dispatch, flag selection, serial refusal and reset are still tested
-outside the individual helper proofs.
+reset. The contract on `DefaultRetrySession::reset` itself checks all
+three final fields for every initial state. The mutation preserves a used
+write-timeout flag. Dispatch, flag selection and serial refusal are still
+tested outside the individual helper proofs.
 
 ## Stable annotation dependency
 
