@@ -21,6 +21,7 @@ from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
 from inventory import PACKAGES, backlog
+from callbacks import verify_callback
 from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
@@ -102,6 +103,14 @@ def save_summary(root, summary):
     for name, result in summary["live_awaits"]["checks"].items():
         lines.append(f"- {name} — {result['status']}, {result['cycles']} premise omission cycles, "
                      f"{result['steps']} ranked or terminal paths")
+    if "callback" in summary:
+        callback = summary["callback"]
+        lines += ["", "## Retry callback", ""]
+        if callback["passed"]:
+            lines += ["[Fallthrough decision](fallthrough/report.json) checked in both kernels. "
+                      "Other policies still require termination and retry bounds.", ""]
+        else:
+            lines += [f"Fallthrough decision {callback['status']}. {callback.get('reason', '')}", ""]
     if "async_progress" in summary:
         lines += markdown(summary["async_progress"])
     lines += ["", "## Conditional models", "",
@@ -259,6 +268,8 @@ def main():
         root, bundle, driver, cql, lock, tools, replay=args.replay_async,
         refresh=refresh if args.scope == "full" else None,
     )
+    summary["callback"] = verify_callback(bundle, lock, root, tools, summary["async_progress"])
+    print("fallthrough callback", summary["callback"]["passed"], flush=True)
     save_summary(root, summary)
     os.environ["RUSTFLAGS"] = "--cfg scylla_contract_mutations"
     rows = []
@@ -357,7 +368,8 @@ def main():
         model_claims=claims, progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
-        passed=(full_ok and summary["async_progress"]["passed"] and not over_budget and not summary["remaining_suites"]
+        passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
+                and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
