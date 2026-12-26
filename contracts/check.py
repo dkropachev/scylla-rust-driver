@@ -38,6 +38,7 @@ from slot_loops import slot_loops
 from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
 from test_poll_work import check_poll_rejections
+from test_retry_accounting import check_retry_rejections
 
 # Theorems that compose production functions live alongside the negative
 # fixtures. They have no counterpart in an ordinary driver build.
@@ -239,6 +240,7 @@ def main():
     write(root / "poll-work/binding.json", work)
     print("per-poll work and cooperative wake", work["passed"])
     retry = verify_retry(driver, lock, root / "retry", tools)
+    retry["negatives"] = check_retry_rejections(driver)
     write(root / "retry/binding.json", retry)
     print("finite retry and child accounting", retry["passed"], retry["wall_seconds"], "seconds")
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
