@@ -1,0 +1,313 @@
+"""Independent source obligations for the driver CQL codec normal forms.
+
+Bind compiler trait identities, including expansion provenance and nested
+closures, to the built-in type matrix. Separately check the Rust operations
+and guards that select the representation. These checks do not establish
+arbitrary MIR equivalence or apply to downstream implementations.
+"""
+
+from collections import Counter
+from pathlib import Path
+import re
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "scylla-cql-core/src"
+FILES = ("serialize/value", "deserialize/value", "serialize/writers",
+         "deserialize/frame_slice", "frame/types", "frame/response/result")
+TRAITS = {
+    "scylla_cql_core::serialize::value::SerializeValue::serialize": "serialize",
+    "scylla_cql_core::deserialize::value::DeserializeValue::deserialize": "deserialize",
+    "scylla_cql_core::deserialize::value::DeserializeValue::type_check": "type_check",
+}
+
+# Native tag, compiler self type, width or variable representation.
+# String and str check both Text and Ascii. CQL type, Rust width and
+# Cassandra's fixed stride for a vector are independent properties.
+NATIVE = {
+    "TinyInt": ("i8", 1), "SmallInt": ("i16", 2), "Int": ("i32", 4), "BigInt": ("i64", 8),
+    "Float": ("f32", 4), "Double": ("f64", 8), "Counter": ("value::Counter", 8),
+    "Date": ("value::CqlDate", 4), "Time": ("value::CqlTime", 8),
+    "Timestamp": ("value::CqlTimestamp", 8), "Boolean": ("bool", 1),
+    "Uuid": ("uuid::Uuid", 16), "Timeuuid": ("value::CqlTimeuuid", 16),
+    "Inet": ("std::net::IpAddr", "4|16"), "Duration": ("value::CqlDuration", "3 VInts"),
+    "Varint": ("value::CqlVarint", "signed"), "Decimal": ("value::CqlDecimal", "scale+signed"),
+    "Ascii": ("std::string::String", "ascii"), "Text": ("std::string::String", "utf8"),
+    "Blob": ("std::vec::Vec<u8>", "octets"),
+}
+STRIDE = {"Boolean", "Int", "Float", "Double", "BigInt", "Timestamp", "Timeuuid", "Uuid"}
+FIXED = {"i8", "i16", "i32", "i64", "f32", "f64"}
+FEATURES = {
+    "bigdecimal-04": {"bigdecimal::BigDecimal": "Decimal"},
+    "num-bigint-03": {"num_bigint::BigInt": "Varint"},
+    "num-bigint-04": {"num_bigint::BigInt": "Varint"},
+    "time-03": {"time::Date": "Date", "time::Time": "Time", "time::OffsetDateTime": "Timestamp"},
+    "chrono-04": {"chrono::NaiveDate": "Date", "chrono::NaiveTime": "Time",
+                  "chrono::DateTime<chrono::Utc>": "Timestamp"},
+}
+
+
+def matrix(features):
+    """Yield one expected role per method. Preserve duplicate crate versions."""
+    def methods(name, family, encode, decode, check="type_check", feature=None):
+        if encode is not None:
+            yield ("serialize", name, feature), (family, encode)
+        if decode is not None:
+            yield ("deserialize", name, feature), (family, decode)
+            yield ("type_check", name, feature), (family, check)
+
+    def primitive(name, tag, feature=None, *, writing=True, reading=True):
+        enc, dec = "set_value", "ensure_not_null_slice"
+        if tag in ("Uuid", "Timeuuid"):
+            enc += " as_bytes"
+            dec += " ensure_exact_length from_be_bytes from_u128"
+        elif tag == "Boolean":
+            dec += " ensure_exact_length"
+        elif tag == "Inet":
+            enc += " octets"
+            dec += " try_from"
+        elif tag == "Duration":
+            enc += " vint_encode"
+            dec += " vint_decode try_from"
+        elif tag == "Decimal":
+            enc = "into_value_builder append_bytes to_be_bytes finish"
+            dec = "get_unscaled_and_scale_from_decimal_column"
+            if feature:
+                enc += " to_signed_bytes_be try_into"
+                dec += " from_signed_bytes_be"
+            else:
+                enc += " as_signed_be_bytes_slice_and_exponent"
+                dec += " from_signed_be_bytes_slice_and_exponent"
+        elif tag == "Varint":
+            enc += " to_signed_bytes_be" if feature else " as_signed_bytes_be_slice"
+            dec += " ensure_not_empty " + ("from_signed_bytes_be" if feature else "from_signed_bytes_be_slice")
+        elif tag == "Blob":
+            if name == "bytes::Bytes":
+                dec = "ensure_not_null_owned"
+        elif tag == "Ascii|Text":
+            enc += " as_bytes"
+            dec += " check_ascii from_utf8"
+        else:
+            enc = "serialize" if feature else "set_value to_be_bytes"
+            dec = {"Time": "get_nanos_from_time_column", "Timestamp": "get_millis_from_timestamp_column",
+                   "Date": "get_days_since_epoch_from_date_column" if feature else "ensure_exact_length from_be_bytes"
+                   }.get(tag, "ensure_exact_length from_be_bytes")
+        yield from methods(name, tag, (enc + " mk_typck_err") if writing else None,
+                           dec if reading else None, "mk_typck_err", feature)
+
+    for tag, (name, _) in NATIVE.items():
+        if tag != "Ascii":
+            yield from primitive(name, "Ascii|Text" if tag == "Text" else tag)
+    for tag in ("Decimal", "Varint"):
+        for life in ("'_", "'b"):
+            yield from primitive(f"value::Cql{tag}Borrowed<{life}>", tag, writing=life == "'_", reading=life == "'b")
+    yield from primitive("bytes::Bytes", "Blob")
+    for name in ("&[u8]", "[u8; N]"):
+        yield from primitive(name, "Blob", reading=False)
+    yield from primitive("&'a [u8]", "Blob", writing=False)
+    yield from primitive("str", "Ascii|Text", reading=False)
+    yield from primitive("&'a str", "Ascii|Text", writing=False)
+    for feature, types in FEATURES.items():
+        if feature in features:
+            for name, tag in types.items():
+                yield from primitive(name, tag, feature)
+
+    for version, kind in (("secrecy-08", "Secret"), ("secrecy-10", "SecretBox")):
+        if version in features:
+            yield from methods(f"secrecy::{kind}<V>", "secret", "serialize expose_secret", None)
+            yield from methods(f"secrecy::{kind}<T>", "secret", None, "deserialize")
+    if "secrecy-10" in features:
+        for name in ("str", "[S]"):
+            yield from methods(f"secrecy::SecretBox<{name}>", "secret", None, "deserialize")
+    for name in ("std::boxed::Box", "std::sync::Arc"):
+        yield from methods(f"{name}<T>", "delegate", "serialize", "deserialize")
+        yield from methods(f"{name}<str>", "delegate", None, "deserialize")
+    yield from methods("&T", "delegate", "serialize", None)
+    yield from methods("std::borrow::Cow<'_, T>", "delegate", "serialize", None)
+    yield from methods("std::borrow::Cow<'frame, T>", "delegate", None, "deserialize")
+    yield from methods("std::option::Option<T>", "optional", "serialize set_null", "deserialize transpose")
+    yield from methods("value::Unset", "unset", "set_unset", None)
+    yield from methods("value::MaybeUnset<V>", "unset", "serialize set_unset", None)
+    yield from methods("value::MaybeEmpty<T>", "empty", "supports_special_empty_value serialize set_value",
+                       "ensure_not_null_slice is_empty deserialize")
+    yield from methods("value::CqlValue", "dynamic", "serialize_cql_value",
+                       "deserialize read_cql_bytes collect_exact_vec into_vec", "")
+    for name in ("[T]", "std::vec::Vec<T>"):
+        yield from methods(name, "list|set|vector", "iter serialize_sequence serialize_vector",
+                           None if name == "[T]" else "deserialize")
+    for kind, suffix in (("Hash", ", S"), ("BTree", "")):
+        base = "std::collections::" + kind
+        yield from methods(f"{base}Set<V{suffix}>", "set", "iter serialize_sequence", None)
+        yield from methods(f"{base}Set<T{suffix}>", "set", None, "deserialize")
+        yield from methods(f"{base}Map<K, V{suffix}>", "map", "iter serialize_mapping", "deserialize")
+    for it, params, required in (("ListlikeIterator", ", T", "read_int_length"),
+                                 ("MapIterator", ", K, V", "read_int_length"),
+                                 ("VectorIterator", ", T", "type_size_for_vector ensure_not_null_frame_slice"),
+                                 ("UdtIterator", "", "ensure_not_null_frame_slice"),
+                                 ("FrameSliceWithMetadata", "", "")):
+        yield from methods(f"deserialize::value::{it}<'frame, 'metadata{params}>", it, None, required,
+                           "type_check" if params else "")
+    yield from methods("std::option::Option<deserialize::frame_slice::FrameSlice<'frame>>", "raw", None, "", "")
+    for arity in range(17):
+        def fields(start):
+            return "(" + ", ".join(f"T{i}" for i in range(start, start + arity)) + ("," if arity == 1 else "") + ")"
+        if arity:
+            yield from methods(fields(16 - arity), "tuple", "make_sub_writer serialize finish", None)
+        reads = "ensure_tuple_type ensure_not_null_frame_slice" + (" read_cql_bytes deserialize" if arity else "")
+        yield from methods(fields(0), "tuple", None, reads, "ensure_tuple_type")
+
+
+def require(ok, description):
+    if not ok:
+        raise ValueError(f"CQL correspondence failure, {description}")
+
+
+def sources():
+    return {name: (CORE / (name + ".rs")).read_bytes() for name in FILES}
+
+
+def compact(data):
+    return re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", data.decode()))
+
+
+def calls(row, definitions):
+    """A generated DeserializeValue calls a closure containing the actual conversion."""
+    pending, visited, seen = [row], set(), set()
+    while pending:
+        item = pending.pop()
+        for use in item["uses"]:
+            target = use["target"]
+            if use["kind"] == "nested-body" and target not in visited:
+                visited.add(target)
+                pending.append(definitions[target])
+            if use["kind"] == "call":
+                if target in definitions:
+                    require(definitions[target]["name"] == use["detail"], use["detail"])
+                seen.add(use["detail"].split("::")[-1])
+    require(not (seen & {"to_le_bytes", "from_le_bytes", "to_ne_bytes", "from_ne_bytes"}), row["name"])
+    return seen
+
+
+def compiler(profile, files):
+    definitions = profile["definitions"]
+    unit, = [key for key, row in profile["invocations"].items() if row["crate_name"] == "scylla_cql_core"]
+    features = profile["invocations"][unit]["features"]
+    targets = {key: TRAITS[row["name"]] for key, row in definitions.items() if row["name"] in TRAITS}
+    require(Counter(targets.values()) == Counter(TRAITS.values()), "missing trait method")
+    expected = dict(matrix(features))
+    bound = {}
+    for key, row in definitions.items():
+        if row["implements"] not in targets:
+            continue
+        op = targets[row["implements"]]
+        name = row["name"]
+        require(name.endswith("::" + op) and row["unit"] == unit, name)
+        if name.startswith("scylla_cql_core::<"):
+            rust = name.removeprefix("scylla_cql_core::<").split(" as ")[0]
+        else:
+            rust = name.split(" for ")[-1].removesuffix(">::" + op)
+        macros = row["expansion"]
+        span = macros[-1]["call"] if macros else row["source"]
+        a, b = span["begin"], span["end"]
+        file = a["file"].removeprefix("scylla-cql-core/src/").removesuffix(".rs")
+        body = compact(files[file][a["offset"]:b["offset"]])
+        feature = None
+        if rust == "num_bigint::BigInt":
+            origin = body
+            if op == "serialize":
+                origin = compact(files[file][:a["offset"]]).rsplit("implSerializeValuefor", 1)[-1]
+            feature, = [f"num-bigint-{v}" for v in ("03", "04") if f"num_bigint_{v}::" in origin]
+        else:
+            for f, types in FEATURES.items():
+                if rust in types:
+                    feature = f
+        role = op, rust, feature
+        require(role in expected, f"unexpected or repeated method {role}")
+        family, required = expected.pop(role)
+        seen = calls(row, definitions)
+        require(set(required.split()) <= seen, f"{role} missing {set(required.split()) - seen}")
+        if family in NATIVE or family == "Ascii|Text":
+            require(macros and all(m["macro"] for m in macros), f"missing expansion {role}")
+            if op == "serialize":
+                require(f"exact_type_check!(typ,{family.replace('|',',')});" in body, role)
+                if rust in FIXED:
+                    require("writer.set_value(me.to_be_bytes().as_slice()).unwrap()})" in body, role)
+            elif family == "Ascii|Text":
+                require(body.startswith("impl_string_type!("), role)
+            else:
+                require(body.split(",", 2)[1].rstrip(");") == family, role)
+        if family == "tuple":
+            require(any(m["kind"] == 'Macro(Bang, "impl_tuple")' for m in macros), role)
+        bound[key] = {"method": name, "role": role, "family": family, "calls": sorted(seen),
+                      "expansions": [m["macro"] for m in macros]}
+    require(not expected, f"missing methods {list(expected)}")
+    return {"id": profile["id"], "unit": unit, "features": features, "methods": bound}
+
+
+def ordered(source, *parts):
+    for part in parts:
+        _, found, source = source.partition(part)
+        require(found, f"missing or reordered operation {part}")
+
+
+def operations(files):
+    encode, decode, writers, frame, types, result = (compact(files[k]) for k in FILES)
+    for code in (encode, decode):
+        ordered(code, "macro_rules!exact_type_check", "match$typ{$(ColumnType::Native(NativeType::$cql))|*=>{},",
+                "_=>returnErr(mk_typck_err::<Self>(", "BuiltinTypeCheckErrorKind::MismatchedType")
+    ordered(decode, "macro_rules!impl_strict_type", "exact_type_check!(typ,$($cql),*);Ok(())",
+            "$conv(typ,v)", "macro_rules!impl_fixed_numeric_type", "constSIZE:usize=std::mem::size_of::<$t>();",
+            "letval=ensure_not_null_slice::<Self>(typ,v)?;letarr=ensure_exact_length::<Self,SIZE>(typ,val)?;",
+            "Ok(<$t>::from_be_bytes(*arr))")
+    ordered(decode, "Ok(arr[0]!=0x00)", "fnget_unscaled_and_scale_from_decimal_column",
+            "ensure_not_empty::<T>(typ,val)?", "types::read_int(&mutval)", "ifval.is_empty()",
+            "EmptyDecimalUnscaledValue", "Ok((val,scale))", "macro_rules!impl_string_type",
+            "[Ascii|Text]", "ColumnType::Native(NativeType::Ascii))&&!s.is_ascii()",
+            "ExpectedAscii", "fnget_nanos_from_time_column", "if!(0..=86399999999999).contains(&nanoseconds)")
+    ordered(encode, "let$writer=writer;let$typ=typ;let$me=self;letproof=$e;Ok(proof)",
+            "builder.append_bytes(&scale.to_be_bytes());builder.append_bytes(bytes);", "writer.set_value(&[*measu8])",
+            "None=>Ok(writer.set_null())", "vint_encode(me.monthsasi64,&mutunused);",
+            "vint_encode(me.daysasi64,&mutunused);", "vint_encode(me.nanoseconds,&mutunused);",
+            "MaybeUnset::Unset=>Ok(writer.set_unset())", "if!typ.supports_special_empty_value()",
+            "MaybeEmpty::Empty=>Ok(writer.set_value(&[]).unwrap())")
+    ordered(decode, "letmonths_i64=types::vint_decode", "i32::try_from(months_i64)",
+            "letdays_i64=types::vint_decode", "i32::try_from(days_i64)", "letnanoseconds=types::vint_decode")
+    ordered(writers, "fnset_null(", "extend_from_slice(&(-1i32).to_be_bytes())", "fnset_unset(",
+            "extend_from_slice(&(-2i32).to_be_bytes())", "letvalue_len:i32=contents.len().try_into()",
+            "SizePrefix::Int=>self.buf.extend_from_slice(&value_len.to_be_bytes())",
+            "SizePrefix::UnsignedVint=>unsigned_vint_encode(contents.len()asu64,self.buf)",
+            "SizePrefix::Omitted=>{}" + "}self.buf.extend_from_slice(contents);",
+            "SizePrefix::Int=>buf.extend_from_slice(&(-3i32).to_be_bytes())",
+            "SizePrefix::UnsignedVint=>buf.extend_from_slice(&[0])", "self.buf.len()-self.starting_pos-4",
+            "self.buf[self.starting_pos..self.starting_pos+4].copy_from_slice(&value_len.to_be_bytes())",
+            "buf.copy_within(contents_start..contents_end,contents_start+rest.len());",
+            "buf[contents_start..contents_start+rest.len()].copy_from_slice(rest);")
+    ordered(types, "fnread_bytes_opt", "letlen=read_int(buf)?;iflen<0{returnOk(None);}",
+            "letlen=lenasusize;letv=Some(read_raw_bytes(len,buf)?);Ok(v)")
+    for method, read in (("read_cql_bytes", "read_bytes_opt(&mutslice)"),
+                         ("read_exact_bytes", "read_raw_bytes(count,&mutslice)")):
+        ordered(frame, "fn" + method, "{letmutslice=self.frame_subslice;letcql_bytes=types::" + read +
+                "?;self.frame_subslice=slice;Ok(", "frame_subslice:" + ("slice" if method == "read_cql_bytes" else "cql_bytes") +
+                ",original_frame:self.original_frame,")
+    ordered(encode, "fnserialize_udt", "for(fname,ftyp)infield_types", "field_values.take(fname)",
+            "None=>writer.set_null()", "serialize_cql_value(v,ftyp,writer)", "field_values.smallest_leftover()",
+            "fnserialize_tuple_like", "field_values.zip(field_types).enumerate()", "None=>sub.set_null()",
+            "serialize_cql_value(el,el_typ,sub)", "macro_rules!impl_tuple", "[$($tidents),*,..]=>",
+            "<$typsasSerializeValue>::serialize($fidents,$tidents,builder.make_sub_writer())",
+            "fnserialize_sequence", "builder.append_bytes(&element_count.to_be_bytes());foreliniter{",
+            "T::serialize(el,elt,builder.make_sub_writer())", "builder.make_sub_writer_without_size()",
+            "builder.make_sub_writer_with_vint_size()", "fnserialize_vector", "iflen!=dimensionsasusize",
+            "fnserialize_mapping", "builder.append_bytes(&element_count.to_be_bytes());for(k,v)initer{",
+            "K::serialize(k,ktyp,builder.make_sub_writer())", "V::serialize(v,vtyp,builder.make_sub_writer())")
+    ordered(decode, "letbulk=(self.slice.as_slice().len()/element_length).min(self.remaining);",
+            "self.slice.split_at(bulk*element_length)", "forrawinrun.chunks_exact(element_length)",
+            "self.slice.read_exact_bytes(element_length)", "types::unsigned_vint_decode(self.slice.as_slice_mut())",
+            "self.slice.read_exact_bytes(size)", "letraw_k_result=self.raw_iter.next();letraw_v_result=self.raw_iter.next();",
+            "K::deserialize(self.k_typ,raw_k)", "V::deserialize(self.v_typ,raw_v)", "macro_rules!impl_tuple",
+            "letcql_bytes=ifv.is_empty(){None}else{v.read_cql_bytes()", "<$Ti>::deserialize($idf,cql_bytes)")
+    dynamic = decode.partition("ifframe_slice.as_slice().is_empty()")[2].partition("Collection{")[0]
+    for tag, (_, width) in NATIVE.items():
+        stride = f"Some({width})" if tag in STRIDE else "None"
+        ordered(result, "fntype_size_for_vector(", f"NativeType::{tag}=>{stride},")
+        ordered(dynamic, f"Native({tag})=>", "::deserialize(typ,v)?;", f"CqlValue::{tag}(")
+    require(set(re.findall(r"Native\((\w+)\)=>", dynamic)) == set(NATIVE), "native dispatch")

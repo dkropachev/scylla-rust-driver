@@ -1,0 +1,437 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌-◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use refl, ap, ap₂, ◌≡◌, ◌∙◌
+from std.Bool use true, false, cond, Bool, ◌&&◌
+from native.Bool use eqb, leb, ltb
+
+-- Each octet of a valid input is below 256. The structural arguments
+-- below work even over a larger alphabet. The checked error transitions
+-- are separate from these total functions on successful inputs.
+pub data Bytes : Type 0 where
+  end : Bytes
+  octet : ℕ → Bytes → Bytes
+
+abbrev pub length : Bytes → ℕ
+length end = zero
+length (octet b bs) = suc (length bs)
+
+abbrev pub append : Bytes → Bytes → Bytes
+append end rest = rest
+append (octet b bs) rest = octet b (append bs rest)
+
+abbrev pub take : ℕ → Bytes → Bytes
+take zero xs = end
+take (suc n) end = end
+take (suc n) (octet b bs) = octet b (take n bs)
+
+abbrev pub drop : ℕ → Bytes → Bytes
+drop zero xs = xs
+drop (suc n) end = end
+drop (suc n) (octet b bs) = drop n bs
+
+pub prefix : (xs ys : Bytes) → take (length xs) (append xs ys) ≡ xs
+prefix end ys = refl
+prefix (octet b bs) ys = ap (octet b) (prefix bs ys)
+
+pub suffix : (xs ys : Bytes) → drop (length xs) (append xs ys) ≡ ys
+suffix end ys = refl
+suffix (octet b bs) ys = suffix bs ys
+
+abbrev pub put32 : ℕ → Bytes → Bytes
+put32 n rest = octet (n / 16777216) (octet ((n / 65536) % 256)
+  (octet ((n / 256) % 256) (octet (n % 256) rest)))
+
+abbrev pub get32 : Bytes → ℕ
+get32 (octet a (octet b (octet c (octet d rest)))) = ((a * 256 + b) * 256 + c) * 256 + d
+get32 _ = 0
+
+pub word32 : (n : ℕ) → (rest : Bytes) → n < 4294967296 → get32 (put32 n rest) ≡ n
+word32 n rest h = omega
+
+pub data Mode : Type 0 where
+  fixed vint : Mode
+
+-- The concrete VInt proof below supplies the boundary for variable-size
+-- vector elements. The i32 header below is concrete.
+pub record Unsigned : Type 0 where
+  pub put : ℕ → Bytes → Bytes
+  pub pop : Bytes → ℕ × Bytes
+  pub inverse : (n : ℕ) → (xs : Bytes) → n < 2147483648 → pop (put n xs) ≡ (n, xs)
+
+abbrev pub header : Unsigned → Mode → ℕ → Bytes → Bytes
+header u fixed n xs = put32 n xs
+header u vint n xs = u.put n xs
+
+abbrev pub read_header : Unsigned → Mode → Bytes → ℕ × Bytes
+read_header u fixed xs = (get32 xs, drop 4 xs)
+read_header u vint xs = u.pop xs
+
+pub header_inverse : (u : Unsigned) → (m : Mode) → (n : ℕ) → (xs : Bytes) → n < 2147483648 →
+  read_header u m (header u m n xs) ≡ (n, xs)
+header_inverse u fixed n xs h = λ i. (word32 n xs omega i, xs)
+header_inverse u vint n xs h = u.inverse n xs h
+
+-- Normal form of a typed CQL value after selecting its codec. Pairs
+-- associate in *wire* order. A map entry is a pair of framed values.
+-- A collection is a word (count) followed by its entries, tuples and
+-- UDTs omit the count. Fixed vector elements omit the frame. The word
+-- constructor also covers the separate null and unset request tags.
+pub data Value : Type 0 where
+  atom : Bytes → Value
+  blob : Mode → Bytes → Value
+  word : ℕ → Value
+  pair : Value → Value → Value
+  sized : Mode → Value → Value
+
+pub data Schema : Type 0 where
+  raw : ℕ → Schema
+  variable : Mode → Schema
+  int : Schema
+  then_read : Schema → Schema → Schema
+  cell : Mode → Schema → Schema
+
+abbrev pub schema : Value → Schema
+schema (atom xs) = raw (length xs)
+schema (blob m xs) = variable m
+schema (word n) = int
+schema (pair a b) = then_read (schema a) (schema b)
+schema (sized m a) = cell m (schema a)
+
+abbrev pub wrap : Unsigned → Mode → Bytes → Bytes → Bytes
+wrap u m payload rest = header u m (length payload) (append payload rest)
+
+abbrev pub emit : Unsigned → Value → Bytes → Bytes
+emit u (atom xs) rest = append xs rest
+emit u (blob m xs) rest = wrap u m xs rest
+emit u (word n) rest = put32 n rest
+emit u (pair a b) rest = emit u a (emit u b rest)
+emit u (sized m a) rest = wrap u m (emit u a end) rest
+
+abbrev pub fits : Unsigned → Value → Type 0
+fits u (atom xs) = length xs < 2147483648
+fits u (blob m xs) = length xs < 2147483648
+fits u (word n) = n < 4294967296
+fits u (pair a b) = fits u a × fits u b
+fits u (sized m a) = fits u a × (length (emit u a end) < 2147483648)
+
+abbrev pub split : (ℕ × Bytes) → Bytes × Bytes
+split r = (take r.0 r.1, drop r.0 r.1)
+
+pub unwrap : (u : Unsigned) → (m : Mode) → (xs ys : Bytes) → length xs < 2147483648 →
+  split (read_header u m (wrap u m xs ys)) ≡ (xs, ys)
+unwrap u m xs ys h = ap split (header_inverse u m (length xs) (append xs ys) h) ∙
+  (λ i. (prefix xs ys i, suffix xs ys i))
+
+abbrev pub bind : (Bytes → Value × Bytes) → (Value × Bytes) → Value × Bytes
+bind f a = (pair a.0 (f a.1).0, (f a.1).1)
+
+abbrev pub isolate : Mode → (Bytes → Value × Bytes) → (Bytes × Bytes) → Value × Bytes
+isolate m f ab = (sized m (f ab.0).0, ab.1)
+
+abbrev pub parse : Unsigned → Schema → Bytes → Value × Bytes
+parse u (raw n) xs = (atom (take n xs), drop n xs)
+parse u (variable m) xs = (blob m (split (read_header u m xs)).0, (split (read_header u m xs)).1)
+parse u int xs = (word (get32 xs), drop 4 xs)
+parse u (then_read a b) xs = bind (parse u b) (parse u a xs)
+parse u (cell m a) xs = isolate m (parse u a) (split (read_header u m xs))
+
+pub round_trip : (u : Unsigned) → (v : Value) → (ys : Bytes) → fits u v →
+  parse u (schema v) (emit u v ys) ≡ (v, ys)
+round_trip u (atom xs) ys h = λ i. (atom (prefix xs ys i), suffix xs ys i)
+round_trip u (blob m xs) ys h = ap (λ r. (blob m r.0, r.1)) (unwrap u m xs ys h)
+round_trip u (word n) ys h = λ i. (word (word32 n ys h i), ys)
+round_trip u (pair a b) ys h =
+  ap (bind (parse u (schema b))) (round_trip u a (emit u b ys) h.0) ∙
+  ap (λ r. (pair a r.0, r.1)) (round_trip u b ys h.1)
+round_trip u (sized m a) ys h =
+  ap (isolate m (parse u (schema a))) (unwrap u m (emit u a end) ys h.1) ∙
+  ap (λ r. (sized m r.0, ys)) (round_trip u a end h.0)
+
+-- Numeric values are their bit patterns, including signed values,
+-- IEEE NaNs, and UUIDs. Network order puts the high half first.
+abbrev pub put8 : ℕ → Bytes → Bytes
+put8 n xs = octet n xs
+
+abbrev pub get8 : Bytes → ℕ
+get8 (octet a xs) = a
+get8 end = 0
+
+pub word8 : (n : ℕ) → (xs : Bytes) → n < 256 → get8 (put8 n xs) ≡ n
+word8 n xs h = refl
+
+abbrev pub put16 : ℕ → Bytes → Bytes
+put16 n xs = octet (n / 256) (octet (n % 256) xs)
+
+abbrev pub get16 : Bytes → ℕ
+get16 (octet a (octet b xs)) = a * 256 + b
+get16 _ = 0
+
+pub word16 : (n : ℕ) → (xs : Bytes) → n < 65536 → get16 (put16 n xs) ≡ n
+word16 n xs h = omega
+
+abbrev pub put64 : ℕ → Bytes → Bytes
+put64 n xs = put32 (n / 4294967296) (put32 (n % 4294967296) xs)
+
+abbrev pub get64 : Bytes → ℕ
+get64 xs = get32 xs * 4294967296 + get32 (drop 4 xs)
+
+pub word64 : (n : ℕ) → (xs : Bytes) → n < 18446744073709551616 → get64 (put64 n xs) ≡ n
+word64 n xs h =
+  ap₂ (λ a b. a * 4294967296 + b)
+    (word32 (n / 4294967296) (put32 (n % 4294967296) xs) omega)
+    (word32 (n % 4294967296) xs omega) ∙ omega
+
+abbrev pub put128 : ℕ → Bytes → Bytes
+put128 n xs = put64 (n / 18446744073709551616) (put64 (n % 18446744073709551616) xs)
+
+abbrev pub get128 : Bytes → ℕ
+get128 xs = get64 xs * 18446744073709551616 + get64 (drop 8 xs)
+
+pub word128 : (n : ℕ) → (xs : Bytes) → n < 340282366920938463463374607431768211456 →
+  get128 (put128 n xs) ≡ n
+word128 n xs h =
+  ap₂ (λ a b. a * 18446744073709551616 + b)
+    (word64 (n / 18446744073709551616) (put64 (n % 18446744073709551616) xs) omega)
+    (word64 (n % 18446744073709551616) xs omega) ∙ omega
+
+-- A homogeneous collection has one fixed schema for a slot. For a
+-- map it is a pair, for variable-size data "variable" gets the actual
+-- size from the input. No element lengths are passed to the reader.
+pub data Items : Type 0 where
+  nil : Items
+  cons : Value → Items → Items
+
+abbrev pub count : Items → ℕ
+count nil = zero
+count (cons x xs) = suc (count xs)
+
+abbrev pub flatten : Items → Value
+flatten nil = atom end
+flatten (cons x xs) = pair x (flatten xs)
+
+abbrev pub slots : Schema → ℕ → Schema
+slots s zero = raw 0
+slots s (suc n) = then_read s (slots s n)
+
+abbrev pub uniform : Schema → Items → Type 0
+uniform s nil = s ≡ s
+uniform s (cons x xs) = (s ≡ schema x) × uniform s xs
+
+pub slot_schema : (s : Schema) → (xs : Items) → uniform s xs →
+  slots s (count xs) ≡ schema (flatten xs)
+slot_schema s nil h = refl
+slot_schema s (cons x xs) h = ap₂ then_read h.0 (slot_schema s xs h.1)
+
+abbrev pub collect : Unsigned → Schema → Bytes → Value × Bytes
+collect u s bytes = parse u (slots s (get32 bytes)) (drop 4 bytes)
+
+pub collection : (u : Unsigned) → (s : Schema) → (xs : Items) → (ys : Bytes) →
+  uniform s xs → count xs < 2147483648 → fits u (flatten xs) →
+  collect u s (emit u (pair (word (count xs)) (flatten xs)) ys) ≡ (flatten xs, ys)
+collection u s xs ys h n k =
+  ap (λ c. parse u (slots s c) (emit u (flatten xs) ys))
+    (word32 (count xs) (emit u (flatten xs) ys) omega) ∙
+  ap (λ t. parse u t (emit u (flatten xs) ys)) (slot_schema s xs h) ∙
+  round_trip u (flatten xs) ys k
+
+pub vector : (u : Unsigned) → (s : Schema) → (xs : Items) → (ys : Bytes) → (d : ℕ) →
+  uniform s xs → d ≡ count xs → fits u (flatten xs) →
+  parse u (slots s d) (emit u (flatten xs) ys) ≡ (flatten xs, ys)
+vector u s xs ys d h n k =
+  ap (λ t. parse u t (emit u (flatten xs) ys)) (ap (slots s) n ∙ slot_schema s xs h) ∙
+  round_trip u (flatten xs) ys k
+
+-- read_cql_bytes works on a local cursor. On success it commits before
+-- typed decoding. In the response [bytes] path *all* negative i32
+-- lengths map to None, unlike the read_value request path.
+-- 0 typed success, 1 null, 2 short header, 3 short payload, 4 typed error.
+abbrev pub status : ℕ → ℕ → Bool → ℕ
+status available bits valid = cond (ltb available 4) 2
+  (cond (ltb bits 2147483648)
+    (cond (leb (4 + bits) available) (cond valid 0 4) 3) 1)
+
+abbrev pub cursor : ℕ → ℕ → ℕ
+cursor available bits = cond (ltb available 4) 0
+  (cond (ltb bits 2147483648) (cond (leb (4 + bits) available) (4 + bits) 0) 4)
+
+pub truncated_header : (a b : ℕ) → (v : Bool) → a < 4 →
+  (eqb (status a b v) 2 && eqb (cursor a b) 0) ≡ true
+truncated_header a b v h = grind
+
+pub truncated_payload : (a b : ℕ) → (v : Bool) → 4 ≤ a → b < 2147483648 → a < 4 + b →
+  (eqb (status a b v) 3 && eqb (cursor a b) 0) ≡ true
+truncated_payload a b v h k l = grind
+
+pub null_response : (a b : ℕ) → 4 ≤ a → 2147483648 ≤ b →
+  (eqb (status a b true) 1 && eqb (cursor a b) 4) ≡ true
+null_response a b h k = grind
+
+pub typed_failure : (a b : ℕ) → b < 2147483648 → 4 + b ≤ a →
+  (eqb (status a b false) 4 && eqb (cursor a b) (4 + b)) ≡ true
+typed_failure a b h k = grind
+
+pub typed_success : (a b : ℕ) → b < 2147483648 → 4 + b ≤ a →
+  (eqb (status a b true) 0 && eqb (cursor a b) (4 + b)) ≡ true
+typed_success a b h k = grind
+
+-- Separate the size prefix consumed by a variable-width vector from
+-- the failed payload read. The fixed stride case has prefix size zero.
+abbrev pub element : ℕ → ℕ → ℕ → ℕ
+element a header_size width = cond (leb (header_size + width) a) (header_size + width) header_size
+
+pub short_element : (a h w : ℕ) → h ≤ a → a < h + w → element a h w ≡ h
+short_element a h w k l = grind
+
+-- On a failed append, only an unfinished builder has made progress.
+-- Reserved and partial are the actual bytes emitted so far, including
+-- any inner poison placeholders and completed siblings.
+abbrev pub write_failure : Bool → Bytes → Bytes → Bytes → Bytes
+write_failure started before reserved partial = cond started (append before (append reserved partial)) before
+
+pub reject_before_write : (before reserved partial : Bytes) →
+  write_failure false before reserved partial ≡ before
+reject_before_write before reserved partial = refl
+
+pub unfinished : (before partial : Bytes) →
+  drop (length before) (write_failure true before (put32 4294967293 end) partial) ≡ put32 4294967293 partial
+unfinished before partial = suffix before (put32 4294967293 partial)
+
+-- Primitive shape guards. Values 0..7 stand for success, wrong type,
+-- null, length mismatch, empty, short scale, missing unscaled bytes,
+-- and value overflow. Representation predicates (such as UTF-8) are
+-- checked separately from fixed-length and numeric range predicates.
+abbrev pub primitive : Bool → Bool → ℕ → ℕ → Bool → ℕ
+primitive matches present width actual within = cond matches
+  (cond present (cond (eqb width actual) (cond within 0 7) 3) 2) 1
+
+pub incompatible : (p w : Bool) → (expected actual : ℕ) → primitive false p expected actual w ≡ 1
+incompatible p w expected actual = refl
+
+pub nonnull : (w n : ℕ) → primitive true false w n true ≡ 2
+nonnull w n = refl
+
+pub bad_width : (w n : ℕ) → eqb w n ≡ false → primitive true true w n true ≡ 3
+bad_width w n h = ap (λ ok. cond ok 0 3) h
+
+pub time_range : (n : ℕ) → 86400000000000 ≤ n →
+  primitive true true 8 8 (ltb n 86400000000000) ≡ 7
+time_range n h = grind
+
+abbrev pub decimal : ℕ → ℕ
+decimal n = cond (eqb n 0) 4 (cond (ltb n 4) 5 (cond (eqb n 4) 6 0))
+
+pub decimal_length : (n : ℕ) → 0 < n → n < 4 → decimal n ≡ 5
+decimal_length n h k = grind
+
+pub decimal_digits : (eqb (decimal 0) 4 && eqb (decimal 4) 6) ≡ true
+decimal_digits = refl
+
+-- false writes zero, true writes one. The decoder also accepts all
+-- other nonzero octets and canonicalizes them.
+abbrev pub boolean : ℕ → ℕ
+boolean b = cond (eqb b 0) 0 1
+
+pub canonical_bool : (b : ℕ) → boolean (boolean b) ≡ boolean b
+canonical_bool b = grind
+
+-- A feature adapter is specified by its canonical observation. This
+-- permits timestamps with sub-millisecond precision and integers with
+-- distinct sign extensions. A trusted primitive conversion is needed
+-- only on the chosen image, never on arbitrary malformed octets.
+pub adapter : (A B : Type 0) → (pack : A → Bytes) → (unpack : Bytes → A) → (observe : A → B) →
+  (u : Unsigned) → (m : Mode) → (a : A) → (ys : Bytes) →
+  length (pack a) < 2147483648 → observe (unpack (pack a)) ≡ observe a →
+  ◌≡◌ {A = B × Bytes} (observe (unpack (split (read_header u m (wrap u m (pack a) ys))).0),
+   (split (read_header u m (wrap u m (pack a) ys))).1) (observe a, ys)
+adapter A B pack unpack observe u m a ys h k =
+  ap (λ r. (observe (unpack r.0), r.1)) (unwrap u m (pack a) ys h) ∙ (λ i. (k i, ys))
+
+-- Months, days, nanoseconds are signed bit patterns. The VInt codec
+-- includes zig-zag and returns one decoded field with the suffix.
+abbrev pub duration : (Bytes → ℕ × Bytes) → Bytes → ℕ × (ℕ × (ℕ × Bytes))
+duration f xs = ((f xs).0, ((f (f xs).1).0, f (f (f xs).1).1))
+
+pub duration_order : (put : ℕ → Bytes → Bytes) → (pop : Bytes → ℕ × Bytes) →
+  ((n : ℕ) → (xs : Bytes) → n < 18446744073709551616 → pop (put n xs) ≡ (n, xs)) →
+  (m d n : ℕ) → (ys : Bytes) → m < 18446744073709551616 → d < 18446744073709551616 →
+  n < 18446744073709551616 → duration pop (put m (put d (put n ys))) ≡ (m, (d, (n, ys)))
+duration_order put pop inverse m d n ys h k l =
+  ap (λ r. (r.0, ((pop r.1).0, pop (pop r.1).1))) (inverse m (put d (put n ys)) h) ∙
+  ap (λ r. (m, (r.0, pop r.1))) (inverse d (put n ys) k) ∙
+  ap (λ r. (m, (d, r))) (inverse n ys l)
+
+-- An unsigned VInt uses one leading 1 bit per additional byte.
+-- At width nine, the payload is the entire 64-bit word after ff.
+abbrev pub vput : ℕ → Bytes → Bytes
+vput n xs = cond (ltb n 128) (put8 n xs)
+  (cond (ltb n 16384) (put16 (32768 + n) xs)
+    (cond (ltb n 2097152) (octet (192 + n / 65536) (put16 (n % 65536) xs))
+      (cond (ltb n 268435456) (put32 (3758096384 + n) xs)
+        (cond (ltb n 34359738368) (octet (240 + n / 4294967296) (put32 (n % 4294967296) xs))
+          (cond (ltb n 4398046511104) (put16 (63488 + n / 4294967296) (put32 (n % 4294967296) xs))
+            (cond (ltb n 562949953421312) (octet (252 + n / 281474976710656)
+                (put16 ((n / 4294967296) % 65536) (put32 (n % 4294967296) xs)))
+              (cond (ltb n 72057594037927936) (put64 (18302628885633695744 + n) xs)
+                (octet 255 (put64 n xs)))))))))
+
+abbrev pub vpop : Bytes → ℕ × Bytes
+vpop xs = cond (ltb (get8 xs) 128) (get8 xs, drop 1 xs)
+  (cond (ltb (get8 xs) 192) (get16 xs % 16384, drop 2 xs)
+    (cond (ltb (get8 xs) 224) ((get8 xs % 32) * 65536 + get16 (drop 1 xs), drop 3 xs)
+      (cond (ltb (get8 xs) 240) (get32 xs % 268435456, drop 4 xs)
+        (cond (ltb (get8 xs) 248) ((get8 xs % 8) * 4294967296 + get32 (drop 1 xs), drop 5 xs)
+          (cond (ltb (get8 xs) 252) ((get16 xs % 1024) * 4294967296 + get32 (drop 2 xs), drop 6 xs)
+            (cond (ltb (get8 xs) 254) ((get8 xs % 2) * 281474976710656 +
+              get16 (drop 1 xs) * 4294967296 + get32 (drop 3 xs), drop 7 xs)
+              (cond (ltb (get8 xs) 255) (get64 xs % 72057594037927936, drop 8 xs)
+                (get64 (drop 1 xs), drop 9 xs))))))))
+
+pub vround : (n : ℕ) → (xs : Bytes) → n < 18446744073709551616 → vpop (vput n xs) ≡ (n, xs)
+vround n xs h = grind
+
+abbrev pub lengths : Unsigned
+lengths = record { put = vput; pop = vpop; inverse = λ n xs h. vround n xs omega }
+
+abbrev pub zig : ℕ → ℕ
+zig n = cond (ltb n 9223372036854775808) (2 * n) (2 * (18446744073709551616 - n) - 1)
+
+abbrev pub unzig : ℕ → ℕ
+unzig z = cond (eqb (z % 2) 0) (z / 2) (18446744073709551616 - (z + 1) / 2)
+
+pub zig_inverse : (n : ℕ) → n < 18446744073709551616 → unzig (zig n) ≡ n
+zig_inverse n h = grind
+
+abbrev pub signed : Bytes → ℕ × Bytes
+signed xs = (unzig (vpop xs).0, (vpop xs).1)
+
+pub signed_round : (n : ℕ) → (xs : Bytes) → n < 18446744073709551616 →
+  signed (vput (zig n) xs) ≡ (n, xs)
+signed_round n xs h =
+  ap (λ r. (unzig r.0, r.1)) (vround (zig n) xs grind) ∙ (λ i. (zig_inverse n h i, xs))
+
+-- Connect the checked cursor to the actual bytes of a frame. Neither
+-- success nor a nested type error can consume any following column.
+abbrev pub read_cell : Bytes → ℕ × Bytes
+read_cell xs = (status (length xs) (get32 xs) true,
+                drop (cursor (length xs) (get32 xs)) xs)
+
+append_length : (xs ys : Bytes) → length (append xs ys) ≡ length xs + length ys
+append_length end ys = omega
+append_length (octet b bs) ys = ap suc (append_length bs ys) ∙ omega
+
+full_header : (n tail : ℕ) → n < 2147483648 →
+  status (4 + (n + tail)) n true ≡ 0
+full_header n tail h = grind
+
+full_cursor : (n tail : ℕ) → n < 2147483648 →
+  cursor (4 + (n + tail)) n ≡ suc (suc (suc (suc n)))
+full_cursor n tail h = grind
+
+pub checked_frame : (xs ys : Bytes) → length xs < 2147483648 →
+  read_cell (wrap lengths fixed xs ys) ≡ (0, ys)
+checked_frame xs ys h =
+  ap₂ (λ n b. (status n b true, drop (cursor n b) (wrap lengths fixed xs ys)))
+      (ap (λ z. suc (suc (suc (suc z)))) (append_length xs ys) ∙ omega)
+      (word32 (length xs) (append xs ys) omega) ∙
+  ap₂ (λ o c. (o, drop c (wrap lengths fixed xs ys)))
+      (full_header (length xs) (length ys) h) (full_cursor (length xs) (length ys) h) ∙
+  (λ i. (0, suffix xs ys i))

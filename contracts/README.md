@@ -742,3 +742,10 @@ slot after marking it orphaned and completion holds the tracker before
 inspecting that slot. Each waits for the other. The second weakens the
 registration fence, allowing two stale reads. The kernel logs, source
 receipts, contract and normal path projections are under `stream/`.
+
+## CQL values and nested frames
+
+[The CQL cell contract](CQL.md) defines the type matrix, canonical
+observations, malformed inputs and partial writes. The public CI step
+checks compiler bindings and selected MIR paths independently of the
+two-kernel model proof. Full Rust refinement remains unproved.
