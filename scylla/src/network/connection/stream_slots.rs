@@ -897,3 +897,6 @@ mod tests {
         assert!(storage.upgrade().is_none());
     }
 }
+
+#[cfg(test)]
+mod termination;
