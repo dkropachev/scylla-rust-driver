@@ -27,3 +27,6 @@ mod macros_tests;
 
 #[cfg(doctest)]
 mod macros_doctests;
+
+#[cfg(scylla_contract_mutations)]
+mod contract_mutations;

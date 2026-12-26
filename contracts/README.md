@@ -115,3 +115,21 @@ The token proof starts after the variable shift. The surrounding shift still
 requires `msb_ignore < 64`. Differential tests exercise all valid shifts and
 all source ports for selected counts. These checks leave range selection,
 the caller preconditions and composition across helpers open.
+
+## CQL zig-zag conversion
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/zigzag --verifier /workspace --suite zigzag
+```
+
+The contracts on the two production functions specify their mathematical
+values using parity and sign. The encoder maps nonnegative inputs to twice
+the input and negative inputs to twice the magnitude minus one. The decoder
+halves even inputs and maps each odd input to minus one minus its integer
+half. The mutants use an incorrect sign shift and drop the decoder negation.
+The witnesses are the minimum signed 64-bit integer and the unsigned value 1.
+
+Run `cargo +stable test -p scylla-cql-core --lib frame::types` for boundary
+round trips, truncated VInts, suffix preservation and length sentinels.
+The suite covers the scalar conversions. Tests on buffers do not establish
+formal properties of VInt encoding or raw value consumption.

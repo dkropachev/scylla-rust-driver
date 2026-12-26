@@ -263,10 +263,12 @@ pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeseri
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(result == if v >= 0 { v * 2 } else { 0 - v * 2 - 1 }))]
 fn zig_zag_encode(v: i64) -> u64 {
     ((v >> 63) ^ (v << 1)) as u64
 }
 
+#[cpp_contracts_macros::contract(ensures(result == if v % 2 == 0 { v / 2 } else { 0 - v / 2 - 1 }))]
 fn zig_zag_decode(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
@@ -316,6 +318,43 @@ pub(crate) fn vint_encode(v: i64, buf: &mut impl BufMut) {
 
 pub(crate) fn vint_decode(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
     unsigned_vint_decode(buf).map(zig_zag_decode)
+}
+
+#[test]
+fn zig_zag_and_vint_boundary_round_trips() {
+    for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+        assert_eq!(zig_zag_decode(zig_zag_encode(value)), value);
+    }
+    for width in 0..=64 {
+        let boundary = 1u128 << width;
+        for n in [boundary - 1, boundary, boundary + 1] {
+            let Ok(encoded) = u64::try_from(n) else {
+                continue;
+            };
+            let value = zig_zag_decode(encoded);
+            assert_eq!(zig_zag_encode(value), encoded);
+            let mut bytes = Vec::new();
+            vint_encode(value, &mut bytes);
+            let size = bytes.len();
+            assert_eq!(
+                size,
+                ((64 - encoded.leading_zeros()) as usize)
+                    .div_ceil(7)
+                    .clamp(1, 9)
+            );
+            for end in 0..size {
+                let mut truncated = &bytes[..end];
+                assert_eq!(
+                    vint_decode(&mut truncated).unwrap_err().kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                );
+            }
+            bytes.extend_from_slice(&[0xaa, 0x55]);
+            let mut input = bytes.as_slice();
+            assert_eq!(vint_decode(&mut input).unwrap(), value);
+            assert_eq!(input, &[0xaa, 0x55]);
+        }
+    }
 }
 
 #[test]
@@ -588,4 +627,55 @@ fn vint_encode_and_decode_test() {
     check(i64::MAX);
     check(-i64::MAX);
     check(i64::MIN)
+}
+
+#[test]
+fn raw_bytes_preserve_the_unconsumed_suffix() {
+    let data = [1, 2, 3, 4];
+    for count in [0, 1, 2, 3, 4, 5, usize::MAX] {
+        let mut input = data.as_slice();
+        match read_raw_bytes(count, &mut input) {
+            Ok(bytes) => {
+                assert!(std::ptr::eq(bytes, &data[..count]));
+                assert!(std::ptr::eq(input, &data[count..]));
+            }
+            Err(LowLevelDeserializationError::TooFewBytesReceived { expected, received }) => {
+                assert!(count > data.len());
+                assert_eq!((expected, received), (count, data.len()));
+                assert!(std::ptr::eq(input, data.as_slice()));
+            }
+            other => panic!("unexpected read result {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn value_length_errors_and_sentinels_consume_only_the_header() {
+    for size in 0..4 {
+        let data = [0; 4];
+        let mut input = &data[..size];
+        assert!(read_value(&mut input).is_err());
+        assert!(std::ptr::eq(input, &data[..size]));
+    }
+    for length in [i32::MIN, -3, -2, -1, 0, 1, 2, 3, i32::MAX] {
+        let mut bytes = length.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&[0x12, 0x34]);
+        let mut input = bytes.as_slice();
+        let result = read_value(&mut input);
+        let mut consumed = 4;
+        match length {
+            -2 => assert_eq!(result.unwrap(), RawValue::Unset),
+            -1 => assert_eq!(result.unwrap(), RawValue::Null),
+            0..=2 => {
+                consumed += length as usize;
+                assert_eq!(result.unwrap(), RawValue::Value(&bytes[4..consumed]));
+            }
+            3.. => assert!(matches!(result,
+                Err(LowLevelDeserializationError::TooFewBytesReceived { expected, received: 2 })
+                    if expected == length as usize)),
+            _ => assert!(matches!(result,
+                Err(LowLevelDeserializationError::InvalidValueLength(v)) if v == length)),
+        }
+        assert!(std::ptr::eq(input, &bytes[consumed..]));
+    }
 }

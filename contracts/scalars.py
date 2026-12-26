@@ -15,6 +15,10 @@ SUITES = {
         ("token-bias", "scylla::routing::sharding::bias_token", "wrong_bias", [0]),
         ("timeout-floor", "scylla::client::driver_config::positive_timeout", "missing_floor", [0]),
     ),
+    "zigzag": (
+        ("zigzag-encode", "scylla_cql_core::frame::types::zig_zag_encode", "wrong_encode", [-(1 << 63)]),
+        ("zigzag-decode", "scylla_cql_core::frame::types::zig_zag_decode", "wrong_decode", [1]),
+    ),
     "routing": (
         ("source-port", "scylla::routing::sharding::route_port", "wrong_port", [1, 2]),
         ("token-scale", "scylla::routing::sharding::scale_token", "wrong_scale", [1 << 63, 1]),
@@ -28,9 +32,10 @@ def plan(bundle, suite):
     cases = []
     witnesses = {}
     for area, production, mutation, witness in targets:
+        crate = production.split("::", 1)[0]
         positive, negative = [
             next(u for u in profile["units"] if u["qualified_name"] == name)
-            for name in (production, "scylla::contract_mutations::" + mutation)
+            for name in (production, crate + "::contract_mutations::" + mutation)
         ]
         if positive["contract"]["contract_fingerprint"] != negative["contract"]["contract_fingerprint"]:
             raise ValueError(f"{mutation} must exercise the production contract")
@@ -49,7 +54,8 @@ def main():
     args = parser.parse_args()
     verifier = args.verifier.resolve()
     os.environ["RUSTFLAGS"] = "--cfg scylla_contract_mutations"
-    selection = dict(package="scylla", profile="dev", declared_profiles=("rust-release",),
+    package = SUITES[args.suite][0][1].split("::", 1)[0].replace("_", "-")
+    selection = dict(package=package, profile="dev", declared_profiles=("rust-release",),
                      target_dir=ROOT / "build/proof-target",
                      driver_binary=verifier / "rust/driver/target/debug/cpp-contracts-rustc-driver")
     manifest = ROOT / "Cargo.toml"
