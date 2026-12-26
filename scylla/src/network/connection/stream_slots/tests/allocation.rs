@@ -29,7 +29,6 @@ pub(in super::super) fn before_claim(streams: &StreamSlots, bit: u64) {
 }
 
 #[test]
-#[ignore = "the unbounded allocator still revisits both IDs"]
 fn alternating_claimants_cannot_strand_a_permit() {
     setup_tracing();
     let streams = StreamSlots::new();
