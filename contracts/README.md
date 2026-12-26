@@ -221,7 +221,7 @@ delivery, cancellation and shutdown. The race test can also run under Miri.
 PYTHONPATH=/workspace python3 /driver/contracts/progress.py /driver/build/progress --verifier /workspace
 ```
 
-The five statements in `Progress.antt` quantify over traces indexed by
+The six statements in `Progress.antt` quantify over traces indexed by
 natural time. Each eventuality has a finite witness with no common upper
 bound. The progress model checker elaborates in a fresh directory and checks
 the named positive and negative theorems with both kernels. The report
@@ -233,6 +233,9 @@ that implementation events satisfy the predicates in the model.
   polling and the reserve future's poll rule.
 * A submitted live request needs a matching response or detected failure,
   eventual access to its slot and publication under that lock.
+* Shutdown racing a live registration uses both possible fence orders
+  and both lock orders. This needs a common fence order, visibility of
+  the earlier publication, lock handoff and publication of the error.
 * A resolved pending registration needs a wake, delivery and a fair poll.
 * An orphan needs either a late response and access to the tracker or
   eventual destruction of the connection. Shutdown alone does not release it.
@@ -242,7 +245,7 @@ that implementation events satisfy the predicates in the model.
   timers or completions, fair branch selection and the stated transition rules.
 
 The negative scenarios use infinite constant traces. They cover a full
-queue, a silent peer, an undetected failure, a lost wake, a starved task,
+queue, a silent peer, an undetected failure, missed publication, a lost wake, a starved task,
 lock starvation, a retained connection, a frozen timer and a pending attempt.
 These are conditional model results. Establishing correspondence to the
 compiled Rust futures and their cleanup paths remains open.

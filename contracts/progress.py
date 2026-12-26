@@ -23,6 +23,15 @@ CLAIMS = (
         "complete": "Under the lock, complete publishes the unique waiting request's response.",
         "fail_all": "Under the lock, shutdown publishes failure for the waiting request.",
     }, {"network": "silent_network", "detection": "undetected_failure"}),
+    ProgressClaim("shutdown", "A live registration racing shutdown fails if no response wins.", {
+        "fences": "Both publications reach sequentially consistent fences with a common order.",
+        "visibleClose": "If shutdown fences first, registration eventually observes closure.",
+        "visibleSlot": "If registration fences first, shutdown eventually observes the segment.",
+        "locks": "The scan and registration acquire the same slot lock in one of the two orders.",
+        "handoff": "A registration after the scan sees closure following lock handoff.",
+        "reject": "A registration observing closure stores the failure immediately.",
+        "drain": "A scanner seeing a registered waiter publishes failure under the lock.",
+    }, {"fences": "missed_publication"}),
     ProgressClaim("repoll", "A resolved pending request with a registered waker is polled again.", {
         "completion": "The request eventually resolves while still awaited.",
         "wake": "Resolution invokes the waker for this registration.",

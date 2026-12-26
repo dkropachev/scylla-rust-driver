@@ -176,3 +176,34 @@ pub pending_attempt : rank 0 1 ≡ 1 × On zero × Leads On (Choice Off (Choice 
   Leads Off Off × Missing × Leads (Choice Off Off) Off × (Eventually Off zero → false ≡ true)
 pending_attempt = (refl, refl, λ t p. now (second (second p)), λ t p. now p, missing,
   λ t p. now (neither t p), never zero)
+
+-- Race between a newly registered slot and shutdown. Consider a live
+-- request with no intervening cancellation or successful response.
+-- Whichever fence is first, one of the two OnceLock observations sees
+-- publication. If the scan sees the segment, split again on lock order.
+pub shutdown :
+  {race closeFirst slotFirst closed segment waiterFirst scanFirst failed : ℕ → Type 0} →
+  Leads race (Choice closeFirst slotFirst) →
+  Leads closeFirst closed → Leads slotFirst segment →
+  Leads segment (Choice waiterFirst scanFirst) →
+  Leads scanFirst closed →
+  ((t : ℕ) → closed t → failed t) →
+  ((t : ℕ) → waiterFirst t → failed t) →
+  Leads race failed
+shutdown fences visibleClose visibleSlot locks handoff reject drain =
+  compose fences
+    (cases (compose visibleClose (λ t p. now (reject t p)))
+           (compose visibleSlot (compose locks
+             (cases (λ t p. now (drain t p))
+                    (compose handoff (λ t p. now (reject t p)))))))
+
+-- Without a cross-location ordering guarantee both reads can miss
+-- publication forever. No slot is reached and no failure is delivered.
+pub missed_publication :
+  On zero × (Leads On (Choice Off Off) → false ≡ true) ×
+  Leads Off Off × Leads Off Off × Leads Off (Choice Off Off) ×
+  Leads Off Off × ((t : ℕ) → Off t → Off t) × ((t : ℕ) → Off t → Off t) ×
+  (Eventually Off zero → false ≡ true)
+missed_publication =
+  (refl, λ q. never_either (q zero refl), λ t p. now p, λ t p. now p,
+   λ t p. now (first p), λ t p. now p, λ t p. p, λ t p. p, never zero)
