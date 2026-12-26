@@ -44,6 +44,12 @@ for i in 3 2 1; do
 done
 ```
 
+## Public operations
+
+[Public driver contracts](PUBLIC_API.md) maps the dev and release inventories
+to operation laws, effect frames, cancellation and cleanup obligations. It
+includes the independent compiler replay, caller model and mutation checks.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.

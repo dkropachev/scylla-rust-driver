@@ -81,6 +81,18 @@ jobs:
           fi
           cat driver/build/check/job-status.txt >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+      - name: Bind public operation contracts and check caller outcomes
+        if: matrix.suite != 'benchmark'
+        run: |
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 3 \
+            -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
+            -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
+            -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo:/host-cargo:ro" \
+            -e RUSTUP_HOME=/host-rustup -e CARGO_HOME=/host-cargo -e CARGO_NET_OFFLINE=true \
+            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS=3 \
+            -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/workspace \
+            "$PROOF_IMAGE" bash /driver/contracts/public_ci.sh "$SUITE"
       - name: Require replayable Rust async evidence
         if: matrix.suite != 'benchmark'
         working-directory: driver/build/check

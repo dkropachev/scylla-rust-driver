@@ -1,0 +1,50 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌≤◌
+
+-- Counts aggregate all owned child attempts of a single operation.
+-- Values and error arms are opaque here. The selected payload must
+-- survive both caller completion and any later independent retirement.
+pub data Outcome : Type 0 where
+  success failure : ℕ → Outcome
+  cancelled : Outcome
+
+pub data Phase : Type 0 where
+  active : ℕ → Phase
+  ended : Outcome → ℕ → Phase
+
+pub data Step : Phase → Phase → Type 0 where
+  pause : (n : ℕ) → Step (active n) (active n)
+  send : (n : ℕ) → Step (active n) (active (suc n))
+  resolve : (n : ℕ) → Step (active (suc n)) (active n)
+  finish : (o : Outcome) → (n : ℕ) → Step (active n) (ended o n)
+  idle : (o : Outcome) → (n : ℕ) → Step (ended o n) (ended o n)
+  retire : (o : Outcome) → (n : ℕ) → Step (ended o (suc n)) (ended o n)
+
+pub data Run : Phase → Phase → Type 0 where
+  empty : (p : Phase) → Run p p
+  more : (p q r : Phase) → Step p q → Run q r → Run p r
+
+pub data Retained (o : Outcome) (n : ℕ) : Phase → Type 0 where
+  retained : (m : ℕ) → m ≤ n → Retained o n (ended o m)
+
+weaken : (o : Outcome) → (k : ℕ) → (q : Phase) → Retained o k q → Retained o (suc k) q
+weaken o k _ (retained m h) = retained m omega
+
+-- After return or drop, neither the chosen outcome nor its payload may
+-- change. Only previously outstanding work can still be retired.
+pub stable : (o : Outcome) → (n : ℕ) → (p : Phase) →
+  Run (ended o n) p → Retained o n p
+stable o n _ (empty _) = retained n omega
+stable o n p (more _ _ _ (idle _ _) rest) = stable o n p rest
+stable o _ p (more _ _ _ (retire _ k) rest) = weaken o k p (stable o k p rest)
+
+pub dropped : (n : ℕ) → Step (active n) (ended cancelled n)
+dropped n = finish cancelled n
+
+pub local_failure : (e : ℕ) → Step (active 0) (ended (failure e) 0)
+local_failure e = finish (failure e) 0
+
+-- Every finite remainder has a path to zero if the environment supplies
+-- the needed retirements. This is reachability, with no fairness claim.
+pub drain : (o : Outcome) → (n : ℕ) → Run (ended o n) (ended o 0)
+drain o zero = empty (ended o 0)
+drain o (suc n) = more _ _ _ (retire o n) (drain o n)
