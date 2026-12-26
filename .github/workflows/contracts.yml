@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["source","scalars","zigzag","vint","vint-words","cursor","roundtrip","routing","ranges","consistency","retry","speculation","streams","stream-ids","benchmark"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","benchmark"]') }}
     runs-on: ${{ github.event_name != 'pull_request' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 150 }}
     env:
@@ -56,10 +56,12 @@ jobs:
           docker pull "$PROOF_IMAGE"
           test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = 'sha256:7702c5d1fda92a5c02e6f19d70c5f1f631a4b0a5e52f6f3b3fbdd5c6d4d0b04d'
           case "$SUITE" in
-            source) task=(check.py /driver/build/check) ;;
-            benchmark) task=(benchmark.py /driver/build/check) ;;
-            *) task=(scalars.py /driver/build/check --suite "$SUITE") ;;
+            source) budget=1500; task=(check.py /driver/build/check --budget-seconds "$budget") ;;
+            full) budget=8100; task=(check.py /driver/build/check --scope full --budget-seconds "$budget") ;;
+            benchmark) budget=8100; task=(benchmark.py /driver/build/check) ;;
+            *) exit 2 ;;
           esac
+          rc=0
           docker run --rm --user "$(id -u):$(id -g)" --cpus 4 \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
             -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
@@ -67,7 +69,17 @@ jobs:
             -e RUSTUP_HOME=/host-rustup -e CARGO_HOME=/host-cargo -e CARGO_NET_OFFLINE=true \
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS=2 \
             -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/workspace \
-            "$PROOF_IMAGE" python3 -u "/driver/contracts/${task[0]}" "${task[@]:1}" --verifier /workspace
+            "$PROOF_IMAGE" timeout --kill-after=30s "${budget}s" python3 -u "/driver/contracts/${task[0]}" "${task[@]:1}" --verifier /workspace || rc=$?
+          mkdir -p driver/build/check
+          echo "Exit code $rc, budget ${budget}s" > driver/build/check/job-status.txt
+          if [[ $rc == 124 ]]; then
+            echo "Verification exceeded the time budget" | tee -a driver/build/check/job-status.txt
+          fi
+          if [[ -f driver/build/check/summary.md ]]; then
+            cat driver/build/check/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat driver/build/check/job-status.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
       - name: Retain selected reports, obligations, verdicts and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

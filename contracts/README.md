@@ -269,7 +269,9 @@ Each phase runs in a fresh process. The benchmark clones the local revision
 under the output directory and edits only that copy. It checks all annotated
 production functions in `scylla` without mutation cfg. It requires complete
 warm reuse and invalidation of both token bias and its caller after a literal
-edit. The report lists every additional recheck, including source span changes.
+edit. A reference pass runs again on the edited tree with an empty store.
+It must agree on every input, selected verdict, evidence stage and assumption.
+The report lists every additional recheck, including source span changes.
 The peak is the largest single-process RSS measured for the phase. It does
 not sum simultaneous child processes. The default checks both source kernels.
 Pass `--scope full` for the more expensive Rattle path.
@@ -297,16 +299,19 @@ The existing boundary test also checks pointer identity and error fields.
 
 The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
 job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
-also select each full safety suite and the benchmark with a 150-minute limit
-per job. The jobs keep reports, assumptions, inventory gaps, generated
+select the full combined safety check and the benchmark with a 150-minute
+limit per job. The inner timeouts of 25 and 135 minutes leave time for
+setup and artifact upload. The exit code, selected budget and timeout status
+are retained. The jobs keep reports, assumptions, inventory gaps, generated
 obligations, kernel logs and retained verdicts for 14 days. The workflow
 needs the exact verifier commit in `contracts/verifier.rev` to be available
 from `dkropachev/cpp-contracts`. Until it is published, use that revision
 from a local checkout. GitHub schedules run from the fork's default branch
 once the workflow is present there. For larger runs select a runner with
 sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
-A full run on this host used up to 8.3 GiB of Bazel scratch space per case
-in addition to the image, toolchain and shared dependencies.
+Each package uses a fresh Bazel workspace. Individual cases use distinct
+fingerprinted targets and share the library build for that run. The old
+isolated workspace per definition used up to 8.3 GiB of scratch per case.
 
 For a clean experimental checkout without Cargo.lock, reproduce the tested
 dependency set before mounting the source read-only.
@@ -322,6 +327,20 @@ In the pinned image run the bounded job with a fresh output path.
 ```sh
 PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
 ```
+
+For full correspondence run the scheduled command with a different output.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full --budget-seconds 8100
+```
+
+The job writes `summary.md` and `summary.json` before checking the suites
+and after each package. Partial reports list unfinished suites. The full
+job checks each selected MIR verdict, including the negative cases, and
+links to the retained receipts for the selected package and definition.
+Negative controls include a swapped null and unset mapping, rejection of
+exactly enough bytes, a narrowed product, a missing serial guard and a
+write to the wrong session flag.
 
 The combined `summary.json` records all inventory targets, per-case kernel
 results, negative witnesses and separate progress claims. A passing positive

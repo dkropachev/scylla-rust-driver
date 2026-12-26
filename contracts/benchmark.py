@@ -33,10 +33,11 @@ def trial(output, verifier, phase, scope):
             raise RuntimeError("benchmark must include every annotated production scylla target")
         return bundle
 
-    previous = {"cold": None, "warm": output / "cold/index.json", "edit": output / "warm/index.json"}
+    previous = {"cold": None, "reference": None, "warm": output / "cold/index.json", "edit": output / "warm/index.json"}
     report, _ = verify_incremental(
         extract, verifier / "environment/toolchain.lock.json", output / phase, tools,
-        evidence_store=output / "store", previous_index=previous[phase], max_workers=1, proof_scope=scope,
+        evidence_store=output / ("reference-store" if phase == "reference" else "store"),
+        previous_index=previous[phase], max_workers=1, proof_scope=scope,
     )
     for item in report["profiles"][0]["functions"]:
         if (item["evidence_stages"]["source_contract"]["status"] != "checked"
@@ -78,12 +79,23 @@ def annotation_cost(output):
             "observations": observations, "command": args}
 
 
+def results(report):
+    """Match exact inputs and evidence grades while allowing reuse metadata to differ."""
+    return {
+        (profile["id"], f["target_id"]): (
+            f["binding"]["unit_fingerprint"], f["outcome"], f["binding"]["external_assumptions"],
+            {name: stage["status"] for name, stage in f["evidence_stages"].items()},
+        )
+        for profile in report["profiles"] for f in profile["functions"]
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--verifier", type=Path, required=True)
     parser.add_argument("--scope", choices=("source-contracts", "full"), default="source-contracts")
-    parser.add_argument("--phase", choices=("cold", "warm", "edit"), help=argparse.SUPPRESS)
+    parser.add_argument("--phase", choices=("cold", "warm", "edit", "reference"), help=argparse.SUPPRESS)
     parser.add_argument("--skip-stable", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -106,7 +118,7 @@ def main():
     }
     sharding = source / "scylla/src/routing/sharding.rs"
     original = sharding.read_text()
-    for phase in ("cold", "warm", "edit"):
+    for phase in ("cold", "warm", "edit", "reference"):
         if phase == "edit":
             literal = "bits.wrapping_add(0x8000_0000_0000_0000)"
             if original.count(literal) != 1:
@@ -125,6 +137,13 @@ def main():
             raise RuntimeError("identical warm run lost evidence")
         if phase == "edit" and not {"scylla::routing::sharding::" + n for n in ("bias_token", "Sharder::shard_of")} <= set(changed):
             raise RuntimeError("edit did not invalidate both helper and caller")
+        if phase == "reference":
+            incremental = json.loads((output / "edit/report.json").read_text())
+            agrees = (not result["hits"] and results(data) == results(incremental)
+                      and data["inputs_fingerprint"] == incremental["inputs_fingerprint"])
+            summary["edit_matches_fresh_verification"] = agrees
+            if not agrees:
+                raise RuntimeError("incremental results differ from the independent verification of the edited tree")
         summary["phases"][phase] = result
         (output / "benchmark.json").write_text(json.dumps(summary, indent=2) + "\n")
     sharding.write_text(original)
