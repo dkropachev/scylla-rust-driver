@@ -1767,3 +1767,22 @@ fn oversized_reports_are_omitted() {
     assert_eq!(report_len(2 + padding), None);
     assert_eq!(report_len(2 * MAX_REPORT_SIZE), None);
 }
+
+#[test]
+fn positive_timeout_preserves_original_normalization() {
+    for duration in [
+        Duration::ZERO,
+        Duration::from_nanos(1),
+        Duration::from_nanos(999_999),
+        Duration::from_millis(1),
+        Duration::from_millis(1500),
+        Duration::from_millis(u64::MAX),
+        Duration::from_millis(u64::MAX) + Duration::from_millis(1),
+        Duration::MAX,
+    ] {
+        let expected = u64::try_from(duration.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        assert_eq!(positive_millis(duration), expected);
+    }
+}

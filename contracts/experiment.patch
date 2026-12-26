@@ -1,0 +1,17 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -437,2 +437,6 @@
+ [[package]]
++name = "cpp-contracts-macros"
++version = "0.1.0"
++
++[[package]]
+ name = "criterion"
+@@ -2076,2 +2080,3 @@
+  "chrono",
++ "cpp-contracts-macros",
+  "criterion",
+@@ -2155,2 +2160,3 @@
+  "chrono",
++ "cpp-contracts-macros",
+  "num-bigint 0.3.3",

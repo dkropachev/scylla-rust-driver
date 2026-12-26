@@ -38,6 +38,54 @@ const _: () = {
     assert!(FIRST_SEGMENT_SIZE << (SEGMENT_COUNT - 1) == MAX_IN_FLIGHT_REQUESTS);
 };
 
+// Each stream id recovers exactly the block and bit used to claim it.
+#[inline]
+#[cpp_contracts_macros::contract(
+    requires(block < 512 && offset < 64),
+    ensures(result >= 0 && result == block * 64 + offset &&
+        result.cast_unsigned() / 64 == block && result.cast_unsigned() % 64 == offset)
+)]
+fn stream_id(block: usize, offset: u32) -> i16 {
+    (block * BLOCK_BITS + offset as usize) as i16
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(
+    requires(offset < 64),
+    ensures(result == (1u64 << offset))
+)]
+fn stream_mask(offset: u32) -> u64 {
+    1u64 << offset
+}
+
+// The observed value is the previous word at the atomic operation.
+// No other load can tell the caller whether it won the allocation.
+#[inline]
+#[cpp_contracts_macros::contract(
+    ordering(Acquire),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) | bit) && (word & bit) == bit)
+)]
+fn claim_bit(word: &AtomicU64, bit: u64) -> u64 {
+    word.fetch_or(bit, atomic::Ordering::Acquire)
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(ensures(result == ((previous & bit) == 0)))]
+fn won_claim(previous: u64, bit: u64) -> bool {
+    previous & bit == 0
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(
+    ordering(Release),
+    modifies(word),
+    ensures(result == old(word) && word == (old(word) & keep))
+)]
+fn clear_bit(word: &AtomicU64, keep: u64) -> u64 {
+    word.fetch_and(keep, atomic::Ordering::Release)
+}
+
 /// Stream ids of a connection, and the slots through which responses reach the
 /// requests waiting for them.
 ///
@@ -70,6 +118,21 @@ enum SlotState {
     Ready(Result<TaskResponse, BrokenConnectionError>),
     /// The request stopped waiting before the response arrived.
     Orphaned,
+}
+
+// A cancelled waiter must retain its reservation until the late response.
+// The logical tag is the variant index in SlotState, independent of layout.
+#[inline]
+#[cpp_contracts_macros::contract(ensures(result == (state.tag == 1)))]
+fn needs_orphan_tracking(state: &SlotState) -> bool {
+    matches!(state, SlotState::Waiting(_))
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (state.tag == 1)))]
+fn premature_release(state: &SlotState) -> bool {
+    matches!(state, SlotState::Ready(_))
 }
 
 impl StreamSlots {
@@ -107,12 +170,13 @@ impl StreamSlots {
         for (block_index, block) in self.used.iter().enumerate() {
             let mut used = block.load(atomic::Ordering::Relaxed);
             while used != u64::MAX {
-                let bit = 1 << used.trailing_ones();
+                let offset = used.trailing_ones();
+                let bit = stream_mask(offset);
                 // `Acquire` pairs with the `Release` in `release`, so the previous
                 // owner's reset of the slot happens before this request uses it.
-                used = block.fetch_or(bit, atomic::Ordering::Acquire);
-                if used & bit == 0 {
-                    let id = (block_index * BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
+                used = claim_bit(block, bit);
+                if won_claim(used, bit) {
+                    let id = stream_id(block_index, offset);
                     {
                         let mut state = self.slot(id).lock().unwrap();
                         debug_assert!(
@@ -140,7 +204,10 @@ impl StreamSlots {
         let id = id as usize;
         // `Release` makes the slot's reset to `Free` visible to the next owner of
         // the id, see `allocate`.
-        self.used[id / BLOCK_BITS].fetch_and(!(1 << (id % BLOCK_BITS)), atomic::Ordering::Release);
+        clear_bit(
+            &self.used[id / BLOCK_BITS],
+            !stream_mask((id % BLOCK_BITS) as u32),
+        );
     }
 
     /// Returns the segment holding the slot of stream `id`, and the slot's index in it.
@@ -323,7 +390,7 @@ impl AllocatedStream<'_> {
 impl Drop for AllocatedStream<'_> {
     fn drop(&mut self) {
         let mut state = self.streams.slot(self.id).lock().unwrap();
-        if matches!(*state, SlotState::Waiting(_)) {
+        if needs_orphan_tracking(&state) {
             // The reader releases the stream id when the response arrives.
             *state = SlotState::Orphaned;
             self.streams.orphans.lock().unwrap().insert(self.id);
@@ -413,6 +480,146 @@ mod tests {
             assert_eq!(frame.get_data()[2..4], id.to_be_bytes());
             response
         }
+    }
+
+    #[test]
+    fn stream_slots_id_and_release_select_the_same_bit() {
+        for id in 0..super::MAX_IN_FLIGHT_REQUESTS {
+            let block = id / super::BLOCK_BITS;
+            let offset = (id % super::BLOCK_BITS) as u32;
+            let bit = super::stream_mask(offset);
+            let previous = (block * super::BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
+            assert_eq!(super::stream_id(block, offset), previous);
+            assert_eq!(previous as usize, id);
+            assert_eq!(bit, 1u64 << (id % super::BLOCK_BITS));
+        }
+    }
+
+    #[test]
+    fn stream_slots_atomic_claim_and_release_match_bitmap_operations() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        for index in 0..64 {
+            let bit = 1u64 << index;
+            for initial in [0, bit, !bit, u64::MAX, 0xaaaa_aaaa_aaaa_aaaa] {
+                let word = AtomicU64::new(initial);
+                let previous = super::claim_bit(&word, bit);
+                assert_eq!(previous, initial);
+                assert_eq!(super::won_claim(previous, bit), initial & bit == 0);
+                assert!(!super::won_claim(super::claim_bit(&word, bit), bit));
+                assert_eq!(super::clear_bit(&word, !bit), initial | bit);
+                assert_eq!(word.load(Ordering::Relaxed), initial & !bit);
+                assert!(super::won_claim(super::claim_bit(&word, bit), bit));
+            }
+        }
+    }
+
+    #[test]
+    fn allocation_exhausts_and_reuses_exactly_the_completed_id() {
+        let streams = StreamSlots::new();
+        let mut owners = (0..super::MAX_IN_FLIGHT_REQUESTS)
+            .map(|id| {
+                let stream = streams.allocate().unwrap();
+                assert_eq!(stream.id, id as i16);
+                stream
+            })
+            .collect::<Vec<_>>();
+        assert!(streams.allocate().is_none());
+        for id in [0, 63, 64, 127, 128, 16384, 32767] {
+            let owner = owners.swap_remove(owners.iter().position(|s| s.id == id).unwrap());
+            drop(owner);
+            assert!(streams.allocate().is_none());
+            assert!(streams.complete(id, task_response(Bytes::new())));
+            assert!(!streams.complete(id, task_response(Bytes::new())));
+            let next = streams.allocate().unwrap();
+            assert_eq!(next.id, id);
+            owners.push(next);
+            assert!(streams.allocate().is_none());
+        }
+        streams.fail_all(&BrokenConnectionErrorKind::ChannelError.into());
+        drop(owners);
+        assert!(
+            streams
+                .used
+                .iter()
+                .all(|word| word.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_slots_queued_requests_wake_on_capacity_and_shutdown() {
+        use super::super::{RouterGuard, RouterHandle};
+        use crate::errors::InternalRequestError;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::task::Wake;
+
+        #[derive(Default)]
+        struct Signal(AtomicBool);
+
+        impl Wake for Signal {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let (submit_channel, receiver) = mpsc::channel(1);
+        let router = Arc::new(RouterHandle {
+            submit_channel,
+            streams: StreamSlots::new(),
+            keepalive_hint: tokio::sync::Notify::new(),
+        });
+        let mut guard = RouterGuard {
+            router_handle: router.clone(),
+            receiver,
+        };
+        let request = || SerializedRequest::make(&Options, None, false).unwrap();
+        let send = || Box::pin(router.send_request(request()));
+        let used = || router.streams.used[0].load(Ordering::Relaxed);
+        let signal = Arc::new(Signal::default());
+        let waker = Waker::from(signal.clone());
+        let cx = &mut Context::from_waker(&waker);
+
+        router.submit_channel.try_send(request()).unwrap();
+        let mut cancelled = send();
+        let mut live = send();
+        assert!(cancelled.as_mut().poll(cx).is_pending());
+        assert!(live.as_mut().poll(cx).is_pending());
+        assert_eq!(used(), 0);
+        drop(cancelled);
+        assert!(!signal.0.swap(false, Ordering::Relaxed));
+        guard.receiver.try_recv().unwrap();
+        assert!(signal.0.swap(false, Ordering::Relaxed));
+        assert!(live.as_mut().poll(cx).is_pending());
+        assert_eq!(used(), 1);
+
+        // Repoll with a replacement waker. Only the new one should fire.
+        let replacement = Arc::new(Signal::default());
+        let next = Waker::from(replacement.clone());
+        assert!(
+            live.as_mut()
+                .poll(&mut Context::from_waker(&next))
+                .is_pending()
+        );
+        assert!(router.streams.complete(0, task_response(Bytes::new())));
+        assert!(replacement.0.load(Ordering::Relaxed));
+        assert!(!signal.0.load(Ordering::Relaxed));
+        assert!(matches!(live.as_mut().poll(cx), Poll::Ready(Ok(_))));
+        assert_eq!(used(), 0);
+
+        // The writer has not drained the submitted frame. Closing the
+        // channel must also unblock a waiter that has no stream yet.
+        let mut queued = send();
+        assert!(queued.as_mut().poll(cx).is_pending());
+        drop(guard);
+        assert!(signal.0.load(Ordering::Relaxed));
+        for mut pending in [queued, send()] {
+            assert!(matches!(
+                pending.as_mut().poll(cx),
+                Poll::Ready(Err(InternalRequestError::BrokenConnection(_)))
+            ));
+        }
+        assert_eq!(used(), 0);
     }
 
     #[tokio::test]

@@ -1,0 +1,641 @@
+# Rust driver contract experiment
+
+## Unmodified baseline
+
+The fork's previous main was `44b5159fa61dba0912cfc2f60cecf78b0d75bd28`.
+Upstream main was `66dfe00aed579b8e04ae7e34f858cfa88cdbfda2`.
+The fork had zero unique commits and was 2,698 commits behind.
+A single atomic, non-forced push fast-forwarded the fork's main and created
+`experiments/cpp-contracts` at that upstream commit. All four other fork
+branch tips were unchanged. Upstream is read-only.
+
+Repeat the baseline from the experiment checkout with a new worktree.
+Use x86_64 Linux, Rust 1.98.1 (stable for this run), Rust 1.96.0 (MSRV),
+cargo-nextest 0.9.137 and Compose. The saved Cargo dependency resolution
+has SHA-256 `eb8f1630dde022e2bd37f59656d5b448dde4a8cff6bcd2dc6161f6a210a15238`.
+
+```sh
+git merge-base --is-ancestor 44b5159fa61dba0912cfc2f60cecf78b0d75bd28 66dfe00aed579b8e04ae7e34f858cfa88cdbfda2
+git worktree add --detach ../driver-baseline 66dfe00aed579b8e04ae7e34f858cfa88cdbfda2
+cp contracts/baseline.lock ../driver-baseline/Cargo.lock
+cd ../driver-baseline
+export CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0
+cargo +1.98.1 build --locked -p scylla -p scylla-cql -p scylla-cql-core
+cargo +1.96.0 build --locked -p scylla -p scylla-cql -p scylla-cql-core --target-dir target/msrv
+cargo +1.98.1 nextest run --locked --all-features -E 'not binary_id(scylla::integration)'
+docker compose -p driver107 -f test/cluster/docker-compose.yml up -d --wait
+cargo +1.98.1 nextest run --locked --all-features --no-fail-fast -j 6 -E 'binary_id(scylla::integration)'
+docker compose -p driver107 -f test/cluster/docker-compose.yml down
+```
+
+Both builds passed. All 705 unit tests and 169 selected integration tests
+passed with ScyllaDB 2026.4.1 on three nodes. The default profile excludes
+30 CCM tests, which require separate cluster management. No nightly compiler,
+annotation dependency or proof tooling was used for those checks.
+
+On this host rootless Podman 5.7.0 and Compose 5.3.1 split the CQL query
+in the healthcheck into separate arguments. While Compose waited, the
+following local override preserved the original query. Prefix the integration
+test command with `podman unshare --rootless-netns` to access the bridge.
+
+```sh
+for i in 3 2 1; do
+    podman update --health-cmd="cqlsh 172.42.0.$((i+1)) -e \"SELECT * FROM system.local WHERE key='local'\"" "driver107-scylla$i-1"
+done
+```
+
+## Compiler inventory
+
+Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
+Install its pinned nightly and compiler components as described in
+`docs/rust-extractor.md`. Set `VERIFIER` to the absolute verifier checkout path.
+Run from the experiment root with a fresh output path.
+
+```sh
+python3 contracts/inventory.py build/inventory --cargo-contracts "$VERIFIER/rust/cargo-contracts/target/debug/cargo-contracts"
+```
+
+The initial default-feature dev inventories were generated twice with
+nightly-2026-08-20 on the unmodified baseline. Both runs matched byte for
+byte per package. The 31 production targets in `inventory.py` each resolved
+to one definition. The report records their identities and blockers in
+`backlog.json`. Each package's `inventory.json` retains all rows and compiler
+arguments. Release and other feature combinations remain unexamined.
+
+| Package | Definitions | Supported bodies | Unsupported bodies | Pending annotations |
+| --- | ---: | ---: | ---: | ---: |
+| scylla | 1,884 | 0 | 1,884 | 1,884 |
+| scylla-cql | 252 | 0 | 252 | 252 |
+| scylla-cql-core | 1,185 | 0 | 1,185 | 1,185 |
+
+Seven bodies lowered to scalar MIR but their signatures fell outside the
+supported proof boundary. Annotation status is independent of body support.
+
+## Scalar safety suite
+
+The production sharder calls `bias_token` after casting the token to `u64`.
+The proof concerns adding the sign bit modulo 2^64. The signed cast, shift
+and widened product are separate obligations. The configuration reporter
+calls `positive_timeout` on the saturated millisecond count. Its proof covers
+the floor at one. Conversion from `Duration` and saturation are outside that
+helper. Differential tests check the original expressions at both call sites.
+
+Run in a clean experiment checkout in the pinned proof image with the driver
+mounted at `/driver`, its `build/` directory writable and the built verifier
+at `/workspace`. Supply the pinned Rust sysroot and Cargo dependencies as
+for the downstream Rust example. Use a new output directory for each run.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/scalars --verifier /workspace
+```
+
+The script enables `scylla_contract_mutations` only for proof extraction.
+One mutant adds the wrong high bit and the other drops the floor at one.
+Both use the corresponding production contract and a zero witness. The
+suite requires full correspondence for all four definitions, checked
+positive theorems and checked counterexamples. A failed proof alone is
+insufficient. The safety suite leaves asynchronous progress open.
+
+## Routing arithmetic
+
+Run the second suite with the same image and mounts.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/routing --verifier /workspace --suite routing
+```
+
+For every positive shard count, `route_port` must return the port remainder,
+and `scale_token` must return the mathematical product divided by 2^64,
+rounded down. Both results must be strictly less than the shard count.
+The production callers supply the count from `NonZeroU16`. The port range
+calculation uses the same remainder helper as `shard_of_source_port`.
+The negative cases substitute division for remainder and shift by 63 bits.
+
+The `ranges` suite checks both public methods, `Sharder::shard_of` and
+`Sharder::shard_of_source_port`. The receiver supplies a positive count
+through the compiler-recognized NonZero field. The token contract treats
+the signed value as an unsigned bit pattern, biases the sign bit and scales
+the shifted value. The port contract checks the remainder and shard bound.
+The suite also checks the least candidate port and the inclusive upper bound.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/ranges --verifier /workspace --suite ranges
+```
+
+The token calculation requires `msb_ignore < 64`. The constructor and
+server options parser do not enforce that assumption. A mutation shifts by
+64 at the boundary. Another adds one to the public port result.
+The candidate theorem states that the first matching
+port is in the half-open interval from the range start to that start plus
+the shard count. Arithmetic stays wide until the inclusive end check.
+The mutations skip a valid start or truncate the candidate too early.
+Differential tests compare the original checked offset against the actual
+range method for every allowed start and representative counts, shards and ends.
+The bounded job also checks the range method's exact calls, the
+identity of both endpoints and that the original wide candidate is tested
+before narrowing. The random draw and iterator remain outside these proofs.
+
+## CQL zig-zag conversion
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/zigzag --verifier /workspace --suite zigzag
+```
+
+The contracts on the two production functions specify their mathematical
+values using parity and sign. The encoder maps nonnegative inputs to twice
+the input and negative inputs to twice the magnitude minus one. The decoder
+halves even inputs and maps each odd input to minus one minus its integer
+half. The mutants use an incorrect sign shift and drop the decoder negation.
+The witnesses are the minimum signed 64-bit integer and the unsigned value 1.
+
+The `roundtrip` suite composes the production functions in both orders.
+The test-only callers quantify over all signed and unsigned 64-bit inputs.
+Each mutation corrupts the intermediate sign bit and uses zero as a witness.
+The verifier must check both production leaves again in the same run.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/roundtrip --verifier /workspace --suite roundtrip
+```
+
+Run `cargo +stable test -p scylla-cql-core --lib frame::types` for boundary
+round trips, truncated VInts, suffix preservation and length sentinels.
+The suite covers the scalar conversions. Tests on buffers do not establish
+formal properties of VInt encoding or raw value consumption.
+
+## Retry limits and timeout eligibility
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/retry --verifier /workspace --suite retry
+```
+
+Every error is classified before `DefaultRetrySession::take_retry` chooses
+the retry target. The contract specifies no retry for serial consistency,
+the Next or Same target for eligible cases, and each final flag in terms
+of its own entry state and error class. The compiler records the five
+candidate tags and three target tags in the proof receipt.
+The read and write helpers specify the response threshold, data presence,
+idempotency and batch-log requirements. The negative cases allow a second
+retry, reject a read with exactly enough responses or skip idempotency.
+
+The production test `limited_retry_decisions_preserve_independent_session_state`
+checks all eight initial flag combinations, both serial consistencies,
+ordinary consistency and both idempotency settings. It checks decisions,
+all flags and an independent session after each error, including after
+reset. The contract on `DefaultRetrySession::reset` itself checks all
+three final fields for every initial state. The mutation preserves a used
+write-timeout flag. Translation from full error payloads to candidates
+and from the chosen target to `RetryDecision` remains covered by tests.
+
+## Stable annotation dependency
+
+The experiment uses the stable proc-macro crate in
+`contracts/vendor/cpp-contracts-macros`. Only formatting and trailing whitespace differ.
+Its source revision in
+`dkropachev/cpp-contracts` is recorded in `REVISION`. This keeps the
+experimental clauses available without a published crate or a nightly
+toolchain. No verifier or proof checker is linked into the driver.
+To compare the vendored files with the corresponding local verifier revision,
+set `VERIFIER` to its checkout and run the following commands at the driver root.
+
+```sh
+vendor=contracts/vendor/cpp-contracts-macros
+rev=$(cat "$vendor/REVISION")
+git -C "$VERIFIER" show "${rev}:rust/contracts-macros/Cargo.toml" | cmp - "$vendor/Cargo.toml"
+git -C "$VERIFIER" show "${rev}:rust/contracts-macros/src/lib.rs" | rustfmt +stable --edition 2021 --style-edition 2024 --emit stdout | cmp - "$vendor/src/lib.rs"
+git -C "$VERIFIER" show "${rev}:LICENSE" | sed '${/^$/d;}' | cmp - "$vendor/LICENSE"
+```
+
+## Stream bitmap
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/streams --verifier /workspace --suite streams
+```
+
+The claim and release contracts specify the observed word and the update at
+one atomic operation. The winner test examines the word returned by the
+claim. A duplicate allocation, a relaxed claim and a release that sets
+bits each have a negative case. The order check compares compiler-resolved
+orderings. The proofs leave cross-thread synchronization, slot locking,
+selection of a single bit and the lifetime of the allocated stream open.
+
+`cargo +stable test --locked -p scylla --lib stream_slots` exercises every
+bit position, duplicate claims, release and reallocation, real response
+delivery, cancellation and shutdown. The race test can also run under Miri.
+
+## Conditional progress models
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/progress.py /driver/build/progress --verifier /workspace
+```
+
+The six statements in `Progress.antt` quantify over traces indexed by
+natural time. Each eventuality has a finite witness with no common upper
+bound. The progress model checker elaborates in a fresh directory and checks
+the named positive and negative theorems with both kernels. The report
+includes each premise and a separate Rust correspondence field. The file
+hashes detect changes to the relevant implementation. They do not establish
+that implementation events satisfy the predicates in the model.
+
+* Submission needs a reserved slot or closure, notification, eventual
+  polling and the reserve future's poll rule.
+* A submitted live request needs a matching response or detected failure,
+  eventual access to its slot and publication under that lock.
+* Shutdown racing a live registration uses both possible fence orders
+  and both lock orders. This needs a common fence order, visibility of
+  the earlier publication, lock handoff and publication of the error.
+* A resolved pending registration needs a wake, delivery and a fair poll.
+* An orphan needs either a late response and access to the tracker or
+  eventual destruction of the connection. Shutdown alone does not release it.
+* Speculation uses twice the remaining retry count plus outstanding attempts
+  as a natural rank. Starting another attempt reduces the rank by one.
+  Settling an attempt also reduces it by one. The proof requires productive
+  timers or completions, fair branch selection and the stated transition rules.
+
+The negative scenarios use infinite constant traces. They cover a full
+queue, a silent peer, an undetected failure, missed publication, a lost wake, a starved task,
+lock starvation, a retained connection, a frozen timer and a pending attempt.
+These are conditional model results. Establishing correspondence to the
+compiled Rust futures and their cleanup paths remains open.
+
+## Measuring verification and annotation costs
+
+Run in the pinned image with stable Rust available and the same Cargo lockfile.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/benchmark.py /driver/build/measure --verifier /workspace
+```
+
+Each phase runs in a fresh process. The benchmark clones the local revision
+under the output directory and edits only that copy. It checks all annotated
+production functions in `scylla` without mutation cfg. It requires complete
+warm reuse and invalidation of both token bias and its caller after a literal
+edit. A reference pass runs again on the edited tree with an empty store.
+It must agree on every input, selected verdict, evidence stage and assumption.
+The report lists every additional recheck, including source span changes.
+The peak is the largest single-process RSS measured for the phase. It does
+not sum simultaneous child processes. The default checks both source kernels.
+Pass `--scope full` for the more expensive Rattle path.
+
+The final four measurements alternate stable `cargo check` runs with the
+attributes present, removed, removed and present. All use the same warmed
+dependencies and force a rebuild of the driver crate. The proc macro stays
+in the dependency graph. These observations measure the marginal compilation
+cost of applying the annotations. They do not measure application latency.
+
+## Borrowed byte cursor
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/cursor --verifier /workspace --suite cursor
+```
+
+The production `read_raw_bytes` contract checks success exactly when the
+count fits and the remaining cursor length on both outcomes. The verifier
+tracks the returned prefix and the suffix assigned to the cursor through
+the original `split_at` call. The mutation returns the prefix but forgets
+to advance the cursor. Reading one of two available bytes exposes it.
+The existing boundary test also checks pointer identity and error fields.
+
+## Bounded and scheduled verification
+
+The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
+job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
+select the full combined safety check and the full Rattle benchmark with a 150-minute
+limit per job. The inner timeouts of 25 and 135 minutes leave time for
+setup and artifact upload. The exit code, selected budget and timeout status
+are retained. The jobs keep reports, assumptions, inventory gaps, generated
+obligations, kernel logs and retained verdicts for 14 days. The workflow
+needs the exact verifier commit in `contracts/verifier.rev` to be available
+from `dkropachev/cpp-contracts`. Until it is published, use that revision
+from a local checkout. GitHub schedules run from the fork's default branch
+once the workflow is present there. For larger runs select a runner with
+sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
+Each package and each serial full benchmark phase uses a fresh Bazel workspace. Individual cases use distinct
+fingerprinted targets and share the library build for that run. The old
+isolated workspace per definition used up to 8.3 GiB of scratch per case.
+
+For a clean experimental checkout without Cargo.lock, reproduce the tested
+dependency set before mounting the source read-only.
+
+```sh
+cp contracts/baseline.lock Cargo.lock
+git apply contracts/experiment.patch
+cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
+```
+
+In the pinned image run the bounded job with a fresh output path.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
+```
+
+For full correspondence run the scheduled command with a different output.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full --budget-seconds 8100
+```
+
+The job writes `summary.md` and `summary.json` before checking the suites
+and after each package. Partial reports list unfinished suites. The full
+job checks each selected MIR verdict, including the negative cases, and
+links to the retained receipts for the selected package and definition.
+Negative controls include a swapped null and unset mapping, rejection of
+exactly enough bytes, a narrowed product, a missing serial guard and a
+write to the wrong session flag.
+
+The combined `summary.json` records all inventory targets, per-case kernel
+results, negative witnesses and separate progress claims. A passing positive
+case in this bounded job has a checked source contract and an overall
+`unproved` outcome because Rattle did not run. Only the full safety suite
+can return `proved`. The progress checker reports conditional models
+separately and never upgrades a Rust safety verdict.
+
+The `streams` suite also checks the cancellation decision used in
+`AllocatedStream::drop`. Only a waiting slot needs orphan tracking. The
+negative case selects a ready slot and would release the reservation
+prematurely on tag 1. The proof observes the discriminant under the
+existing shared borrow. The subsequent tracker mutation and lock release
+still require their own correspondence checks.
+
+## VInt wire format
+
+The `vint` suite checks the production encoder's width for every possible
+leading-zero count, including zero input and the nine-byte escape form.
+The encoder and decoder share the checked flag calculation for zero to
+eight continuation bytes. The decoder reads the suffix through
+`read_raw_bytes`. The `vint-words` suite proves that packing and stripping
+preserve every payload disjoint from its length bits, including a zero flag
+word for the nine-byte escape. Mutations change the width, set the wrong
+flags, keep the flags instead of the payload or lose a payload bit.
+Unit tests cover all first-byte values and all shorter suffix lengths.
+The bounded job matches the MIR for the signed wrappers, the unsigned
+encoder and decoder and the one-byte reader. It checks the slice extent,
+the offset and value of the first-byte write and the timing of the
+big-endian snapshot. The job rejects wrong header width and reversed
+byte order in altered compiler receipts.
+
+The separate `wire.json` model partitions all unsigned values into 65
+leading-zero classes. Each variable bit has a distinct symbol. It checks
+that no flags overlap the payload, the first byte selects exactly the
+encoded length and the restored bit vector equals the input. It also
+checks decoding of all 256 possible first bytes, including noncanonical
+forms. These results assume the observed scalar contracts, leading-bit
+counts, big-endian byte operations and sufficient output capacity.
+Neither the model nor the path checks prove external buffer behavior
+or full Rust refinement.
+
+The `consistency` suite checks the actual `Consistency::is_serial` method
+used by `decide_should_retry` to supply the serial guard. Its tag is the wire
+discriminant. Only 8 and 9 are serial. The mutation omits LocalSerial and
+is rejected on code 9. Unit tests exercise all eleven consistency codes.
+
+The `cursor` suite also checks the classification of all signed 32-bit
+lengths used by `read_value`. The compiler receipt maps the unsigned
+discriminants back to Bytes, Null, Unset and Invalid. The negative control
+accepts -3 as unset. The bounded check links both checked bodies
+to the ordinary build by compiler identity, source, IR and contract.
+It checks both paths through `read_array`, the four-byte big-endian
+conversion in `read_int`, and all six normal paths through `read_value`.
+This includes forwarding short header and payload errors, returning the
+two sentinels, preserving the invalid length and advancing only on the
+data path after the header. Core calls such as `split_first_chunk`,
+`from_be_bytes` and residual conversion remain symbolic. Unit tests check
+the returned sentinel, error fields and suffix pointer.
+
+## Stream event order
+
+The bounded job also checks eleven event sequences on the normal MIR edges
+of six production methods. This includes publication before the shutdown
+fence, that fence before each scan lock, slot lookup and locking before
+the allocation fence and closed read, and guard destruction before wake
+or release. Each check records the graph digest, method identity and a
+block path on failure. No matching final event is a failure too.
+These checks concern control flow. They do not establish object identity,
+poison handling, successful lock acquisition, visibility between threads,
+or that every outstanding request eventually receives a wake.
+
+The `speculation` suite checks that a timer consumes exactly one remaining
+retry before starting another attempt. The negative case admits another
+attempt at budget one without spending it. The bounded job also traces
+the return value of this helper in the compiled `execute` coroutine. After
+one initial push, each further push into FuturesUnordered requires its own
+successful reservation. The check follows resume edges and revisits the
+loop with the updated permission. On the first traversal the path check follows the policy's budget into
+the mutable reservation call and the zero test, the original task set
+through pushes and selection, and the fused timer through reset. It
+also checks immediate return, ignored errors, setting the budget to
+zero after plan exhaustion and both final emptiness tests. Calls remain
+symbolic. The select closure, repeated poll invariants, task accounting
+and runtime premises of the temporal theorem remain open.
+
+The bounded job also checks normal paths after the guarded take in
+`StreamSlots::complete`. It binds the derived Free default, checks that
+Free and Ready are restored intact on rejection, and requires the Waiting
+case to publish Ready and wake the registered waker exactly once if present.
+For Orphaned it checks that tracker removal precedes release and the slot
+keeps the Free default. The report includes each observed block sequence,
+including alternatives introduced by drop elaboration. A separate check
+follows the original ID into lookup, removal and release, the response
+into Ready, and the selected waker into wake. It also checks rejection
+when the segment is absent. It leaves the indexing closure, contents of
+the response payload and unwinding open.
+
+The `stream-ids` suite checks the production conversion from a bitmap
+coordinate to a stream id. For all 512 blocks and 64 offsets it proves
+nonnegativity and exact recovery of the block and offset by the division
+and remainder used on release. Both operations select the mask through
+`stream_mask`. Negative cases use 63 as the stride and shift the wrong
+bit. A differential test compares every legal id against the previous
+trailing-zero calculation. The bounded job checks the first traversal of the bitmap and
+shutdown loops separately from these scalar proofs. A failed claim must
+feed the observed word back to the availability test, a full word must
+advance the iterator, and a winning claim must use the same offset for the
+mask and ID. The release path must divide the ID by 64 to select the
+word and clear the complemented remainder mask. For shutdown it checks
+that only Waiting changes, that Ready stores the failure and that a
+registered waker is invoked after unlocking. These checks leave the
+iterator and closure bodies, assertion safety and cross-thread visibility
+open.
+
+## Dispatch and ownership checks
+
+The bounded job compares compiler identities and source, IR and contract
+fingerprints of production cases across the ordinary and mutation builds.
+It records three composition lemmas separately because they only exist in
+the verification build. It also checks the following normal MIR paths.
+
+- Retry dispatch enumerates each request and database error, each write
+  type, idempotency tests and the received, required and data-present
+  fields. It checks calls to the eligibility routines, the serial guard,
+  the session update and the translation of each possible retry target.
+  The external consistency method is matched by crate and path. The
+  separate core-package extraction has a different Cargo crate identity.
+- Polling takes the stream, restores the same value on Pending, and calls
+  release on Ready. The inner poll stores or updates the context waker or
+  takes a Ready response. The release path consumes the handle through
+  forget and forwards its original owner and ID.
+- Cancellation uses the same ID for the slot and orphan insertion, or
+  writes Free before unlocking and releasing the ID.
+
+These are structural checks with symbolic calls. Only returning paths
+supply return guarantees. Poisoning, panics, memory visibility and
+eventual wake delivery remain outside these checks. The bounded job also
+alters copies of the MIR receipts to check that it rejects swapped read
+counts, a lost waker update, an unrelated orphan ID on insertion, removal or release,
+the wrong value passed to wake, a swapped claim test and a missing shutdown wake. These regression
+tests are separate from the kernel-checked source mutations.
+
+The request check covers both coroutines of `RouterHandle::send_request`.
+It follows the boxed capacity wait, the inner channel reservation and the
+response await from resume to repoll, Pending and cancellation. The job
+records any unsupported coroutine shapes elsewhere in the package. It
+checks the direct submission and abort call edges. It follows the immediate
+permit to submission, the full-channel branch to the exact nested coroutine
+with its captured request, and the queued permit to submission. Each normal
+path must propagate the selected error or poll the resulting response.
+These observations cover entry to return or suspension. This does not
+prove channel or executor semantics, queue fairness or the correspondence
+between Rust execution and the infinite progress traces.
+
+## Conditional live control flow
+
+Both jobs retain `awaits.json`. The checker follows the pin from each
+lowered frame field into poll and checks normal cancellation drops.
+It compares the normal calls, discriminant choices and outcomes of
+promoted and generated MIR between poll boundaries. It checks eventual
+Ready for both request futures, including arbitrarily many spurious
+repolls. Each await has separate resolution, wake issuance, delivery
+and scheduling premises. Dropping each premise produces a reachable
+infinite starvation cycle. A successful response and an error both
+count as Ready. The check assumes a live task, valid registration,
+sticky resolution and normal termination of calls and destructors.
+
+The selection future has a weaker goal of returning or reaching the
+next selection after Ready. Each generated continuation must match an
+origin-checked path. For every backedge the checker bounds the change
+in `2 * retries + active + armed` over natural numbers. A launch spends
+a retry and adds one task. A completed attempt removes one task. Plan
+exhaustion can discard extra retries. A spent timer consumes its armed
+bit and cannot fire again without a reset. These steps strictly decrease
+the rank even for a spent timer. This argument requires the stated
+FuturesUnordered, fused timer, branch selection and counter assumptions.
+Their implementation and the full Rust correspondence to the separate
+AnTT protocol theorems remain open.
+
+## Slot layout and exhaustion
+
+The ordinary dev profile records the two paths through `locate`, the
+segment size passed to `get_or_init`, its nested initializer, the lookup
+closure in `complete` and the segment scan in `fail_all`. The layout check
+matches those graphs before checking every nonnegative i16 ID. Each ID
+has a distinct in-bounds slot and matching bitmap position. Changing the
+offset base to 63 or 65 breaks the mapping at ID 64. A missing final
+bitmap word leaves ID 32704 without a bit. The negative checks change
+copies of the ordinary compiler graphs.
+
+The allocation check considers every possible full prefix of the bitmap
+and every first zero in the next word. With no competing changes a non-full
+word wins that bit. A full scan returns None. With concurrent releases
+the scan can observe different words full at different times. It supplies
+no atomic snapshot or starvation guarantee. The stable exhaustion test
+fills all 32768 slots and checks late responses at segment boundaries.
+
+The submission check follows the allocated ID into the outgoing frame,
+the permit and request into send, and the handle into the response future.
+It checks the drop of both inputs when the allocation fails. The guard
+check follows the lock result through unwrap and matches explicit and
+implicit releases on normal paths and backedges. A wake requires all
+these guards to have been dropped. Standard library iteration, atomic
+linearization, mutex handoff and OnceLock semantics remain premises.
+
+## Stream safety model
+
+The bounded job retains `lifecycle.json` with the reachable per-ID state
+space, transition relation, assumptions and shortest negative traces.
+It separates the bitmap claim from installation, closure publication
+from the scan, and retirement from clearing the bit. The model uses
+the observed completion relation and requires the ownership and loop
+checks to pass. The other transitions are protocol rules. The checker
+explores until the reachable set stops growing. Exhausting its resource
+budget is an unsupported result.
+
+The model checks reservation and tracker consistency, unique ownership,
+at-most-once acceptance and delivery, wake issuance and absence of a
+waiter stranded after the scan. Counterexamples remove claim exclusion,
+release an orphan early, omit tracker insertion, clear a bit twice, accept
+a second response, lose a wake, signal an obsolete waker or miss the
+close publication. The rules assume per-bit linearization, serialized
+slot updates, publication visibility, no panic and no stale response from
+a previous generation of the same ID. The closure does not establish
+these premises, Rust refinement or eventual progress.
+
+The same model permits arbitrary scheduler delays through a self-loop at
+each state. A separate check quantifies over infinite paths. It checks
+that a waiter resolves or is cancelled, a ready handle is polled or
+cancelled, an orphan is released or torn down, and a retiring handle
+clears its bit. Each claim states the weak fairness it needs for message
+handling, shutdown, wake delivery, polling, teardown or the final atomic
+clear. The model distinguishes the first registration from a replacement.
+An issued wake reaches the runnable queue in a separate step. A poll or
+cancellation can intervene before delivery. Removing
+each fairness premise individually must produce a path to a violating
+cycle that still honors the other premises. These witnesses are recorded
+in `lifecycle.json`. This complements the kernel-checked progress theorems
+and uses the same model-only scope.
+
+## Progress bindings
+
+For each model claim, `summary.json` records the ordinary compiler identities,
+required internal calls, digests of relevant path checks, selected contract
+receipts and theorem logs. Direct calls in promoted coroutines must match
+the callee's compiler definition hash and path. A missing edge, failed
+observation or mismatched production contract fails the binding. The report
+keeps the binding check, the conditional kernel theorem and the unresolved
+Rust correspondence separate. The driver and verifier revisions, profile,
+inputs, model, claim and listed dependencies enter the binding fingerprint.
+
+## Port selection
+
+The ordinary MIR checks follow the shard guard, inclusive endpoints,
+nonzero step, exact length and half-open random index range through
+`draw_source_port_for_shard_from_range` and
+`iter_source_ports_for_shard_from_range`. The former returns None for an
+empty choice. Its public wrapper expects a port and panics if there is
+none. The iterator returns an empty sequence. Invalid shards fail the
+assertion in both methods. The two halves of the rotation use the same
+pivot and cloned stepped range.
+
+`Ports.antt` checks minimality, index bounds, remainder preservation,
+strict increase, coverage and the disjoint rotation in natural numbers.
+The premise for a nonempty sequence is that the first candidate is no
+greater than the inclusive upper endpoint. Its length is one plus the
+quotient of the remaining distance by the shard count. The two kernels
+check each theorem separately. The model assumes the standard library
+iterator behavior and a random index within the specified range. The
+normal MIR paths and arithmetic model remain separate from the direct
+production contracts. A stable test compares choices and rotations with
+an independent filter of the original range, including singleton ranges
+and port 65535.
+
+## Cursor arithmetic
+
+`Readers.antt` uses start offsets into an arbitrary byte sequence. It
+checks successful and failed splits, signed length tags represented by
+their 32-bit patterns, consumption on every exit from the value reader
+and bounds on suffix indexing. A short payload preserves the input after
+the consumed header. A short header preserves the whole input. The VInt
+checks start with the number of extra bytes determined by the header.
+The model also checks the identity of trailing bytes after either type
+of value. Kernel receipts are in `readers/report.json`. The result assumes
+the library split and decoding semantics and the observed dispatch.
+The report distinguishes it from the checked contracts on the Rust
+classifier and raw reader and the normal MIR path checks.
+
+For a registration racing shutdown, `shutdown_publication` also checks the
+two possible SC fence orders against both observations. It uses the slot
+and loop checks for initialization and the segment scan. The conditional
+model assumes that these operations publish and observe the same two
+one-way locations, and that both misses impose opposite coherence
+constraints on SC fence order. Weakening either fence to AcqRel in a
+copy of the selected graph admits a joint miss. The model records both
+counterexamples separately from the execution tests. This check leaves
+the library implementation and cross-thread object identity unproved.

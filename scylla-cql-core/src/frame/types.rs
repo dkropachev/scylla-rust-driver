@@ -101,8 +101,26 @@ impl TryFrom<i16> for SerialConsistency {
 
 impl Consistency {
     /// Checks if the consistency is a serial consistency.
+    #[cpp_contracts_macros::contract(ensures(result == (self.tag == 8 || self.tag == 9)))]
     pub fn is_serial(&self) -> bool {
         matches!(self, Consistency::Serial | Consistency::LocalSerial)
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+impl Consistency {
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(ensures(result == (self.tag == 8 || self.tag == 9)))]
+    fn missing_local_serial(&self) -> bool {
+        matches!(self, Consistency::Serial)
+    }
+}
+
+#[test]
+fn serial_guard_matches_the_wire_codes() {
+    for code in 0..=10 {
+        let level = Consistency::try_from(code).unwrap();
+        assert_eq!(level.is_serial(), matches!(code, 8 | 9));
     }
 }
 
@@ -170,6 +188,10 @@ pub fn read_string_list(buf: &mut &[u8]) -> Result<Vec<String>, LowLevelDeserial
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(
+    modifies(buf),
+    ensures(result == (count <= old(buf.len)) && buf.len == if result { old(buf.len) - count } else { old(buf.len) })
+)]
 pub(crate) fn read_raw_bytes<'a>(
     count: usize,
     buf: &mut &'a [u8],
@@ -250,64 +272,171 @@ impl<'a> RawValue<'a> {
     }
 }
 
-pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeserializationError> {
-    let len = read_int(buf)?;
+#[repr(u8)]
+enum ValueLength {
+    Bytes = 0,
+    Null = 1,
+    Unset = 2,
+    Invalid = 3,
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn classify_length(len: i32) -> ValueLength {
     match len {
-        -2 => Ok(RawValue::Unset),
-        -1 => Ok(RawValue::Null),
-        len if len >= 0 => {
-            let v = read_raw_bytes(len as usize, buf)?;
-            Ok(RawValue::Value(v))
-        }
-        len => Err(LowLevelDeserializationError::InvalidValueLength(len)),
+        -2 => ValueLength::Unset,
+        -1 => ValueLength::Null,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Invalid,
     }
 }
 
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn malformed_length(len: i32) -> ValueLength {
+    match len {
+        -2 => ValueLength::Unset,
+        -1 => ValueLength::Null,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Unset,
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn swapped_sentinels(len: i32) -> ValueLength {
+    match len {
+        -2 => ValueLength::Null,
+        -1 => ValueLength::Unset,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Invalid,
+    }
+}
+
+pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeserializationError> {
+    let len = read_int(buf)?;
+    match classify_length(len) {
+        ValueLength::Unset => Ok(RawValue::Unset),
+        ValueLength::Null => Ok(RawValue::Null),
+        ValueLength::Bytes => {
+            let v = read_raw_bytes(len as usize, buf)?;
+            Ok(RawValue::Value(v))
+        }
+        ValueLength::Invalid => Err(LowLevelDeserializationError::InvalidValueLength(len)),
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(result == if v >= 0 { v * 2 } else { 0 - v * 2 - 1 }))]
 fn zig_zag_encode(v: i64) -> u64 {
     ((v >> 63) ^ (v << 1)) as u64
 }
 
+#[cpp_contracts_macros::contract(ensures(result == if v % 2 == 0 { v / 2 } else { 0 - v / 2 - 1 }))]
 fn zig_zag_decode(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
+// One to eight bytes carry seven data bits per byte. The ninth-byte
+// form has a full 0xff header and all eight bytes of the original value.
+#[cpp_contracts_macros::contract(
+    requires(zeros <= 64),
+    ensures(result >= 1 && result <= 9 &&
+        if zeros == 64 { result == 1 } else {
+            if zeros < 8 { result == 9 } else {
+                (result - 1) * 7 < 64 - zeros && 64 - zeros <= result * 7
+            }
+        })
+)]
+fn vint_width(zeros: u32) -> u32 {
+    let width = (639 - 9 * zeros) >> 6;
+    if width == 0 { 1 } else { width }
+}
+
+// The nine-byte representation stores all eight payload bytes after
+// the 0xff escape. Its payload word contains no length bits.
+#[cpp_contracts_macros::contract(
+    requires(extra <= 8),
+    ensures(result == if extra == 8 { 0 } else {
+        (255u64 ^ (255u64 >> extra)) << 8u32.wrapping_mul(extra)
+    })
+)]
+fn vint_flags(extra: u32) -> u64 {
+    if extra == 8 {
+        0
+    } else {
+        (0xffu64 ^ (0xffu64 >> extra)) << (8 * extra)
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (value | flags)))]
+fn vint_pack(value: u64, flags: u64) -> u64 {
+    value | flags
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == (word & (flags ^ 18446744073709551615u64)))
+)]
+fn vint_payload(word: u64, flags: u64) -> u64 {
+    word & !flags
+}
+
+#[cfg(any(test, scylla_contract_mutations))]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
+#[cpp_contracts_macros::contract(
+    requires((value & flags) == 0),
+    ensures(result == value)
+)]
+fn vint_word_round_trip(value: u64, flags: u64) -> u64 {
+    vint_payload(vint_pack(value, flags), flags)
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    requires((value & flags) == 0),
+    ensures(result == value)
+)]
+fn lost_payload_bit(value: u64, flags: u64) -> u64 {
+    vint_payload(vint_pack(value, flags), flags | 1)
+}
+
 pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
-    let mut v = v;
-    let mut number_of_bytes = (639 - 9 * v.leading_zeros()) >> 6;
-    if number_of_bytes <= 1 {
+    let width = vint_width(v.leading_zeros());
+    if width == 1 {
         return buf.put_u8(v as u8);
     }
-
-    if number_of_bytes != 9 {
-        let extra_bytes = number_of_bytes - 1;
-        let length_bits = !(0xff >> extra_bytes);
-        v |= (length_bits as u64) << (8 * extra_bytes);
-    } else {
+    if width == 9 {
         buf.put_u8(0xff);
-        number_of_bytes -= 1;
+        return buf.put_uint(v, 8);
     }
-    buf.put_uint(v, number_of_bytes as usize)
+    let word = vint_pack(v, vint_flags(width - 1));
+    buf.put_uint(word, width as usize)
 }
 
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
-    let first_byte = read_byte(buf)?;
-    let extra_bytes = first_byte.leading_ones() as usize;
-
-    let mut v = if extra_bytes != 8 {
-        let first_byte_bits = first_byte & (0xffu8 >> extra_bytes);
-        (first_byte_bits as u64) << (8 * extra_bytes)
-    } else {
-        0
-    };
-
-    let extra = buf
-        .split_off(..extra_bytes)
-        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
-    let mut be_bytes = [0; 8];
-    be_bytes[8 - extra_bytes..].copy_from_slice(extra);
-    v += u64::from_be_bytes(be_bytes);
-
-    Ok(v)
+    let first = read_byte(buf)?;
+    let extra = first.leading_ones();
+    let suffix =
+        read_raw_bytes(extra as usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
+    let mut bytes = [0; 8];
+    bytes[8 - extra as usize..].copy_from_slice(suffix);
+    if extra != 8 {
+        bytes[7 - extra as usize] = first;
+    }
+    Ok(vint_payload(u64::from_be_bytes(bytes), vint_flags(extra)))
 }
 
 pub(crate) fn vint_encode(v: i64, buf: &mut impl BufMut) {
@@ -316,6 +445,115 @@ pub(crate) fn vint_encode(v: i64, buf: &mut impl BufMut) {
 
 pub(crate) fn vint_decode(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
     unsigned_vint_decode(buf).map(zig_zag_decode)
+}
+
+#[cfg(any(test, scylla_contract_mutations))]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn zig_zag_round_trip(v: i64) -> i64 {
+    zig_zag_decode(zig_zag_encode(v))
+}
+
+#[cfg(any(test, scylla_contract_mutations))]
+#[cfg_attr(scylla_contract_mutations, allow(dead_code))]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn zig_zag_reverse(v: u64) -> u64 {
+    zig_zag_encode(zig_zag_decode(v))
+}
+
+// Corrupt the sign bit between the two production calls.
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn wrong_round_trip(v: i64) -> i64 {
+    zig_zag_decode(zig_zag_encode(v) ^ 1)
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn wrong_reverse(v: u64) -> u64 {
+    zig_zag_encode(zig_zag_decode(v) ^ i64::MIN)
+}
+
+#[test]
+fn vint_header_lengths_and_truncated_suffixes() {
+    for zeros in 0..=64 {
+        let previous = (639 - 9 * zeros) >> 6;
+        assert_eq!(vint_width(zeros), previous.max(1));
+    }
+    for first in 0u8..=255 {
+        let extra = first.leading_ones() as usize;
+        let expected_mask: u8 = if extra == 8 { 0 } else { 0xff >> extra };
+        let flags = vint_flags(extra as u32);
+        if extra == 8 {
+            assert_eq!(flags, 0);
+        } else {
+            assert_eq!(flags, u64::from(!expected_mask) << (8 * extra));
+        }
+        let data = [first, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        for available in 0..=extra {
+            let mut cursor = &data[..1 + available];
+            let result = unsigned_vint_decode(&mut cursor);
+            if available < extra {
+                assert_eq!(
+                    result.unwrap_err().kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                );
+                assert!(std::ptr::eq(cursor, &data[1..1 + available]));
+            } else {
+                let expected = data[1..1 + extra]
+                    .iter()
+                    .fold(u64::from(first & expected_mask), |v, b| {
+                        (v << 8) | u64::from(*b)
+                    });
+                assert_eq!(result.unwrap(), expected);
+                assert_eq!(expected & flags, 0);
+                assert_eq!(vint_word_round_trip(expected, flags), expected);
+                assert!(cursor.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn zig_zag_and_vint_boundary_round_trips() {
+    for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+        assert_eq!(zig_zag_round_trip(value), value);
+    }
+    for width in 0..=64 {
+        let boundary = 1u128 << width;
+        for n in [boundary - 1, boundary, boundary + 1] {
+            let Ok(encoded) = u64::try_from(n) else {
+                continue;
+            };
+            let value = zig_zag_decode(encoded);
+            assert_eq!(zig_zag_reverse(encoded), encoded);
+            let mut bytes = Vec::new();
+            vint_encode(value, &mut bytes);
+            let size = bytes.len();
+            assert_eq!(
+                size,
+                ((64 - encoded.leading_zeros()) as usize)
+                    .div_ceil(7)
+                    .clamp(1, 9)
+            );
+            let flags = vint_flags((size - 1) as u32);
+            assert_eq!(encoded & flags, 0);
+            assert_eq!(vint_word_round_trip(encoded, flags), encoded);
+            for end in 0..size {
+                let mut truncated = &bytes[..end];
+                assert_eq!(
+                    vint_decode(&mut truncated).unwrap_err().kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                );
+            }
+            bytes.extend_from_slice(&[0xaa, 0x55]);
+            let mut input = bytes.as_slice();
+            assert_eq!(vint_decode(&mut input).unwrap(), value);
+            assert_eq!(input, &[0xaa, 0x55]);
+        }
+    }
 }
 
 #[test]
@@ -588,4 +826,55 @@ fn vint_encode_and_decode_test() {
     check(i64::MAX);
     check(-i64::MAX);
     check(i64::MIN)
+}
+
+#[test]
+fn raw_bytes_preserve_the_unconsumed_suffix() {
+    let data = [1, 2, 3, 4];
+    for count in [0, 1, 2, 3, 4, 5, usize::MAX] {
+        let mut input = data.as_slice();
+        match read_raw_bytes(count, &mut input) {
+            Ok(bytes) => {
+                assert!(std::ptr::eq(bytes, &data[..count]));
+                assert!(std::ptr::eq(input, &data[count..]));
+            }
+            Err(LowLevelDeserializationError::TooFewBytesReceived { expected, received }) => {
+                assert!(count > data.len());
+                assert_eq!((expected, received), (count, data.len()));
+                assert!(std::ptr::eq(input, data.as_slice()));
+            }
+            other => panic!("unexpected read result {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn value_length_errors_and_sentinels_consume_only_the_header() {
+    for size in 0..4 {
+        let data = [0; 4];
+        let mut input = &data[..size];
+        assert!(read_value(&mut input).is_err());
+        assert!(std::ptr::eq(input, &data[..size]));
+    }
+    for length in [i32::MIN, -3, -2, -1, 0, 1, 2, 3, i32::MAX] {
+        let mut bytes = length.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&[0x12, 0x34]);
+        let mut input = bytes.as_slice();
+        let result = read_value(&mut input);
+        let mut consumed = 4;
+        match length {
+            -2 => assert_eq!(result.unwrap(), RawValue::Unset),
+            -1 => assert_eq!(result.unwrap(), RawValue::Null),
+            0..=2 => {
+                consumed += length as usize;
+                assert_eq!(result.unwrap(), RawValue::Value(&bytes[4..consumed]));
+            }
+            3.. => assert!(matches!(result,
+                Err(LowLevelDeserializationError::TooFewBytesReceived { expected, received: 2 })
+                    if expected == length as usize)),
+            _ => assert!(matches!(result,
+                Err(LowLevelDeserializationError::InvalidValueLength(v)) if v == length)),
+        }
+        assert!(std::ptr::eq(input, &bytes[consumed..]));
+    }
 }

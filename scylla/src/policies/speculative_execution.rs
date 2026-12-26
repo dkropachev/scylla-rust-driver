@@ -185,6 +185,21 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
 
 const EMPTY_PLAN_ERROR: RequestError = RequestError::EmptyPlan;
 
+// The initial attempt is free. Each subsequent launch must reserve
+// exactly one retry, even if the timer fires again before any response.
+#[cpp_contracts_macros::contract(
+    modifies(remaining),
+    ensures(result == (old(remaining) > 0) &&
+        remaining == if result { old(remaining) - 1 } else { 0 })
+)]
+fn reserve_retry(remaining: &mut usize) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    true
+}
+
 pub(crate) async fn execute<QueryFut, T>(
     policy: &dyn SpeculativeExecutionPolicy,
     context: &Context,
@@ -211,9 +226,9 @@ where
     loop {
         futures::select! {
             _ = &mut sleep => {
-                if retries_remaining > 0 {
-                    async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = retries_remaining)));
-                    retries_remaining -= 1;
+                let before = retries_remaining;
+                if reserve_retry(&mut retries_remaining) {
+                    async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = before)));
 
                     // reset the timeout
                     sleep.set(tokio::time::sleep(retry_interval).fuse());
@@ -242,6 +257,17 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn launch_consumes_exactly_one_retry() {
+        for initial in [0, 1, 2, 255, usize::MAX] {
+            let mut left = initial;
+            for attempt in 0..4 {
+                assert_eq!(super::reserve_retry(&mut left), attempt < initial);
+                assert_eq!(left, initial.saturating_sub(attempt + 1));
+            }
+        }
+    }
+
     // Important to start tests with paused clock. If starting unpaused, and calling `tokio::time::pause()`, then
     // things like `sleep` will advance the timer not fully accurately (I have no idea why), causing
     // few ms added clock advancement at the end of the test.

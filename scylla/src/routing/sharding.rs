@@ -107,6 +107,44 @@ impl ShardInfo {
     }
 }
 
+// Translate the two's complement bit pattern into unsigned token order.
+#[cpp_contracts_macros::contract(ensures(result == bits.wrapping_add(9223372036854775808u64)))]
+fn bias_token(bits: u64) -> u64 {
+    bits.wrapping_add(0x8000_0000_0000_0000)
+}
+
+#[cpp_contracts_macros::contract(
+    requires(count > 0),
+    ensures(result == token * count / 18446744073709551616 && result < count)
+)]
+fn scale_token(token: u64, count: u16) -> Shard {
+    (((token as u128) * (count as u128)) >> 64) as Shard
+}
+
+#[cpp_contracts_macros::contract(requires(count > 0), ensures(result == port % count && result < count))]
+fn route_port(port: u16, count: u16) -> u16 {
+    port % count
+}
+
+#[cpp_contracts_macros::contract(
+    requires(count > 0 && shard < count),
+    ensures(result >= start && result < start + count && result % count == shard)
+)]
+fn first_candidate(start: u16, shard: u16, count: u16) -> u32 {
+    let current = route_port(start, count);
+    let offset = if current <= shard {
+        shard as u32 - current as u32
+    } else {
+        count as u32 - current as u32 + shard as u32
+    };
+    start as u32 + offset
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (candidate <= end)))]
+fn within_range(candidate: u32, end: u16) -> bool {
+    candidate <= end as u32
+}
+
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -118,16 +156,26 @@ impl Sharder {
     }
 
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
+    ///
+    /// Requires `msb_ignore < 64` to shift a 64-bit token.
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
     pub fn shard_of(&self, token: Token) -> Shard {
-        let mut biased_token = (token.value as u64).wrapping_add(1u64 << 63);
-        biased_token <<= self.msb_ignore;
-        (((biased_token as u128) * (self.nr_shards.get() as u128)) >> 64) as Shard
+        let shifted = bias_token(token.value as u64) << self.msb_ignore;
+        scale_token(shifted, self.nr_shards.get())
     }
 
     /// If we connect to ScyllaDB using ScyllaDB's shard aware port, then ScyllaDB assigns a shard to the
     /// connection based on the source port. This calculates the assigned shard.
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
     pub fn shard_of_source_port(&self, source_port: u16) -> Shard {
-        (source_port % self.nr_shards) as Shard
+        route_port(source_port, self.nr_shards.get()) as Shard
     }
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
@@ -149,14 +197,10 @@ impl Sharder {
         let (range_start, range_end) = (*port_range.0.start(), *port_range.0.end());
         let nr_shards = self.nr_shards.get();
 
-        // Calculate how much we need to add to range_start to reach a port assigned to `shard`.
-        let shard_for_first_port = range_start % nr_shards;
-        // `as u16` is lossless, because the last operation is `% nr_shards` which is originally a u16.
-        let offset = ((u32::from(nr_shards) - u32::from(shard_for_first_port) + u32::from(shard))
-            % u32::from(nr_shards)) as u16;
-
-        let first_valid_port = range_start.checked_add(offset)?;
-        (first_valid_port <= range_end).then_some(first_valid_port)
+        // Compare before narrowing. A candidate above u16::MAX cannot
+        // lie in any valid port range.
+        let candidate = first_candidate(range_start, shard, nr_shards);
+        within_range(candidate, range_end).then_some(candidate as u16)
     }
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
@@ -223,15 +267,13 @@ impl Sharder {
             return Either::Right(std::iter::empty());
         };
 
-        let make_valid_ports_iter =
-            || (first_valid_port..=*range_end).step_by(self.nr_shards.get().into());
-        let valid_ports = make_valid_ports_iter();
+        let valid_ports = (first_valid_port..=*range_end).step_by(self.nr_shards.get().into());
         let valid_ports_count = <_ as ExactSizeIterator>::len(&valid_ports);
 
         let pivot_element_index = rand::rng().random_range(0..valid_ports_count);
 
-        let before_wrap = valid_ports.skip(pivot_element_index);
-        let after_wrap = make_valid_ports_iter().take(pivot_element_index);
+        let before_wrap = valid_ports.clone().skip(pivot_element_index);
+        let after_wrap = valid_ports.take(pivot_element_index);
 
         Either::Left(before_wrap.chain(after_wrap))
     }
@@ -307,6 +349,29 @@ impl<'a> TryFrom<&'a HashMap<String, Vec<String>>> for ShardInfo {
     }
 }
 
+// Keep mutation impls after production impls so rustc assigns stable definition paths.
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+impl Sharder {
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
+    fn wrong_shift(&self, token: Token) -> Shard {
+        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
+        scale_token(shifted, self.nr_shards.get())
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
+    fn wrong_source_port(&self, source_port: u16) -> Shard {
+        route_port(source_port, self.nr_shards.get()) as Shard + 1
+    }
+}
+
 #[cfg(test)]
 impl ShardInfo {
     pub(crate) fn add_to_options(&self, options: &mut HashMap<String, Vec<String>>) {
@@ -345,6 +410,57 @@ mod tests {
         }
         // Test invalid range (too low)
         assert!(ShardAwarePortRange::new(0..=65535).is_err());
+    }
+
+    #[test]
+    fn token_bias_preserves_original_routing() {
+        for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+            let bias = (value as u64).wrapping_add(1u64 << 63);
+            assert_eq!(super::bias_token(value as u64), bias);
+            for count in [1, 2, 3, 16, u16::MAX] {
+                for shift in 0..64 {
+                    let sharder = Sharder::new(ShardCount::new(count).unwrap(), shift);
+                    let expected = ((u128::from(bias << shift) * u128::from(count)) >> 64) as Shard;
+                    assert_eq!(sharder.shard_of(Token { value }), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn source_port_routing_matches_nonzero_remainder() {
+        for count in [1, 2, 3, 7, 16, 256, 4095, 32768, u16::MAX] {
+            let shards = ShardCount::new(count).unwrap();
+            let sharder = Sharder::new(shards, 0);
+            for port in 0..=u16::MAX {
+                let shard = sharder.shard_of_source_port(port);
+                assert_eq!(shard, (port % shards) as Shard);
+                assert!(shard < Shard::from(count));
+            }
+        }
+    }
+
+    #[test]
+    fn lowest_port_matches_original_checked_offset() {
+        for count in [1u16, 2, 3, 7, 16, 257, 32768, u16::MAX] {
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            for start in 1024..=u16::MAX {
+                for shard in [0, start % count, count / 2, count - 1] {
+                    let offset = (u32::from(count) - u32::from(start % count) + u32::from(shard))
+                        % u32::from(count);
+                    for end in [start, start.saturating_add(1), u16::MAX] {
+                        let range = ShardAwarePortRange::new(start..=end).unwrap();
+                        let expected = start.checked_add(offset as u16).filter(|&p| p <= end);
+                        let actual =
+                            sharder.calculate_lowest_port_for_shard_in_range(shard, &range);
+                        assert_eq!(actual, expected);
+                        if let Some(port) = actual {
+                            assert_eq!(sharder.shard_of_source_port(port), u32::from(shard));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -419,6 +535,34 @@ mod tests {
         assert_eq!(shard_info.shard, 3);
         assert_eq!(shard_info.nr_shards, ShardCount::new(4).unwrap());
         assert_eq!(shard_info.msb_ignore, 12);
+    }
+
+    #[test]
+    fn source_port_choices_match_filtered_range_up_to_rotation() {
+        for count in [1, 2, 7, 512, u16::MAX] {
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            for shard in [0, count / 2, count - 1] {
+                for (start, end) in [(1024, 1024), (1024, 1056), (65400, 65535), (65535, 65535)] {
+                    let range = ShardAwarePortRange::new(start..=end).unwrap();
+                    let mut expected: Vec<_> =
+                        (start..=end).filter(|p| p % count == shard).collect();
+                    let chosen =
+                        sharder.draw_source_port_for_shard_from_range(shard.into(), &range);
+                    let iterated: Vec<_> = sharder
+                        .iter_source_ports_for_shard_from_range(shard.into(), &range)
+                        .collect();
+                    assert_eq!(iterated.len(), expected.len());
+                    if expected.is_empty() {
+                        assert_eq!(chosen, None);
+                    } else {
+                        assert!(expected.contains(&chosen.unwrap()));
+                        let pivot = expected.iter().position(|p| *p == iterated[0]).unwrap();
+                        expected.rotate_left(pivot);
+                        assert_eq!(iterated, expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

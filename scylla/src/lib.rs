@@ -280,6 +280,9 @@ pub mod client;
 
 pub mod cluster;
 pub mod errors;
+// Deliberately incorrect bodies are compiled only in the negative proof lane.
+#[cfg(scylla_contract_mutations)]
+mod contract_mutations;
 mod network;
 pub mod observability;
 pub mod policies;

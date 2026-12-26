@@ -1,0 +1,92 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use true, cond, ◌&&◌
+from std.Path use ◌≡◌
+
+-- A cursor points into the original byte sequence. A failed split
+-- preserves its start, including any earlier successful header split.
+abbrev pub advance : ℕ → ℕ → ℕ → ℕ
+advance available pos n = cond (leb (pos + n) available) (pos + n) pos
+
+-- ValueLength uses 0 for Bytes, 1 for Null, 2 for Unset and 3 for Invalid.
+-- Bits denote the unsigned representation of the big-endian i32 header.
+abbrev pub classify : ℕ → ℕ
+classify bits = cond (ltb bits 2147483648) 0
+                  (cond (eqb bits 4294967295) 1 (cond (eqb bits 4294967294) 2 3))
+
+-- Results 4 and 5 denote a short header and short payload.
+abbrev pub outcome : ℕ → ℕ → ℕ
+outcome available bits = cond (ltb available 4) 4
+  (cond (eqb (classify bits) 0) (cond (leb (4 + bits) available) 0 5) (classify bits))
+
+abbrev pub consumed : ℕ → ℕ → ℕ
+consumed available bits = cond (ltb available 4) 0
+  (cond (eqb (classify bits) 0) (advance available 4 bits) 4)
+
+pub short_header : (a b : ℕ) → a < 4 →
+  (eqb (outcome a b) 4 && eqb (consumed a b) 0) ≡ true
+short_header a b h = grind
+
+pub short_payload : (a b : ℕ) → 4 ≤ a → b < 2147483648 → a < 4 + b →
+  (eqb (outcome a b) 5 && eqb (consumed a b) 4) ≡ true
+short_payload a b h k l = grind
+
+pub value : (a b : ℕ) → b < 2147483648 → 4 + b ≤ a →
+  (eqb (outcome a b) 0 && eqb (consumed a b) (4 + b)) ≡ true
+value a b k h = grind
+
+pub null_value : (a : ℕ) → 4 ≤ a →
+  (eqb (outcome a 4294967295) 1 && eqb (consumed a 4294967295) 4) ≡ true
+null_value a h = grind
+
+pub unset_value : (a : ℕ) → 4 ≤ a →
+  (eqb (outcome a 4294967294) 2 && eqb (consumed a 4294967294) 4) ≡ true
+unset_value a h = grind
+
+pub invalid : (a b : ℕ) → 4 ≤ a → 2147483648 ≤ b → b < 4294967294 →
+  (eqb (outcome a b) 3 && eqb (consumed a b) 4) ≡ true
+invalid a b h k l = grind
+
+pub bounds : (a b : ℕ) → consumed a b ≤ a
+bounds a b = grind
+
+pub vint_short : (a extra : ℕ) → 1 ≤ a → a < 1 + extra → advance a 1 extra ≡ 1
+vint_short a extra h k = grind
+
+pub vint_valid : (a extra : ℕ) → 1 + extra ≤ a → advance a 1 extra ≡ 1 + extra
+vint_valid a extra h = grind
+
+-- Views use the source array and the start offset. These statements
+-- quantify over all byte arrays and all in-bounds byte indices.
+abbrev pub view : (ℕ → ℕ) → ℕ → ℕ → ℕ
+view bytes start i = bytes (start + i)
+
+pub prefix_byte : (bytes : ℕ → ℕ) → (a b i : ℕ) → 4 + b ≤ a → i < b →
+  view (view bytes 4) 0 i ≡ bytes (4 + i)
+prefix_byte bytes a b i h k = grind
+
+pub trailing_byte : (bytes : ℕ → ℕ) → (a b i : ℕ) → b < 2147483648 → 4 + b ≤ a →
+  i < a - (4 + b) → view bytes (consumed a b) i ≡ bytes (4 + b + i)
+trailing_byte bytes a b i k h l = grind
+
+pub trailing_index : (a start i : ℕ) → i < a - start → start + i < a
+trailing_index a start i h = omega
+
+pub vint_trailing : (bytes : ℕ → ℕ) → (a extra i : ℕ) → 1 + extra ≤ a →
+  i < a - (1 + extra) → view bytes (advance a 1 extra) i ≡ bytes (1 + extra + i)
+vint_trailing bytes a extra i h k = grind
+
+pub truncated_view : (bytes : ℕ → ℕ) → (a b i : ℕ) → 4 ≤ a → b < 2147483648 →
+  a < 4 + b → i < a - 4 → view bytes (consumed a b) i ≡ bytes (4 + i)
+truncated_view bytes a b i h k l m = grind
+
+pub raw_short : (a pos n : ℕ) → pos ≤ a → a - pos < n → advance a pos n ≡ pos
+raw_short a pos n h k = grind
+
+pub raw_success : (a pos n : ℕ) → pos ≤ a → n ≤ a - pos →
+  (eqb (advance a pos n) (pos + n) && eqb (a - advance a pos n) (a - pos - n)) ≡ true
+raw_success a pos n h k = grind
+
+pub raw_partition : (bytes : ℕ → ℕ) → (a pos n i : ℕ) → pos ≤ a → n ≤ a - pos →
+  i < a - pos - n → view bytes (advance a pos n) i ≡ view (view bytes pos) n i
+raw_partition bytes a pos n i h k l = grind

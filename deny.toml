@@ -223,7 +223,8 @@ skip = [
     { crate = "hashbrown@0.14.x", reason = "dashmap 6.2.1 (newest) depends on old hashbrown" },
     { crate = "num-bigint@0.3.x", reason = "we also support num-bigint 0.4.x under another feature flag" },
     { crate = "secrecy@0.8.x", reason = "we also support secrecy 0.10.x under another feature flag" },
-
+    { crate = "windows-link@0.2.1", reason = "chrono 0.4.46 still uses 0.2 while tokio 1.55 uses 0.101" },
+    { crate = "windows-sys@0.61.2", reason = "errno 0.3.15 still uses 0.61 while anstyle-query 1.1.6 uses 0.101" },
 ]
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive
