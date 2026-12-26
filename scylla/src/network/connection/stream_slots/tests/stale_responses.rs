@@ -48,6 +48,7 @@ async fn expect_supported(mut response: ResponseFuture<'_>) {
 
 #[tokio::test(start_paused = true)]
 async fn fresh_reply_and_duplicate_are_indistinguishable_after_reuse() {
+    crate::test_utils::setup_tracing();
     let streams = StreamSlots::new();
     let mut channel = SubmitChannel::new();
     let mut peer = Peer::new(&streams);
@@ -72,6 +73,7 @@ async fn fresh_reply_and_duplicate_are_indistinguishable_after_reuse() {
 
 #[tokio::test(start_paused = true)]
 async fn premature_timeout_release_misdelivers_even_without_duplicates() {
+    crate::test_utils::setup_tracing();
     use super::super::SlotState;
 
     let streams = StreamSlots::new();
@@ -101,6 +103,7 @@ async fn premature_timeout_release_misdelivers_even_without_duplicates() {
 
 #[tokio::test]
 async fn old_connection_cannot_resolve_the_replacement_connection() {
+    crate::test_utils::setup_tracing();
     let new = StreamSlots::new();
     let mut new_channel = SubmitChannel::new();
     let mut new_peer = Peer::new(&new);
