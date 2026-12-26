@@ -58,7 +58,7 @@ jobs:
           case "$SUITE" in
             source) budget=1500; task=(check.py /driver/build/check --budget-seconds "$budget") ;;
             full) budget=8100; task=(check.py /driver/build/check --scope full --budget-seconds "$budget") ;;
-            benchmark) budget=8100; task=(benchmark.py /driver/build/check) ;;
+            benchmark) budget=8100; task=(benchmark.py /driver/build/check --scope full) ;;
             *) exit 2 ;;
           esac
           rc=0

@@ -299,7 +299,7 @@ The existing boundary test also checks pointer identity and error fields.
 
 The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
 job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
-select the full combined safety check and the benchmark with a 150-minute
+select the full combined safety check and the full Rattle benchmark with a 150-minute
 limit per job. The inner timeouts of 25 and 135 minutes leave time for
 setup and artifact upload. The exit code, selected budget and timeout status
 are retained. The jobs keep reports, assumptions, inventory gaps, generated
@@ -309,7 +309,7 @@ from `dkropachev/cpp-contracts`. Until it is published, use that revision
 from a local checkout. GitHub schedules run from the fork's default branch
 once the workflow is present there. For larger runs select a runner with
 sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
-Each package uses a fresh Bazel workspace. Individual cases use distinct
+Each package and each serial full benchmark phase uses a fresh Bazel workspace. Individual cases use distinct
 fingerprinted targets and share the library build for that run. The old
 isolated workspace per definition used up to 8.3 GiB of scratch per case.
 
