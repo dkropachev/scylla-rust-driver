@@ -1,0 +1,68 @@
+-- active n t means n bytes remain at t. Zero also represents a detected
+-- terminal read failure. A successful chunk can have any positive size.
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, compose, now, descend, absent
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, ◌≤◌
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl, subst
+
+pub data Read (active : ℕ → ℕ → Type 0) (n t : ℕ) : Type 0 where
+  chunk : (size : ℕ) → suc size ≤ n → active (n - suc size) t → Read active n t
+  closed : active zero t → Read active n t
+
+data Bound (active : ℕ → ℕ → Type 0) (limit t : ℕ) : Type 0 where
+  remaining : (n : ℕ) → n ≤ limit → active n t → Bound active limit t
+
+smaller : (active : ℕ → ℕ → Type 0) → (i n : ℕ) → suc i ≤ suc n →
+  (t : ℕ) → Read active (suc i) t → Bound active n t
+smaller active i n h t (chunk size fits state) = remaining (suc i - suc size) omega state
+smaller active i n h t (closed state) = remaining zero omega state
+
+step : (active : ℕ → ℕ → Type 0) →
+  ((i : ℕ) → Leads (active (suc i)) (Read active (suc i))) →
+  (n : ℕ) → Leads (Bound active (suc n)) (Bound active n)
+step active io n t (remaining zero h state) = now (remaining zero omega state)
+step active io n t (remaining (suc i) h state) =
+  compose (io i) (λ u p. now (smaller active i n h u p)) t state
+
+done : (active : ℕ → ℕ → Type 0) → (t : ℕ) → Bound active zero t → active zero t
+done active t (remaining n h state) = subst (λ k. active k t) (omega) state
+
+pub fill : (active : ℕ → ℕ → Type 0) →
+  ((i : ℕ) → Leads (active (suc i)) (Read active (suc i))) →
+  (n : ℕ) → Leads (active n) (active zero)
+fill active io n t state =
+  compose (descend (Bound active) (step active io) n)
+    (λ u p. now (done active u p)) t (remaining n omega state)
+
+abbrev silent : ℕ → ℕ → Type 0
+silent zero t = false ≡ true
+silent (suc n) t = true ≡ true
+
+pub no_bytes : silent 1 zero × (Eventually (silent zero) zero → false ≡ true)
+no_bytes = (refl, absent (λ t p. p) zero)
+
+-- waiting n t describes a live request with n unrelated frames ahead
+-- of its response. A turn either resolves the request (including failure)
+-- or consumes one unrelated frame. No bound on turn duration is needed.
+pub data Turn (waiting : ℕ → ℕ → Type 0) (resolved : ℕ → Type 0) (n t : ℕ) : Type 0 where
+  next : waiting n t → Turn waiting resolved n t
+  stop : resolved t → Turn waiting resolved n t
+
+resume : {waiting : ℕ → ℕ → Type 0} → {resolved : ℕ → Type 0} → {n : ℕ} →
+  Leads (waiting n) resolved → Leads (Turn waiting resolved n) resolved
+resume go t (stop p) = now p
+resume go t (next p) = go t p
+
+pub stream : (waiting : ℕ → ℕ → Type 0) → (resolved : ℕ → Type 0) →
+  Leads (waiting zero) resolved →
+  ((n : ℕ) → Leads (waiting (suc n)) (Turn waiting resolved n)) →
+  (n : ℕ) → Leads (waiting n) resolved
+stream waiting resolved final earlier zero = final
+stream waiting resolved final earlier (suc n) =
+  compose (earlier n) (resume (stream waiting resolved final earlier n))
+
+-- A peer can keep sending complete frames for other IDs.
+pub unrelated : Leads (silent 1) (Turn silent (silent zero) 1) ×
+  (Eventually (silent zero) zero → false ≡ true)
+unrelated = ((λ t p. now (next p)), absent (λ t p. p) zero)
