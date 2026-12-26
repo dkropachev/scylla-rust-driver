@@ -84,3 +84,88 @@ async fn ready_errors_preserve_allowance_across_polls_and_targets() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn two_fibers_use_independent_default_allowances_and_one_shared_plan() {
+    use crate::errors::WriteType;
+    use crate::policies::retry::DefaultRetryPolicy;
+
+    crate::test_utils::setup_tracing();
+    let mut statement = Statement::new("SELECT * FROM ks.t");
+    statement.set_is_idempotent(true);
+    let span = RequestSpan::new_query(&statement.contents);
+    let metrics = Arc::new(Metrics::new());
+    let profile = ExecutionProfile::builder()
+        .request_timeout(None)
+        .retry_policy(Arc::new(DefaultRetryPolicy::new()))
+        .speculative_execution_policy(Some(Arc::new(SimpleSpeculativeExecutionPolicy {
+            max_retry_count: 1,
+            retry_interval: LIMIT,
+        })))
+        .build();
+    let targets = [fixture(), fixture(), fixture()];
+    let mut plan = targets
+        .iter()
+        .map(|(connection, _)| SingleConnectionTarget::new(connection.clone()));
+    let counts = Cell::new([0; 3]);
+    let release = Notify::new();
+    let request = Request {
+        params: RequestExecutionParams::new_for_session_apis(
+            &statement.config,
+            &profile.0,
+            &metrics,
+            RequestPaging::Unpaged,
+        ),
+        routing_info: RoutingInfo::default(),
+        span: &span,
+        run_once: async |connection: Arc<Connection>, consistency| {
+            let target = targets
+                .iter()
+                .position(|(candidate, _)| Arc::ptr_eq(candidate, &connection))
+                .unwrap();
+            let mut calls = counts.get();
+            calls[target] += 1;
+            counts.set(calls);
+            let error = match calls[target] {
+                1 => DbError::ReadTimeout {
+                    consistency,
+                    received: 2,
+                    required: 2,
+                    data_present: false,
+                },
+                2 => DbError::WriteTimeout {
+                    consistency,
+                    received: 1,
+                    required: 2,
+                    write_type: WriteType::BatchLog,
+                },
+                3 => {
+                    if target == 0 {
+                        release.notified().await;
+                    }
+                    DbError::Overloaded
+                }
+                _ => panic!("unexpected same-target retry"),
+            };
+            Err(RequestAttemptError::DbError(error, target.to_string()))
+        },
+    };
+
+    let mut future = Box::pin(request.run_request_no_side_effects(&mut plan));
+    assert!(poll!(&mut future).is_pending());
+    assert_eq!(counts.get(), [3, 0, 0]);
+    // While the original is pending, the second fiber spends both of its
+    // allowances on target 1. Moving to target 2 cannot restore either one.
+    advance(LIMIT).await;
+    assert!(poll!(&mut future).is_pending());
+    assert_eq!(counts.get(), [3, 3, 1]);
+    release.notify_one();
+    assert!(matches!(
+        future.await,
+        Err(RequestError::LastAttemptError(RequestAttemptError::DbError(
+            DbError::Overloaded, reason
+        ))) if reason == "0"
+    ));
+    assert_eq!(plan.len(), 0);
+    assert_eq!(counts.get(), [3, 3, 1]); // P + (S + 1) R = 3 + 2 * 2
+}
