@@ -145,28 +145,6 @@ fn within_range(candidate: u32, end: u16) -> bool {
     candidate <= end as u32
 }
 
-#[cfg(scylla_contract_mutations)]
-#[allow(dead_code)]
-impl Sharder {
-    #[cpp_contracts_macros::contract(
-        requires(self.msb_ignore < 64),
-        ensures(result < self.nr_shards &&
-            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
-                * self.nr_shards / 18446744073709551616)
-    )]
-    fn wrong_shift(&self, token: Token) -> Shard {
-        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
-        scale_token(shifted, self.nr_shards.get())
-    }
-
-    #[cpp_contracts_macros::contract(
-        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
-    )]
-    fn wrong_source_port(&self, source_port: u16) -> Shard {
-        route_port(source_port, self.nr_shards.get()) as Shard + 1
-    }
-}
-
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
@@ -370,6 +348,29 @@ impl<'a> TryFrom<&'a HashMap<String, Vec<String>>> for ShardInfo {
         let nr_shards = ShardCount::new(nr_shards).ok_or(ShardingError::ZeroShards)?;
         let msb_ignore = msb_ignore_entry.parse::<u8>()?;
         ShardInfo::new(shard, nr_shards, msb_ignore)
+    }
+}
+
+// Keep mutation impls after production impls so rustc assigns stable definition paths.
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+impl Sharder {
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
+    fn wrong_shift(&self, token: Token) -> Shard {
+        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
+        scale_token(shifted, self.nr_shards.get())
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
+    fn wrong_source_port(&self, source_port: u16) -> Shard {
+        route_port(source_port, self.nr_shards.get()) as Shard + 1
     }
 }
 
