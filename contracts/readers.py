@@ -95,3 +95,38 @@ def reader_paths(inventory):
                     for name, u in units.items()},
         "checks": checks, "passed": all(checks.values()),
     }
+
+
+def verify_readers(root, lock, output, tools):
+    from cpp_contracts.verification.temporal import ModelClaim, verify_safety_model
+
+    premises = {
+        "slice": "A successful slice split yields two adjacent views of the original bytes.",
+        "cursor": "A failed split does not advance. A successful split advances by its width.",
+        "header": "A four-byte big-endian header gives the bit representation of an i32.",
+        "tags": "The four ValueLength tags correspond to Bytes, Null, Unset and Invalid.",
+        "vint": "The first byte, when present, determines how many extra bytes are needed.",
+    }
+    theorems = {
+        "raw_short": "A failed payload split leaves the cursor unchanged.",
+        "raw_success": "A successful split consumes exactly the requested length.",
+        "raw_partition": "The suffix is the entry slice after the requested prefix.",
+        "short_header": "A short value header fails without advancing.",
+        "short_payload": "A truncated value consumes the header only.",
+        "value": "A complete nonnegative length selects Value and consumes the header and payload.",
+        "null_value": "Minus one selects Null and consumes four bytes.",
+        "unset_value": "Minus two selects Unset and consumes four bytes.",
+        "invalid": "Other negative lengths fail after the header.",
+        "bounds": "Consumption cannot exceed the size of the entry slice.",
+        "vint_short": "A truncated VInt suffix preserves the bytes after its header.",
+        "vint_valid": "A complete VInt consumes the header and the declared extra bytes.",
+        "prefix_byte": "A payload view starts exactly after the length header.",
+        "trailing_byte": "The suffix after a value preserves each trailing byte.",
+        "trailing_index": "Every valid index in the suffix lies within the original slice.",
+        "vint_trailing": "The VInt remainder preserves each trailing byte.",
+        "truncated_view": "All input after a truncated value's header is still available.",
+    }
+    return verify_safety_model(
+        root / "contracts/Readers.antt", [ModelClaim(k, v, premises, {}) for k, v in theorems.items()],
+        lock, output, tools, context=[__file__, root / "contracts/wire.py", root / "scylla-cql-core/src/frame/types.rs"],
+    )

@@ -564,3 +564,17 @@ normal MIR paths and arithmetic model remain separate from the direct
 production contracts. A stable test compares choices and rotations with
 an independent filter of the original range, including singleton ranges
 and port 65535.
+
+## Cursor arithmetic
+
+`Readers.antt` uses start offsets into an arbitrary byte sequence. It
+checks successful and failed splits, signed length tags represented by
+their 32-bit patterns, consumption on every exit from the value reader
+and bounds on suffix indexing. A short payload preserves the input after
+the consumed header. A short header preserves the whole input. The VInt
+checks start with the number of extra bytes determined by the header.
+The model also checks the identity of trailing bytes after either type
+of value. Kernel receipts are in `readers/report.json`. The result assumes
+the library split and decoding semantics and the observed dispatch.
+The report distinguishes it from the checked contracts on the Rust
+classifier and raw reader and the normal MIR path checks.

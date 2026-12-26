@@ -21,7 +21,7 @@ from inventory import PACKAGES, backlog
 from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
-from readers import reader_paths
+from readers import reader_paths, verify_readers
 from lifecycle import lifecycle
 from ports import port_paths, range_path, verify_ports
 from wire import wire_model, wire_paths
@@ -89,6 +89,8 @@ def save_summary(root, summary):
     if summary["remaining_suites"]:
         lines.append("- Unfinished suites " + ", ".join(summary["remaining_suites"]))
     lines += ["", "## Conditional models", "",
+              f"The [cursor model](readers/report.json) has {len(summary['reader_model']['claims'])} "
+              f"theorems. Model checks passed {summary['reader_model']['passed']}.", "",
               f"The [port arithmetic model](ports/report.json) has {len(summary['port_model']['claims'])} "
               f"theorems. Model checks passed {summary['port_model']['passed']}. "
               f"Selection paths matched {summary['port_paths']['passed']}.", "",
@@ -150,6 +152,8 @@ def main():
         inv = inventory_from_bundle(selected)
         if package == "scylla-cql-core":
             readers = reader_paths(inv)
+            cursor = verify_readers(ROOT, lock, root / "readers", tools)
+            print("cursor arithmetic", cursor["passed"])
             codecs = wire_paths(inv)
             if codecs["passed"]:
                 check_wire_rejections(inv)
@@ -192,6 +196,8 @@ def main():
                       if args.scope == "full" else "Source kernels only. Rattle correspondence remains open."),
         "coverage": coverage, "stream_order": order, "launch_order": launches,
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
+        "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
+                         "claims": cursor["claims"]},
         "port_model": {"digest": canonical_digest(arithmetic), "passed": arithmetic["passed"],
                        "claims": arithmetic["claims"]},
         "wire_model": {"scope": wire["scope"], "digest": canonical_digest(wire),
@@ -308,7 +314,7 @@ def main():
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
-                and summary["reader_paths"]["passed"] and bool(rows)
+                and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
                 and all(c["binding_status"] == "checked" for c in claims)),
     )
