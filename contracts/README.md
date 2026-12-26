@@ -339,3 +339,10 @@ The `consistency` suite checks the actual `Consistency::is_serial` method
 used by the first guard in `decide_should_retry`. Its tag is the wire
 discriminant. Only 8 and 9 are serial. The mutation omits LocalSerial and
 is rejected on code 9. Unit tests exercise all eleven consistency codes.
+
+The `cursor` suite also checks the classification of all signed 32-bit
+lengths used by `read_value`. The compiler receipt maps the unsigned
+discriminants back to Bytes, Null, Unset and Invalid. The negative control
+accepts -3 as unset. The caller still needs a proof of header assembly
+and propagation of the prefix read and error outcomes. Unit tests check
+the returned sentinel, error fields and suffix pointer for these cases.

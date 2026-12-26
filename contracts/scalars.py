@@ -20,6 +20,7 @@ SUITES = {
         ("vint-mask", "scylla_cql_core::frame::types::vint_payload_mask", "wrong_mask", [0]),
     ),
     "cursor": (
+        ("value-length", "scylla_cql_core::frame::types::classify_length", "malformed_length", [-3]),
         ("raw-bytes", "scylla_cql_core::frame::types::read_raw_bytes", "missing_consume", [1, 2]),
     ),
     "zigzag": (
@@ -67,7 +68,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area == "reset":
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite in ("roundtrip", "consistency") or area == "orphan":
+        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length"):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

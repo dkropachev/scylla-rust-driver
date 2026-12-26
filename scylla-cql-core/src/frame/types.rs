@@ -272,16 +272,54 @@ impl<'a> RawValue<'a> {
     }
 }
 
+#[repr(u8)]
+enum ValueLength {
+    Bytes = 0,
+    Null = 1,
+    Unset = 2,
+    Invalid = 3,
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn classify_length(len: i32) -> ValueLength {
+    match len {
+        -2 => ValueLength::Unset,
+        -1 => ValueLength::Null,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Invalid,
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if len >= 0 { 0 } else {
+        if len == -1 { 1 } else { if len == -2 { 2 } else { 3 } }
+    })
+)]
+fn malformed_length(len: i32) -> ValueLength {
+    match len {
+        -2 => ValueLength::Unset,
+        -1 => ValueLength::Null,
+        0.. => ValueLength::Bytes,
+        _ => ValueLength::Unset,
+    }
+}
+
 pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeserializationError> {
     let len = read_int(buf)?;
-    match len {
-        -2 => Ok(RawValue::Unset),
-        -1 => Ok(RawValue::Null),
-        len if len >= 0 => {
+    match classify_length(len) {
+        ValueLength::Unset => Ok(RawValue::Unset),
+        ValueLength::Null => Ok(RawValue::Null),
+        ValueLength::Bytes => {
             let v = read_raw_bytes(len as usize, buf)?;
             Ok(RawValue::Value(v))
         }
-        len => Err(LowLevelDeserializationError::InvalidValueLength(len)),
+        ValueLength::Invalid => Err(LowLevelDeserializationError::InvalidValueLength(len)),
     }
 }
 
