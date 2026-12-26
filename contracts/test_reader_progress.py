@@ -9,9 +9,9 @@ from cpp_contracts.rust_frontend.inventory import inventory_rust
 from cpp_contracts.rust_frontend.suspension import trace_poll_paths
 
 from async_paths import Path as PollPath, check_paths, require
-from reader_evidence import CHECKS
+from reader_evidence import CHECKS, check_frame
 from request_evidence import ROOT, _router, selected
-from reader_progress import _check_handoffs, compose_reader
+from reader_progress import DECISIONS, _check_handoffs, compose_reader
 
 
 def _edit(frame, suffix, *, argument=None, index=0):
@@ -24,13 +24,57 @@ def _edit(frame, suffix, *, argument=None, index=0):
     return changed
 
 
+def _check_resumes(role, frame):
+    check_frame(role, frame)
+    for block in frame["blocks"]:
+        if block["kind"] != "suspend":
+            continue
+        wrong = deepcopy(frame)
+        suspension = wrong["blocks"][block["block"]]
+        index = suspension["successors"].index(suspension["resume"])
+        suspension["successors"][index] = suspension["resume"] = block["block"]
+        try:
+            check_frame(role, wrong)
+        except ValueError as exc:
+            # The initial poll still looks valid. Only checking the path
+            # from resume to the next poll can reject this stalled waiter.
+            require("unlinked resume" in str(exc) and "no direct path to poll" in str(exc), str(exc))
+        else:
+            raise AssertionError(f"accepted self-resume at {role} block {block['block']}")
+
+
+def _check_decisions(contract):
+    # Mutate each side independently and also keep both sides in sync.
+    # A consistent projection can still encode the wrong outcome.
+    for sides in (("concrete",), ("abstract",), ("concrete", "abstract")):
+        for decision, label in DECISIONS.items():
+            wrong = deepcopy(contract)
+            for side in sides:
+                edges = {(e["from"].removeprefix("turn/"), e["event"]): e
+                         for e in wrong[side]["transitions"].values() if e["from"].startswith("turn/")}
+                if decision == ("frame", "continue.frame"):
+                    other = ("shutdown", "continue.shutdown")
+                elif label == "response":
+                    other = ("dispatch", "reserved-or-unsubscribed")
+                else:
+                    other = ("dispatch", "matching-live-id")
+                a, b = edges[decision], edges[other]
+                a["to"], b["to"] = b["to"], a["to"]
+            try:
+                _check_handoffs(wrong)
+            except ValueError as exc:
+                require("wrong continuation" in str(exc), str(exc))
+            else:
+                raise AssertionError(f"accepted a swapped outcome for {decision} on {sides}")
+
+
 def controls(driver, cql):
     frames = {}
-    for role, (name, classify, expected) in CHECKS.items():
+    for role, (name, _, _) in CHECKS.items():
         inv = cql if name.startswith("frame::") else driver
         unit, = [u for u in inv["profiles"][0]["definitions"] if u["source_receipt"]["def_path"] == name]
         frame = frames[role] = async_constructor(unit["source_receipt"])
-        require(check_paths(frame, lambda p: classify(p, frame), expected)["passed"], "baseline failed " + role)
+        _check_resumes(role, frame)
     for role, suffix, argument, index in (
         ("reader", "::complete", 1, 0),        # Dispatch an unrelated stream.
         ("reader", "::handle_event", 2, 0),    # Forward to an unrelated queue.
@@ -58,19 +102,7 @@ def controls(driver, cql):
         else:
             require(expected, "accepted missing failure broadcast")
 
-    contract = compose_reader(driver, cql)[0]
-    for side in ("concrete", "abstract"):
-        wrong = deepcopy(contract)
-        transitions = wrong[side]["transitions"].values()
-        matching, = [e for e in transitions if e["from"] == "turn/frame"]
-        failure, = [e for e in transitions if e["from"] == "turn/shutdown"]
-        matching["to"], failure["to"] = failure["to"], matching["to"]
-        try:
-            _check_handoffs(wrong)
-        except ValueError as exc:
-            require("wrong continuation" in str(exc), str(exc))
-        else:
-            raise AssertionError("accepted a swapped failure and response")
+    _check_decisions(compose_reader(driver, cql)[0])
 
 
 if __name__ == "__main__":
@@ -79,4 +111,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     controls(*(inventory_rust(ROOT / "Cargo.toml", package=p, target_dir=args.target.resolve())
                for p in ("scylla", "scylla-cql")))
-    print("Rejected eight altered operations and two swapped continuations")
+    print("Rejected altered operations, self-resuming suspensions and swapped reader outcomes")
