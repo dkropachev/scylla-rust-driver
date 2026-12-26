@@ -131,7 +131,7 @@ def _router(path, frame):
     write = path.call("tokio", "tokio::io::BufWriter::<W>::with_capacity", ("usize", 8192), at(split, 1))
     writer = path.call("scylla", connection + "writer", write, ("mut", at(FRAME, 2, ".receiver")),
                        at(config, ".write_coalescing_delay"))
-    orphaner = path.call("scylla", connection + "orphaner", streams)
+    orphaner = path.call("scylla", connection + "orphaner", streams, at(config, ".orphan_lifetime"))
     tasks = [path.call("futures_util", "futures::FutureExt::boxed", job) for job in (reader, writer, orphaner, keep)]
     i, event = path.next()
     array = event[3]

@@ -101,7 +101,8 @@ def cancel():
         replace("Orphaned", True) + (
             lock(("ref", at(OWNER, "*", ".orphans"))), unwrap(9), mutable(10),
             local("OrphanageTracker::insert", ("mut", at(result(11), "*")), ID),
-            ("drop", result(10)), UNLOCK, UNIT),
+            ("drop", result(10)), core("mem::drop", result(2)),
+            local("StreamSlots::notify_orphan", borrow(OWNER)), UNIT),
         replace("Free", False) + (core("mem::drop", result(2)), local("StreamSlots::release", borrow(OWNER), ID), UNIT),
     ]
 

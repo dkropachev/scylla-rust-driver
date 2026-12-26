@@ -149,6 +149,7 @@ def _storage(units):
     for events in paths("connection"):
         require(events[0] == channel and events[4] == ("call", "scylla", MODULE + "StreamSlots::new")
                 and events[8] == ("call", "alloc", "std::sync::Arc::<T>::new", handle)
+                and events[9] == ("call", "core", "std::clone::Clone::clone", ("ref", at(SELF, 2)))
                 and events[10] == ("call", "core", "std::clone::Clone::clone", ("ref", result(8)))
                 and events[11] == ("call", "scylla", EXTRA["run"], result(9), at(SELF, 0),
                                   at(result(0), 1), at(result(2), 0), result(10), at(SELF, 1)),
@@ -175,7 +176,8 @@ def _storage(units):
     require(forwarded, "missing router spawn")
     events, = paths("spawn")
     guard = ("construct", NET + "RouterGuard", "RouterGuard", at(SELF, 4), at(SELF, 2))
-    require(events[3] == ("call", "scylla", NET + "Connection::router", result(2),
+    require(events[2] == ("call", "scylla", NET + "RouterConfig::new", ("ref", at(SELF, 0)))
+            and events[3] == ("call", "scylla", NET + "Connection::router", result(2),
                           at(SELF, 1), guard, at(SELF, 3), at(SELF, 5))
             and events[4] == ("call", "scylla", "utils::background_tasks::BackgroundTasks::spawn",
                               ("ref", at(SELF, 0, ".background_tasks")), result(3))

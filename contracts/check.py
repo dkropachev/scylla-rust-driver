@@ -18,6 +18,7 @@ from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from allocation import verify_scan
+from orphan_progress import verify_retirement
 from poll_work import verify_work
 from retry_accounting import verify_retry
 from async_evidence import markdown, verify_async
@@ -102,6 +103,8 @@ def save_summary(root, summary):
     lines += ["", "## Stream layout", "",
               f"The [bitmap search](allocation/report.json) check returned **{summary['allocation']['passed']}**.",
               "The bound counts scan steps. Success and a wall-clock deadline are separate guarantees.", "",
+              f"[Per-orphan retirement](retirement/binding.json) with a lifetime limit is "
+              f"**{summary['retirement']['outcome']}**. Without the limit, a silent peer can retain one orphan.", "",
               f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
               f"Checked {len(layout.get('negatives', {}))} layout mutations.",
               "", "## Live control flow", "",
@@ -224,6 +227,8 @@ def main():
     print("slot mapping and index mutations", layout["passed"])
     scan = verify_scan(driver, layout, lock, root / "allocation", tools)
     print("allocation rank and source", scan["passed"])
+    retirement = verify_retirement(driver, lock, root / "retirement", tools)
+    print("per-orphan retirement", retirement["outcome"], len(retirement["omitted"]), "omission cycles")
     safety = lifecycle(completions, transfers, loops, layout)
     write(root / "lifecycle.json", safety)
     print("stream safety and fair progress model", safety["passed"])
@@ -268,6 +273,7 @@ def main():
                        "passed": wire["passed"]},
         "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "slot_layout": layout,
         "retry": {"passed": retry["passed"], "digest": canonical_digest(retry)},
+        "retirement": retirement,
         "allocation": scan, "poll_work": {"passed": work["passed"], "digest": canonical_digest(work)},
         "ownership_paths": transfers, "decision_paths": decisions,
         "stream_model": {"digest": canonical_digest(safety), "scope": safety["scope"],
@@ -395,6 +401,7 @@ def main():
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
+                and retirement["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
