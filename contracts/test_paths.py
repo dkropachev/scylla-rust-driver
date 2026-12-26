@@ -7,6 +7,7 @@ from pathlib import Path
 
 from decisions import decision_paths
 from ownership import ownership_paths
+from ports import port_paths
 from slot_loops import slot_loops
 from synchronization import launch_order, request_paths
 
@@ -31,6 +32,16 @@ def altered_coroutine(inventory, method, suffix):
 
 
 def check_rejections(inventory):
+    data, nth = altered(inventory, "Sharder::draw_source_port_for_shard_from_range", "Iterator::nth")
+    nth["args"][1] = {"usize": 0}
+    if port_paths(data)["passed"]:
+        raise AssertionError("unrelated random index passed")
+
+    data, prefix = altered(inventory, "Sharder::iter_source_ports_for_shard_from_range", "Iterator::take")
+    prefix["args"][1] = {"usize": 1}
+    if port_paths(data)["passed"]:
+        raise AssertionError("wrong wrap index passed")
+
     data, submit = altered_coroutine(inventory, "RouterHandle::send_request", "RouterHandle::submit")
     submit["args"][1], submit["args"][2] = submit["args"][2], submit["args"][1]
     if request_paths(data)["passed"]:

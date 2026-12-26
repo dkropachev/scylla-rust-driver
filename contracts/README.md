@@ -541,3 +541,26 @@ observation or mismatched production contract fails the binding. The report
 keeps the binding check, the conditional kernel theorem and the unresolved
 Rust correspondence separate. The driver and verifier revisions, profile,
 inputs, model, claim and listed dependencies enter the binding fingerprint.
+
+## Port selection
+
+The ordinary MIR checks follow the shard guard, inclusive endpoints,
+nonzero step, exact length and half-open random index range through
+`draw_source_port_for_shard_from_range` and
+`iter_source_ports_for_shard_from_range`. The former returns None for an
+empty choice. Its public wrapper expects a port and panics if there is
+none. The iterator returns an empty sequence. Invalid shards fail the
+assertion in both methods. The two halves of the rotation use the same
+pivot and cloned stepped range.
+
+`Ports.antt` checks minimality, index bounds, remainder preservation,
+strict increase, coverage and the disjoint rotation in natural numbers.
+The premise for a nonempty sequence is that the first candidate is no
+greater than the inclusive upper endpoint. Its length is one plus the
+quotient of the remaining distance by the shard count. The two kernels
+check each theorem separately. The model assumes the standard library
+iterator behavior and a random index within the specified range. The
+normal MIR paths and arithmetic model remain separate from the direct
+production contracts. A stable test compares choices and rotations with
+an independent filter of the original range, including singleton ranges
+and port 65535.

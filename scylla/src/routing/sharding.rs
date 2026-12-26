@@ -267,15 +267,13 @@ impl Sharder {
             return Either::Right(std::iter::empty());
         };
 
-        let make_valid_ports_iter =
-            || (first_valid_port..=*range_end).step_by(self.nr_shards.get().into());
-        let valid_ports = make_valid_ports_iter();
+        let valid_ports = (first_valid_port..=*range_end).step_by(self.nr_shards.get().into());
         let valid_ports_count = <_ as ExactSizeIterator>::len(&valid_ports);
 
         let pivot_element_index = rand::rng().random_range(0..valid_ports_count);
 
-        let before_wrap = valid_ports.skip(pivot_element_index);
-        let after_wrap = make_valid_ports_iter().take(pivot_element_index);
+        let before_wrap = valid_ports.clone().skip(pivot_element_index);
+        let after_wrap = valid_ports.take(pivot_element_index);
 
         Either::Left(before_wrap.chain(after_wrap))
     }
@@ -537,6 +535,34 @@ mod tests {
         assert_eq!(shard_info.shard, 3);
         assert_eq!(shard_info.nr_shards, ShardCount::new(4).unwrap());
         assert_eq!(shard_info.msb_ignore, 12);
+    }
+
+    #[test]
+    fn source_port_choices_match_filtered_range_up_to_rotation() {
+        for count in [1, 2, 7, 512, u16::MAX] {
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            for shard in [0, count / 2, count - 1] {
+                for (start, end) in [(1024, 1024), (1024, 1056), (65400, 65535), (65535, 65535)] {
+                    let range = ShardAwarePortRange::new(start..=end).unwrap();
+                    let mut expected: Vec<_> =
+                        (start..=end).filter(|p| p % count == shard).collect();
+                    let chosen =
+                        sharder.draw_source_port_for_shard_from_range(shard.into(), &range);
+                    let iterated: Vec<_> = sharder
+                        .iter_source_ports_for_shard_from_range(shard.into(), &range)
+                        .collect();
+                    assert_eq!(iterated.len(), expected.len());
+                    if expected.is_empty() {
+                        assert_eq!(chosen, None);
+                    } else {
+                        assert!(expected.contains(&chosen.unwrap()));
+                        let pivot = expected.iter().position(|p| *p == iterated[0]).unwrap();
+                        expected.rotate_left(pivot);
+                        assert_eq!(iterated, expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

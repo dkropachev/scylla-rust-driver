@@ -23,7 +23,7 @@ from ownership import ownership_paths
 from progress import CLAIMS
 from readers import reader_paths
 from lifecycle import lifecycle
-from ports import range_path
+from ports import port_paths, range_path, verify_ports
 from wire import wire_model, wire_paths
 from synchronization import completion_paths, launch_order, request_paths, slot_order
 from scalars import ROOT, SUITES, plan
@@ -89,6 +89,9 @@ def save_summary(root, summary):
     if summary["remaining_suites"]:
         lines.append("- Unfinished suites " + ", ".join(summary["remaining_suites"]))
     lines += ["", "## Conditional models", "",
+              f"The [port arithmetic model](ports/report.json) has {len(summary['port_model']['claims'])} "
+              f"theorems. Model checks passed {summary['port_model']['passed']}. "
+              f"Selection paths matched {summary['port_paths']['passed']}.", "",
               "The [stream model](lifecycle.json) and [wire model](wire.json) retain their premises and results. "
               "Rust refinement remains unproved. Test outcomes are separate.", ""]
     for claim in summary.get("model_claims", ()):
@@ -156,7 +159,9 @@ def main():
         write(root / "inventory" / package / "inventory.json", inv)
     driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
     ports = range_path(driver)
-    print("port range adapter", ports["passed"])
+    choices = port_paths(driver)
+    arithmetic = verify_ports(ROOT, lock, root / "ports", tools)
+    print("port range adapter, selection and arithmetic", ports["passed"], choices["passed"], arithmetic["passed"])
     requests = request_paths(driver)
     print("request suspension and drop", requests["passed"])
     loops = slot_loops(driver)
@@ -186,7 +191,9 @@ def main():
         "guarantee": ("Selected source contracts and Rattle correspondence. Progress is model-only."
                       if args.scope == "full" else "Source kernels only. Rattle correspondence remains open."),
         "coverage": coverage, "stream_order": order, "launch_order": launches,
-        "range_path": ports, "wire_paths": codecs,
+        "range_path": ports, "port_paths": choices, "wire_paths": codecs,
+        "port_model": {"digest": canonical_digest(arithmetic), "passed": arithmetic["passed"],
+                       "claims": arithmetic["claims"]},
         "wire_model": {"scope": wire["scope"], "digest": canonical_digest(wire),
                        "assumptions": wire["assumptions"], "source_correspondence": wire["source_correspondence"],
                        "passed": wire["passed"]},
@@ -298,7 +305,7 @@ def main():
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
         passed=(full_ok and not over_budget and not summary["remaining_suites"]
-                and ports["passed"] and codecs["passed"] and wire["passed"]
+                and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and bool(rows)
