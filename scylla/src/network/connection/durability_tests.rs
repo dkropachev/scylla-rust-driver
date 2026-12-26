@@ -137,6 +137,7 @@ async fn history(scenario: History) -> (Exchange, i32) {
 
 #[tokio::test(start_paused = true)]
 async fn identical_acknowledgements_do_not_certify_replication_or_persistence() {
+    crate::test_utils::setup_tracing();
     tokio::time::timeout(Duration::from_secs(5), async {
         let (ack, recovered) = history(History::DurableQuorum).await;
         assert_eq!(recovered, 1);
