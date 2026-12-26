@@ -18,6 +18,7 @@ from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from allocation import verify_scan
+from poll_work import verify_work
 from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
@@ -101,6 +102,7 @@ def save_summary(root, summary):
               f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
               f"Checked {len(layout.get('negatives', {}))} layout mutations.",
               "", "## Live control flow", "",
+              f"The [per-poll work bound](poll-work/binding.json) check returned **{summary['poll_work']['passed']}**.",
               "The [poll paths](awaits.json) cover uncancelled invocations under the listed runtime premises.",
               ""]
     for name, result in summary["live_awaits"]["checks"].items():
@@ -229,6 +231,9 @@ def main():
     live = live_awaits(driver, requests, launches)
     write(root / "awaits.json", live)
     print("live poll paths and retry rank", live["passed"])
+    work = verify_work(driver, cql, scan, live, lock, root / "poll-work", tools)
+    write(root / "poll-work/binding.json", work)
+    print("per-poll work and cooperative wake", work["passed"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
@@ -253,7 +258,8 @@ def main():
                        "assumptions": wire["assumptions"], "source_correspondence": wire["source_correspondence"],
                        "passed": wire["passed"]},
         "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "slot_layout": layout,
-        "allocation": scan, "ownership_paths": transfers, "decision_paths": decisions,
+        "allocation": scan, "poll_work": {"passed": work["passed"], "digest": canonical_digest(work)},
+        "ownership_paths": transfers, "decision_paths": decisions,
         "stream_model": {"digest": canonical_digest(safety), "scope": safety["scope"],
                          "status": safety.get("closure", {}).get("status", "unsupported"),
                          "source_correspondence": safety["source_correspondence"],
@@ -377,7 +383,7 @@ def main():
         passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
                 and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
-                and safety["passed"] and scan["passed"] and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
+                and safety["passed"] and scan["passed"] and work["passed"] and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
