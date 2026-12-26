@@ -38,6 +38,26 @@ const _: () = {
     assert!(FIRST_SEGMENT_SIZE << (SEGMENT_COUNT - 1) == MAX_IN_FLIGHT_REQUESTS);
 };
 
+// Each stream id recovers exactly the block and bit used to claim it.
+#[inline]
+#[cpp_contracts_macros::contract(
+    requires(block < 512 && offset < 64),
+    ensures(result >= 0 && result == block * 64 + offset &&
+        result.cast_unsigned() / 64 == block && result.cast_unsigned() % 64 == offset)
+)]
+fn stream_id(block: usize, offset: u32) -> i16 {
+    (block * BLOCK_BITS + offset as usize) as i16
+}
+
+#[inline]
+#[cpp_contracts_macros::contract(
+    requires(offset < 64),
+    ensures(result == (1u64 << offset))
+)]
+fn stream_mask(offset: u32) -> u64 {
+    1u64 << offset
+}
+
 // The observed value is the previous word at the atomic operation.
 // No other load can tell the caller whether it won the allocation.
 #[inline]
@@ -150,12 +170,13 @@ impl StreamSlots {
         for (block_index, block) in self.used.iter().enumerate() {
             let mut used = block.load(atomic::Ordering::Relaxed);
             while used != u64::MAX {
-                let bit = 1 << used.trailing_ones();
+                let offset = used.trailing_ones();
+                let bit = stream_mask(offset);
                 // `Acquire` pairs with the `Release` in `release`, so the previous
                 // owner's reset of the slot happens before this request uses it.
                 used = claim_bit(block, bit);
                 if won_claim(used, bit) {
-                    let id = (block_index * BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
+                    let id = stream_id(block_index, offset);
                     {
                         let mut state = self.slot(id).lock().unwrap();
                         debug_assert!(
@@ -183,7 +204,10 @@ impl StreamSlots {
         let id = id as usize;
         // `Release` makes the slot's reset to `Free` visible to the next owner of
         // the id, see `allocate`.
-        clear_bit(&self.used[id / BLOCK_BITS], !(1 << (id % BLOCK_BITS)));
+        clear_bit(
+            &self.used[id / BLOCK_BITS],
+            !stream_mask((id % BLOCK_BITS) as u32),
+        );
     }
 
     /// Returns the segment holding the slot of stream `id`, and the slot's index in it.
@@ -455,6 +479,19 @@ mod tests {
             let frame = self.receiver.try_recv().unwrap();
             assert_eq!(frame.get_data()[2..4], id.to_be_bytes());
             response
+        }
+    }
+
+    #[test]
+    fn stream_slots_id_and_release_select_the_same_bit() {
+        for id in 0..super::MAX_IN_FLIGHT_REQUESTS {
+            let block = id / super::BLOCK_BITS;
+            let offset = (id % super::BLOCK_BITS) as u32;
+            let bit = super::stream_mask(offset);
+            let previous = (block * super::BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
+            assert_eq!(super::stream_id(block, offset), previous);
+            assert_eq!(previous as usize, id);
+            assert_eq!(bit, 1u64 << (id % super::BLOCK_BITS));
         }
     }
 

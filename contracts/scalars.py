@@ -44,6 +44,10 @@ SUITES = {
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
+    "stream-ids": (
+        ("stream-id", "scylla::network::connection::stream_slots::stream_id", "overlapping_blocks", [1, 0]),
+        ("stream-mask", "scylla::network::connection::stream_slots::stream_mask", "wrong_stream_mask", [0]),
+    ),
     "streams": (
         ("orphan", "scylla::network::connection::stream_slots::needs_orphan_tracking", "premature_release", [1]),
         ("claim", "scylla::network::connection::stream_slots::claim_bit", "relaxed_claim", [0, 1]),

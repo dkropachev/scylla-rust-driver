@@ -388,3 +388,12 @@ For Orphaned it checks that tracker removal precedes release and the slot
 keeps the Free default. The report includes each observed block sequence,
 including alternatives introduced by drop elaboration. This does not check
 response contents, the id arguments to the two calls, or unwinding.
+
+The `stream-ids` suite checks the production conversion from a bitmap
+coordinate to a stream id. For all 512 blocks and 64 offsets it proves
+nonnegativity and exact recovery of the block and offset by the division
+and remainder used on release. Both operations select the mask through
+`stream_mask`. Negative cases use 63 as the stride and shift the wrong
+bit. A differential test compares every legal id against the previous
+trailing-zero calculation. The loop that chooses the first free bit from
+a contended word remains outside these scalar proofs.

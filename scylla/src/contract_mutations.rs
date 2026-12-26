@@ -89,3 +89,20 @@ fn wrong_clear(word: &AtomicU64, keep: u64) -> u64 {
 fn free_retry(remaining: &mut usize) -> bool {
     *remaining > 0
 }
+
+#[cpp_contracts_macros::contract(
+    requires(block < 512 && offset < 64),
+    ensures(result >= 0 && result == block * 64 + offset &&
+        result.cast_unsigned() / 64 == block && result.cast_unsigned() % 64 == offset)
+)]
+fn overlapping_blocks(block: usize, offset: u32) -> i16 {
+    (block * 63 + offset as usize) as i16
+}
+
+#[cpp_contracts_macros::contract(
+    requires(offset < 64),
+    ensures(result == (1u64 << offset))
+)]
+fn wrong_stream_mask(offset: u32) -> u64 {
+    2u64 << offset
+}
