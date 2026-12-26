@@ -758,4 +758,142 @@ mod tests {
         let _other = channel.submit(&streams, 0);
         let _ = futures::poll!(&mut response);
     }
+
+    #[test]
+    fn stream_slots_cancel_at_boundaries() {
+        use std::sync::atomic::Ordering;
+        use std::sync::{Arc, mpsc::SyncSender};
+        use std::task::Wake;
+
+        struct PausedWake(SyncSender<()>);
+        impl Wake for PausedWake {
+            fn wake(self: Arc<Self>) {
+                self.0.send(()).unwrap();
+                self.0.send(()).unwrap();
+            }
+        }
+
+        let streams = StreamSlots::new();
+        let mut channel = SubmitChannel::new();
+        let mut prefix = Vec::new();
+        for id in [63, 64, 127, 128] {
+            while prefix.len() < id as usize {
+                prefix.push(channel.submit(&streams, prefix.len() as i16));
+            }
+            let reserved = || {
+                streams.used[id as usize / 64].load(Ordering::Relaxed) & (1_u64 << (id % 64)) != 0
+            };
+
+            // Drop before publication. A second request must skip this bit.
+            drop(channel.submit(&streams, id));
+            assert!(reserved());
+            {
+                let tracker = streams.orphans.lock().unwrap();
+                let time = tracker.orphans[&id];
+                assert!(tracker.by_orphaning_times.contains(&(time, id)));
+            }
+            let neighbor = channel.submit(&streams, id + 1);
+            assert!(streams.complete(id, task_response(Bytes::from_static(b"late"))));
+            assert!(!reserved());
+            {
+                let tracker = streams.orphans.lock().unwrap();
+                assert!(tracker.orphans.is_empty());
+                assert!(tracker.by_orphaning_times.is_empty());
+            }
+            assert!(streams.complete(id + 1, task_response(Bytes::new())));
+            drop(neighbor);
+
+            // Pause the old notification after publication while a new
+            // generation reuses the same id and takes its own body.
+            let (tx, rx) = std::sync::mpsc::sync_channel(0);
+            let waker = Waker::from(Arc::new(PausedWake(tx)));
+            let mut pending = channel.submit(&streams, id);
+            assert!(
+                std::pin::Pin::new(&mut pending)
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+            drop(waker);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    assert!(streams.complete(id, task_response(Bytes::from_static(b"old"))));
+                });
+                let callbacks = rx;
+                callbacks.recv().unwrap();
+                drop(pending);
+                assert!(!reserved());
+                let mut next = channel.submit(&streams, id);
+                assert!(streams.complete(id, task_response(Bytes::from_static(b"new"))));
+                let Poll::Ready(Ok(response)) =
+                    std::pin::Pin::new(&mut next).poll(&mut Context::from_waker(Waker::noop()))
+                else {
+                    panic!("missing replacement response");
+                };
+                assert_eq!(&response.body[..], b"new");
+                assert!(!reserved());
+                callbacks.recv().unwrap();
+            });
+        }
+        streams.fail_all(&BrokenConnectionErrorKind::ChannelError.into());
+        drop(prefix);
+    }
+
+    #[test]
+    fn stream_slots_cancel_then_close_retains_orphan() {
+        use super::super::{RouterGuard, RouterHandle};
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+
+        let (submit_channel, receiver) = mpsc::channel(1);
+        let router = Arc::new(RouterHandle {
+            submit_channel,
+            streams: StreamSlots::new(),
+            keepalive_hint: tokio::sync::Notify::new(),
+        });
+        let mut guard = RouterGuard {
+            router_handle: router.clone(),
+            receiver,
+        };
+        let request = SerializedRequest::make(&Options, None, false).unwrap();
+        let mut future = Box::pin(router.send_request(request));
+        assert!(
+            future
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(future);
+        guard.receiver.try_recv().unwrap();
+        let request = SerializedRequest::make(&Options, None, false).unwrap();
+        let mut second = Box::pin(router.send_request(request));
+        assert!(
+            second
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(second);
+        drop(guard);
+        assert!(router.submit_channel.is_closed());
+        assert_eq!(router.streams.used[0].load(Ordering::Relaxed), 3);
+        // Retain orphan 0 until teardown. A matching late completion can
+        // still retire orphan 1 if the reader already has the response.
+        assert!(router.streams.complete(1, task_response(Bytes::new())));
+        assert_eq!(router.streams.used[0].load(Ordering::Relaxed), 1);
+        assert!(
+            router
+                .streams
+                .orphans
+                .lock()
+                .unwrap()
+                .orphans
+                .contains_key(&0)
+        );
+        let failed = router.streams.allocate().unwrap();
+        assert_eq!(failed.id, 1);
+        drop(failed);
+        let storage = Arc::downgrade(&router);
+        drop(router);
+        assert!(storage.upgrade().is_none());
+    }
 }
