@@ -40,6 +40,7 @@ from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
 from test_poll_work import check_poll_rejections
 from test_retry_accounting import check_retry_rejections
+from test_orphan_progress import check_orphan_rejections
 
 # Theorems that compose production functions live alongside the negative
 # fixtures. They have no counterpart in an ordinary driver build.
@@ -228,6 +229,7 @@ def main():
     scan = verify_scan(driver, layout, lock, root / "allocation", tools)
     print("allocation rank and source", scan["passed"])
     retirement = verify_retirement(driver, lock, root / "retirement", tools)
+    retirement["rejections"] = check_orphan_rejections(driver)
     print("per-orphan retirement", retirement["outcome"], len(retirement["omitted"]), "omission cycles")
     safety = lifecycle(completions, transfers, loops, layout)
     write(root / "lifecycle.json", safety)
