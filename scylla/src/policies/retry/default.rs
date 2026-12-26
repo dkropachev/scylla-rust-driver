@@ -59,18 +59,93 @@ impl Default for DefaultRetrySession {
     }
 }
 
-// Each error class has a separate one-retry allowance. A denied attempt
-// leaves that allowance available for the next eligible request.
-#[cpp_contracts_macros::contract(
-    modifies(used),
-    ensures(result == (!old(used) && eligible) && used == (old(used) || eligible))
-)]
-fn take_retry(used: &mut bool, eligible: bool) -> bool {
-    if !*used && eligible {
-        *used = true;
-        true
-    } else {
-        false
+// Classify the error first. The session then applies the serial guard
+// and consumes at most one independent allowance.
+#[repr(u8)]
+enum RetryCandidate {
+    Never = 0,
+    Next = 1,
+    Unavailable = 2,
+    ReadTimeout = 3,
+    WriteTimeout = 4,
+}
+
+#[repr(u8)]
+enum RetryTarget {
+    None = 0,
+    Same = 1,
+    Next = 2,
+}
+
+impl DefaultRetrySession {
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(result == if serial { 0 } else {
+            if candidate.tag == 1 || (candidate.tag == 2 && !old(self.was_unavailable_retry)) { 2 }
+            else { if (candidate.tag == 3 && !old(self.was_read_timeout_retry)) ||
+                      (candidate.tag == 4 && !old(self.was_write_timeout_retry)) { 1 } else { 0 } }
+        } &&
+        self.was_unavailable_retry == (old(self.was_unavailable_retry) || (!serial && candidate.tag == 2)) &&
+        self.was_read_timeout_retry == (old(self.was_read_timeout_retry) || (!serial && candidate.tag == 3)) &&
+        self.was_write_timeout_retry == (old(self.was_write_timeout_retry) || (!serial && candidate.tag == 4)))
+    )]
+    fn take_retry(&mut self, serial: bool, candidate: RetryCandidate) -> RetryTarget {
+        if serial {
+            return RetryTarget::None;
+        }
+        match candidate {
+            RetryCandidate::Never => RetryTarget::None,
+            RetryCandidate::Next => RetryTarget::Next,
+            RetryCandidate::Unavailable if !self.was_unavailable_retry => {
+                self.was_unavailable_retry = true;
+                RetryTarget::Next
+            }
+            RetryCandidate::ReadTimeout if !self.was_read_timeout_retry => {
+                self.was_read_timeout_retry = true;
+                RetryTarget::Same
+            }
+            RetryCandidate::WriteTimeout if !self.was_write_timeout_retry => {
+                self.was_write_timeout_retry = true;
+                RetryTarget::Same
+            }
+            _ => RetryTarget::None,
+        }
+    }
+
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(result == if serial { 0 } else {
+            if candidate.tag == 1 || (candidate.tag == 2 && !old(self.was_unavailable_retry)) { 2 }
+            else { if (candidate.tag == 3 && !old(self.was_read_timeout_retry)) ||
+                      (candidate.tag == 4 && !old(self.was_write_timeout_retry)) { 1 } else { 0 } }
+        } &&
+        self.was_unavailable_retry == (old(self.was_unavailable_retry) || (!serial && candidate.tag == 2)) &&
+        self.was_read_timeout_retry == (old(self.was_read_timeout_retry) || (!serial && candidate.tag == 3)) &&
+        self.was_write_timeout_retry == (old(self.was_write_timeout_retry) || (!serial && candidate.tag == 4)))
+    )]
+    fn second_retry(&mut self, serial: bool, candidate: RetryCandidate) -> RetryTarget {
+        if serial {
+            return RetryTarget::None;
+        }
+        match candidate {
+            RetryCandidate::Never => RetryTarget::None,
+            RetryCandidate::Next => RetryTarget::Next,
+            RetryCandidate::Unavailable => {
+                self.was_unavailable_retry = true;
+                RetryTarget::Next
+            }
+            RetryCandidate::ReadTimeout if !self.was_read_timeout_retry => {
+                self.was_read_timeout_retry = true;
+                RetryTarget::Same
+            }
+            RetryCandidate::WriteTimeout if !self.was_write_timeout_retry => {
+                self.was_write_timeout_retry = true;
+                RetryTarget::Same
+            }
+            _ => RetryTarget::None,
+        }
     }
 }
 
@@ -86,20 +161,17 @@ fn retry_write(idempotent: bool, batch_log: bool) -> bool {
 
 impl RetrySession for DefaultRetrySession {
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
-        if request_info.consistency.is_serial() {
-            return RetryDecision::DontRetry;
-        };
         // Do not remove this lint!
         // It's there for a reason - we don't want new variants
         // automatically fall under `_` pattern when they are introduced.
         #[deny(clippy::wildcard_enum_match_arm)]
-        match request_info.error {
+        let candidate = match request_info.error {
             // With connection broken, we don't know if request was executed.
             RequestAttemptError::BrokenConnectionError(_) => {
                 if request_info.is_idempotent {
-                    RetryDecision::RetryNextTarget(None)
+                    RetryCandidate::Next
                 } else {
-                    RetryDecision::DontRetry
+                    RetryCandidate::Never
                 }
             }
             // DbErrors
@@ -113,9 +185,9 @@ impl RetrySession for DefaultRetrySession {
                     // Retry on a different one if possible
                     DbError::Overloaded | DbError::ServerError | DbError::TruncateError => {
                         if request_info.is_idempotent {
-                            RetryDecision::RetryNextTarget(None)
+                            RetryCandidate::Next
                         } else {
-                            RetryDecision::DontRetry
+                            RetryCandidate::Never
                         }
                     }
                     // Unavailable - the current node believes that not enough nodes
@@ -123,13 +195,7 @@ impl RetrySession for DefaultRetrySession {
                     // Maybe this node has network problems - try a different one.
                     // Perform at most one retry - it's unlikely that two nodes
                     // have network problems at the same time
-                    DbError::Unavailable { .. } => {
-                        if take_retry(&mut self.was_unavailable_retry, true) {
-                            RetryDecision::RetryNextTarget(None)
-                        } else {
-                            RetryDecision::DontRetry
-                        }
-                    }
+                    DbError::Unavailable { .. } => RetryCandidate::Unavailable,
                     // ReadTimeout - coordinator didn't receive enough replies in time.
                     // Retry at most once and only if there were actually enough replies
                     // to satisfy consistency but they were all just checksums (data_present == false).
@@ -142,13 +208,10 @@ impl RetrySession for DefaultRetrySession {
                         data_present,
                         ..
                     } => {
-                        if take_retry(
-                            &mut self.was_read_timeout_retry,
-                            retry_read(*received, *required, *data_present),
-                        ) {
-                            RetryDecision::RetrySameTarget(None)
+                        if retry_read(*received, *required, *data_present) {
+                            RetryCandidate::ReadTimeout
                         } else {
-                            RetryDecision::DontRetry
+                            RetryCandidate::Never
                         }
                     }
                     // Write timeout - coordinator didn't receive enough replies in time.
@@ -156,20 +219,17 @@ impl RetrySession for DefaultRetrySession {
                     // Coordinator probably didn't detect the nodes as dead.
                     // By the time we retry they should be detected as dead.
                     DbError::WriteTimeout { write_type, .. } => {
-                        if take_retry(
-                            &mut self.was_write_timeout_retry,
-                            retry_write(
-                                request_info.is_idempotent,
-                                *write_type == WriteType::BatchLog,
-                            ),
+                        if retry_write(
+                            request_info.is_idempotent,
+                            *write_type == WriteType::BatchLog,
                         ) {
-                            RetryDecision::RetrySameTarget(None)
+                            RetryCandidate::WriteTimeout
                         } else {
-                            RetryDecision::DontRetry
+                            RetryCandidate::Never
                         }
                     }
                     // The node is still bootstrapping it can't execute the request, we should try another one
-                    DbError::IsBootstrapping => RetryDecision::RetryNextTarget(None),
+                    DbError::IsBootstrapping => RetryCandidate::Next,
                     // In all other cases propagate the error to the user
                     DbError::SyntaxError
                     | DbError::Invalid
@@ -184,11 +244,11 @@ impl RetrySession for DefaultRetrySession {
                     | DbError::ProtocolError
                     | DbError::RateLimitReached { .. }
                     | DbError::Other(_)
-                    | _ => RetryDecision::DontRetry,
+                    | _ => RetryCandidate::Never,
                 }
             }
             // Connection to the contacted node is overloaded, try another one
-            RequestAttemptError::UnableToAllocStreamId => RetryDecision::RetryNextTarget(None),
+            RequestAttemptError::UnableToAllocStreamId => RetryCandidate::Next,
             // In all other cases propagate the error to the user
             RequestAttemptError::BodyExtensionsParseError(_)
             | RequestAttemptError::CqlErrorParseError(_)
@@ -198,7 +258,12 @@ impl RetrySession for DefaultRetrySession {
             | RequestAttemptError::RepreparedIdChanged { .. }
             | RequestAttemptError::RepreparedIdMissingInBatch
             | RequestAttemptError::SerializationError(_)
-            | RequestAttemptError::UnexpectedResponse(_) => RetryDecision::DontRetry,
+            | RequestAttemptError::UnexpectedResponse(_) => RetryCandidate::Never,
+        };
+        match self.take_retry(request_info.consistency.is_serial(), candidate) {
+            RetryTarget::None => RetryDecision::DontRetry,
+            RetryTarget::Same => RetryDecision::RetrySameTarget(None),
+            RetryTarget::Next => RetryDecision::RetryNextTarget(None),
         }
     }
 

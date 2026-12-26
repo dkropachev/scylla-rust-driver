@@ -37,7 +37,7 @@ SUITES = {
     "retry": (
         ("reset", "scylla::<policies::retry::default::DefaultRetrySession as policies::retry::retry_policy::RetrySession>::reset",
          "partial_reset", [False, False, True]),
-        ("retry-limit", "scylla::policies::retry::default::take_retry", "second_retry", [True, True]),
+        ("retry-limit", "scylla::policies::retry::default::DefaultRetrySession::take_retry", "second_retry", [True, False, False, False, 2]),
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
@@ -66,7 +66,7 @@ def plan(bundle, suite):
     witnesses = {}
     for area, production, mutation, witness in targets:
         crate = production.split("::", 1)[0]
-        if area == "reset":
+        if area in ("reset", "retry-limit"):
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
         elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length"):
             mutation_module = production.rsplit("::", 1)[0]

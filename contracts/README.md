@@ -161,8 +161,11 @@ formal properties of VInt encoding or raw value consumption.
 PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/retry --verifier /workspace --suite retry
 ```
 
-All three limited branches of `DefaultRetrySession` use `take_retry`. Its
-contract relates the decision and final flag to the old flag and eligibility.
+Every error is classified before `DefaultRetrySession::take_retry` chooses
+the retry target. The contract specifies no retry for serial consistency,
+the Next or Same target for eligible cases, and each final flag in terms
+of its own entry state and error class. The compiler records the five
+candidate tags and three target tags in the proof receipt.
 The read and write helpers specify the response threshold, data presence,
 idempotency and batch-log requirements. The negative cases allow a second
 retry, reject a read with exactly enough responses or skip idempotency.
@@ -173,8 +176,8 @@ ordinary consistency and both idempotency settings. It checks decisions,
 all flags and an independent session after each error, including after
 reset. The contract on `DefaultRetrySession::reset` itself checks all
 three final fields for every initial state. The mutation preserves a used
-write-timeout flag. Dispatch, flag selection and serial refusal are still
-tested outside the individual helper proofs.
+write-timeout flag. Translation from full error payloads to candidates
+and from the chosen target to `RetryDecision` remains covered by tests.
 
 ## Stable annotation dependency
 
@@ -336,7 +339,7 @@ These helper proofs leave byte assembly, buffer writes and the complete
 VInt round trip to differential tests.
 
 The `consistency` suite checks the actual `Consistency::is_serial` method
-used by the first guard in `decide_should_retry`. Its tag is the wire
+used by `decide_should_retry` to supply the serial guard. Its tag is the wire
 discriminant. Only 8 and 9 are serial. The mutation omits LocalSerial and
 is rejected on code 9. Unit tests exercise all eleven consistency codes.
 
