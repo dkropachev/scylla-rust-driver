@@ -1,0 +1,187 @@
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, compose, now, absent, Choice, cases, second
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from std.Bool use Bool, true, false
+from std.Path use ◌≡◌, refl
+
+-- Debit on entry to the charge await. Any number of Pending polls can
+-- occur before service finishes this attempt. Same stays on the current
+-- target. Initial selection, failed connection and Next take a fresh one.
+pub data Debit : ℕ → ℕ → ℕ → ℕ → Type 0 where
+  target : (p r : ℕ) → Debit (suc p) r p r
+  same : (p r : ℕ) → Debit p (suc r) p r
+
+pub data Attempts (p r : ℕ) : ℕ → ℕ → ℕ → Type 0 where
+  origin : Attempts p r p r zero
+  enter : {i j k x y : ℕ} → Attempts p r i j k → Debit i j x y → Attempts p r x y (suc k)
+
+pub attempts : {p r i j k : ℕ} → Attempts p r i j k → i + j + k ≡ p + r
+attempts origin = omega
+attempts (enter h (target i j)) = omega (attempts h)
+attempts (enter h (same i j)) = omega (attempts h)
+
+-- Observe a fiber at entry or just after debit. Service eventually
+-- delivers an answer (including exhaustion) or the next charged attempt.
+pub data More (live : ℕ → ℕ → ℕ → Type 0) (p r t : ℕ) : Type 0 where
+  charged : {i j : ℕ} → Debit p r i j → live i j t → More live p r t
+
+mod _ (live : ℕ → ℕ → ℕ → Type 0) (done : ℕ → Type 0)
+    (service : (p r : ℕ) → Leads (live p r) (Choice done (More live p r))) where
+  impossible : (p r t : ℕ) → p + r ≤ zero → More live p r t → Eventually done t
+  impossible _ _ t h (charged (target i j) v) = absurd omega
+  impossible _ _ t h (charged (same i j) v) = absurd omega
+
+  nextDebit : (n : ℕ) → ((i j : ℕ) → i + j ≤ n → Leads (live i j) done) →
+    (p r : ℕ) → p + r ≤ suc n → Leads (More live p r) done
+  nextDebit n ih _ _ h t (charged (target i j) v) = ih i j omega t v
+  nextDebit n ih _ _ h t (charged (same i j) v) = ih i j omega t v
+
+  finishFiber : (n p r : ℕ) → p + r ≤ n → Leads (live p r) done
+  finishFiber zero p r h = compose (service p r)
+    (cases (λ t q. now q) (λ t q. impossible p r t h q))
+  finishFiber (suc n) p r h = compose (service p r)
+    (cases (λ t q. now q) (nextDebit n (finishFiber n) p r h))
+
+  pub fiber : (p r : ℕ) → Leads (live p r) done
+  fiber p r = finishFiber (p + r) p r omega
+
+-- With unlimited same-target retries a ready failure may be served
+-- every tick without ever returning. With no service even one attempt
+-- can remain pending forever.
+abbrev on : ℕ → Type 0
+on t = true ≡ true
+abbrev off : ℕ → Type 0
+off t = false ≡ true
+
+-- A reset on every repoll restores the same one-unit allowance.
+pub data Resets : ℕ → Type 0 where
+  fresh : Resets zero
+  again : {n : ℕ} → Resets n → Debit zero 1 zero zero → Resets (suc n)
+
+pub replenished : (n : ℕ) → Resets n
+replenished zero = fresh
+replenished (suc n) = again (replenished n) (same zero zero)
+
+pub unbounded : ((n : ℕ) → Resets n) × Leads on (Choice off on) ×
+  (Eventually off zero → false ≡ true)
+unbounded = (replenished, λ t q. now (second q), absent (λ t q. q) zero)
+
+pub unresolved : on zero × (Eventually off zero → false ≡ true)
+unresolved = (refl, absent (λ t q. q) zero)
+
+-- SPECULATION RELATION
+
+abbrev members : State → ℕ
+members (funded r a) = a
+members (draining a b) = suc a
+members stopped = zero
+
+abbrev credit : State → ℕ
+credit (funded r a) = suc r
+credit (draining a b) = zero
+credit stopped = zero
+
+abbrev armed : State → ℕ
+armed (funded r a) = 1
+armed (draining a b) = bit b
+armed stopped = zero
+
+abbrev pushes : Action → ℕ
+pushes launch = 1
+pushes _ = zero
+
+abbrev fires : Action → ℕ
+fires launch = 1
+fires spent = 1
+fires _ = zero
+
+abbrev joins : Action → ℕ
+joins ignored = 1
+joins exhausted = 1
+joins early = 1
+joins lastIgnored = 1
+joins lastExhausted = 1
+joins _ = zero
+
+abbrev losers : Action → State → ℕ
+losers early s = members s - 1
+losers _ s = zero
+
+-- Counters are launches, timer deliveries, joins and cancellations.
+pub data Prefix (budget : ℕ) : State → ℕ → ℕ → ℕ → ℕ → Type 0 where
+  original : Prefix budget (initial budget) 1 zero zero zero
+  extend : {k : Action} → {s d : State} → {l f j c : ℕ} →
+    Prefix budget s l f j c → Step k s d →
+    Prefix budget d (l + pushes k) (f + fires k) (j + joins k) (c + losers k s)
+  cancel : {s : State} → {l f j c : ℕ} →
+    Prefix budget s l f j c → Prefix budget stopped l f j (c + members s)
+
+pub data Balance (budget : ℕ) (s : State) (l f j c : ℕ) : Type 0 where
+  balanced : credit s + l ≤ suc budget → armed s + f ≤ l → members s + j + c ≡ l →
+    Balance budget s l f j c
+
+preserve : {k : Action} → {s d : State} → {b l f j c : ℕ} →
+  Step k s d → Balance b s l f j c →
+  Balance b d (l + pushes k) (f + fires k) (j + joins k) (c + losers k s)
+preserve (start r) (balanced h i j) = balanced omega omega omega
+preserve (idle r) (balanced h i j) = balanced omega omega omega
+preserve (busy r a) (balanced h i j) = balanced omega omega omega
+preserve (active a b) (balanced h i j) = balanced omega omega omega
+preserve (stutter s) (balanced h i j) = balanced omega omega omega
+preserve (retry r a) (balanced h i j) = balanced omega omega omega
+preserve (finalRetry a) (balanced h i j) = balanced omega omega omega
+preserve (fuse a) (balanced h i j) = balanced omega omega omega
+preserve (ignore r a) (balanced h i j) = balanced omega omega omega
+preserve (remove a b) (balanced h i j) = balanced omega omega omega
+preserve (exhaust r a) (balanced h i j) = balanced omega omega omega
+preserve (drain a b) (balanced h i j) = balanced omega omega omega
+preserve (answer r a) (balanced h i j) = balanced omega omega omega
+preserve (win a b) (balanced h i j) = balanced omega omega omega
+preserve (finish b) (balanced h i j) = balanced omega omega omega
+preserve (empty r) (balanced h i j) = balanced omega omega omega
+preserve (last b) (balanced h i j) = balanced omega omega omega
+preserve pad (balanced h i j) = balanced omega omega omega
+
+cancelAll : {s : State} → {b l f j c : ℕ} →
+  Balance b s l f j c → Balance b stopped l f j (c + members s)
+cancelAll (balanced h i j) = balanced omega omega omega
+
+base : (b : ℕ) → Balance b (initial b) 1 zero zero zero
+base zero = balanced omega omega omega
+base (suc b) = balanced omega omega omega
+
+pub accounting : {b l f j c : ℕ} → {s : State} → Prefix b s l f j c → Balance b s l f j c
+accounting {b} original = base b
+accounting (extend p step) = preserve step (accounting p)
+accounting (cancel p) = cancelAll (accounting p)
+
+-- A detached loser and a free launch each break a different invariant.
+pub detached : Balance 1 stopped 2 1 1 zero → false ≡ true
+detached (balanced h i j) = absurd omega
+
+pub free_launch : Balance 1 (funded zero 2) 2 1 zero zero → false ≡ true
+free_launch (balanced h i j) = absurd omega
+
+-- Group a prefix by fiber. A debit of the shared plan is counted only
+-- by the fiber that received the target. A never-polled child contributes
+-- the empty Attempts prefix.
+pub data Combined (r : ℕ) : ℕ → ℕ → ℕ → Type 0 where
+  none : Combined r zero zero zero
+  include : {l t k p i j a : ℕ} → Combined r l t k → Attempts p r i j a →
+    Combined r (suc l) (t + (p - i)) (k + a)
+
+abbrev pool : ℕ → ℕ → ℕ
+pool zero r = zero
+pool (suc slots) r = pool slots r + r
+
+total : {r l t k : ℕ} → Combined r l t k → (slots : ℕ) → l ≤ slots → k ≤ t + pool slots r
+total none slots h = omega
+total (include xs x) zero h = absurd omega
+total (include xs x) (suc n) h = omega (total xs n omega, attempts x)
+
+within : {s : State} → {b l f j c : ℕ} → Balance b s l f j c → l ≤ suc b
+within (balanced h i j) = omega
+
+pub request_bound : {s : State} → {b l f j c r t k : ℕ} → Prefix b s l f j c →
+  Combined r l t k → (p : ℕ) → t ≤ p → k ≤ p + pool (suc b) r
+request_bound {b = b} history runs p h = omega (total runs (suc b) (within (accounting history)))
