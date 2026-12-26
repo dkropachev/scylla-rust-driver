@@ -435,3 +435,216 @@ checked_frame xs ys h =
   ap₂ (λ o c. (o, drop c (wrap lengths fixed xs ys)))
       (full_header (length xs) (length ys) h) (full_cursor (length xs) (length ys) h) ∙
   (λ i. (0, suffix xs ys i))
+
+-- A malformed list element can follow any number of valid elements.
+-- The error includes the unread byte suffix. This is the private cursor
+-- inside the payload. The outer FrameSlice has already advanced.
+pub data Cells : Type 0 where
+  stop : Cells
+  present : Bytes → Cells → Cells
+  missing : Cells → Cells
+
+abbrev pub cells_fit : Cells → Type 0
+cells_fit stop = end ≡ end
+cells_fit (present xs rest) = (length xs < 2147483648) × cells_fit rest
+cells_fit (missing rest) = cells_fit rest
+
+abbrev pub write_cells : Cells → Bytes → Bytes
+write_cells stop tail = tail
+write_cells (present xs rest) tail = wrap lengths fixed xs (write_cells rest tail)
+write_cells (missing rest) tail = put32 4294967295 (write_cells rest tail)
+
+abbrev pub slots_left : Cells → ℕ → ℕ
+slots_left stop n = n
+slots_left (present xs rest) n = suc (slots_left rest n)
+slots_left (missing rest) n = suc (slots_left rest n)
+
+abbrev pub proceed : (Bytes → ℕ × Bytes) → (ℕ × Bytes) → ℕ × Bytes
+proceed next r = cond (ltb r.0 2) (next r.1) r
+
+abbrev pub scan : ℕ → Bytes → ℕ × Bytes
+scan zero xs = (0, xs)
+scan (suc n) xs = proceed (scan n) (read_cell xs)
+
+pub checked_null : (xs : Bytes) → read_cell (put32 4294967295 xs) ≡ (1, xs)
+checked_null xs = grind
+
+pub scan_prefix : (prefix_cells : Cells) → (tail : Bytes) → (n : ℕ) → cells_fit prefix_cells →
+  scan (slots_left prefix_cells n) (write_cells prefix_cells tail) ≡ scan n tail
+scan_prefix stop tail n h = refl
+scan_prefix (present xs rest) tail n h =
+  ap (proceed (scan (slots_left rest n))) (checked_frame xs (write_cells rest tail) h.0) ∙
+  scan_prefix rest tail n h.1
+scan_prefix (missing rest) tail n h =
+  ap (proceed (scan (slots_left rest n))) (checked_null (write_cells rest tail)) ∙
+  scan_prefix rest tail n h
+
+pub nested_header : (cs : Cells) → (tail : Bytes) → (n : ℕ) → cells_fit cs → length tail < 4 →
+  scan (slots_left cs (suc n)) (write_cells cs tail) ≡ (2, tail)
+nested_header cs tail n h k = scan_prefix cs tail (suc n) h ∙ grind
+
+pub nested_payload : (cs : Cells) → (tail : Bytes) → (n b : ℕ) → cells_fit cs →
+  length tail < b → b < 2147483648 →
+  scan (slots_left cs (suc n)) (write_cells cs (put32 b tail)) ≡ (3, put32 b tail)
+nested_payload cs tail n b h k l = scan_prefix cs (put32 b tail) (suc n) h ∙ grind
+
+-- Strict native decoder after a successful type check. An external
+-- UTF-8 decision is passed explicitly. Codes 8, 9, 10 distinguish ASCII,
+-- UTF-8 and IP address errors. 11 and 12 are the raw split errors.
+pub data Format : Type 0 where
+  binary ascii text signed_digits scaled address daytime : Format
+  width : ℕ → Format
+
+abbrev pub seven_bit : Bytes → Bool
+seven_bit end = true
+seven_bit (octet n xs) = ltb n 128 && seven_bit xs
+
+abbrev pub validate : (Bytes → Bool) → Format → Bytes → ℕ
+validate utf binary xs = 0
+validate utf ascii xs = cond (seven_bit xs) (cond (utf xs) 0 9) 8
+validate utf text xs = cond (utf xs) 0 9
+validate utf signed_digits xs = cond (eqb (length xs) 0) 4 0
+validate utf scaled xs = decimal (length xs)
+validate utf address xs = cond (eqb (length xs) 4) 0 (cond (eqb (length xs) 16) 0 10)
+validate utf daytime xs = primitive true true 8 (length xs) (ltb (get64 xs) 86400000000000)
+validate utf (width n) xs = primitive true true n (length xs) true
+
+abbrev pub dispatch : (Bytes → ℕ) → (ℕ × Bytes) → (Bytes × Bytes) → ℕ × Bytes
+dispatch check r piece = (cond (eqb r.0 0) (check piece.0)
+    (cond (eqb r.0 1) 2 (cond (eqb r.0 2) 11 12)), r.1)
+
+abbrev pub checked : (Bytes → ℕ) → Bytes → ℕ × Bytes
+checked check input = dispatch check (read_cell input) (split (read_header lengths fixed input))
+
+pub typed_frame : (check : Bytes → ℕ) → (xs ys : Bytes) → length xs < 2147483648 →
+  checked check (wrap lengths fixed xs ys) ≡ (check xs, ys)
+typed_frame check xs ys h = ap₂ (dispatch check) (checked_frame xs ys h) (unwrap lengths fixed xs ys h)
+
+pub strict_null : (check : Bytes → ℕ) → (ys : Bytes) →
+  checked check (put32 4294967295 ys) ≡ (2, ys)
+strict_null check ys = ap (λ r. dispatch check r (split (read_header lengths fixed (put32 4294967295 ys))))
+  (checked_null ys)
+
+pub numeric_cell : (utf : Bytes → Bool) → (n : ℕ) → (xs ys : Bytes) → length xs < 2147483648 →
+  checked (validate utf (width n)) (wrap lengths fixed xs ys) ≡ (cond (eqb n (length xs)) 0 3, ys)
+numeric_cell utf n xs ys h = typed_frame (validate utf (width n)) xs ys h
+
+pub time_cell : (utf : Bytes → Bool) → (n : ℕ) → (ys : Bytes) → n < 18446744073709551616 →
+  checked (validate utf daytime) (wrap lengths fixed (put64 n end) ys) ≡
+    (cond (ltb n 86400000000000) 0 7, ys)
+time_cell utf n ys h =
+  typed_frame (validate utf daytime) (put64 n end) ys omega ∙
+  ap (λ z. (cond (ltb z 86400000000000) 0 7, ys)) (word64 n end h)
+
+pub bad_ascii : (utf : Bytes → Bool) → (xs ys : Bytes) → length xs < 2147483648 → seven_bit xs ≡ false →
+  checked (validate utf ascii) (wrap lengths fixed xs ys) ≡ (8, ys)
+bad_ascii utf xs ys h k = typed_frame (validate utf ascii) xs ys h ∙
+  ap (λ valid. (cond valid (cond (utf xs) 0 9) 8, ys)) k
+
+pub bad_utf : (utf : Bytes → Bool) → (xs ys : Bytes) → length xs < 2147483648 → utf xs ≡ false →
+  checked (validate utf text) (wrap lengths fixed xs ys) ≡ (9, ys)
+bad_utf utf xs ys h k = typed_frame (validate utf text) xs ys h ∙
+  ap (λ valid. (cond valid 0 9, ys)) k
+
+pub bad_inet : (utf : Bytes → Bool) → (xs ys : Bytes) → length xs < 2147483648 →
+  eqb (length xs) 4 ≡ false → eqb (length xs) 16 ≡ false →
+  checked (validate utf address) (wrap lengths fixed xs ys) ≡ (10, ys)
+bad_inet utf xs ys h a b = typed_frame (validate utf address) xs ys h ∙ grind
+
+pub empty_varint : (utf : Bytes → Bool) → (ys : Bytes) →
+  checked (validate utf signed_digits) (wrap lengths fixed end ys) ≡ (4, ys)
+empty_varint utf ys = typed_frame (validate utf signed_digits) end ys omega
+
+-- A typed collection can stop at the first error. A valid prefix
+-- includes both the size bound and the successful element predicates.
+pub data Payloads : Type 0 where
+  empty : Payloads
+  entry : Bytes → Payloads → Payloads
+
+abbrev pub accepted : (Bytes → ℕ) → Payloads → Type 0
+accepted check empty = end ≡ end
+accepted check (entry xs rest) =
+  (length xs < 2147483648) × ((check xs ≡ 0) × accepted check rest)
+
+abbrev pub nonnull_cells : Payloads → Cells
+nonnull_cells empty = stop
+nonnull_cells (entry xs rest) = present xs (nonnull_cells rest)
+
+abbrev pub continue_ok : (Bytes → ℕ × Bytes) → (ℕ × Bytes) → ℕ × Bytes
+continue_ok next r = cond (eqb r.0 0) (next r.1) r
+
+abbrev pub read_items : (Bytes → ℕ) → ℕ → Bytes → ℕ × Bytes
+read_items check zero xs = (0, xs)
+read_items check (suc n) xs = continue_ok (read_items check n) (checked check xs)
+
+pub valid_prefix : (check : Bytes → ℕ) → (ps : Payloads) → (tail : Bytes) → (n : ℕ) → accepted check ps →
+  read_items check (slots_left (nonnull_cells ps) n) (write_cells (nonnull_cells ps) tail) ≡
+    read_items check n tail
+valid_prefix check empty tail n h = refl
+valid_prefix check (entry xs rest) tail n h =
+  ap (continue_ok (read_items check (slots_left (nonnull_cells rest) n)))
+    (typed_frame check xs (write_cells (nonnull_cells rest) tail) h.0 ∙
+      (λ i. (h.1.0 i, write_cells (nonnull_cells rest) tail))) ∙
+  valid_prefix check rest tail n h.1.1
+
+pub wrong_element : (check : Bytes → ℕ) → (ps : Payloads) → (xs ys : Bytes) → (n : ℕ) →
+  accepted check ps → length xs < 2147483648 → 0 < check xs →
+  read_items check (slots_left (nonnull_cells ps) (suc n))
+    (write_cells (nonnull_cells ps) (wrap lengths fixed xs ys)) ≡ (check xs, ys)
+wrong_element check ps xs ys n h k l =
+  valid_prefix check ps (wrap lengths fixed xs ys) (suc n) h ∙
+  ap (continue_ok (read_items check n)) (typed_frame check xs ys k) ∙ grind
+
+-- A bad inner value still cannot consume the column after the enclosing
+-- frame. This holds regardless of which validation rule failed.
+pub enclosing_frame : (check : Bytes → ℕ) → (ps : Payloads) → (xs ys tail : Bytes) → (n : ℕ) →
+  accepted check ps → length xs < 2147483648 → 0 < check xs →
+  length (write_cells (nonnull_cells ps) (wrap lengths fixed xs ys)) < 2147483648 →
+  checked (λ bytes. (read_items check (slots_left (nonnull_cells ps) (suc n)) bytes).0)
+    (wrap lengths fixed (write_cells (nonnull_cells ps) (wrap lengths fixed xs ys)) tail) ≡ (check xs, tail)
+enclosing_frame check ps xs ys tail n h k l m =
+  typed_frame (λ bytes. (read_items check (slots_left (nonnull_cells ps) (suc n)) bytes).0)
+    (write_cells (nonnull_cells ps) (wrap lengths fixed xs ys)) tail m ∙
+  ap (λ r. (r.0, tail)) (wrong_element check ps xs ys n h k l)
+
+-- Feature adapters use arithmetic on fields supplied by the libraries.
+-- Signed Unix timestamps are observed as whole seconds plus a nonnegative
+-- subsecond fraction. Shifting seconds by an integral origin has no effect
+-- on the subsecond projection.
+abbrev pub nanos : ℕ → ℕ → ℕ → ℕ → ℕ
+nanos h m s n = (h * 3600 + m * 60 + s) * 1000000000 + n
+
+abbrev pub clock_fields : ℕ → ℕ × (ℕ × (ℕ × ℕ))
+clock_fields t = (t / 3600000000000, ((t / 60000000000) % 60,
+  ((t / 1000000000) % 60, t % 1000000000)))
+
+pub day_clock : (h m s n : ℕ) → h < 24 → m < 60 → s < 60 → n < 1000000000 →
+  clock_fields (nanos h m s n) ≡ (h, (m, (s, n)))
+day_clock h m s n a b c d = grind
+
+pub day_bound : (h m s n : ℕ) → h < 24 → m < 60 → s < 60 → n < 1000000000 →
+  nanos h m s n < 86400000000000
+day_bound h m s n a b c d = omega
+
+abbrev pub timestamp : ℕ → ℕ → ℕ
+timestamp sec subsec = sec * 1000 + subsec / 1000000
+
+pub millis : (sec subsec : ℕ) → subsec < 1000000000 →
+  timestamp sec subsec * 1000000 ≡ sec * 1000000000 + (subsec - subsec % 1000000)
+millis sec subsec h = omega
+
+-- Convert a nonnegative calendar day (e.g. Julian) to the biased CQL
+-- representation, then subtract the bias at the inverse calendar origin.
+abbrev pub date_bits : ℕ → ℕ → ℕ
+date_bits origin day = day + (2147483648 - origin)
+
+pub epoch : (origin day : ℕ) → origin ≤ 2147483648 →
+  date_bits origin day + origin - 2147483648 ≡ day
+epoch origin day h = omega
+
+abbrev pub decimal_read : Bytes → ℕ × (ℕ × Bytes)
+decimal_read xs = (decimal (length xs), (get32 xs, drop 4 xs))
+
+pub decimal_fields : (scale : ℕ) → (digits : Bytes) → scale < 4294967296 → 0 < length digits →
+  decimal_read (put32 scale digits) ≡ (0, (scale, digits))
+decimal_fields scale digits h k = grind

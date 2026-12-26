@@ -134,6 +134,21 @@ leaf reads its own length. Separate induction recovers homogeneous slots
 from the wire count or vector dimension. Header, endianness, VInt, zig-zag,
 checked cursor, guard and failed-write theorems make the assumptions explicit.
 The adapter law lifts a supplied conversion law through a byte frame.
+The time laws prove sub-day field conversion, the day bound, the calendar
+bias calculation and the sub-millisecond remainder for normalized timestamps.
+The external libraries supply valid calendar fields, the epoch and the
+UTF-8 decision. They also determine which external values are in range.
+
+The malformed-input induction in `scan_prefix` covers any number of
+complete nullable cells followed by a short header or payload. A second
+induction in `valid_prefix` checks a sequence of accepted non-null values
+before the first typed failure. `wrong_element` preserves that failure and
+the following inner suffix. `enclosing_frame` preserves the next outer
+column even when a child failed. These laws model eager traversal through
+the first error. A caller can continue a lazy iterator after that error.
+The strict predicates cover fixed width, time range, signed digits, scale,
+inet, ASCII and delegated UTF-8 checks. They apply to the selected typed
+decoder after its own metadata check.
 
 `codec_paths.py` checks default-dev symbolic MIR path projections through
 normal exits and loop backedges. These include call and branch order, local
@@ -149,8 +164,8 @@ panic paths and compiler preservation are outside these proofs.
 
 After the normal contract job and public captures, run
 `python3 contracts/codec.py build/check --full` inside the pinned image.
-Omit `--full` for default features only. Use a fresh output path under
-`build/check/codec` for each run. The job retains compiler bindings,
+Omit `--full` for default features only. The job creates a fresh
+`build/check/codec` directory for each run. The job retains compiler bindings,
 positive logs for both kernels, individual altered modules and their named
 proof rejections, source and MIR mutations, elapsed time and peak memory.
 A successful run establishes conditional model results and selected source

@@ -14,7 +14,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "scylla-cql-core/src"
 FILES = ("serialize/value", "deserialize/value", "serialize/writers",
-         "deserialize/frame_slice", "frame/types", "frame/response/result")
+         "deserialize/frame_slice", "frame/types", "frame/response/result", "value")
 TRAITS = {
     "scylla_cql_core::serialize::value::SerializeValue::serialize": "serialize",
     "scylla_cql_core::deserialize::value::DeserializeValue::deserialize": "deserialize",
@@ -188,6 +188,62 @@ def calls(row, definitions):
     return seen
 
 
+def native_path(rust, family, feature, body, op):
+    """Check value origins and conversion arguments inside the invocation.
+
+    The compiler reports the enclosing macro call as a source range. For
+    delegating adapters check both the source shape and the callee set.
+    """
+    if op == "type_check":
+        return
+    if op == "serialize":
+        if rust in FIXED:
+            require("writer.set_value(me.to_be_bytes().as_slice()).unwrap()})" in body, rust)
+        elif family in ("Time", "Timestamp", "Date", "Counter") and not feature:
+            require("writer.set_value(me.0.to_be_bytes().as_slice()).unwrap()})" in body, rust)
+        elif family in ("Time", "Timestamp", "Date"):
+            conversion = "cql_time" if rust == "chrono::NaiveTime" else "(*me).into()"
+            require(f"<Cql{family}asSerializeValue>::serialize(&{conversion},typ,writer)?" in body, rust)
+        elif family == "Varint":
+            value = "me.to_signed_bytes_be().as_slice()" if feature else "me.as_signed_bytes_be_slice()"
+            require(f"writer.set_value({value})" in body, rust)
+        elif family == "Decimal":
+            digits = "&value.to_signed_bytes_be()" if feature else "bytes"
+            ordered(body, "writer.into_value_builder()", "builder.append_bytes(&scale.to_be_bytes());",
+                    f"builder.append_bytes({digits});", "builder.finish()")
+        elif family in ("Uuid", "Timeuuid"):
+            require("writer.set_value(me.as_bytes().as_ref()).unwrap()" in body, rust)
+        elif family == "Ascii|Text":
+            require("writer.set_value(me.as_bytes())" in body, rust)
+        elif family == "Inet":
+            for v in (4, 6):
+                require(f"IpAddr::V{v}(ip)=>writer.set_value(&ip.octets()).unwrap()" in body, rust)
+        return
+    if rust in FIXED:
+        require(body == f"impl_fixed_numeric_type!({rust},{family})", rust)
+    elif family in ("Counter", "Boolean", "Uuid", "Timeuuid") or family == "Date" and not feature:
+        size = NATIVE[family][1]
+        ordered(body, "ensure_not_null_slice::<Self>(typ,v)?;", f"ensure_exact_length::<Self,{size}>(typ,val)?;")
+        if family != "Boolean":
+            kind = {"Date": "u32", "Counter": "i64"}.get(family, "u128")
+            require(f"{kind}::from_be_bytes(*arr)" in body, rust)
+    elif family == "Varint":
+        ordered(body, "ensure_not_null_slice::<Self>(typ,v)?;", "ensure_not_empty::<Self>(typ,val)?;",
+                "from_signed_bytes_be(val)" if feature else "from_signed_bytes_be_slice(val)")
+    elif family == "Decimal":
+        ordered(body, "let(unscaled,scale)=get_unscaled_and_scale_from_decimal_column::<Self>(typ,v)?;",
+                "from_signed_bytes_be(unscaled)" if feature else "from_signed_be_bytes_slice_and_exponent(unscaled,scale,)")
+    elif family == "Ascii|Text":
+        ordered(body, "ensure_not_null_slice::<Self>(typ,v)?;", "check_ascii::<",
+                ">(typ,val)?;", "std::str::from_utf8(val).map_err(", "InvalidUtf8(err)")
+    elif family == "Inet":
+        ordered(body, "ensure_not_null_slice::<Self>(typ,v)?;", "<[u8;4]>::try_from(val)", "IpAddr::from(ipv4)",
+                "<[u8;16]>::try_from(val)", "IpAddr::from(ipv6)", "BadInetLength{got:val.len()}")
+    elif family == "Blob":
+        result = "val.to_vec()" if rust == "std::vec::Vec<u8>" else "val"
+        require(f"(typ,v)?;Ok({result})" in body, rust)
+
+
 def compiler(profile, files):
     definitions = profile["definitions"]
     unit, = [key for key, row in profile["invocations"].items() if row["crate_name"] == "scylla_cql_core"]
@@ -230,12 +286,11 @@ def compiler(profile, files):
             require(macros and all(m["macro"] for m in macros), f"missing expansion {role}")
             if op == "serialize":
                 require(f"exact_type_check!(typ,{family.replace('|',',')});" in body, role)
-                if rust in FIXED:
-                    require("writer.set_value(me.to_be_bytes().as_slice()).unwrap()})" in body, role)
             elif family == "Ascii|Text":
                 require(body.startswith("impl_string_type!("), role)
             else:
                 require(body.split(",", 2)[1].rstrip(");") == family, role)
+            native_path(rust, family, feature, body, op)
         if family == "tuple":
             require(any(m["kind"] == 'Macro(Bang, "impl_tuple")' for m in macros), role)
         bound[key] = {"method": name, "role": role, "family": family, "calls": sorted(seen),
@@ -251,7 +306,7 @@ def ordered(source, *parts):
 
 
 def operations(files):
-    encode, decode, writers, frame, types, result = (compact(files[k]) for k in FILES)
+    encode, decode, writers, frame, types, result, values = (compact(files[k]) for k in FILES)
     for code in (encode, decode):
         ordered(code, "macro_rules!exact_type_check", "match$typ{$(ColumnType::Native(NativeType::$cql))|*=>{},",
                 "_=>returnErr(mk_typck_err::<Self>(", "BuiltinTypeCheckErrorKind::MismatchedType")
@@ -305,6 +360,26 @@ def operations(files):
             "self.slice.read_exact_bytes(size)", "letraw_k_result=self.raw_iter.next();letraw_v_result=self.raw_iter.next();",
             "K::deserialize(self.k_typ,raw_k)", "V::deserialize(self.v_typ,raw_v)", "macro_rules!impl_tuple",
             "letcql_bytes=ifv.is_empty(){None}else{v.read_cql_bytes()", "<$Ti>::deserialize($idf,cql_bytes)")
+    ordered(values, "((1<<31)+value.signed_duration_since(unix_epoch).num_days())asu32",
+            "Self(value.timestamp_millis())", "ifvalue.nanosecond()>=1_000_000_000{returnErr(ValueOverflow);}",
+            "self.0/1_000_000_000", "self.0%1_000_000_000",
+            "(1<<31)-time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day()asi64",
+            "value.to_julian_day()asi64+JULIAN_DAY_OFFSET",
+            "Self(value.unix_timestamp()*1000+value.millisecond()asi64)",
+            "(hasi64*3600+masi64*60+sasi64)*1_000_000_000+nasi64",
+            "leth=self.0/3_600_000_000_000;letm=self.0/60_000_000_000%60;",
+            "lets=self.0/1_000_000_000%60;letn=self.0%1_000_000_000;")
+    ordered(decode, "fnget_days_since_epoch_from_date_column", "ensure_exact_length::<T,4>(typ,val)?;",
+            "daysasi64-(1i64<<31)", "fnget_nanos_from_time_column", "ensure_exact_length::<T,8>(typ,val)?;",
+            "i64::from_be_bytes(*arr)", "fnget_millis_from_timestamp_column", "ensure_exact_length::<T,8>(typ,val)?;",
+            "i64::from_be_bytes(*arr)", "from_unix_timestamp_nanos(millisasi128*1_000_000)",
+            "fnensure_not_null_frame_slice", "v.ok_or_else(", "ExpectedNonNull", "fnensure_not_empty",
+            "ifv.is_empty()", "ExpectedNonEmpty", "fnensure_exact_length", "v.try_into().map_err(",
+            "ByteLengthMismatch{expected:SIZE,got:v.len()")
+    ordered(decode, "fncollect_exact_vec", "foriteminiter{collected.push(item?);}",
+            "IteratorforListlikeIterator", "self.raw_iter.next()?", "raw.and_then(",
+            "T::deserialize(self.elem_typ,raw)", "IteratorforFixedLengthBytesSequenceIterator",
+            "self.remaining=self.remaining.checked_sub(1)?;Some(self.slice.read_cql_bytes())")
     dynamic = decode.partition("ifframe_slice.as_slice().is_empty()")[2].partition("Collection{")[0]
     for tag, (_, width) in NATIVE.items():
         stride = f"Some({width})" if tag in STRIDE else "None"

@@ -39,6 +39,10 @@ def projections():
     yield BUILDER + "write_vint_size", [
         vint + BREAK, shift + "True return",
         shift + "False extend_from_slice deref_mut len assert copy_within len assert index_mut copy_from_slice return"]
+    for mode in ("constant", "variable"):
+        maker = "make_sub_writer_" + ("without_size" if mode == "constant" else "with_vint_size")
+        yield SER + f"serialize_next_{mode}_length_elem", [
+            maker + " serialize map_err " + BREAK, maker + " serialize map_err branch Continue return"]
     for mapping in (False, True):
         paths = [tag + " mk_typck_err_named drop return" for tag in ("Tuple", "UserDefinedType", "Vector", "Native")]
         for tag in ("Map", "Set", "List"):
@@ -95,7 +99,22 @@ def projections():
     collect = "len with_capacity into_iter next "
     yield DES + "collect_exact_vec", [collect + "Some branch Break from_residual drop drop return",
                                       collect + "Some branch Continue push repeat", collect + "None drop return"]
+    yield DES + "check_ascii", [
+        *(tag + " return" for tag in ("Tuple", "UserDefinedType", "Vector", "Collection")),
+        *("Native " + tag + " return" for tag in NATIVE if tag != "Ascii"),
+        "Native Ascii is_ascii True return", "Native Ascii is_ascii False mk_deser_err return"]
+    yield DES + "ensure_exact_length", ["try_into map_err return"]
+    yield DES + "ensure_not_empty", ["is_empty True mk_deser_err return", "is_empty False return"]
+    yield DES + "ensure_not_null_frame_slice", ["ok_or_else return"]
+    for kind in ("slice", "owned"):
+        yield DES + "ensure_not_null_" + kind, ["ensure_not_null_frame_slice map return"]
+    yield DES + "ensure_tuple_type", [
+        "Tuple as_slice try_into map_err map_err return",
+        *(tag + " map_err return" for tag in ("UserDefinedType", "Vector", "Collection", "Native"))]
     nonnull = "ensure_not_null_slice "
+    yield DES + "get_millis_from_timestamp_column", [
+        nonnull + BREAK, nonnull + OK + " ensure_exact_length " + BREAK,
+        nonnull + OK + " ensure_exact_length branch Continue from_be_bytes return"]
     nonempty = nonnull + OK + " ensure_not_empty "
     scale = nonempty + OK + " read_int map_err "
     yield DES + "get_unscaled_and_scale_from_decimal_column", [
@@ -133,8 +152,9 @@ def arguments(name, events):
         require(events[3][3:] == (("arg", 2),) and events[7][3:] == (at(result(5), "Continue", 0),)
                 and events[8][3:] == (("mut", result(2)), unsize(result(7))), name)
         for index, pos in enumerate((13, 18)):
-            if len(events) <= pos or events[pos][2:3] != (SER + "SerializeValue::serialize",):
+            if len(events) <= pos or events[pos - 1][2:3] != (BUILDER + "make_sub_writer",):
                 continue
+            require(events[pos][2] == SER + "SerializeValue::serialize", name)
             field = (index,) if name.endswith("mapping") else ()
             item = ("ref", at(result(10), "Some", 0, *field, "*"))
             require(events[pos][3] == item and events[pos][5] == result(pos - 1), name)

@@ -2,8 +2,8 @@
 
 import argparse
 import copy
-import json
 import hashlib
+import json
 from pathlib import Path
 import re
 import resource
@@ -27,10 +27,39 @@ PREMISES = {
     "layout": "Schema and checked element counts reflect the metadata, selected codecs and wire order.",
     "vint": "Use lengths and signed for the concrete VInt instances proved in the model.",
     "adapter": "The selected library conversion preserves its documented observation on admissible inputs.",
+    "utf8": "Rust str::from_utf8 decides UTF-8 validity and returns the original valid text.",
 }
 # One independently elaborated semantic mutation per public claim. A syntax
 # error or tool failure is not evidence that a changed implementation failed.
 CLAIMS = {
+    "day_clock": ("Recover all sub-day fields.", "(t / 60000000000) % 60", "(t / 60000000000) % 59"),
+    "day_bound": ("Time fields stay within a day.", "h * 3600 + m", "h * 3601 + m"),
+    "millis": ("Only sub-millisecond precision is lost.", "sec * 1000 + subsec", "sec * 100 + subsec"),
+    "epoch": ("Recover the day after removing the epoch bias.", "2147483648 - origin", "2147483647 - origin"),
+    "decimal_fields": ("Separate signed scale and nonempty digits.", "decimal (length xs), (get32 xs, drop 4 xs)",
+                       "decimal (length xs), (get32 xs, drop 5 xs)"),
+    "checked_null": ("A null cell leaves the exact suffix.", "read_cell (put32 4294967295 xs)",
+                     "read_cell (put32 0 xs)"),
+    "scan_prefix": ("Consume any complete nullable prefix.", "write_cells (missing rest) tail = put32 4294967295",
+                    "write_cells (missing rest) tail = put32 1"),
+    "nested_header": ("A short inner header retains its entire suffix.", "≡ (2, tail)", "≡ (2, end)"),
+    "nested_payload": ("A short child retains its entire header and payload.",
+                       "≡ (3, put32 b tail)", "≡ (3, tail)"),
+    "typed_frame": ("Apply the typed validator only to the isolated payload.", "(check piece.0)", "(check piece.1)"),
+    "strict_null": ("A strict typed read rejects null.", "(eqb r.0 1) 2", "(eqb r.0 1) 0"),
+    "numeric_cell": ("Check exact numeric width.", "primitive true true n (length xs) true",
+                     "primitive true true n (length xs) false"),
+    "time_cell": ("Check the actual decoded time bits.", "(ltb (get64 xs) 86400000000000)",
+                  "(ltb (get64 xs) 86400000000001)"),
+    "bad_ascii": ("Reject non-ASCII before UTF-8 conversion.", "(seven_bit xs) (cond (utf xs) 0 9) 8", "(seven_bit xs) (cond (utf xs) 0 9) 0"),
+    "bad_utf": ("Propagate UTF-8 failure.", "text xs = cond (utf xs) 0 9", "text xs = cond (utf xs) 0 0"),
+    "bad_inet": ("Reject non-IP lengths.", "(length xs) 16) 0 10", "(length xs) 16) 0 0"),
+    "empty_varint": ("An empty integer is invalid.", "(length xs) 0) 4 0", "(length xs) 0) 0 0"),
+    "valid_prefix": ("Advance exactly once per successful typed element.", "(eqb r.0 0) (next r.1) r",
+                     "(eqb r.0 0) (next end) r"),
+    "wrong_element": ("Stop at the first typed failure.", "(eqb r.0 0) (next r.1) r",
+                      "(eqb r.0 0) (next r.1) (next r.1)"),
+    "enclosing_frame": ("Preserve the next column on any child failure.", "≡ (check xs, tail)", "≡ (check xs, ys)"),
     "checked_frame": ("Commit the exact checked byte split.", "drop (cursor (length xs) (get32 xs)) xs",
                       "drop (suc (cursor (length xs) (get32 xs))) xs"),
     "vround": ("Read all nine unsigned VInt widths.", "get16 xs % 16384", "get16 xs % 8192"),
@@ -45,7 +74,7 @@ CLAIMS = {
                "((d * 256 + c) * 256 + b) * 256 + a"),
     "word64": ("Preserve a 64-bit pattern.", "get32 (drop 4 xs)", "get32 (drop 3 xs)"),
     "word128": ("Preserve a 128-bit pattern.", "get64 (drop 8 xs)", "get64 (drop 9 xs)"),
-    "header_inverse": ("Preserve the signed-length payload boundary.", "(get32 xs, drop 4 xs)", "(get32 xs, drop 5 xs)"),
+    "header_inverse": ("Preserve the signed-length payload boundary.", "fixed xs = (get32 xs, drop 4 xs)", "fixed xs = (get32 xs, drop 5 xs)"),
     "unwrap": ("Recover arbitrary framed bytes and tail.", "(length payload) (append payload rest)",
                "(length payload) (append rest payload)"),
     "round_trip": ("Preserve nested canonical forms and trailing bytes.", "emit u a (emit u b rest)",
@@ -77,6 +106,18 @@ CLAIMS = {
 }
 
 SOURCE_CHANGES = {
+    "leap_second": ("value", "value.nanosecond() >= 1_000_000_000", "value.nanosecond() > 1_000_000_000"),
+    "epoch_bias": ("value", "(1 << 31) + value.signed_duration_since", "(1 << 30) + value.signed_duration_since"),
+    "millis": ("value", "value.unix_timestamp() * 1000", "value.unix_timestamp() * 1001"),
+    "fields": ("value", "h as i64 * 3600", "h as i64 * 3601"),
+    "fixed_width": ("deserialize/value", "ensure_exact_length::<Self, 16>", "ensure_exact_length::<Self, 15>"),
+    "numeric_order": ("deserialize/value", "u128::from_be_bytes(*arr)", "u128::from_le_bytes(*arr)"),
+    "stale_cursor": ("deserialize/value", "Some(self.slice.read_cql_bytes())",
+                     "Some(self.slice.clone().read_cql_bytes())"),
+    "ipv6": ("deserialize/value", "<[u8; 16]>::try_from(val)", "<[u8; 15]>::try_from(val)"),
+    "varint": ("deserialize/value", "let val = ensure_not_empty::<Self>(typ, val)?;", "let val = val;"),
+    "collection_error": ("deserialize/value", "collected.push(item?);", "collected.push(item.unwrap());"),
+    "utf8": ("deserialize/value", "std::str::from_utf8(val)", "std::str::from_utf8(&[])"),
     "network_order": ("serialize/value", "typ, Int);\n        writer.set_value(me.to_be_bytes()",
                       "typ, Int);\n        writer.set_value(me.to_le_bytes()"),
     "native_type": ("serialize/value", "exact_type_check!(typ, SmallInt);", "exact_type_check!(typ, Timeuuid);"),
@@ -169,6 +210,11 @@ def correspondence(base, full):
             del definitions[target]
             report["source_controls"]["missing_feature"] = reject(
                 lambda: compiler({**profile, "definitions": definitions}, files), target)
+    report["limits"] = {
+        "unproved": ["arbitrary MIR refinement", "all typed error and message variants",
+                     "library conversions and UTF-8 correctness", "downstream implementations"],
+        "unsupported": ["exhaustion and process failure", "executable preservation in this suite"],
+    }
     return report
 
 
