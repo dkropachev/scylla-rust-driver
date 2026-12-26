@@ -129,6 +129,15 @@ halves even inputs and maps each odd input to minus one minus its integer
 half. The mutants use an incorrect sign shift and drop the decoder negation.
 The witnesses are the minimum signed 64-bit integer and the unsigned value 1.
 
+The `roundtrip` suite composes the production functions in both orders.
+The test-only callers quantify over all signed and unsigned 64-bit inputs.
+Each mutation corrupts the intermediate sign bit and uses zero as a witness.
+The verifier must check both production leaves again in the same run.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/roundtrip --verifier /workspace --suite roundtrip
+```
+
 Run `cargo +stable test -p scylla-cql-core --lib frame::types` for boundary
 round trips, truncated VInts, suffix preservation and length sentinels.
 The suite covers the scalar conversions. Tests on buffers do not establish

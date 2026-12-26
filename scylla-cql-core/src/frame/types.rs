@@ -320,10 +320,39 @@ pub(crate) fn vint_decode(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
     unsigned_vint_decode(buf).map(zig_zag_decode)
 }
 
+#[cfg(any(test, scylla_contract_mutations))]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn zig_zag_round_trip(v: i64) -> i64 {
+    zig_zag_decode(zig_zag_encode(v))
+}
+
+#[cfg(any(test, scylla_contract_mutations))]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn zig_zag_reverse(v: u64) -> u64 {
+    zig_zag_encode(zig_zag_decode(v))
+}
+
+// Corrupt the sign bit between the two production calls.
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn wrong_round_trip(v: i64) -> i64 {
+    zig_zag_decode(zig_zag_encode(v) ^ 1)
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == v))]
+fn wrong_reverse(v: u64) -> u64 {
+    zig_zag_encode(zig_zag_decode(v) ^ i64::MIN)
+}
+
 #[test]
 fn zig_zag_and_vint_boundary_round_trips() {
     for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
-        assert_eq!(zig_zag_decode(zig_zag_encode(value)), value);
+        assert_eq!(zig_zag_round_trip(value), value);
     }
     for width in 0..=64 {
         let boundary = 1u128 << width;
@@ -332,7 +361,7 @@ fn zig_zag_and_vint_boundary_round_trips() {
                 continue;
             };
             let value = zig_zag_decode(encoded);
-            assert_eq!(zig_zag_encode(value), encoded);
+            assert_eq!(zig_zag_reverse(encoded), encoded);
             let mut bytes = Vec::new();
             vint_encode(value, &mut bytes);
             let size = bytes.len();

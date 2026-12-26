@@ -19,6 +19,10 @@ SUITES = {
         ("zigzag-encode", "scylla_cql_core::frame::types::zig_zag_encode", "wrong_encode", [-(1 << 63)]),
         ("zigzag-decode", "scylla_cql_core::frame::types::zig_zag_decode", "wrong_decode", [1]),
     ),
+    "roundtrip": (
+        ("decode-encode", "scylla_cql_core::frame::types::zig_zag_round_trip", "wrong_round_trip", [0]),
+        ("encode-decode", "scylla_cql_core::frame::types::zig_zag_reverse", "wrong_reverse", [0]),
+    ),
     "retry": (
         ("retry-limit", "scylla::policies::retry::default::take_retry", "second_retry", [True, True]),
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
@@ -38,9 +42,10 @@ def plan(bundle, suite):
     witnesses = {}
     for area, production, mutation, witness in targets:
         crate = production.split("::", 1)[0]
+        mutation_module = production.rsplit("::", 1)[0] if suite == "roundtrip" else crate + "::contract_mutations"
         positive, negative = [
             next(u for u in profile["units"] if u["qualified_name"] == name)
-            for name in (production, crate + "::contract_mutations::" + mutation)
+            for name in (production, mutation_module + "::" + mutation)
         ]
         if positive["contract"]["contract_fingerprint"] != negative["contract"]["contract_fingerprint"]:
             raise ValueError(f"{mutation} must exercise the production contract")
