@@ -698,3 +698,47 @@ constraints on SC fence order. Weakening either fence to AcqRel in a
 copy of the selected graph admits a joint miss. The model records both
 counterexamples separately from the execution tests. This check leaves
 the library implementation and cross-thread object identity unproved.
+
+## Interference, callbacks and wait cycles
+
+Run in a clean fork checkout using the verifier with
+`cpp_contracts.rust_frontend.interference_proof` and the standard pinned
+proof image mounts described above. Give the script a fresh directory.
+
+```sh
+PYTHONPATH=/workspace python3 /driver/contracts/test_stream_interference.py \
+    /driver/build/interference --lock /workspace/environment/toolchain.lock.json
+cargo +1.98.1 test --locked -p scylla --lib network::connection::stream_slots
+```
+
+The test binds 13 methods and helpers to the ordinary request evidence.
+The bindings include all 32,768 stream IDs, the two publication sites,
+direct submission, a full queue, response polling, concurrent completion,
+cancellation and router teardown. Every acquisition of a slot must precede
+any nested tracker acquisition. Each projected store or guard borrow
+requires its live mutex. Unlock publishes to the next holder. A relaxed
+bitmap load only suggests a candidate. The winning Acquire RMW reads the
+release sequence following a reset. The two SC fences and the slot
+handoff prevent both registration and the scan missing each other.
+
+The proof assumes the transport and queue can make progress independently
+of the selected tasks, including when the channel is full. Waker clones,
+drops, wake, OnceLock initialization and logging must finish without
+blocking on these resources or synchronously reentering the protocol.
+The leaf summaries in `stream_interference.py` include iterator and
+closure bodies and formatting before panic. They assume no additional
+blocking or unguarded mutation. The verifier retains the waits and live
+guards leading up to a panic, even on branches excluded by slot invariants.
+The verifier checks for internal cycles under these contracts. Service
+availability, callback implementations, poisoning, panic, unwind, scheduler
+fairness, bounded contention and arbitrary user wakers remain outside
+the result. Treat each access as an access to one selected slot. Different
+slot IDs have independent storage and share the same lock order.
+
+The script writes `controls.json` with a contended lock search and a
+single-task search. It also checks a reentrant clone and recompiles two
+mutations in a private source copy. In the first, cancellation holds the
+slot after marking it orphaned and completion holds the tracker before
+inspecting that slot. Each waits for the other. The second weakens the
+registration fence, allowing two stale reads. The kernel logs, source
+receipts, contract and normal path projections are under `stream/`.
