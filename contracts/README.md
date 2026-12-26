@@ -346,3 +346,15 @@ discriminants back to Bytes, Null, Unset and Invalid. The negative control
 accepts -3 as unset. The caller still needs a proof of header assembly
 and propagation of the prefix read and error outcomes. Unit tests check
 the returned sentinel, error fields and suffix pointer for these cases.
+
+## Stream event order
+
+The bounded job also checks eleven event sequences on the normal MIR edges
+of six production methods. This includes publication before the shutdown
+fence, that fence before each scan lock, slot lookup and locking before
+the allocation fence and closed read, and guard destruction before wake
+or release. Each check records the graph digest, method identity and a
+block path on failure. No matching final event is a failure too.
+These checks concern control flow. They do not establish object identity,
+poison handling, successful lock acquisition, visibility between threads,
+or that every outstanding request eventually receives a wake.
