@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 
+import cpp_contracts
 from cpp_contracts.rust_frontend import extract_rust_shared_input
 from cpp_contracts.rust_frontend.inventory import inventory_from_bundle
 from cpp_contracts.shared.schema import canonical_digest
@@ -16,6 +17,7 @@ from cpp_contracts.suites import Suite
 from cpp_contracts.suites.rust import run_rust_suite
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
+from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
 from inventory import PACKAGES, backlog
@@ -100,6 +102,8 @@ def save_summary(root, summary):
     for name, result in summary["live_awaits"]["checks"].items():
         lines.append(f"- {name} — {result['status']}, {result['cycles']} premise omission cycles, "
                      f"{result['steps']} ranked or terminal paths")
+    if "async_progress" in summary:
+        lines += markdown(summary["async_progress"])
     lines += ["", "## Conditional models", "",
               f"The [cursor model](readers/report.json) has {len(summary['reader_model']['claims'])} "
               f"theorems. Model checks passed {summary['reader_model']['passed']}.", "",
@@ -126,6 +130,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--verifier", type=Path, required=True)
     parser.add_argument("--scope", choices=("source-contracts", "full"), default="source-contracts")
+    parser.add_argument("--replay-async", type=Path, help="also compare a retained async/ proof directory")
     parser.add_argument("--budget-seconds", type=int, help="flag runs exceeding the CI budget")
     args = parser.parse_args()
     if args.budget_seconds is not None and args.budget_seconds <= 0:
@@ -136,9 +141,13 @@ def main():
         parser.error("use a fresh output under build/")
     root.mkdir(parents=True, exist_ok=False)
     verifier = args.verifier.resolve()
+    if Path(cpp_contracts.__file__).resolve().parents[1] != verifier:
+        parser.error("PYTHONPATH must select the verifier checkout")
     revision = subprocess.check_output(["git", "-C", verifier, "rev-parse", "HEAD"], text=True).strip()
     if revision != (ROOT / "contracts/verifier.rev").read_text().strip():
         parser.error("verifier checkout must match contracts/verifier.rev")
+    if subprocess.check_output(["git", "-C", verifier, "status", "--porcelain", "--untracked-files=no"]):
+        parser.error("verifier checkout must be clean")
     lock = verifier / "environment/toolchain.lock.json"
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"), timeout=1800 if args.scope == "full" else 120)
@@ -162,6 +171,10 @@ def main():
         ordinary.update({u["target_id"]: u for u in selected["profiles"][0]["units"]
                          if u["contract"]["status"] != "pending"})
         inv = inventory_from_bundle(selected)
+        if package == "scylla":
+            bundle, driver = selected, inv
+        if package == "scylla-cql":
+            cql = inv
         if package == "scylla-cql-core":
             readers = reader_paths(inv)
             cursor = verify_readers(ROOT, lock, root / "readers", tools)
@@ -173,7 +186,6 @@ def main():
             write(root / "wire.json", wire)
             print("CQL reader and VInt paths", readers["passed"], codecs["passed"], wire["passed"])
         write(root / "inventory" / package / "inventory.json", inv)
-    driver = json.loads((root / "inventory/scylla/inventory.json").read_text())
     ports = range_path(driver)
     choices = port_paths(driver)
     arithmetic = verify_ports(ROOT, lock, root / "ports", tools)
@@ -206,7 +218,6 @@ def main():
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
-    os.environ["RUSTFLAGS"] = "--cfg scylla_contract_mutations"
     summary = {
         "scope": args.scope, "source_revision": coverage["source_revision"],
         "verifier_revision": revision,
@@ -238,6 +249,18 @@ def main():
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
     save_summary(root, summary)
+
+    def refresh():
+        refreshed_cql = inventory_from_bundle(extract("scylla-cql", inventory=True))
+        refreshed = extract("scylla", inventory=True)
+        return refreshed, inventory_from_bundle(refreshed), refreshed_cql
+
+    summary["async_progress"] = verify_async(
+        root, bundle, driver, cql, lock, tools, replay=args.replay_async,
+        refresh=refresh if args.scope == "full" else None,
+    )
+    save_summary(root, summary)
+    os.environ["RUSTFLAGS"] = "--cfg scylla_contract_mutations"
     rows = []
     for package in PACKAGES:
         suites = [s for s, cases in SUITES.items() if cases[0][1].split("::")[0].replace("_", "-") == package]
@@ -334,7 +357,7 @@ def main():
         model_claims=claims, progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
-        passed=(full_ok and not over_budget and not summary["remaining_suites"]
+        passed=(full_ok and summary["async_progress"]["passed"] and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
