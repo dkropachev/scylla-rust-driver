@@ -15,9 +15,9 @@ three of the following counterexamples.
 * Every call can return promptly while the sequence never ends. Choose
   `RetrySameTarget(None)` on every failure. With a single available target
   and immediately failing attempts, the [fiber loop](../../scylla/src/client/execution.rs)
-  can repeat the same choice without advancing the plan or yielding to the
-  timeout. Even if each attempt suspends and eventually fails, an untimed
-  request can continue indefinitely.
+  can repeat the same choice without advancing the plan. The
+  [cooperative checkpoint](../POLL_WORK.md) lets the timeout run after a
+  bounded burst of decisions. An untimed request can continue indefinitely.
 
 A universal positive claim already fails on the first example. A complete
 decision procedure for arbitrary implementations is impossible in the usual
@@ -91,8 +91,9 @@ use the real request runner, profile selection, retry session and one target.
 The attempt double immediately reports stream allocation failure. Fallthrough
 propagates the first error. A blocking callback holds the poll for at least
 10 ms despite a zero timeout. The always-retry policy survives 1 and 256
-failures in one poll. Only the harness makes the next attempt pending, at
-which point timer service can end the wait. The finite prefixes keep the
+failures. The longer prefix yields every 32 attempts and resumes with the
+same policy. Once the harness makes the next attempt pending, advancing
+the clock ends the wait. The finite prefixes keep the
 suite bounded. The repetition argument explains arbitrary extensions.
 
 From a clean experiment checkout with the [pinned dependencies and proof
