@@ -108,11 +108,58 @@ def poll_response():
     ]
 
 
+def complete():
+    """Follow the incoming ID, response and selected waker to all normal exits."""
+    stream, response = ("arg", 2), ("arg", 3)
+    segment, offset = at(result(0), 0), at(result(0), 1)
+    slots = ("index", at(SELF, "*", ".segments"), segment)
+    lookup = (
+        local("StreamSlots::locate", stream),
+        ("assert", ("Lt", segment, ("usize", 10)), True),
+        ("call", "std", "std::sync::OnceLock::<T>::get", ("ref", slots)),
+        core("option::Option::<T>::map", result(2),
+             ("closure", MODULE + "StreamSlots::complete::{closure#0}", ("ref", offset))),
+    )
+    reject = (("drop", response), ("return", False))
+    yield lookup + (("branch", result(3), "None"),) + reject
+    taken = lookup + (
+        ("branch", result(3), "Some"), lock(borrow(at(result(3), "Some", 0))), unwrap(5),
+        mutable(6), core("mem::take", ("mut", at(result(7), "*"))),
+    )
+    destination = at(result(10), "*")
+    replace = (mutable(6), ("drop", destination))
+    for tag in ("Ready", "Free"):
+        yield taken + (("branch", result(8), tag),) + replace + (
+            ("write", destination, result(8)), ("drop", result(6)),
+        ) + reject
+
+    unlock = core("mem::drop", result(6))
+    orphan = taken + (
+        ("branch", result(8), "Orphaned"), lock(("ref", at(SELF, "*", ".orphans"))),
+        unwrap(10), mutable(11),
+        local("OrphanageTracker::remove", ("mut", at(result(12), "*")), stream),
+        ("drop", result(11)), unlock, local("StreamSlots::release", borrow(SELF), stream),
+    )
+    ready = ("construct", MODULE + "SlotState", "Ready", ("construct", "std::result::Result", "Ok", response))
+    waiting = taken + (("branch", result(8), "Waiting"),) + replace + (("write", destination, ready), unlock)
+    waker = at(result(8), "Waiting", 0)
+    # Drop elaboration switches on the old tag again. The symbolic graph
+    # conservatively forgets tags across calls, so require every suffix.
+    for tag in ("Ready", "Free", "Orphaned", "Waiting"):
+        cleanup = (("branch", result(8), tag),)
+        if tag != "Waiting":
+            cleanup += (("drop", result(8)),)
+        yield orphan + cleanup + (("drop", response), ("return", True))
+        yield waiting + (("branch", waker, "None"),) + cleanup + (("return", True),)
+        yield waiting + (("branch", waker, "Some"), core("task::Waker::wake", at(waker, "Some", 0))) + cleanup + (
+            ("return", True),)
+
+
 def ownership_paths(inventory):
     units = inventory["profiles"][0]["definitions"]
     hashes = {u["source_receipt"]["def_path"]: u["source_receipt"]["def_hash"] for u in units}
     checks = []
-    for name, expected in ((POLL, poll), (DROP, cancel), (STREAM + "release", release),
+    for name, expected in (("StreamSlots::complete", complete), (POLL, poll), (DROP, cancel), (STREAM + "release", release),
                            (STREAM + "poll_response", poll_response)):
         unit, = [u for u in units if u["qualified_name"].endswith(MODULE + name)]
         graph = unit["source_receipt"]["effects"]

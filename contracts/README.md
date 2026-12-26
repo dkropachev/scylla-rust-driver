@@ -429,8 +429,11 @@ Free and Ready are restored intact on rejection, and requires the Waiting
 case to publish Ready and wake the registered waker exactly once if present.
 For Orphaned it checks that tracker removal precedes release and the slot
 keeps the Free default. The report includes each observed block sequence,
-including alternatives introduced by drop elaboration. This does not check
-response contents, the id arguments to the two calls, or unwinding.
+including alternatives introduced by drop elaboration. A separate check
+follows the original ID into lookup, removal and release, the response
+into Ready, and the selected waker into wake. It also checks rejection
+when the segment is absent. It leaves the indexing closure, contents of
+the response payload and unwinding open.
 
 The `stream-ids` suite checks the production conversion from a bitmap
 coordinate to a stream id. For all 512 blocks and 64 offsets it proves
@@ -473,8 +476,8 @@ These are structural checks with symbolic calls. Only returning paths
 supply return guarantees. Poisoning, panics, memory visibility and
 eventual wake delivery remain outside these checks. The bounded job also
 alters copies of the MIR receipts to check that it rejects swapped read
-counts, a lost waker update, an unrelated orphan ID, a swapped claim
-test and a missing shutdown wake. These regression
+counts, a lost waker update, an unrelated orphan ID on insertion, removal or release,
+the wrong value passed to wake, a swapped claim test and a missing shutdown wake. These regression
 tests are separate from the kernel-checked source mutations.
 
 The request check covers both coroutines of `RouterHandle::send_request`.
@@ -499,8 +502,9 @@ budget is an unsupported result.
 The model checks reservation and tracker consistency, unique ownership,
 at-most-once acceptance and delivery, wake issuance and absence of a
 waiter stranded after the scan. Counterexamples remove claim exclusion,
-release an orphan early, accept a second response, lose a wake or miss
-the close publication. The rules assume per-bit linearization, serialized
+release an orphan early, omit tracker insertion, clear a bit twice, accept
+a second response, lose a wake, signal an obsolete waker or miss the
+close publication. The rules assume per-bit linearization, serialized
 slot updates, publication visibility, no panic and no stale response from
 a previous generation of the same ID. The closure does not establish
 these premises, Rust refinement or eventual progress.
@@ -510,7 +514,10 @@ each state. A separate check quantifies over infinite paths. It checks
 that a waiter resolves or is cancelled, a ready handle is polled or
 cancelled, an orphan is released or torn down, and a retiring handle
 clears its bit. Each claim states the weak fairness it needs for message
-handling, shutdown, polling, teardown or the final atomic clear. Removing
+handling, shutdown, wake delivery, polling, teardown or the final atomic
+clear. The model distinguishes the first registration from a replacement.
+An issued wake reaches the runnable queue in a separate step. A poll or
+cancellation can intervene before delivery. Removing
 each fairness premise individually must produce a path to a violating
 cycle that still honors the other premises. These witnesses are recorded
 in `lifecycle.json`. This complements the kernel-checked progress theorems

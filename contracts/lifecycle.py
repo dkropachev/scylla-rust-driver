@@ -11,7 +11,9 @@ class Slot(NamedTuple):
     handles: int = 0
     phase: str = "idle"
     tag: str = "Free"
-    waker: bool = False
+    waker: str = "none"
+    notification: str = "none"
+    clears: int = 0
     tracked: bool = False
     accepted: int = 0
     delivered: int = 0
@@ -20,6 +22,10 @@ class Slot(NamedTuple):
 
 
 def violation(s):
+    if s.clears > 1:
+        return "second clear"
+    if s.notification != "none" and s.tag != "Ready":
+        return "notification outlived handle"
     if s.handles > 1:
         return "duplicate owner"
     if s.used != (s.phase != "idle" or s.tag == "Orphaned"):
@@ -30,7 +36,7 @@ def violation(s):
         return "unaccounted handle"
     if (s.tag in ("Waiting", "Ready")) != (s.phase == "owned"):
         return "slot disagrees with handle"
-    if s.waker and s.tag != "Waiting":
+    if s.waker != "none" and s.tag != "Waiting":
         return "stale waker"
     if s.missed:
         return "registered wake lost"
@@ -48,9 +54,13 @@ def transitions(s, completion, fault):
         return
     if s.tag == "Orphaned" and s.shutdown != "open":
         yield "teardown", Slot(shutdown="destroyed")
+    if s.notification == "issued":
+        yield "deliver-wake", update(notification="runnable")
     # The claim and installation are distinct. A scan can intervene.
     if not s.used:
-        yield "claim", update(used=True, handles=s.handles + 1, phase="claimed", accepted=0, delivered=0)
+        yield "claim", update(used=True, handles=s.handles + 1, phase="claimed", accepted=0, delivered=0, clears=0)
+        if s.clears and fault == "double":
+            yield "clear-again", update(clears=s.clears + 1)
     elif fault == "duplicate":
         yield "claim-busy", update(handles=s.handles + 1)
     if s.phase == "claimed":
@@ -58,24 +68,30 @@ def transitions(s, completion, fault):
         yield "install", update(phase="owned", tag="Ready" if closed else "Waiting")
     if s.phase == "owned":
         if s.tag == "Waiting":
-            yield "register", update(waker=True)
-            yield "cancel", update(handles=0, phase="idle", tag="Orphaned", waker=False,
-                                   tracked=True, used=fault != "early")
+            if s.waker == "none":
+                yield "register", update(waker="first")
+            else:
+                yield "replace", update(waker="latest")
+                yield "repoll-pending", s
+            yield "cancel", update(handles=0, phase="idle", tag="Orphaned", waker="none",
+                                   tracked=fault != "untracked", used=fault != "early")
         if s.tag == "Ready":
-            retiring = update(handles=0, phase="retiring", tag="Free")
+            retiring = update(handles=0, phase="retiring", tag="Free", notification="none")
             yield "poll-ready", retiring._replace(delivered=s.delivered + 1)
             yield "cancel-ready", retiring
     if s.phase == "retiring":
-        yield "clear", update(used=False, phase="idle")
+        yield "clear", update(used=False, phase="idle", clears=s.clears + 1)
 
     # Use the observed completion relation, including rejection of a
     # duplicate and the orphan-release path, instead of a second copy.
-    key = (s.tag, s.waker if s.tag == "Waiting" else None)
+    registered = s.waker != "none"
+    key = (s.tag, registered if s.tag == "Waiting" else None)
     tag, accepted, wakes, remove, release = completion[key]
     if fault == "repeat" and s.tag == "Ready":
         accepted = True
     yield "response", update(
-        tag=tag, waker=False, missed=s.waker and (wakes != 1 or fault == "lost"),
+        tag=tag, waker="none", notification="issued" if wakes else s.notification,
+        missed=registered and (wakes != 1 or fault == "lost" or (fault == "obsolete" and s.waker == "latest")),
         accepted=s.accepted + int(accepted), tracked=s.tracked and not remove,
         phase="retiring" if release else s.phase,
     )
@@ -84,7 +100,8 @@ def transitions(s, completion, fault):
         yield "close", update(shutdown="published")
     if s.shutdown == "published":
         if s.tag == "Waiting":
-            yield "scan-waiter", update(shutdown="scanned", tag="Ready", waker=False)
+            yield "scan-waiter", update(shutdown="scanned", tag="Ready", waker="none",
+                                        notification="issued" if registered else "none")
         else:
             yield "scan-other", update(shutdown="scanned")
 
@@ -119,7 +136,8 @@ def lifecycle(completions, transfers, loops):
         return check_invariant(Slot(), lambda s: transitions(s, relation, fault), violation, limit=256)
 
     closure = run(None)
-    faults = {"duplicate": "duplicate owner", "early": "reservation disagrees with outstanding work",
+    faults = {"untracked": "tracker disagrees with slot", "double": "second clear",
+              "obsolete": "registered wake lost", "duplicate": "duplicate owner", "early": "reservation disagrees with outstanding work",
               "repeat": "second response", "lost": "registered wake lost", "stale": "waiter stranded after shutdown"}
     negatives = {fault: run(fault) for fault in faults}
     progress = check_progress(closure)
@@ -135,6 +153,12 @@ def check_progress(closure):
 
     def ready(s):
         return s.tag == "Ready"
+
+    def issued(s):
+        return s.notification == "issued"
+
+    def pollable(s):
+        return ready(s) and not issued(s)
 
     def orphan(s):
         return s.tag == "Orphaned"
@@ -156,8 +180,10 @@ def check_progress(closure):
                 fair(lambda s: waiting(s) and s.shutdown == "published", "scan-waiter"),
         }),
         ("A ready handle is polled or cancelled.", ready, lambda s: not ready(s), {
-            "A live ready handle receives its poll, or is dropped.":
-                fair(ready, "poll-ready", "cancel-ready"),
+            "An issued notification reaches the runnable queue while the handle remains ready.":
+                fair(issued, "deliver-wake"),
+            "A runnable task or a handle ready before registration gets polled or dropped.":
+                fair(pollable, "poll-ready", "cancel-ready"),
         }),
         ("An orphan loses its reservation or the connection is destroyed.", orphan, lambda s: not s.used, {
             "An orphan on an open connection gets its late response or the connection closes.":

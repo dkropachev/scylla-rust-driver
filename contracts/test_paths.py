@@ -41,6 +41,17 @@ def check_rejections(inventory):
     if ownership_paths(data)["passed"]:
         raise AssertionError("lost waker update passed")
 
+    for suffix in ("OrphanageTracker::remove", "StreamSlots::release"):
+        data, retire = altered(inventory, "StreamSlots::complete", suffix)
+        retire["args"][1] = {"copy": [1, "*", ".different_id"]}
+        if ownership_paths(data)["passed"]:
+            raise AssertionError(f"completion forwarded an unrelated ID to {suffix}")
+
+    data, notify = altered(inventory, "StreamSlots::complete", "Waker::wake")
+    notify["args"] = [{"move": [3]}]
+    if ownership_paths(data)["passed"]:
+        raise AssertionError("response consumed as a waker passed")
+
     data, insert = altered(inventory, "AllocatedStream<'_> as std::ops::Drop>::drop", "OrphanageTracker::insert")
     insert["args"][1] = {"copy": [1, "*", ".different_id"]}
     if ownership_paths(data)["passed"]:
