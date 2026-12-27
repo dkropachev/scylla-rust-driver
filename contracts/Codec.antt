@@ -795,3 +795,111 @@ map_both key val xs ys tail h k =
   map_after_key key val xs (wrap lengths fixed ys tail) h ∙
   ap₂ (λ r q. (map_status 0 r.0 (key xs) q.0, r.1))
       (checked_frame ys tail k) (typed_frame val ys tail k)
+
+-- Read the collection count before invoking the item iterator. A short
+-- count leaves the input untouched. A negative one has consumed its four
+-- bytes when the signed-to-usize conversion fails.
+abbrev pub read_count : (ℕ → Bytes → ℕ × Bytes) → Bytes → ℕ × Bytes
+read_count next xs = cond (ltb (length xs) 4) (13, xs)
+  (cond (ltb (get32 xs) 2147483648) (next (get32 xs) (drop 4 xs)) (14, drop 4 xs))
+
+pub short_count : (next : ℕ → Bytes → ℕ × Bytes) → (xs : Bytes) → length xs < 4 →
+  read_count next xs ≡ (13, xs)
+short_count next xs h = grind
+
+pub negative_count : (next : ℕ → Bytes → ℕ × Bytes) → (n : ℕ) → (tail : Bytes) →
+  2147483648 ≤ n → n < 4294967296 → read_count next (put32 n tail) ≡ (14, tail)
+negative_count next n tail h k = grind
+
+positive_count : (next : ℕ → Bytes → ℕ × Bytes) → (n : ℕ) → (tail : Bytes) →
+  n < 2147483648 → read_count next (put32 n tail) ≡ next n tail
+positive_count next n tail h = grind
+
+pub counted_items : (check : Bytes → ℕ) → (ps : Payloads) → (tail : Bytes) →
+  accepted check ps → slots_left (nonnull_cells ps) 0 < 2147483648 →
+  read_count (read_items check)
+    (put32 (slots_left (nonnull_cells ps) 0) (write_cells (nonnull_cells ps) tail)) ≡ (0, tail)
+counted_items check ps tail h k =
+  positive_count (read_items check) (slots_left (nonnull_cells ps) 0)
+    (write_cells (nonnull_cells ps) tail) k ∙ valid_prefix check ps tail 0 h
+
+-- The raw UDT iterator reports a missing field before trying to read
+-- an ordinary header. Keep that state distinct from a present null.
+abbrev pub field : Bytes → ℕ × Bytes
+field xs = cond (eqb (length xs) 0) (15, xs) (read_cell xs)
+
+pub missing_field : field end ≡ (15, end)
+missing_field = refl
+
+pub null_field : (tail : Bytes) → field (put32 4294967295 tail) ≡ (1, tail)
+null_field tail = grind
+
+pub malformed_field : (xs : Bytes) → 0 < length xs → length xs < 4 → field xs ≡ (2, xs)
+malformed_field xs h k = grind
+
+-- VInt builders reserve a single zero byte and fixed-size vector
+-- elements reserve nothing.
+pub failed_vint_write : (before partial : Bytes) →
+  drop (length before) (write_failure true before (octet 0 end) partial) ≡ octet 0 partial
+failed_vint_write before partial = suffix before (octet 0 partial)
+
+pub failed_fixed_write : (before partial : Bytes) →
+  drop (length before) (write_failure true before end partial) ≡ partial
+failed_fixed_write before partial = suffix before partial
+
+-- First-octet decision for the checked VInt reader. It commits only
+-- that byte when the remaining prefix is too short.
+abbrev pub extra : ℕ → ℕ
+extra b = cond (ltb b 128) 0 (cond (ltb b 192) 1 (cond (ltb b 224) 2
+  (cond (ltb b 240) 3 (cond (ltb b 248) 4 (cond (ltb b 252) 5
+    (cond (ltb b 254) 6 (cond (ltb b 255) 7 8)))))))
+
+abbrev pub checked_vint : Bytes → ℕ × Bytes
+checked_vint end = (16, end)
+checked_vint (octet b xs) =
+  cond (ltb (length xs) (extra b)) (16, xs) (0, (vpop (octet b xs)).1)
+
+pub no_vint : checked_vint end ≡ (16, end)
+no_vint = refl
+
+pub vint_prefix_error : (b : ℕ) → (tail : Bytes) → length tail < extra b →
+  checked_vint (octet b tail) ≡ (16, tail)
+vint_prefix_error b tail h = grind
+
+-- Decode the element after a successful VInt size read. On a truncated
+-- element, the size has been consumed. A typed error follows the split.
+abbrev pub vector_read : (Bytes → ℕ) → (ℕ × Bytes) → ℕ × Bytes
+vector_read check r = cond (ltb (length r.1) r.0) (12, r.1)
+  (check (take r.0 r.1), drop r.0 r.1)
+
+pub vector_short : (check : Bytes → ℕ) → (n : ℕ) → (tail : Bytes) →
+  n < 18446744073709551616 → length tail < n →
+  vector_read check (vpop (vput n tail)) ≡ (12, tail)
+vector_short check n tail h k = ap (vector_read check) (vround n tail h) ∙ grind
+
+full_vector : (xs tail : Bytes) → ltb (length (append xs tail)) (length xs) ≡ false
+full_vector xs tail = ap (λ n. ltb n (length xs)) (append_length xs tail) ∙ grind
+
+pub vector_checked : (check : Bytes → ℕ) → (xs tail : Bytes) → length xs < 2147483648 →
+  vector_read check (vpop (wrap lengths vint xs tail)) ≡ (check xs, tail)
+vector_checked check xs tail h =
+  ap (vector_read check) (vround (length xs) (append xs tail) omega) ∙
+  ap (λ b. cond b (12, append xs tail) (check (take (length xs) (append xs tail)),
+    drop (length xs) (append xs tail)))
+    (full_vector xs tail) ∙
+  (λ i. (check (prefix xs tail i), suffix xs tail i))
+
+-- A signed VInt result represents its 64-bit two's-complement pattern.
+-- Conversion of either leading Duration component must fit signed i32.
+abbrev pub fits_month_or_day : ℕ → Bool
+fits_month_or_day n = cond (ltb n 2147483648) true (leb 18446744071562067968 n)
+
+pub duration_overflow : (n : ℕ) → 2147483648 ≤ n → n < 18446744071562067968 →
+  fits_month_or_day n ≡ false
+duration_overflow n a b = grind
+
+pub duration_signed : (m d n : ℕ) → (tail : Bytes) →
+  m < 18446744073709551616 → d < 18446744073709551616 → n < 18446744073709551616 →
+  duration signed (vput (zig m) (vput (zig d) (vput (zig n) tail))) ≡ (m, (d, (n, tail)))
+duration_signed m d n tail a b c =
+  duration_order (λ k. vput (zig k)) signed signed_round m d n tail a b c

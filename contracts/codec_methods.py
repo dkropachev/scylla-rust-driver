@@ -33,7 +33,7 @@ def payload(i):
 
 def trace(graph, name):
     observed = trace_effects(graph, budget=8192, stop_at_backedge=True)
-    require(observed["status"] == "observed", name)
+    require(observed["status"] == "observed" and all("restart" not in p for p in observed["paths"]), name)
     return [p["events"] for p in observed["paths"]]
 
 
@@ -167,8 +167,9 @@ def native_method(receipt, op, rust, family, feature):
         paths = trace(graph, name)
         match(paths, native_decode(rust, family, feature), name)
         widths = [b["constants"] for b in graph["blocks"] if b.get("callee") == DES + "ensure_exact_length"]
-        if widths:
-            require(widths == [[str(NATIVE[family][1])]], name)
+        direct_width = rust in FIXED or family in ("Uuid", "Timeuuid", "Boolean", "Counter") or (
+            family == "Date" and not feature)
+        require(widths == ([[str(NATIVE[family][1])]] if direct_width else []), name)
         for events in paths:
             require(events[0][3:] == (("ref", at(("arg", 2), "*")), ("arg", 3)), name)
             if widths and events[2][2] == "Continue":
@@ -470,6 +471,47 @@ def methods(inventory, selected):
         identity = receipt["def_hash"]
         require(identity not in checked, f"duplicated receipt {name}")
         checked[identity] = {"method": name, "family": family, "checked_paths": count,
+                             "laws": obligations(family, feature or family in ("delegate", "secret")),
                              "fingerprint": row["unit_fingerprint"]}
     require(not any(expected.values()), f"missing MIR methods {[n for n in expected if expected[n]]}")
     return checked
+
+
+def obligations(family, has_adapter):
+    """Model laws used by each representation after metadata selection."""
+    if family == "unset":
+        # Unset is request-only. Request classifiers are in Readers.antt.
+        return ["word32", "header_inverse"]
+    laws = {"typed_frame", "incompatible", "checked_frame"}
+    if has_adapter:
+        laws.add("adapter")
+    if family in NATIVE:
+        width = NATIVE[family][1]
+        if isinstance(width, int):
+            laws.update(("word" + str(width * 8), "numeric_cell", "bad_width"))
+        laws.update({
+            "Boolean": ("canonical_bool",),
+            "Decimal": ("decimal_fields", "decimal_digits", "decimal_length"),
+            "Duration": ("duration_signed", "duration_overflow", "vint_prefix_error"),
+            "Varint": ("empty_varint", "unwrap"),
+            "Time": ("time_cell", "day_clock", "day_bound"),
+            "Timestamp": ("millis",),
+            "Date": ("epoch",),
+            "Inet": ("bad_inet", "unwrap"),
+            "Blob": ("unwrap",),
+        }.get(family, ()))
+    elif family == "Ascii|Text":
+        laws.update(("bad_ascii", "bad_utf", "unwrap"))
+    else:
+        laws.add("metadata_round")
+        if family in ("map", "MapIterator", "dynamic"):
+            laws.update(("map_both", "map_truncated", "raw_priority", "key_priority", "value_failure"))
+        if family in ("set", "map", "ListlikeIterator", "MapIterator", "list|set|vector", "dynamic"):
+            laws.update(("collection", "counted_items", "short_count", "negative_count", "wrong_element"))
+        if family in ("VectorIterator", "list|set|vector", "dynamic"):
+            laws.update(("vector", "vector_checked", "vector_short", "vint_prefix_error"))
+        if family in ("tuple", "UdtIterator", "dynamic"):
+            laws.update(("missing_field", "null_field", "malformed_field", "nested_payload"))
+        if family in ("empty", "optional", "raw", "FrameSliceWithMetadata", "dynamic"):
+            laws.update(("null_response", "checked_null", "mixed_nulls"))
+    return sorted(laws)

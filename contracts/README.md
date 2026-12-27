@@ -880,5 +880,5 @@ kernel model. This bound permits indefinitely many polls of a live task.
 
 [The CQL cell contract](CQL.md) defines the type matrix, canonical
 observations, malformed inputs and partial writes. The public CI step
-checks compiler bindings and selected MIR paths independently of the
-two-kernel model proof. Full Rust refinement remains unproved.
+checks the built-in method matrix and normal MIR paths independently
+of the two-kernel model proof. Full Rust refinement remains unproved.

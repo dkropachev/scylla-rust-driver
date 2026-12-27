@@ -366,6 +366,11 @@ def dynamic_decoder(decode, result):
             "_=>returnOk(CqlValue::Empty)", "letv=Some(frame_slice);")
     dynamic = dynamic.partition("letv=Some(frame_slice);")[2]
     vector_size = body(body(result, "implNativeType{"), "fntype_size_for_vector(")
+    ordered(body(result, "fnsupports_special_empty_value("),
+            "ColumnType::Native(NativeType::Counter)|ColumnType::Native(NativeType::Duration)|"
+            "ColumnType::Collection{..}|ColumnType::UserDefinedType{..}=>false,_=>true,")
+    ordered(result, "ColumnType::Vector{typ,dimensions}=>typ.type_size_for_vector()"
+            ".map(|size|size*usize::from(*dimensions))")
     # Each arm has to pass the exact decoded operand to the corresponding
     # enum constructor. Check the receiver too, including UUID and Counter.
     for tag, (rust, width) in NATIVE.items():
@@ -411,6 +416,14 @@ def writer_rules(encode):
     ordered(body(encode, "SerializeValueforMaybeUnset<V>{"), "MaybeUnset::Unset=>Ok(writer.set_unset())")
     ordered(body(encode, "SerializeValueforMaybeEmpty<T>{"), "if!typ.supports_special_empty_value()",
             "MaybeEmpty::Empty=>Ok(writer.set_value(&[]).unwrap())")
+    fields = body(encode, "impl<'a>UdtFieldValues<'a>{")
+    ordered(body(fields, "fnnew("), "for(fname,_)infield_types", "in_order.next_if(|(name,_)|name==fname);",
+            "ifin_order.peek().is_none()", "Self::InOrder(values.iter().peekable())",
+            "Self::Indexed(values.iter().map(|(k,v)|(k.as_str(),v)).collect())")
+    ordered(body(fields, "fntake("), "Self::InOrder(values)=>values.next_if(|(n,_)|n==name).map(|(_,v)|v)",
+            "Self::Indexed(values)=>values.remove(name)")
+    ordered(body(fields, "fnsmallest_leftover("), "Self::InOrder(_)=>None",
+            "Self::Indexed(values)=>values.keys().min().copied()")
     ordered(body(encode, "fnserialize_udt<"), "for(fname,ftyp)infield_types", "field_values.take(fname)",
             "None=>writer.set_null()", "serialize_cql_value(v,ftyp,writer)", "field_values.smallest_leftover()")
     ordered(body(encode, "fnserialize_tuple_like<"), "field_values.zip(field_types).enumerate()", "None=>sub.set_null()",
@@ -425,13 +438,20 @@ def writer_rules(encode):
 
 
 def iterator_rules(decode):
-    ordered(body(decode, "fninto_vec("), "letbulk=(self.slice.as_slice().len()/element_length).min(self.remaining);",
-            "self.slice.split_at(bulk*element_length)", "forrawinrun.chunks_exact(element_length)")
+    ordered(body(decode, "fninto_vec("), "self.element_length.filter(|&len|len>0)",
+            "returncollect_exact_vec(self);", "letbulk=(self.slice.as_slice().len()/element_length).min(self.remaining);",
+            "self.slice.split_at(bulk*element_length)", "self.slice=rest;self.remaining-=bulk;",
+            "forrawinrun.chunks_exact(element_length)", "T::deserialize(self.element_type,Some(raw))",
+            "collected.push(elem);", "foreleminself{collected.push(elem?);}", "Ok(collected)")
     ordered(body(decode, "fnnext_constant_length_elem("), "self.slice.read_exact_bytes(element_length)")
     ordered(body(decode, "fnnext_variable_length_elem("), "types::unsigned_vint_decode(self.slice.as_slice_mut())",
             "self.slice.read_exact_bytes(size)")
     ordered(body(decode, "fncollect_exact_vec<"), "foriteminiter{collected.push(item?);}")
     for name, ops in {
+        "UdtIterator": ("let(head,fields)=self.remaining_fields.split_first()?;", "self.remaining_fields=fields;",
+                        "letraw_res=matchself.raw_iter.next()", "Some(Ok(raw))=>Ok(Some(raw))",
+                        "Some(Err(err))=>Err(mk_deser_err", "RawCqlBytesReadError(err)",
+                        "None=>Ok(None)", "Some((head,raw_res))"),
         "MapIterator": ("letraw_k_result=self.raw_iter.next();letraw_v_result=self.raw_iter.next();",
                         "letraw_k=matchraw_k_result", "RawCqlBytesReadError(err)",
                         "letraw_v=matchraw_v_result", "RawCqlBytesReadError(err)",

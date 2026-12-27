@@ -124,7 +124,7 @@ at the count, tuple and UDT readers at the schema, vector readers at the
 dimension and Duration after three VInts. Extra bytes **inside** such a
 payload can go unread. No trailing-byte rejection is claimed there.
 
-## Evidence and remaining work
+## Evidence and proof boundary
 
 `Codec.antt` proves preservation of normalized finite trees by structural
 induction over atom, framed blob, word, ordered pair and framed subtree.
@@ -139,6 +139,16 @@ bias calculation and the sub-millisecond remainder for normalized timestamps.
 The external libraries supply valid calendar fields, the epoch and the
 UTF-8 decision. They also determine which external values are in range.
 
+The inductive `Admits` relation and `metadata_round` prove a second
+round trip with a shared metadata tree. Under one schema, each list reads
+its own count, each variable field reads its own byte length and each
+optional slot reads its own null marker. The `mixed_counts` and
+`mixed_nulls` witnesses instantiate these cases, including the nested
+value from the prepared statement regression. Normalize a UDT to its
+schema-ordered fields and a map to key/value pairs before applying this
+theorem. The caller supplies the premises about unique names, keys and
+target equality. The map and UDT library operations must honor them.
+
 The malformed-input induction in `scan_prefix` covers any number of
 complete nullable cells followed by a short header or payload. A second
 induction in `valid_prefix` checks a sequence of accepted non-null values
@@ -148,19 +158,42 @@ column even when a child failed. These laws model eager traversal through
 the first error. A caller can continue a lazy iterator after that error.
 The strict predicates cover fixed width, time range, signed digits, scale,
 inet, ASCII and delegated UTF-8 checks. They apply to the selected typed
-decoder after its own metadata check.
+decoder after its own metadata check. Separate laws cover a short or
+negative count, a missing versus explicit-null UDT field, the two raw
+map reads and priority of their errors, VInt truncation, and the committed
+element cursor on a vector failure. All three builder prefix modes have
+failed-write laws. The request-side sentinel and invalid-length laws are
+in `Readers.antt`. The target for the present checks is Linux x86-64.
 
-`codec_paths.py` checks default-dev symbolic MIR path projections through
-normal exits and loop backedges. These include call and branch order, local
-callee identities, selected argument origins, cursor commits and key/value
-ordering. `codec_sources.py` separately checks selected Rust guards and
-compiler-selected calls, closure bodies, trait IDs and macro origins in
-both profiles. The pre-existing VInt and reader suites check lower-level
-paths. Matching source patterns and event projections leave general Rust
-refinement unproved. In particular the proofs do not derive every typed
-error variant, field lookup, collection equality, malformed branch or
-library conversion from MIR. Stateful user codecs, allocation failure,
-panic paths and compiler preservation are outside these proofs.
+`codec_methods.py` matches all compiler-selected value methods to
+expectations for that role and stores the relevant model laws with each
+receipt. Each dev and release capture checks 4,646 paths with default
+features and 5,124 with all features. These counts include structural
+alternatives and repeated prefixes. For generated tuple readers the
+checker enumerates the first missing field. After the cursor is empty,
+each remaining field receives None and no raw read is permitted. This
+uses the same input cursor and the effect of `is_empty`. The checker
+compares the field positions, returned tuple and propagated failures
+for every such split. It also checks the promoted conversion bodies,
+metadata alternatives and numeric byte widths for the native codecs.
+
+`codec_paths.py` checks 41 default-dev helpers through their normal
+exits and first loop backedges with 213 paths and 15 additional closure
+paths. They cover signed length tags, cursor commits, builder prefixes,
+key/value ordering, ordered and indexed UDT lookup, and bulk vector
+splitting. `codec_sources.py` separately checks Rust guards, selected
+calls, trait identities and macro origins in both profiles. The VInt and
+reader suites check lower-level paths.
+
+**Conditional results.** The 76 AnTT theorems concern the normalized
+wire semantics under the stated premises. Source correspondence is a
+separate structural check of calls, branches, selected operands and
+return values. It relies on the pinned compiler and extractor, the
+mapping from the checked Rust operations to the model, and the library
+contracts above. General MIR refinement remains unproved, including
+derivation of every nested error payload and diagnostic. This suite
+does not cover stateful user codecs, process failure, panic paths or
+compiler preservation.
 
 After the normal contract job and public captures, run
 `python3 contracts/codec.py build/check --full` inside the pinned image.
@@ -168,6 +201,6 @@ Omit `--full` for default features only. The job creates a fresh
 `build/check/codec` directory for each run. The job retains compiler bindings,
 positive logs for both kernels, individual altered modules and their named
 proof rejections, source and MIR mutations, elapsed time and peak memory.
-A successful run establishes conditional model results and selected source
-correspondence. The unsolved refinement obligations remain open under
-[issue 170](https://github.com/dkropachev/cpp-contracts/issues/170).
+The default run rejects 48 source and MIR mutations. The full run
+also removes one of the two num-bigint implementations to check the
+distinction between dependency versions.

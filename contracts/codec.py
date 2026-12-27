@@ -34,6 +34,26 @@ PREMISES = {
 # One independently elaborated semantic mutation per public claim. A syntax
 # error or tool failure is not evidence that a changed implementation failed.
 CLAIMS = {
+    "short_count": ("Preserve a short count header.", "(13, xs)\n  (cond", "(13, end)\n  (cond"),
+    "negative_count": ("Reject a negative count after its header.", "(14, drop 4 xs)", "(14, xs)"),
+    "counted_items": ("Read exactly the accepted item count.", "read_count (read_items check)\n",
+                      "read_count (read_items (λ x. 1))\n"),
+    "missing_field": ("An absent UDT field is missing.", "(15, xs) (read_cell xs)", "(1, xs) (read_cell xs)"),
+    "null_field": ("An explicit null is present.", "field (put32 4294967295 tail)", "field (put32 0 tail)"),
+    "malformed_field": ("Only an empty suffix counts as missing.", "eqb (length xs) 0) (15, xs)",
+                        "ltb (length xs) 4) (15, xs)"),
+    "failed_vint_write": ("A failed VInt builder retains one zero byte.", "before (octet 0 end) partial",
+                          "before (octet 1 end) partial"),
+    "failed_fixed_write": ("No prefix for a failed fixed vector element.", "before end partial", "before (octet 0 end) partial"),
+    "no_vint": ("A missing VInt reports a read error.", "checked_vint end = (16, end)", "checked_vint end = (0, end)"),
+    "vint_prefix_error": ("A short VInt consumes just its first byte.", "(16, xs) (0, (vpop", "(16, end) (0, (vpop"),
+    "vector_short": ("A short vector payload retains the remaining bytes.", "(12, r.1)\n  (check", "(12, end)\n  (check"),
+    "vector_checked": ("A vector element checks its exact payload.", "(check (take r.0 r.1), drop r.0 r.1)",
+                       "(check r.1, drop r.0 r.1)"),
+    "duration_overflow": ("Reject a Duration field outside i32.", "true (leb 18446744071562067968 n)",
+                          "true (leb 18446744071562067967 n)"),
+    "duration_signed": ("Preserve all three signed Duration components.", "(vput (zig d) (vput (zig n) tail))",
+                        "(vput (zig m) (vput (zig n) tail))"),
     "metadata_round": ("Read nested fields using recursive metadata and each wire count.",
                        "on_count (parse u s) (get32 xs)", "on_count (parse u s) (suc (get32 xs))"),
     "mixed_counts": ("One schema reads lists of different counts.", "counted (cell fixed (raw 4))",
@@ -74,7 +94,7 @@ CLAIMS = {
                      "(eqb r.0 0) (next end) r"),
     "wrong_element": ("Stop at the first typed failure.", "(eqb r.0 0) (next r.1) r",
                       "(eqb r.0 0) (next r.1) (next r.1)"),
-    "enclosing_frame": ("Preserve the next column on any child failure.", "≡ (check xs, tail)", "≡ (check xs, ys)"),
+    "enclosing_frame": ("Preserve the next column on any child failure.", "fixed xs ys)) tail) ≡ (check xs, tail)", "fixed xs ys)) tail) ≡ (check xs, ys)"),
     "checked_frame": ("Commit the exact checked byte split.", "drop (cursor (length xs) (get32 xs)) xs",
                       "drop (suc (cursor (length xs) (get32 xs))) xs"),
     "vround": ("Read all nine unsigned VInt widths.", "get16 xs % 16384", "get16 xs % 8192"),
@@ -121,6 +141,13 @@ CLAIMS = {
 }
 
 SOURCE_CHANGES = {
+    "udt_lookup": ("serialize/value", "values.remove(name)", "values.remove(\"other\")"),
+    "udt_absent": ("deserialize/value", "None => Ok(None),", "None => Ok(Some(None)),"),
+    "vector_rest": ("deserialize/value", "self.remaining -= bulk;", "self.remaining -= 1;"),
+    "vector_copy": ("deserialize/value", "self.element_type, Some(raw)", "self.element_type, None"),
+    "nested_stride": ("frame/response/result", "size * usize::from(*dimensions)", "size + usize::from(*dimensions)"),
+    "counter_empty": ("frame/response/result", "ColumnType::Native(NativeType::Counter)\n            |",
+                      "ColumnType::Native(NativeType::Int)\n            |"),
     "native_return": ("deserialize/value", "CqlValue::Int(i)", "CqlValue::Int(0)"),
     "date_order": ("deserialize/value", "let days = u32::from_be_bytes(*arr);\n    let days_since_epoch",
                    "let days = u32::from_le_bytes(*arr);\n    let days_since_epoch"),
@@ -227,6 +254,8 @@ def bind_methods(base, selected, default, revision):
         path.write_text(json.dumps(inventory) + "\n")
     require(inventory["source_revision"] == revision and inventory["source_dirty"] is False, "stale method MIR")
     selected["mir"] = methods(inventory, selected)
+    for receipt in selected["mir"].values():
+        require(receipt["laws"] and set(receipt["laws"]) <= CLAIMS.keys(), receipt["method"])
 
 
 def correspondence(base, full):
@@ -249,6 +278,7 @@ def correspondence(base, full):
                 key = "<workspace>/scylla-cql-core/src/" + path + ".rs"
                 require(core["inputs"].get(key) == hashlib.sha256(contents).hexdigest(), f"stale compiler input {key}")
         rows = [compiler(profile, files) for profile in coverage["profiles"]]
+        require([row["id"] for row in rows] == ["dev", "release"], f"missing profile {name}")
         for row in rows:
             require(("full-serialization" in row["features"]) == (name == "public-all"), name)
             bind_methods(base, row, inventory, revision)
