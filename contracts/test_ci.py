@@ -32,7 +32,12 @@ def receipt(job):
         scalar = dict(cases=[dict(role="production", name="bias", outcome=result, passed=True),
                              dict(role="mutation", name="bad_bias", outcome="violated", passed=True)],
                       outcomes={result: 1, "violated": 1})
-        selected = dict(whole_driver="unproved", space=SPACE, scalar=scalar, progress=progress, builds=builds,
+        objects = {"source-object/" + p: dict(kind="rust-source-object", profile=p, machine="checked",
+                                              linkage="unproved", premises=["ABI"], claims={
+                                                  "scylla::client::driver_config::positive_timeout": {},
+                                                  "scylla::routing::sharding::bias_token": {}})
+                   for p in ("dev", "release")}
+        selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
                         decoder_requests=[0, 1, 2],
                         handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
     elif job == "matrix":
@@ -70,6 +75,15 @@ class DriverGate(unittest.TestCase):
         self.assertFalse(report["selected_passed"])
         self.assertIn(reason, markdown(report))
         write(path, receipt(job))
+
+    def test_object_profiles_and_linkage(self):
+        def release(row):
+            return row["selection"]["projects"]["source-object/release"]
+        for mutation in (lambda r: release(r).update(profile="dev"),
+                         lambda r: release(r).update(linkage="checked"),
+                         lambda r: release(r)["claims"].pop("scylla::routing::sharding::bias_token"),
+                         lambda r: r["selection"]["projects"].pop("source-object/release")):
+            self.verify("full", mutation, "missing release object transfer")
 
     def test_positive_selected_never_promotes_the_workspace(self):
         result = consolidate("full", self.root, BINDING)
