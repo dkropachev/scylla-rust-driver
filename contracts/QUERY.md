@@ -5,7 +5,7 @@ These contracts start with the arguments of `Session::query_unpaged`,
 `execute_bound_unpaged`, `execute_bound_single_page` and `batch`.
 They end with a result, a local or remote error, or a dropped future.
 Automatic paging shares the response filter and wire builders. Its
-continuation loop and row delivery require a separate paging argument.
+continuation loop and row delivery have a separate [paging proof](PAGING.md).
 
 ## What reaches a connection
 

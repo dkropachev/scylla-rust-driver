@@ -28,6 +28,7 @@ from retry_accounting import verify_retry
 from execution_limits import verify_limits
 from completion import verify_completion
 from query import verify_query
+from paging import verify_paging
 from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
@@ -137,6 +138,10 @@ def save_summary(root, summary):
         lines += ["", "## Query execution", "",
                   f"The [query binding](query/binding.json) covers {summary['query']['claims']} conditional laws.",
                   "See the [safety model](query/model/report.json) and separate completion transfers.", ""]
+    if "paging" in summary:
+        lines += ["", "## Automatic paging", "",
+                  f"The [pager binding](paging/binding.json) covers {summary['paging']['claims']} conditional laws.",
+                  "See the [FIFO proof](paging/model/report.json) and [traversal proof](paging/progress/report.json).", ""]
     if "callback" in summary:
         callback = summary["callback"]
         lines += ["", "## Retry callback", ""]
@@ -350,6 +355,10 @@ def main():
     write(root / "query/binding.json", query)
     summary["query"] = query
     print("query execution", query["claims"], "laws", len(query["mutations"]), "source controls", flush=True)
+    paging = verify_paging(driver, cql, attempts, query, lock, root / "paging", tools)
+    write(root / "paging/binding.json", paging)
+    summary["paging"] = paging
+    print("automatic paging", paging["claims"], "laws", len(paging["mutations"]), "source controls", flush=True)
     summary["callback"] = verify_callback(bundle, lock, root, tools, summary["async_progress"])
     print("fallthrough callback", summary["callback"]["passed"], flush=True)
     save_summary(root, summary)
@@ -456,7 +465,8 @@ def main():
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
-                and retirement["passed"] and limits["passed"] and attempts["passed"] and completion["passed"] and query["passed"]
+                and retirement["passed"] and limits["passed"] and attempts["passed"] and completion["passed"]
+                and query["passed"] and paging["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]
