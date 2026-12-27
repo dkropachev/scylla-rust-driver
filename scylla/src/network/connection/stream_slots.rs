@@ -147,8 +147,8 @@ impl StreamSlots {
         }
     }
 
-    /// Allocates a stream id for `request` and sends it, or returns `None` if
-    /// all stream ids are in use.
+    /// Allocates a stream id for `request` and sends it, or returns `None`
+    /// if a complete scan finds no id it can claim.
     // `#[inline]`, like `ResponseFuture::poll`, so that the request path in
     // `connection` can inline it from another codegen unit.
     #[inline]
@@ -165,17 +165,20 @@ impl StreamSlots {
         })
     }
 
-    /// Allocates a stream id, or returns `None` if all are in use.
+    /// Allocates a stream id in one pass. A concurrent release can make an
+    /// id available after the scan has already ruled it out.
     fn allocate(&self) -> Option<AllocatedStream<'_>> {
         for (block_index, block) in self.used.iter().enumerate() {
             let mut used = block.load(atomic::Ordering::Relaxed);
             while used != u64::MAX {
                 let offset = used.trailing_ones();
                 let bit = stream_mask(offset);
+                #[cfg(test)]
+                tests::allocation::before_claim(self, bit);
                 // `Acquire` pairs with the `Release` in `release`, so the previous
                 // owner's reset of the slot happens before this request uses it.
-                used = claim_bit(block, bit);
-                if won_claim(used, bit) {
+                let previous = claim_bit(block, bit);
+                if won_claim(previous, bit) {
                     let id = stream_id(block_index, offset);
                     {
                         let mut state = self.slot(id).lock().unwrap();
@@ -194,6 +197,10 @@ impl StreamSlots {
                     }
                     return Some(AllocatedStream { streams: self, id });
                 }
+                // Remember every id seen in use, including the bit we just lost.
+                // The low run of ones grows on each loss, so we try at most
+                // BLOCK_BITS candidates even if earlier ids are released.
+                used |= previous;
             }
         }
         None
@@ -450,6 +457,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use tokio::sync::mpsc;
 
+    pub(super) mod allocation;
     mod stale_responses;
 
     fn task_response(body: Bytes) -> TaskResponse {

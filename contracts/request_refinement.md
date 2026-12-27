@@ -13,8 +13,9 @@ kernel receipts, named premises and counterexamples. The earlier
 | Repoll | Resolution of the live wait | An active poll consumes Ready, or the pending wait is woken and polled again | Lock acquisition, delivery, scheduling |
 
 The response claim starts after submission. A permanently full channel can
-prevent reaching it. A permit holder can still lose successive bitmap races
-or return an allocation error. No claim promises a successful allocation.
+prevent reaching it. The [bounded scan](README.md#bounded-stream-allocation)
+after admission can return an allocation error under contention. A slot
+claim still needs lock service before the request can be sent.
 Repoll has no network or queue premise. A peer that never responds may leave
 the waiter unresolved forever.
 

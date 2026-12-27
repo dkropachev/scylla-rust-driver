@@ -594,8 +594,8 @@ copies of the ordinary compiler graphs.
 The allocation check considers every possible full prefix of the bitmap
 and every first zero in the next word. With no competing changes a non-full
 word wins that bit. A full scan returns None. With concurrent releases
-the scan can observe different words full at different times. It supplies
-no atomic snapshot or starvation guarantee. The stable exhaustion test
+the mask can exclude IDs that have already become available. It supplies
+no atomic snapshot. The stable exhaustion test
 fills all 32768 slots and checks late responses at segment boundaries.
 
 The submission check follows the allocated ID into the outgoing frame,
@@ -780,3 +780,74 @@ through a full channel. They replace the current task's waker, select a ready
 branch while dropping its waiting sibling, and join a request observing
 receiver closure. These cancellation scenarios are separate from the live
 outer-call proof.
+
+## Bounded stream allocation
+
+Both immediate and queued channel permits enter the same synchronous
+bitmap search. On a lost claim the search remembers the union of the local
+mask and the word observed by the acquiring fetch-or. A loss establishes
+that the selected bit was already set. All lower bits were set in the local
+mask. The first clear bit therefore moves strictly right, even if another
+thread releases every earlier ID.
+
+[Allocation.antt](Allocation.antt) assigns 65 units to each remaining word
+and subtracts the low occupied prefix of the current mask. A claim attempt,
+word advance or final exhaustion costs one transition. Every prefix fits
+33,280 transitions, including at most 32,768 claims. The proof applies to
+each scan separately. It assumes that enabled operations finish and the
+caller continues running. It requires no interval free of competing claims.
+The bound excludes queue waiting, lock acquisition, slot initialization,
+sending and the response wait. Those still require their own service,
+resource, publication and cleanup premises.
+
+The ordinary compiler path check binds the mask update and both inputs to
+the retry backedge. The request checks establish the first-zero selection,
+the atomic winner test, unique slot ownership through release, and both
+permit continuations. The scalar and publication checks remain required.
+The model receipts and the source binding are separate in the check output.
+
+* A free bit observed clear in every sampled mask through its claim
+  guarantees a winner unless the search already succeeded. In particular,
+  a quiescent scan must see earlier releases for this guarantee. Each
+  successful fetch-or selects a unique owner until release resets that bit.
+* Exhaustion, including losing all observed opportunities, returns
+  `UnableToAllocStreamId`. Both the permit and request drop without sending.
+  A racing release can leave an available ID at return.
+* Closure before admission follows the existing channel error path.
+  A claim racing teardown still follows the slot lock and publication
+  fences. Registration observing closure installs the stored failure.
+  Otherwise a racing scan observes the registration or a response wins.
+
+The earlier recurrence replaced the mask on a loss. Two IDs can alternate
+between free and occupied while other callers complete. Each new attempt
+then loses the other ID. The `alternating` theorem checks both losses,
+and `no_service` shows why an unscheduled caller has no completion bound.
+The integration check also restores the old recurrence in the compiler
+graph and requires rejection. The deterministic runtime test stops the old
+loop on attempt 65 and observes exactly two losses and restored channel
+capacity on the bounded implementation.
+
+Run the focused tests and local measurement from a locked checkout.
+
+```sh
+cargo +1.98.1 test --locked -p scylla --lib stream_slots
+cargo +1.98.1 test --locked --release -p scylla --lib measure_stream_allocator -- --ignored --nocapture
+```
+
+Twenty alternating runs per version on this host used the same test hook
+and 100,000 iterations per worker. Throughput includes completion and
+release. Latencies time allocation only. These are medians of the runs.
+
+| Workers | Search | Million operations/s | p50 ns | p99 ns |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Previous | 12.95 | 30 | 41 |
+| 1 | Bounded | 12.85 | 30 | 41 |
+| 4 | Previous | 12.26 | 130 | 546 |
+| 4 | Bounded | 10.72 | 130 | 551 |
+
+The four-worker median throughput was 12.6% lower with the bounded scan.
+The middle half of measurements spanned 9.78 to 14.16 million operations/s
+before the change and 10.38 to 11.18 million afterward. The measurements
+include scheduling variation on a shared host, so they cannot isolate
+the cost of the additional local OR on a loss. The test hook compiles out
+of production.
