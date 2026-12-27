@@ -622,6 +622,7 @@ mod tests {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: tokio::sync::Notify::new(),
+            compression: std::sync::OnceLock::new(),
         });
         let mut guard = RouterGuard {
             router_handle: router.clone(),
@@ -903,6 +904,7 @@ mod tests {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: tokio::sync::Notify::new(),
+            compression: std::sync::OnceLock::new(),
         });
         let mut guard = RouterGuard {
             router_handle: router.clone(),

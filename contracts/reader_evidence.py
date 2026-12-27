@@ -83,6 +83,9 @@ def _frame(path, frame):
     # their defining Rust expressions in reader_paths.
     length = path.call("core", "core::num::<impl u32>::from_be_bytes", ("opaque", 24, "assignment", 16))
     size = ("cast", "u32 as usize", "usize", length)
+    if path.branch(("Gt", size, ("usize", 268435456)), True, False):
+        _returned(path, ("construct", HEADER, "BodyTooLarge", size))
+        return "oversized"
     test = path.core("cmp::PartialEq::eq", ("ref", opcode), ("ref", at(("promoted", frame["def_hash"], 0), "*")))
     void = ("ref", at("byte-string", "*"))
     cast = ("cast", "PointerCoercion(Unsize, Implicit)", "&[u8]")
@@ -176,7 +179,9 @@ def _negative(path, frame, order, response):
     if path.branch(sender, "Some", "None") == "None":
         _restart(path)
         return "no-sender"
-    future = path.call("scylla", EVENT, response, at(FRAME, 3), ("ref", at(sender, "Some", 0, "*")))
+    cell = path.call("std", "std::sync::OnceLock::<T>::get", ("ref", at(FRAME, 3, "*")))
+    codec = path.core("option::Option::<&T>::copied", cell)
+    future = path.call("scylla", EVENT, response, codec, ("ref", at(sender, "Some", 0, "*")))
     outcome = path.poll(future, yields(frame)[1])
     if outcome is None:
         return "event-pending"
@@ -204,7 +209,7 @@ CHECKS = {
     "event": (EVENT, _event, {"send-result", "queue-full", "other-response", "other-malformed",
                               "BodyExtensionsParseError", "CqlResponseParseError"}),
     "frame_decode": ("frame::read_response_frame", _frame, {"header-pending", "header-error", "version",
-                      "client", "opcode", "body-error", "body-pending", "dynamic", "static", "copied"}),
+                      "client", "opcode", "oversized", "body-error", "body-pending", "dynamic", "static", "copied"}),
     "body": ("frame::read_response_body", _body, {"chunk", "eof", "io", "filled", "waiting"}),
 }
 
