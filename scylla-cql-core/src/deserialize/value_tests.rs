@@ -3530,3 +3530,91 @@ fn codec_error_and_sentinel_boundaries() {
     );
     assert_eq!(bytes[0], 23);
 }
+
+#[test]
+fn codec_map_failure_order_and_recovery() {
+    let typ = ColumnType::Collection {
+        frozen: false,
+        typ: CollectionType::Map(
+            Box::new(ColumnType::Native(Int)),
+            Box::new(ColumnType::Native(Int)),
+        ),
+    };
+    // A one-byte key is ill-typed. Its value has a complete header
+    // but only one of the declared four bytes. The raw error wins.
+    let raw = make_bytes(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 4, 9]);
+    let mut map = deserialize::<MapIterator<i32, i32>>(&typ, &raw).unwrap();
+    let error = map.next().unwrap().unwrap_err();
+    assert_matches!(
+        get_deser_err_inner(&error).kind,
+        BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+    );
+    assert_eq!(map.raw_iter.slice.as_slice(), &[0, 0, 0, 4, 9]);
+    assert_eq!(map.len(), 0);
+
+    // Both cells are now complete, but both have the wrong width.
+    // Check key priority and that the next pair can still be decoded.
+    let mut payload = BytesMut::new();
+    payload.put_i32(2);
+    append_bytes(&mut payload, &[8]);
+    append_bytes(&mut payload, &[9]);
+    append_bytes(&mut payload, &i32::MIN.to_be_bytes());
+    append_bytes(&mut payload, &i32::MAX.to_be_bytes());
+    let raw = make_bytes(&payload);
+    let mut map = deserialize::<MapIterator<i32, i32>>(&typ, &raw).unwrap();
+    let error = map.next().unwrap().unwrap_err();
+    assert_matches!(
+        get_deser_err_inner(&error).kind,
+        BuiltinDeserializationErrorKind::MapError(
+            MapDeserializationErrorKind::KeyDeserializationFailed(_)
+        )
+    );
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.next().unwrap().unwrap(), (i32::MIN, i32::MAX));
+    assert!(map.raw_iter.slice.is_empty());
+}
+
+#[test]
+fn codec_udt_field_order_and_absence() {
+    let typ = ColumnType::UserDefinedType {
+        frozen: true,
+        definition: Arc::new(UserDefinedType {
+            keyspace: "ks".into(),
+            name: "point".into(),
+            field_types: ["x", "y", "z"]
+                .map(|name| (name.into(), ColumnType::Native(Int)))
+                .into(),
+        }),
+    };
+    let value = CqlValue::UserDefinedType {
+        keyspace: "ks".into(),
+        name: "point".into(),
+        fields: vec![
+            ("z".into(), Some(CqlValue::Int(3))),
+            ("x".into(), Some(CqlValue::Int(1))),
+        ],
+    };
+    let bytes = serialize(&typ, &value);
+    assert_eq!(
+        &bytes[..],
+        &[20_i32, 4, 1, -1, 4, 3].map(i32::to_be_bytes).concat()
+    );
+    let decoded = deserialize::<CqlValue>(&typ, &bytes).unwrap();
+    assert_eq!(
+        decoded.as_udt().unwrap(),
+        &[
+            ("x".into(), Some(CqlValue::Int(1))),
+            ("y".into(), None),
+            ("z".into(), Some(CqlValue::Int(3))),
+        ]
+    );
+
+    let shortened = make_bytes(&bytes[4..16]);
+    let mut fields = deserialize::<super::UdtIterator>(&typ, &shortened).unwrap();
+    assert!(matches!(fields.next().unwrap().1, Ok(Some(Some(_)))));
+    assert!(matches!(fields.next().unwrap().1, Ok(Some(None))));
+    assert!(matches!(fields.next().unwrap().1, Ok(None)));
+    let truncated = make_bytes(&bytes[4..17]);
+    let mut fields = deserialize::<super::UdtIterator>(&typ, &truncated).unwrap();
+    assert!(fields.nth(2).unwrap().1.is_err());
+}
