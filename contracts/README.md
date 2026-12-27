@@ -483,8 +483,9 @@ the mutable reservation call and the zero test, the original task set
 through pushes and selection, and the fused timer through reset. It
 also checks immediate return, ignored errors, setting the budget to
 zero after plan exhaustion and both final emptiness tests. Calls remain
-symbolic. The select closure, repeated poll invariants, task accounting
-and runtime premises of the temporal theorem remain open.
+symbolic. [Repeated selection](speculation_refinement.md) and
+[finite retry accounting](RETRY.md) check the closure, saved state,
+termination and task counts under explicit runtime premises.
 
 The bounded job also checks normal paths after the guarded take in
 `StreamSlots::complete`. It binds the derived Free default, checks that
