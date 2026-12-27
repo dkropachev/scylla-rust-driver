@@ -67,6 +67,42 @@ still trusts the MIR projection, library semantics, callback contracts and
 the reviewed adapters. A conditional model law covers only the stated
 projection of a public promise.
 
+## Structured value transfers
+
+[Structured laws](structured_values.py) run for each selected profile and
+feature set. Read `structured-dev/spec.json` or `structured-release/spec.json`
+beside the ledger. Look up the definition ID under `claims`. The matching
+report names the theorem for that identity. The certificate includes every
+selected transfer and both AnTT kernels check it. Validation regenerates
+the project in a fresh directory, repeats both checks and compares the
+retained certificate, command lines, proof inputs and transcripts.
+
+* A callable tuple or variant constructor has one returning MIR block.
+  The checker compares its declared type and variant, actual aggregate and
+  field moves. For arbitrary opaque values at the argument slots, projecting
+  the constructed fields recovers them in declaration order. A public
+  constructor with this exact law and no dependencies receives conditional
+  source credit. A unit constructor without executable MIR stays open.
+* `NodeAddr::into_inner` returns the active socket address.
+  `Response::into_non_error_response` preserves each success variant and
+  payload, and returns the peer's error through the error arm. The
+  `CqlValue::as_*` methods check the selected field, including the named
+  UDT fields, and return None on every other variant. The checks cover
+  all declared tags and reject a missing arm, invalid downcast, cycle,
+  cleanup, call or exceptional exit.
+* The checker compares both `CqlTimestamp` field bounds, eight request
+  opcodes, four flag values and the default cache capacity with explicit
+  expected values. Integer operands assume rustc constant evaluation.
+  The external providers of timestamp bounds remain separate obligations.
+
+The ledger keeps the original selector in `previous_blocker` and records
+the next obligation in `blocker`. Assumptions include valid initialized
+inputs, Rust ownership, live borrows and authentic compiler observations.
+Private definitions remain visible even without a public witness. Field
+transfer alone leaves borrow validity, full operation laws and emitted
+instances open. The default job checks the selected capture. The full
+job also rebuilds the compiler inventories independently.
+
 ## Read the ledger
 
 Each JSON line identifies a definition, emitted copy, alias, open boundary

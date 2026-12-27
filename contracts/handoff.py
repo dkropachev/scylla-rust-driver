@@ -14,6 +14,7 @@ from handoff_sources import SELECTED, SERIAL, serial_law, sources
 from operation_ledger import CAUSES, reconcile
 from public_api import ROOT, check_bindings
 from scalar_handoff import complete
+from structured_values import prove as prove_structured
 from test_handoff import controls, scalar_controls, serial_control
 
 
@@ -210,6 +211,9 @@ def run(base, all_features, validate):
         evidence = {}
         if not all_features and profile["id"] == "dev":
             evidence, summary["selected"] = verify_prepared(base, output, profile, specs, revision, validate)
+        transfers = prove_structured(profile, specs, output, validate)
+        for key, claims in transfers.items():
+            evidence.setdefault(key, []).extend(claims)
         result = reconcile(profile, specs, evidence, output, validate)
         summary["profiles"].append(result)
         print(output.name, result["id"], "roots", result["roots"], "reachable definitions",

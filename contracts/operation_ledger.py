@@ -8,6 +8,7 @@ from cpp_contracts.rust_frontend.coverage import DependencyGraph
 from cpp_contracts.shared.schema import canonical_digest
 
 from async_paths import require
+from structured_values import remaining
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -158,8 +159,14 @@ def operations(profile, specs, claims):
     roots = specs["roots"]
     require(graph.roots == roots.keys() and len(parent) == profile["reachable_nodes"],
             "public specifications or reachable identities differ")
-    require(claims.keys() <= definitions.keys() & parent.keys(), "proof without a reachable definition")
+    require(claims.keys() <= definitions.keys(), "proof without a definition")
+    # A private constructor can lack a public witness. Its transfer is still
+    # checked, and the obligation to establish its context remains open.
+    for key in claims.keys() - parent.keys():
+        require(len(claims[key]) == 1 and claims[key][0]["property"] == "structured-transfer"
+                and definitions[key]["kind"].startswith("Ctor("), "proof without a reachable definition")
     checked = complete_sources(definitions, roots, claims)
+    invocations = canonical_digest(profile["invocations"])
     aliases = graph.roots - definitions.keys()
     nodes = definitions.keys() | instances.keys() | aliases
     require(parent.keys() <= nodes and len(nodes) == len(definitions) + len(instances) + len(aliases),
@@ -199,7 +206,13 @@ def operations(profile, specs, claims):
                        outcome="unsupported", blocker=blocker, reason=CAUSES[blocker])
         facts = claims.get(key, [])
         outcome = "unproved" if cause == "law" else "unsupported"
-        if key in checked:
+        transfers = [fact for fact in facts if fact.get("property") == "structured-transfer"]
+        if transfers:
+            require(len(transfers) == 1 and not any("covers" in fact for fact in facts),
+                    "unexpected overlapping structured proof")
+            extra["previous_blocker"] = cause
+            cause, outcome, reason = remaining(key, raw, profile["id"], invocations, roots.get(key), transfers[0])
+        elif key in checked:
             cause = None
             reason = "Full source law checked under the listed premises. Boundary and instance obligations remain separate."
             outcome = checked[key]["source_outcome"]
