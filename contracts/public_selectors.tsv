@@ -2207,7 +2207,7 @@ constructor	scylla::cluster::node::KnownNode	Address Hostname	-
 constructor	scylla::cluster::node::NodeAddr	Translatable Untranslatable	-
 constructor	scylla::errors::BadKeyspaceName	Empty IllegalCharacter TooLong	-
 constructor	scylla::errors::BadQuery	PartitionKeyExtraction SerializationError TooManyQueriesInBatchStatement ValuesTooLongForKey	-
-constructor	scylla::errors::BrokenConnectionErrorKind	ChannelError CqlEventHandlingError FrameHeaderParseError KeepaliveRequestError KeepaliveTimeout TooManyOrphanedStreamIds UnexpectedStreamId WriteError	-
+constructor	scylla::errors::BrokenConnectionErrorKind	ChannelError CqlEventHandlingError FrameHeaderParseError KeepaliveRequestError KeepaliveTimeout OrphanLifetimeExceeded TooManyOrphanedStreamIds UnexpectedStreamId WriteError	-
 constructor	scylla::errors::ClusterStateTokenError	Serialization TokenCalculation	-
 constructor	scylla::errors::ConnectionError	BrokenConnection ConnectTimeout ConnectionSetupRequestError IoError NoSourcePortForShard TranslationError UseKeyspaceError	-
 constructor	scylla::errors::ConnectionPoolError	Closed Initializing NodeDisabledByHostFilter	-

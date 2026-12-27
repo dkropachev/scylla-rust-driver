@@ -903,6 +903,10 @@ pub enum BrokenConnectionErrorKind {
     #[error("Too many orphaned stream ids: {0}")]
     TooManyOrphanedStreamIds(u16),
 
+    /// A cancelled request was still awaiting a reply at the lifetime limit.
+    #[error("Orphaned stream reached its lifetime limit of {0:?}")]
+    OrphanLifetimeExceeded(std::time::Duration),
+
     /// Failed to send data via tokio channel. This implies
     /// that connection was probably already broken for some other reason.
     #[error(

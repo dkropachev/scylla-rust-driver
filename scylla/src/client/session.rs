@@ -1547,6 +1547,7 @@ impl Session {
                 .then_some(config.write_coalescing_delay),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: None,
             identity: config.identity,
             session_id,
             background_tasks: background_tasks.clone(),

@@ -24,7 +24,9 @@ def initialization(capacity):
     yield (NONZERO, core("iter::Iterator::map", words, make), core("iter::Iterator::collect", result(1)),
            DEFAULT, local("OrphanageTracker::new"), ("call", "std", "std::sync::Mutex::<T>::new", result(4)),
            ("call", "std", "std::sync::OnceLock::<T>::new"),
-           ("return", ("construct", MODULE + "StreamSlots", "StreamSlots", result(2), result(3), result(5), result(6))))
+           ("call", "std", "std::sync::OnceLock::<T>::new"),
+           ("return", ("construct", MODULE + "StreamSlots", "StreamSlots",
+                       result(2), result(3), result(5), result(6), result(7))))
 
 
 def locate(base):

@@ -12,7 +12,10 @@ def stream_protocol(inventory):
     tasks = {k: ROLES[k] for k in ("send", "submit", "guard", "register", "slots", "resolve", "shutdown",
                                     "allocate", "slot", "clear", "claim_bit", "clear_bit")}
     tasks["cancel"] = "<" + MODULE + DROP
+    tasks["notify"] = MODULE + "StreamSlots::notify_orphan"
+    tasks["deadline"] = MODULE + "StreamSlots::remaining_lifetime"
     locks = {
+        "deadline": {("ref", at(SELF, "*", ".orphans")): "orphan-mutex"},
         "register": {borrow(result(0)): "slot-mutex"},
         "cancel": {borrow(result(0)): "slot-mutex",
                    ("ref", at(SELF, "*", ".streams", "*", ".orphans")): "orphan-mutex"},
@@ -36,6 +39,10 @@ def stream_protocol(inventory):
         "OrphanageTracker::insert", "OrphanageTracker::remove", "StreamSlots::locate",
         "needs_orphan_tracking", "stream_id", "stream_mask", "won_claim")})
     calls.update({
+        ("alloc", "std::collections::BTreeSet::<T, A>::first"): (),
+        ("tokio", "tokio::time::Instant::elapsed"): (),
+        ("core", "std::time::Duration::saturating_sub"): (),
+        ("tokio", "tokio::sync::Notify::notify_one"): ("wake-callback",),
         ("alloc", "std::boxed::Box::<T>::pin"): (),
         ("core", "core::num::<impl u64>::trailing_ones"): (),
         ("core", "core::fmt::rt::Argument::<'_>::new_display"): (),

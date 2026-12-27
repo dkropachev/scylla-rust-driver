@@ -145,6 +145,7 @@ struct RouterConfig {
     write_coalescing_delay: Option<WriteCoalescingDelay>,
     keepalive_interval: Option<Duration>,
     keepalive_timeout: Option<Duration>,
+    orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
     compression: Option<Compression>,
 }
@@ -155,6 +156,7 @@ impl RouterConfig {
             write_coalescing_delay: config.write_coalescing_delay.clone(),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: config.orphan_lifetime,
             event_sender: config
                 .event_sender
                 .as_ref()
@@ -357,6 +359,7 @@ pub(crate) struct ConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
 
     pub(crate) identity: SelfIdentity<'static>,
 
@@ -436,6 +439,7 @@ impl ConnectionConfig {
             write_coalescing_delay: self.write_coalescing_delay.clone(),
             keepalive_interval: self.keepalive_interval,
             keepalive_timeout: self.keepalive_timeout,
+            orphan_lifetime: self.orphan_lifetime,
             tablet_sender,
             identity: self.identity.clone(),
             session_id: self.session_id,
@@ -467,6 +471,7 @@ pub(crate) struct HostConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
     pub(crate) tablet_sender: Option<mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)>>,
 
     pub(crate) identity: SelfIdentity<'static>,
@@ -498,6 +503,7 @@ impl Default for HostConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             tablet_sender: None,
 
@@ -535,6 +541,7 @@ impl Default for ConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             identity: SelfIdentity::default(),
 
@@ -1748,7 +1755,7 @@ impl Connection {
             &mut guard.receiver,
             write_coalescing_delay,
         );
-        let o = Self::orphaner(streams);
+        let o = Self::orphaner(streams, config.orphan_lifetime);
 
         // Unlike `try_join!`, this gives each future its own waker, so a wakeup
         // polls only the futures that were woken. Reads and writes then don't
@@ -1881,10 +1888,26 @@ impl Connection {
         Ok(())
     }
 
+    async fn orphaner(
+        streams: &StreamSlots,
+        orphan_lifetime: Option<Duration>,
+    ) -> Result<(), BrokenConnectionError> {
+        let count = Self::count_old_orphans(streams);
+        match orphan_lifetime {
+            None => count.await,
+            Some(limit) => {
+                // Both monitors run until they fail. Either error tears down
+                // the connection, never an individual unresolved stream.
+                futures::future::try_join(count, streams.expire_orphan(limit)).await?;
+                Ok(())
+            }
+        }
+    }
+
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
-    async fn orphaner(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
+    async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
         let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
         loop {
             interval.tick().await;
