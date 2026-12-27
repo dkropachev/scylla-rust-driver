@@ -1,7 +1,8 @@
-"""Inject changes into production MIR and LLVM while retaining source and contracts."""
+"""Inject changes into production MIR, LLVM and ELF while retaining source and contracts."""
 
 from copy import deepcopy
 from pathlib import Path
+import hashlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from cpp_contracts.rust_frontend import extract_rust_shared_input
 from cpp_contracts.rust_frontend.extract import REPO_ROOT
 from cpp_contracts.rust_frontend.preservation import derive_preservation
 from cpp_contracts.verification.preservation import verify_preservation
+from scalar_machine import release_sites
 from scalar_preservation import HELPERS, ROOT, TOOLS, check_llvm_targets
 
 
@@ -22,25 +24,31 @@ class ProductionControls(unittest.TestCase):
         cls.bundles = {
             profile: extract_rust_shared_input(
                 ROOT / "Cargo.toml", package="scylla", profile=profile, panic="unwind",
-                preservation_roots=list(HELPERS.values()), codegen=True, llvm=True,
+                preservation_roots=list(HELPERS.values()), codegen=True, llvm=True, machine=True,
                 target_dir=ROOT / "build/preservation-target" / profile,
             ) for profile in ("dev", "release")
         }
 
-    def check_mutation(self, area, mutate, *, profile="dev", theorem="preserves0", rejection=None, llvm=False):
+    def check_mutation(self, area, mutate, *, profile="dev", theorem="preserves0",
+                       rejection=None, llvm=False, machine=False):
         def changed(*args, **kwargs):
             bundle = deepcopy(self.bundles[profile])
             unit, = [u for u in bundle["profiles"][0]["units"] if u["qualified_name"] == HELPERS[area]]
             trees = unit["source_receipt"]["preservation"]
-            mutate(trees["llvm"] if llvm else trees["mir"]["blocks"] if profile == "dev" else trees["sites"])
+            mutate(trees["llvm"] if llvm or machine else trees["mir"]["blocks"] if profile == "dev" else trees["sites"])
             return bundle
 
+        sites = None
+        if machine and profile == "release":
+            name = HELPERS[area]
+            sites = {name: release_sites(HELPERS)[name]}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / area
             with patch("cpp_contracts.rust_frontend.preservation.extract_rust_shared_input", changed):
                 report = verify_preservation(
                     ROOT / "Cargo.toml", REPO_ROOT / "environment/toolchain.lock.json", output, TOOLS,
-                    package="scylla", roots=[HELPERS[area]], profile=profile, codegen=True, llvm=llvm,
+                    package="scylla", roots=[HELPERS[area]], profile=profile, codegen=True, llvm=llvm or machine,
+                    machine=machine, inline_sites=sites,
                     target_dir=ROOT / "build/preservation-target" / profile,
                 )
             self.assertFalse(report["passed"])
@@ -179,6 +187,33 @@ class ProductionControls(unittest.TestCase):
 
         self.check_mutation("timeout-floor", change, profile="release", llvm=True,
                             rejection="escaping speculative LLVM value")
+
+    def test_changed_object_bytes(self):
+        def replace(symbol, old, new, offset=None):
+            def change(emitted):
+                target, = [e for e in emitted if symbol in e["symbol"]]
+                obj = target["object"]
+                raw = bytearray.fromhex(obj["text"])
+                pos = raw.index(bytes.fromhex(old)) if offset is None else offset
+                stop = pos + len(bytes.fromhex(old))
+                self.assertEqual(raw[pos:stop].hex(), old)
+                raw[pos:stop] = bytes.fromhex(new)
+                obj["text"] = raw.hex()
+                obj["function"]["bytes_sha256"] = hashlib.sha256(raw).hexdigest()
+            return change
+
+        self.check_mutation("timeout-floor", replace("positive_timeout", "4883ff0074", "4883ff0075"),
+                            machine=True, theorem="assembles0")
+        self.check_mutation("token-bias", replace("19with_computed_shard", "80", "40", 0x2F),
+                            machine=True, profile="release", theorem="assemblesInline0r")
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "490f45", "490f44", 0x35C),
+                            machine=True, profile="release", theorem="assemblesInline0r")
+        self.check_mutation("token-bias", replace("18ReplicaSetIterator", "80", "40", 0xFB),
+                            machine=True, profile="release", rejection="inconsistent hoisted constant producers")
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "01", "02", 0x6BD),
+                            machine=True, profile="release", rejection="unexpected interleaved caller store")
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "e8", "e0", 0xCCD),
+                            machine=True, profile="release", rejection="inline spill")
 
 
 if __name__ == "__main__":
