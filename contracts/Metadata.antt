@@ -1,0 +1,300 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from native.Bool use eqb
+from std.Bool use Bool, true, false, false≢true, cond, ◌&&◌, ◌||◌
+from std.Path use ◌≡◌, refl, subst, ap, ◌∙◌
+
+-- Pointwise projection for any host and keyspace. A peer can have no
+-- tokens. Membership in the ring requires a retained peer with tokens.
+pub data Peers : Type 0 where
+  none : Peers
+  peer : ℕ → Bool → Peers → Peers
+
+abbrev listed : ℕ → Peers → Bool
+listed h none = false
+listed h (peer x b ps) = eqb h x || listed h ps
+
+abbrev owns : ℕ → Peers → Bool
+owns h none = false
+owns h (peer x b ps) = (eqb h x && b) || owns h ps
+
+step : (local token ring known : Bool) →
+  (ring ≡ true → known ≡ true) →
+  ((local && token) || ring) ≡ true → (local || known) ≡ true
+step true token ring known ih p = refl
+step false token ring known ih p = ih p
+
+membership : (h : ℕ) → (ps : Peers) → owns h ps ≡ true → listed h ps ≡ true
+membership h none p = p
+membership h (peer x b ps) p =
+  step (eqb h x) b (owns h ps) (listed h ps) (membership h ps) p
+
+pub data Key : Type 0 where
+  missing : Key
+  usable : ℕ → Key
+
+pub data Schema : Type 0 where
+  untouched invalid removed : Schema
+  present : ℕ → Schema
+
+abbrev resolve : Key → Schema → Key
+resolve k untouched = k
+resolve k invalid = k
+resolve k removed = missing
+resolve k (present s) = usable s
+
+pub data View : Type 0 where
+  view : Peers → Peers → Key → Key → View
+
+abbrev assemble : Peers → Key → View
+assemble p k = view p p k k
+
+abbrev Coherent : ℕ → View → Type 0
+Coherent h (view p ring k strategy) =
+  (owns h ring ≡ true → listed h p ≡ true) × (k ≡ strategy)
+
+-- A reader can retain a publication while any number of later updates
+-- occur. Only a single load can select the view for both observations.
+pub data Publication : Type 0 where
+  initial : Peers → Key → Publication
+  replace : Publication → Peers → Schema → Publication
+  patch : Publication → Schema → Publication
+  failed : Publication → Publication
+
+abbrev peers : Publication → Peers
+peers (initial p k) = p
+peers (replace prev p s) = p
+peers (patch prev s) = peers prev
+peers (failed prev) = peers prev
+
+abbrev key : Publication → Key
+key (initial p k) = k
+key (replace prev p s) = resolve (key prev) s
+key (patch prev s) = resolve (key prev) s
+key (failed prev) = key prev
+
+abbrev load : Publication → View
+load history = assemble (peers history) (key history)
+
+pub data Held (v : View) : Publication → Type 0 where
+  read : (p : Publication) → load p ≡ v → Held v p
+  later : {p : Publication} → Held v p → (ps : Peers) → (s : Schema) → Held v (replace p ps s)
+  changed : {p : Publication} → Held v p → (s : Schema) → Held v (patch p s)
+  stale : {p : Publication} → Held v p → Held v (failed p)
+
+abbrev valid : ℕ → View → Bool
+valid h (view p ring k strategy) = cond (owns h ring) (listed h p) true
+
+pub coherent : (h : ℕ) → {v : View} → {p : Publication} → Held v p → Coherent h v
+coherent h (read p e) = subst (λ v. Coherent h v) e (membership h (peers p), refl)
+coherent h (later prev ps s) = coherent h prev
+coherent h (changed prev s) = coherent h prev
+coherent h (stale prev) = coherent h prev
+
+pub retention : (p : Publication) → (ps : Peers) →
+  (load (failed p) ≡ load p) ×
+  (load (replace p ps invalid) ≡ assemble ps (key p)) ×
+  (load (patch p removed) ≡ assemble (peers p) missing)
+retention p ps = (refl, refl, refl)
+
+-- Completed fetches on the current connection mark the candidate stale.
+-- An unmarked candidate can publish but cannot answer a pending request.
+pub data Decision : Type 0 where
+  publish retry publishAndRetry : Decision
+
+abbrev takeover : Bool → Bool → Decision
+takeover true waiting = retry
+takeover false true = publishAndRetry
+takeover false false = publish
+
+abbrev install : Publication → Peers → Schema → Decision → Publication
+install p ps s retry = p
+install p ps s publish = replace p ps s
+install p ps s publishAndRetry = replace p ps s
+
+pub delayed : (p : Publication) → (ps : Peers) → (s : Schema) → (waiting : Bool) →
+  (load (install p ps s (takeover true waiting)) ≡ load p) ×
+  (takeover false true ≡ publishAndRetry)
+delayed p ps s waiting = (refl, refl)
+
+-- Each observed success has a UUID and a flag for the required host.
+-- A broken result denotes exhaustion of just that pool with only broken
+-- connections. Other errors cannot be skipped.
+pub data Answers : Type 0 where
+  end : Answers
+  report : Bool → ℕ → Answers → Answers
+  broken : Answers → Answers
+  hard : Answers → Answers
+
+abbrev found : Answers → Bool
+found end = false
+found (report r x rest) = r || found rest
+found (broken rest) = found rest
+found (hard rest) = found rest
+
+abbrev first : Answers → Key
+first end = missing
+first (report r x rest) = usable x
+first (broken rest) = first rest
+first (hard rest) = first rest
+
+abbrev unanimous : ℕ → Answers → Bool
+unanimous v end = true
+unanimous v (report r x rest) = eqb x v && unanimous v rest
+unanimous v (broken rest) = unanimous v rest
+unanimous v (hard rest) = false
+
+abbrev accepted : Bool → Answers → Key → Key
+accepted gate xs missing = missing
+accepted gate xs (usable v) = cond (gate && unanimous v xs) (usable v) missing
+
+abbrev agreement : Bool → Answers → Key
+agreement required xs = accepted (cond required (found xs) true) xs (first xs)
+
+pub data All (v : ℕ) : Answers → Type 0 where
+  empty : All v end
+  skip : {xs : Answers} → All v xs → All v (broken xs)
+  same : {xs : Answers} → {x : ℕ} → {r : Bool} → eqb x v ≡ true → All v xs → All v (report r x xs)
+
+split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+split false b p = absurd (false≢true p)
+split true b p = (refl, p)
+
+allReports : (v : ℕ) → (xs : Answers) → unanimous v xs ≡ true → All v xs
+allReports v end p = empty
+allReports v (broken xs) p = skip (allReports v xs p)
+allReports v (hard xs) p = absurd (false≢true p)
+allReports v (report r x xs) p =
+  let pair = split (eqb x v) (unanimous v xs) p in
+  same pair.0 (allReports v xs pair.1)
+
+abbrev has : Key → Bool
+has missing = false
+has (usable v) = true
+
+abbrev value : Key → ℕ
+value missing = zero
+value (usable v) = v
+
+verified : (v : ℕ) → (xs : Answers) → (b : Bool) → unanimous v xs ≡ b →
+  has (cond b (usable v) missing) ≡ true →
+  (usable v ≡ cond b (usable v) missing) × (true ≡ true) × All (value (cond b (usable v) missing)) xs
+verified v xs false e p = absurd (false≢true p)
+verified v xs true e p = (refl, refl, allReports v xs e)
+
+checked : (gate : Bool) → (xs : Answers) → (k : Key) → has (accepted gate xs k) ≡ true →
+  (k ≡ accepted gate xs k) × (gate ≡ true) × All (value (accepted gate xs k)) xs
+checked g xs missing h = absurd (false≢true h)
+checked false xs (usable v) h = absurd (false≢true h)
+checked true xs (usable v) h = verified v xs (unanimous v xs) refl h
+
+pub participants : (r : Bool) → (xs : Answers) → has (agreement r xs) ≡ true →
+  (first xs ≡ agreement r xs) × (cond r (found xs) true ≡ true) × All (value (agreement r xs)) xs
+participants r xs = checked (cond r (found xs) true) xs (first xs)
+
+-- The inner retry records its last completed negative observation.
+-- The outer timeout observes that slot, even with a later poll pending.
+pub data Last : Type 0 where
+  noAttempt splitVote : Last
+  transient : ℕ → Last
+
+pub data Result : Type 0 where
+  success error : ℕ → Result
+  timeout : Result
+
+abbrev expire : Last → Result
+expire noAttempt = timeout
+expire splitVote = timeout
+expire (transient e) = error e
+
+pub data Checks : Type 0 where
+  deadline : Checks
+  retryAfter : Last → Checks → Checks
+  fatal agreed : ℕ → Checks
+
+abbrev wait : Last → Checks → Result
+wait last deadline = expire last
+wait last (retryAfter next xs) = wait next xs
+wait last (fatal e) = error e
+wait last (agreed v) = success v
+
+pub data Retries : Type 0 where
+  done : Retries
+  again : Last → Retries → Retries
+
+abbrev prefix : Retries → Checks → Checks
+prefix done rest = rest
+prefix (again next xs) rest = retryAfter next (prefix xs rest)
+
+pub timeout_rule : (xs : Retries) → (last : Last) → (e v : ℕ) →
+  (wait last (prefix xs (retryAfter splitVote deadline)) ≡ timeout) ×
+  (wait last (prefix xs (retryAfter (transient e) deadline)) ≡ error e) ×
+  (wait last (prefix xs (agreed v)) ≡ success v) ×
+  (wait last (prefix xs (fatal e)) ≡ error e)
+timeout_rule done last e v = (refl, refl, refl, refl)
+timeout_rule (again next xs) last e v = timeout_rule xs next e v
+
+-- Model the linearization point and one iteration of the waiters loop.
+-- Each ready full update can contain any finite number of waiters.
+pub data Actions : Type 0 where
+  finish : Actions
+  swap reply : Actions → Actions
+
+abbrev inOrder : Bool → Actions → Bool
+inOrder already finish = true
+inOrder already (swap rest) = inOrder true rest
+inOrder already (reply rest) = already && inOrder already rest
+
+abbrev sendAll : ℕ → Actions
+sendAll zero = finish
+sendAll (suc n) = reply (sendAll n)
+
+pub publication : (n : ℕ) → inOrder false (swap (sendAll n)) ≡ true
+publication zero = refl
+publication (suc n) = publication n
+
+pub early : inOrder false (reply (swap finish)) ≡ false
+early = refl
+
+-- A uniform successful round contains at least one version. Additional
+-- unreachable pools may fail with only broken connections.
+pub data Uniform (v : ℕ) : Answers → Type 0 where
+  stop : Uniform v end
+  lost : {xs : Answers} → Uniform v xs → Uniform v (broken xs)
+  heard : {xs : Answers} → {r : Bool} → Uniform v xs → Uniform v (report r v xs)
+
+right : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+right false b x y = absurd (false≢true x)
+right true b x y = y
+
+consistent : (v : ℕ) → {xs : Answers} → Uniform v xs → unanimous v xs ≡ true
+consistent v stop = refl
+consistent v (lost xs) = consistent v xs
+consistent v (heard xs) = right (eqb v v) _ grind (consistent v xs)
+
+pub stable : (v : ℕ) → (r : Bool) → (xs : Answers) → Uniform v xs →
+  first xs ≡ usable v → cond r (found xs) true ≡ true → agreement r xs ≡ usable v
+stable v r xs uniform start gate =
+  ap (accepted (cond r (found xs) true) xs) start ∙
+  ap (λ b. cond b (usable v) missing) (right _ _ gate (consistent v uniform))
+
+pub missing_host : agreement true (report false 1 (broken end)) ≡ missing
+missing_host = refl
+
+abbrev old : Peers
+old = peer 1 true none
+abbrev new : Peers
+new = peer 2 true none
+
+pub mixed : valid 1 (view new old (usable 1) (usable 1)) ≡ false
+mixed = refl
+pub discarded : key (patch (initial old (usable 7)) invalid) ≡ usable 7
+discarded = refl
+pub rollback : listed 1 (peers (install (initial new missing) old untouched publish)) ≡ true
+rollback = refl
+pub ignored : (agreement false (report false 1 (report false 2 end)) ≡ missing) ×
+  (agreement false (report false 1 end) ≡ usable 1) ×
+  (agreement true (report false 1 (broken end)) ≡ missing) ×
+  (agreement false (report false 1 (hard end)) ≡ missing)
+ignored = (refl, refl, refl, refl)
+pub lost_error : wait noAttempt (retryAfter (transient 2) (retryAfter splitVote deadline)) ≡ timeout
+lost_error = refl

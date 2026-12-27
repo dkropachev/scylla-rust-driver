@@ -138,6 +138,12 @@ typed-tree translation and core arithmetic assumptions. It ends at
 `mir_drops_elaborated_and_const_checked`. The caller conversions, async
 progress and executable semantics remain outside this claim.
 
+## Cluster metadata
+
+[Metadata snapshots and schema agreement](METADATA.md) covers retained
+routing views, overlapping full and partial updates, refresh responses,
+observed schema versions and convergence before a deadline.
+
 ## Routing arithmetic
 
 [Partition placement](PLACEMENT.md) follows the encoded key through
