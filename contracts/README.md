@@ -114,7 +114,7 @@ suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
 
-### Source to MIR preservation
+### Preservation through optimized LLVM IR
 
 Run the following commands under the same mounts in the pinned image.
 They also run after the public operation and CQL checks in source and full CI.
@@ -122,21 +122,54 @@ They also run after the public operation and CQL checks in source and full CI.
 ```sh
 cd /driver
 export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
-python3 contracts/scalar_preservation.py build/check/source-mir --verifier /workspace
+python3 contracts/scalar_preservation.py build/check/source-llvm --verifier /workspace
 python3 contracts/test_scalar_preservation.py
 ```
 
-The first command checks both helpers with their production inline contracts
-in dev and release. It requires the same source definitions, the reviewed
-unsigned 64-bit laws and successful replay through both AnTT kernels.
-The reports retain independent typed source trees and drop-elaborated MIR,
-their checked execution relation and proof logs. Reversing the timeout
-branch or changing only the MIR bias must fail the preservation theorem.
+The first command uses real dev and release Cargo builds. It requires the
+same production definitions, unsigned 64-bit contracts and successful
+replay through both AnTT kernels. The reports include typed source,
+drop-elaborated MIR, the optimized `instance_mir` query, codegen partitions,
+settings, emitted LLVM bodies, selected SSA intervals and proofs. Both
+helpers have standalone LLVM definitions in dev. The release proof keeps
+production inlining and local ThinLTO enabled.
 
-The relation covers every input bit pattern under the pinned Rust frontend,
-typed-tree translation and core arithmetic assumptions. It ends at
-`mir_drops_elaborated_and_const_checked`. The caller conversions, async
-progress and executable semantics remain outside this claim.
+* The release token bias reaches the shift in
+  `routing::locator::with_computed_shard`. Check the actual inlined addition
+  against both its input MIR and the source for every input bit pattern.
+  The optimized LLVM uses XOR. The gate checks the original transfer,
+  six additional copies in two generic `choose` instantiations and five
+  more in the two replica iterators. Each copy must use the expected
+  live input and hand off the verified value to its shift.
+* Five timeout scopes in four `DriverConfigReporter` methods reach the
+  connection, control plane, request defaults and exponential reconnection
+  reports. Check each dynamic input and the edge specialized for
+  `u64::MAX`. Both paths must deliver the same local to the same join. The
+  normal continuation must carry it unchanged to the reviewed report field.
+  In LLVM the four methods inline further into `report`. The proof checks
+  the emitted comparisons and both selects, including the saturated arm
+  that masks a speculative narrowing. The gate binds each actual store
+  operand to its reviewed stack destination, following matching value
+  and destination phi edges when necessary.
+
+The second command mutates compiler observations while retaining the
+source and contracts. It checks the original dev mutations, wrong inlined
+constants, a misfolded timeout, a missing site, a bypass redirected to
+itself and a lost consumer operand. LLVM controls change a wrapping flag,
+a bias copy, the saturated result, a comparison, a truncation promise,
+the copy inventory and a report field offset. Source and full CI both run
+these checks.
+
+The theorem covers transfers from the observed scalar inputs to the live
+outputs in the selected scopes. It trusts rustc's type checks, partition
+and source-scope attribution, the LLVM inline identities, typed adapters
+and core arithmetic. At every release interval, caller-supplied token bits,
+shift-count byte, seconds and subsecond word must be defined and free of
+poison. The mask bounds an already defined byte. The proof does not establish
+these facts about caller loads or return values. The release theorem ends at the consumer operand.
+It excludes caller memory operations, serialization, progress, downstream
+instantiations and native code. See the verifier's `docs/rust-llvm.md`
+at `contracts/verifier.rev`.
 
 ## Routing arithmetic
 
