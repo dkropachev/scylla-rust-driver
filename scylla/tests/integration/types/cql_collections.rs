@@ -17,12 +17,15 @@ use std::str::FromStr as _;
 use uuid::Uuid;
 
 async fn connect() -> Session {
-    let session = create_new_session_builder().build().await.unwrap();
+    let session = super::session_for_overwrites().await;
+    use_new_keyspace(&session).await;
+    session
+}
+
+async fn use_new_keyspace(session: &Session) {
     let ks = unique_keyspace_name();
     session.ddl(format!("CREATE KEYSPACE IF NOT EXISTS {ks} WITH REPLICATION = {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}")).await.unwrap();
     session.use_keyspace(ks, false).await.unwrap();
-
-    session
 }
 
 async fn create_table(session: &Session, table_name: &str, value_type: &str) {
@@ -261,7 +264,8 @@ async fn test_cql_tuple() {
 #[tokio::test]
 async fn test_alter_column_add_field_to_tuple() {
     setup_tracing();
-    let session: Session = connect().await;
+    let session = create_new_session_builder().build().await.unwrap();
+    use_new_keyspace(&session).await;
 
     let table_name: &str = "test_cql_tuple_alter_tab";
     create_table(&session, table_name, "tuple<int, int>").await;
