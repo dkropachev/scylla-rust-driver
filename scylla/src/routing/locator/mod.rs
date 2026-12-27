@@ -643,20 +643,19 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 datacenter_idx,
                 datacenter_repfactors,
             } => {
-                if let Some(replica) = replicas.get(*replicas_idx) {
-                    *replicas_idx += 1;
-                    Some(with_computed_shard(replica, self.token))
-                } else if let Some(datacenter) = locator.datacenters.get(*datacenter_idx + 1) {
+                // An arbitrarily long run of zero-factor datacenters
+                // must consume ring entries without recursing.
+                loop {
+                    if let Some(replica) = replicas.get(*replicas_idx) {
+                        *replicas_idx += 1;
+                        return Some(with_computed_shard(replica, self.token));
+                    }
+                    let datacenter = locator.datacenters.get(*datacenter_idx + 1)?;
                     *datacenter_idx += 1;
                     *replicas_idx = 0;
-
                     let repfactor = *datacenter_repfactors.get(datacenter).unwrap_or(&0);
                     *replicas =
                         locator.get_network_strategy_replicas(*token, datacenter, repfactor);
-
-                    self.next()
-                } else {
-                    None
                 }
             }
         }
@@ -688,17 +687,14 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 token: _,
                 datacenter_idx,
             } => {
-                let yielded_previous_dcs: usize = locator.datacenter_names()[0..*datacenter_idx]
+                let left_current_dc = replicas.len() - replicas_idx;
+                // Sum only the untouched datacenters. A configured factor
+                // can exceed the actual number of distinct hosts.
+                let upper = locator.datacenter_names()[*datacenter_idx + 1..]
                     .iter()
                     .filter_map(|name| datacenter_repfactors.get(name))
-                    .sum();
-                let yielded: usize = yielded_previous_dcs + replicas_idx;
-                let left_current_dc = replicas.len() - replicas_idx;
-
-                (
-                    left_current_dc,
-                    Some(datacenter_repfactors.values().sum::<usize>() - yielded),
-                )
+                    .try_fold(left_current_dc, |sum, &rf| sum.checked_add(rf));
+                (left_current_dc, upper)
             }
         }
     }
@@ -849,7 +845,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                 for node in nodes_on_ring {
                     // If this node's DC has some replicas in this NTS...
                     if let Some(dc) = &node.datacenter
-                        && datacenter_repfactors.get(dc).is_some()
+                        && datacenter_repfactors.get(dc).is_some_and(|rf| *rf > 0)
                     {
                         // ...then this node must be the primary replica.
                         self.inner = ReplicasOrderedNTSIteratorInner::Picked {
@@ -925,21 +921,19 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
                 datacenter_repfactors,
                 ..
-            } => {
-                // Haven't yielded anything yet; total replicas ≤ sum of all repfactors.
-                let upper: usize = datacenter_repfactors.values().sum();
-                (0, Some(upper))
             }
-            ReplicasOrderedNTSIteratorInner::Picked {
+            | ReplicasOrderedNTSIteratorInner::Picked {
                 datacenter_repfactors,
                 ..
             } => {
-                // Already yielded 1 (the picked node); remaining ≤ sum of repfactors - 1.
-                let upper: usize = datacenter_repfactors
+                let yielded = usize::from(matches!(
+                    self.inner,
+                    ReplicasOrderedNTSIteratorInner::Picked { .. }
+                ));
+                let upper = datacenter_repfactors
                     .values()
-                    .sum::<usize>()
-                    .saturating_sub(1);
-                (0, Some(upper))
+                    .try_fold(0usize, |sum, &rf| sum.checked_add(rf));
+                (0, upper.map(|n| n.saturating_sub(yielded)))
             }
             ReplicasOrderedNTSIteratorInner::ComputedFallback { replicas, idx } => {
                 let remaining = replicas.len() - *idx;

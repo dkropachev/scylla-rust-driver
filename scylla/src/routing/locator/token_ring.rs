@@ -32,13 +32,15 @@ impl<ElemT> TokenRing<ElemT> {
     /// The iterator traverses the whole ring in the direction of increasing tokens.
     /// After reaching the maximum token it wraps around and continues from the lowest one.
     /// The iterator visits each member once, it doesn't have infinite length.
+    /// Equal endpoints retain their order in this snapshot. A token matching
+    /// several endpoints starts at the first of them.
     pub fn ring_range_full(&self, token: Token) -> impl Iterator<Item = &(Token, ElemT)> {
-        let binary_search_index: usize = match self.ring.binary_search_by(|e| e.0.cmp(&token)) {
-            Ok(exact_match_index) => exact_match_index,
-            Err(first_greater_index) => first_greater_index,
-        };
+        // Keep the same first owner in the global, filtered and precomputed
+        // rings even when a snapshot contains coincident endpoints. The
+        // stable sort preserves their order within this snapshot.
+        let start = self.ring.partition_point(|e| e.0 < token);
 
-        self.ring[binary_search_index..]
+        self.ring[start..]
             .iter()
             .chain(self.ring.iter())
             .take(self.ring.len())

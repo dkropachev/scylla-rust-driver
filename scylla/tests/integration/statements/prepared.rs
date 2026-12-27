@@ -962,3 +962,84 @@ async fn test_preparation_logic() {
         Err(err) => panic!("{}", err),
     }
 }
+
+#[tokio::test]
+async fn reordered_composite_key_routes_to_the_server_token() {
+    setup_tracing();
+    let session = create_new_session_builder().build().await.unwrap();
+    let ks = unique_keyspace_name();
+    session.ddl(format!("CREATE KEYSPACE {ks} WITH REPLICATION = {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}")).await.unwrap();
+    session
+        .ddl(format!(
+            "CREATE TABLE {ks}.placement (a int, b blob, v int, PRIMARY KEY ((a,b)))"
+        ))
+        .await
+        .unwrap();
+    session.await_schema_agreement().await.unwrap();
+    session.refresh_metadata().await.unwrap();
+    let insert = session
+        .prepare(format!("INSERT INTO {ks}.placement (b,v,a) VALUES (?,?,?)"))
+        .await
+        .unwrap();
+    let read = session
+        .prepare(format!(
+            "SELECT token(a,b) FROM {ks}.placement WHERE b = ? AND a = ?"
+        ))
+        .await
+        .unwrap();
+
+    for len in [1usize, 5, 6, 7, 15, 16, 17, 255, 256] {
+        // The four-byte int and two length/suffix pairs contribute ten bytes.
+        // The 5/6/7-byte cases straddle the first 16-byte block.
+        let a = -17_i32;
+        let b = vec![0x81_u8; len];
+        let values = (&b, 23_i32, a);
+        let mut expected = vec![0, 4, 255, 255, 255, 239, 0];
+        expected.extend(u16::try_from(len).unwrap().to_be_bytes());
+        expected.extend_from_slice(&b);
+        expected.push(0);
+        assert_eq!(
+            insert.compute_partition_key(&values).unwrap().as_ref(),
+            expected.as_slice()
+        );
+        session.execute_unpaged(&insert, values).await.unwrap();
+        let (server,) = session
+            .execute_unpaged(&read, (&b, a))
+            .await
+            .unwrap()
+            .into_rows_result()
+            .unwrap()
+            .single_row::<(i64,)>()
+            .unwrap();
+        let token = Token::new(server);
+        assert_eq!(insert.calculate_token(&values).unwrap(), Some(token));
+        assert_eq!(read.calculate_token(&(&b, a)).unwrap(), Some(token));
+        let state = session.get_cluster_state();
+        assert_eq!(
+            state.compute_token(&ks, "placement", &(a, &b)).unwrap(),
+            token
+        );
+        assert_eq!(
+            state.get_endpoints(&ks, "placement", &(a, &b)).unwrap(),
+            state
+                .try_get_token_endpoints(&ks, "placement", token)
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn composite_token_and_shard_match_partitioning_vector() {
+    use scylla::routing::partitioner::{CDCPartitioner, Murmur3Partitioner, Partitioner};
+    use scylla::routing::{ShardCount, Sharder};
+
+    setup_tracing();
+    let key = [
+        0, 4, 255, 255, 255, 239, 0, 0, 8, 129, 129, 129, 129, 129, 129, 129, 129, 0,
+    ];
+    let token = Murmur3Partitioner.hash_one(&key);
+    assert_eq!(token.value(), -4_364_077_770_776_998_647);
+    assert_eq!(CDCPartitioner.hash_one(&key).value(), 1_407_374_882_439_168);
+    let sharder = Sharder::new(ShardCount::new(7).unwrap(), 1);
+    assert_eq!(sharder.shard_of(token), 3);
+}
