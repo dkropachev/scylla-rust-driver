@@ -470,10 +470,35 @@ async fn test_caching_session_statement_cache() {
 /// publication of an older miss races the completion of USE.
 #[tokio::test]
 async fn prepared_cache_identity_across_keyspaces_and_targets() {
-    use scylla::statement::Statement;
-
     setup_tracing();
-    let session = create_new_session_builder().build().await.unwrap();
+    let result = test_with_3_node_cluster(
+        scylla_proxy::ShardAwareness::QueryNode,
+        async move |uris, translation, mut proxy| {
+            let session = SessionBuilder::new()
+                .known_node(uris[0].as_str())
+                .address_translator(Arc::new(translation))
+                .build()
+                .await
+                .unwrap();
+            wait_until_all_shards_are_connected(&session).await;
+            check_cache_identity(session, &mut proxy).await;
+            proxy
+        },
+    )
+    .await;
+    match result {
+        Ok(()) | Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(err) => panic!("{err}"),
+    }
+}
+
+async fn check_cache_identity(
+    session: scylla::client::session::Session,
+    proxy: &mut scylla_proxy::RunningProxy,
+) {
+    use scylla::statement::Statement;
+    use scylla_proxy::{ResponseOpcode, ResponseReaction, ResponseRule};
+
     let spaces = [unique_keyspace_name(), unique_keyspace_name()];
     for (i, ks) in spaces.iter().enumerate() {
         session.ddl(format!(
@@ -540,19 +565,45 @@ async fn prepared_cache_identity_across_keyspaces_and_targets() {
     session.use_keyspace(&spaces[1], false).await.unwrap();
     read(select, 1).await;
     read(&qualified, 0).await;
-    // Submit an actual miss against space 1. Do not drive its completion
-    // until space 0 is active. It cannot install a hit in space 0.
+
+    // Delay publication in the driver, not preparation at the server. A USE
+    // racing PREPARE on the wire can change the server's statement mapping.
+    // Observe a PREPARED result for the old space from each target before
+    // switching. The caller still cannot publish until we poll it again.
+    let mut responses = Vec::new();
+    for node in &mut proxy.running_nodes {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let prepared = Condition::ResponseOpcode(ResponseOpcode::Result)
+            .and(Condition::not(Condition::ConnectionRegisteredAnyEvent))
+            .and(Condition::BodyContainsCaseSensitive(
+                spaces[1].as_bytes().into(),
+            ));
+        node.change_response_rules(Some(vec![ResponseRule(
+            prepared,
+            ResponseReaction::noop().with_feedback_when_performed(tx),
+        )]));
+        responses.push(rx);
+    }
     let delayed = Statement::new(format!("{select} "));
     let mut miss = std::pin::pin!(cache.add_prepared_statement(&delayed));
     assert!(futures::poll!(&mut miss).is_pending());
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        for mut rx in responses {
+            let (reply, _) = rx.recv().await.expect("proxy stopped before PREPARED");
+            assert!(
+                reply.body.starts_with(&4_i32.to_be_bytes()),
+                "expected PREPARED"
+            );
+        }
+    })
+    .await
+    .expect("missing PREPARED response before USE");
+    for node in &mut proxy.running_nodes {
+        node.change_response_rules(None);
+    }
     session.use_keyspace(&spaces[0], false).await.unwrap();
-    // A concurrent switch may split the prepare responses across spaces.
-    assert!(matches!(
-        miss.await,
-        Ok(_)
-            | Err(scylla::errors::PrepareError::PreparedStatementIdsMismatch
-                | scylla::errors::PrepareError::PreparedMetadataMismatch)
-    ));
+    let old = miss.await.unwrap();
+    assert_eq!(old.get_keyspace_name(), Some(spaces[1].as_str()));
     read(&delayed.contents, 0).await;
 
     // Two lookups start before either can publish. Keep a bound handle
