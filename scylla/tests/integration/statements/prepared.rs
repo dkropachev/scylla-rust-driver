@@ -1026,6 +1026,8 @@ async fn reordered_composite_key_routes_to_the_server_token() {
                 .unwrap()
         );
     }
+
+    session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
 }
 
 #[test]
