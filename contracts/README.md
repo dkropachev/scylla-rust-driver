@@ -162,19 +162,22 @@ constants, a misfolded timeout, a missing site, a bypass redirected to
 itself and a lost consumer operand. LLVM controls change a wrapping flag,
 a bias copy, the saturated result, a comparison, a truncation promise,
 the copy inventory and a report field offset. Machine controls change
-the dev conditional branch, an inlined XOR mask, a timeout conditional
-move and a spill address. Source and full CI both run these checks.
+the dev conditional branch, inlined XOR masks, register copies, a timeout
+conditional move, a caller store and both spill addresses. Source and
+full CI both run these checks.
 
 The machine check reads each rustc archive twice, using the same codegen
 units as the LLVM proof. It covers both standalone dev functions under
 the System V integer ABI. In release, `scalar_machine.py` names the
 function-relative byte intervals and live locations for all 12 token
 inputs and five timeout values. The iterators share machine tails. The
-gate checks both possible producers of the hoisted mask for the second
-iterator input. The token enters at the XOR after the constant load.
-Two interleaved caller stores must retain their exact offsets and values. One
-timeout is split across report construction, requiring the value in
-`rbx` and the aligned private spill at `rsp+232` to survive the gap.
+gate checks both possible producers of the hoisted mask on each chained
+`choose` path. The plain `choose` and iterator paths transfer the mask
+through a checked register copy before the token arrives at the XOR.
+Two interleaved caller stores must retain their exact offsets and values.
+One timeout is split across report construction. Its floor and saturation
+mask must survive the gap in aligned private spills at `rsp+48` and
+`rsp+256`, respectively.
 The verifier decodes every selected interval and compares its execution
 with the corresponding LLVM transfer for all admitted values. A changed
 register map, missing site or overlapping relocation fails the gate.
@@ -453,7 +456,12 @@ The final four measurements alternate stable `cargo check` runs with the
 attributes present, removed, removed and present. All use the same warmed
 dependencies and force a rebuild of the driver crate. The proc macro stays
 in the dependency graph. These observations measure the marginal compilation
-cost of applying the annotations. They do not measure application latency.
+cost of applying the annotations. The separate [routing benchmark](routing_cost.rs)
+builds two release examples in that disposable clone and checks identical
+checksums across twelve alternating samples of twenty million calls to
+`Sharder::shard_of`. The signed median delta compares the annotated binary
+with the stripped copy. The samples measure a local arithmetic loop.
+They do not bound request latency or predict cluster performance.
 
 ## Borrowed byte cursor
 
@@ -470,41 +478,20 @@ The existing boundary test also checks pointer identity and error fields.
 
 ## Bounded and scheduled verification
 
-The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
-job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
-select the full combined safety check and the full Rattle benchmark with a 150-minute
-limit per job. The inner timeouts of 25 and 135 minutes leave time for
-setup and artifact upload. The exit code, selected budget and timeout status
-are retained. The jobs keep reports, assumptions, inventory gaps, generated
-obligations, kernel logs and retained verdicts for 14 days. The workflow
-needs the exact verifier commit in `contracts/verifier.rev` to be available
-from `dkropachev/cpp-contracts`. Until it is published, use that revision
-from a local checkout. GitHub schedules run from the fork's default branch
-once the workflow is present there. For larger runs select a runner with
-sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
-Each package and each serial full benchmark phase uses a fresh Bazel workspace. Individual cases use distinct
-fingerprinted targets and share the library build for that run. The old
-isolated workspace per definition used up to 8.3 GiB of scratch per case.
+The [fork workflow](../.github/workflows/contracts.yml) accepts a bounded
+source selection on pull requests to `experiments/cpp-contracts`. The
+[driver coverage gate](CI.md) describes the scheduled and manual selections,
+budgets, report fields, current coverage gaps and exact local replay commands.
+A successful CI job covers its stated selection. Complete driver verification
+remains blocked on missing proofs, unexamined configurations and independent
+replay across all reachable operations.
 
-For a clean experimental checkout without Cargo.lock, reproduce the tested
-dependency set before mounting the source read-only.
-
-```sh
-cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
-cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-```
-
-In the pinned image run the bounded job with a fresh output path.
+To run only the selected scalar and progress checks in the prepared proof
+image, use a fresh output directory under `/driver/build`.
 
 ```sh
 PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
-```
-
-For full correspondence run the scheduled command with a different output.
-
-```sh
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full --budget-seconds 8100
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full
 ```
 
 The job writes `summary.md` and `summary.json` before checking the suites
