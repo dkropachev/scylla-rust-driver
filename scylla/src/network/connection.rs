@@ -3692,3 +3692,6 @@ mod test_support {
         }
     }
 }
+
+#[cfg(test)]
+mod reader_tests;

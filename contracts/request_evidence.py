@@ -157,7 +157,7 @@ def _router(path, frame):
     return case
 
 
-def _reader(path, frame):
+def _reader(path, frame, *, event=None, invalid=None):
     read = path.call("scylla_cql", "scylla_cql::frame::read_response_frame", ("mut", at(FRAME, 0)))
     ready = path.poll(read, yields(frame)[0])
     if ready is None:
@@ -174,12 +174,13 @@ def _reader(path, frame):
     stream = at(triple, 0, ".stream")
     rhs = ("ref", at(("opaque", compare["block"], "assignment", 9), "*"))
     cmp = path.core("cmp::Ord::cmp", ("ref", stream), rhs)
-    if path.branch(cmp, "Greater", "Less", "Equal") != "Greater":
-        return "other-frame"
+    order = path.branch(cmp, "Greater", "Less", "Equal")
     response = ("construct", CONNECTION + "TaskResponse", "TaskResponse", *(at(triple, i) for i in range(3)))
+    if order != "Greater":
+        return "other-frame" if event is None else event(path, frame, order, response)
     accepted = path.call("scylla", SLOTS + "complete", ("ref", at(FRAME, 1, "*")), stream, response)
     if not path.branch(accepted, True, False):
-        return "not-waiting"
+        return "not-waiting" if invalid is None else invalid(path, stream)
     require(path.index == len(path.events) and path.path["restart"] == 0 and not path.path["changed"],
             "unexpected reader restart")
     return "matching"

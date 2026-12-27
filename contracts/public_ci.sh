@@ -4,6 +4,8 @@ set -euo pipefail
 cd /driver
 python3 contracts/test_stream_interference.py build/check/interference --lock /workspace/environment/toolchain.lock.json
 python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
+python3 contracts/reader_progress.py build/check/reader --lock /workspace/environment/toolchain.lock.json
+python3 contracts/test_reader_progress.py build/check/reader/target
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public
 python3 contracts/public_api.py prove build/check/public
