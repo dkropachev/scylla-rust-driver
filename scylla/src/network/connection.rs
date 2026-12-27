@@ -2449,6 +2449,19 @@ pub(crate) async fn open_connection(
         connection.register(event_types.clone()).await?;
     }
 
+    finish_setup(connection, error_receiver)
+}
+
+// The router can publish failure during the last callback poll, after
+// select polled the receiver. Check the first failure immediately before
+// handoff. Later failures still travel through the returned receiver.
+fn finish_setup(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+) -> Result<(Connection, ErrorReceiver), ConnectionError> {
+    if let Some(error) = connection.router_handle.streams.closed_error() {
+        return Err(ConnectionError::BrokenConnection(error));
+    }
     Ok((connection, error_receiver))
 }
 
