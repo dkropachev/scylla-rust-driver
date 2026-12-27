@@ -30,6 +30,8 @@ SERVICE = {
     "cache": "The publication mutex and shard locks receive service. Hashing and finite map operations finish normally.",
     "workers": "For an unguarded USE or refresh, the worker accepts the message and answers or closes. "
                "This includes progress of any required fanout, control queries and pool activity.",
+    "ordering": "Earlier PREPARE and USE waiters get polled or dropped. Granted requests submit or release. "
+                "Earlier conflicting streams receive a reply or the connection closes.",
     "reserve": "Older permit owners publish or release. The FIFO receiver gets service or closes.",
     "write": "Pending writes, coalescing and flushes get service or the transport fails.",
     "reply": "While live, reads supply positive chunks and the matching response follows a finite prefix "
@@ -45,7 +47,8 @@ RUNTIME = library(
     "Normal Rust and valid coroutine states. No panic, abort or reentrant poll. The reviewed contracts for "
     "Result propagation, TaskTracker, Arc, structural drop, finite iterators, joins, tracing and polling hold. "
     "Timeout polls its child first and retains one Sleep. Tokio channels and stream slots preserve identity, "
-    "FIFO permits and notifications. No unsolicited or stale generation is mistaken for this one.")
+    "FIFO permits and notifications. Fair semaphore wait cancellation and release preserve capacity. "
+    "No unsolicited or stale generation is mistaken for this one.")
 MODES = ("outer", "inner", "cold", "direct", "agreement", "cancel")
 
 
@@ -150,7 +153,13 @@ def _wire(graph, start, runner):
     def block(state, key, event):
         _wait(graph, scoped(state), key, event)
 
-    add(start, "serialize-and-reserve", "queue", "router")
+    if runner or start == "prepare":
+        add(start, "prepare-access", "ordering", "send_keyspace_request")
+        block("ordering", "ordering", "earlier-access-stalled")
+        add("ordering", "released", "queue", "keyspace_acquire")
+        add("ordering", "closed", "failed", "keyspace_acquire")
+    if start != "prepare":
+        add(start, "serialize-and-reserve", "queue", "router")
     block("queue", "reserve", "full-writer")
     add("queue", "closed-or-rejected", "failed", "router")
     add("queue", "allocated-and-published", "writing", "router")
@@ -207,6 +216,7 @@ def _cancel(graph, entries):
         graph.add("start", name, "dropping", name)
     _wait(graph, "dropping", "cleanup", "drop-blocked")
     graph.add("dropping", "unpolled", "no-stream", "admit")
+    graph.add("dropping", "cancel-keyspace-access", "no-stream", "send_keyspace_request")
     graph.add("dropping", "cancel-reserve", "no-stream", "router")
     graph.add("dropping", "worker-has-message", "worker-outstanding", "cluster_keyspace")
     graph.add("dropping", "submitted", "slot", "router")

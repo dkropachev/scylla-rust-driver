@@ -295,20 +295,20 @@ class Stream(Paths):
                 check.run(unexpected)
                 m.reg("rax", check.get("rax", 1))
             elif name == f"std::sync::Mutex::<{TRACKER}>::lock":
-                require(state["lock"] and not state["tracker"] and src == STREAMS+256, "wrong tracker lock")
+                require(state["lock"] and not state["tracker"] and src == STREAMS+320, "wrong tracker lock")
                 m.put(dest, 0)
                 m.put(dest+8, src)
                 m.put(dest+16, 0, 1)
                 state["tracker"] = True
             elif name == f"<{TRACKER_GUARD} as std::ops::DerefMut>::deref_mut":
-                require(state["tracker"] and m.load(dest) == STREAMS+256, "wrong tracker guard")
+                require(state["tracker"] and m.load(dest) == STREAMS+320, "wrong tracker guard")
                 m.reg("rax", Address("tracker"))
             elif name in (TRACKER+"::insert", TRACKER+"::remove"):
                 require(state["tracker"] and dest == Address("tracker") and arg("rsi", 2) == 0,
                         "unguarded or different orphan")
                 events.append(name.split("::")[-1])
             elif name == drop_glue(TRACKER_GUARD):
-                require(state["tracker"] and m.load(dest) == STREAMS+256, "wrong tracker release")
+                require(state["tracker"] and m.load(dest) == STREAMS+320, "wrong tracker release")
                 state["tracker"] = False
             elif name == MODULE+"StreamSlots::notify_orphan":
                 require(not state["lock"] and dest == STREAMS, "wrong or locked orphan notification")
@@ -368,17 +368,17 @@ class Stream(Paths):
                 m.reg("rax", 0)
                 m.reg("rdx", 0)
             elif name == f"std::sync::OnceLock::<std::boxed::Box<[std::sync::Mutex<{SLOT}>]>>::get":
-                require(dest == STREAMS+16, "wrong segment")
+                require(dest == STREAMS+80, "wrong segment")
                 m.reg("rax", Address("segment"))
             elif name.startswith(f"std::option::Option::<&std::boxed::Box<[std::sync::Mutex<{SLOT}>]>>::map::<"):
                 require(dest == Address("segment") and m.load(src) == 0, "different segment offset")
                 m.reg("rax", MUTEX)
             elif name.startswith("std::sync::OnceLock::<errors::BrokenConnectionError>::get_or_init::<"):
-                require(dest == STREAMS+336, "wrong closure location")
+                require(dest == STREAMS+400, "wrong closure location")
                 m.reg("rax", closure)
                 events.append("close")
             elif name == "std::sync::OnceLock::<errors::BrokenConnectionError>::get":
-                require(dest == STREAMS+336 and state["lock"], "unguarded closure observation")
+                require(dest == STREAMS+400 and state["lock"], "unguarded closure observation")
                 m.reg("rax", closure if closed else 0)
                 events.append("observe")
             elif name == "<errors::BrokenConnectionError as std::clone::Clone>::clone":
@@ -389,8 +389,12 @@ class Stream(Paths):
                 order.append(arg("rdi", 1))
                 fence(self.machine, order[-1])
                 events.append("fence")
+            elif role == "shutdown" and name == ROLES["keyspace_close"]:
+                require(dest == STREAMS+16 and events == ["close", "fence"] and not state.get("admission_closed"),
+                        "wrong keyspace shutdown")
+                state["admission_closed"] = True
             elif role == "shutdown" and name.startswith("core::slice::<impl [std::sync::OnceLock<"):
-                require(dest == STREAMS+16 and src == 10, "wrong segment array")
+                require(dest == STREAMS+80 and src == 10 and state.get("admission_closed"), "wrong segment array")
                 events.append("scan")
             elif role == "shutdown" and name.startswith("<std::iter::FlatMap") and name.endswith("::next"):
                 require(state["visits"] == 0, "repeated iterator step")
@@ -463,7 +467,7 @@ class Stream(Paths):
         m.access = authorize
         if role == "shutdown":
             next_site, = [i.offset for i in m.code.values() if i.relocation and i.relocation.symbol_name
-                          and m.record["calls"][i.relocation.symbol_name].endswith("::next")]
+                          and m.record["calls"][i.relocation.symbol_name.removeprefix(".text.")].endswith("::next")]
             require(m.run(call, until=next_site) == "boundary", "unreachable scan")
             # A scan contracts one finite iteration. A new call to next is
             # another source transition, including on the no-wake branch.
@@ -544,6 +548,8 @@ PREMISES = [
     "resolve as emitted. Rust personality dispatches action-zero cleanups. No foreign exception or double panic.",
     "Ordinary Rust and x86 memory rules. OnceLock is monotone. Atomic u32 compare-exchange and futex imports "
     "honor their contracts. A contender gets CPU time and a finite number of interfering word changes per RMW.",
+    "The checked call to KeyspaceOrder::close returns normally without reentry or changes to slot storage. "
+    "Its internal semaphore and table operations are outside the selected machine paths.",
     "Direct permit, successful submit and one live generation of stream zero. The first relaxed sample "
     "is zero. The winning RMW observes a clear low bit. The boxed bitmap uses an aligned representative "
     "address. No stale frame or ID reuse. The selected scan and slot lookup designate the same mutex.",
@@ -585,7 +591,7 @@ def derive():
         machine_role = "child" if role == "poll" else role
         require(bound[role]["def_hash"] == records[machine_role]["def_hash"], "wrong machine instance " + role)
     adapter = {name: file_hash(ROOT / "contracts" / (name + ".py")) for name in (
-        "request_evidence", "request_refinement", "async_paths", "ownership", "slot_layout", "slot_loops",
+        "keyspace_evidence", "request_evidence", "request_refinement", "async_paths", "ownership", "slot_layout", "slot_loops",
         "synchronization", "stream_machine")}
     graph = _waker(inventory, units, frame, adapter)
     stream = Stream(records, frame)

@@ -90,6 +90,11 @@ def check_rejections(inventory):
     if ownership_paths(data)["passed"]:
         raise AssertionError("unrelated ID used during submission passed")
 
+    data, transfer = altered(inventory, "StreamSlots::submit_keyspace", "KeyspaceOrder::register")
+    transfer["args"][1] = {"i16": 0}
+    if ownership_paths(data)["passed"]:
+        raise AssertionError("keyspace access attached to unrelated stream passed")
+
     # On exhaustion the unsent request must drop along with its permit.
     data, _ = altered(inventory, "StreamSlots::submit", "StreamSlots::allocate")
     unit, = [u for u in data["profiles"][0]["definitions"]

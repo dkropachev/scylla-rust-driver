@@ -50,7 +50,7 @@ def check_paths(inventory, policy):
     cycle = analyze_interference(inventory, replace(policy, services=changed))["graph"]["cycle"]
     require({SLOT, "clone-callback", "register"} <= set(cycle), "missed reentrant clone")
     prefixes = [p for p in evidence["paths"] if p.get("panic_prefix")]
-    require({p["actor"] for p in prefixes} == {"register", "allocate"}, "missing pre-panic dependencies")
+    require({p["actor"] for p in prefixes} == {"register", "allocate", "keyspace_register"}, "missing pre-panic dependencies")
     return dict(quiet=quiet, busy=busy, reentry=cycle, source=evidence["source"], bindings=facts["checks"],
                 panic_prefixes=len(prefixes),
                 paths=len(evidence["paths"]), edges=len(evidence["graph"]["edges"]))

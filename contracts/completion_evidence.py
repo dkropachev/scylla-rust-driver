@@ -32,7 +32,7 @@ METHODS = {
     **{k: NAMES[k] for k in (*ENTRIES, "query_pages", "prepared_pages", "wire_batch")},
     **{k: ROLES[k] for k in ("query", "do_query_unpaged", "execute", "run_request", "wrapper", "fiber",
                              "prepare_raw", "execute_raw_with_consistency", "query_raw_with_consistency",
-                             "send_request")},
+                             "send_request", "send_keyspace_request", "keyspace_acquire")},
     **{k: BODIES[k] for k in ("session_page", "outer", "batch_body", "router", "spec",
                                "handle_response_side_effects", "handle_set_keyspace_response",
                                "handle_auto_await_schema_agreement", "do_use_keyspace", "do_refresh_metadata",

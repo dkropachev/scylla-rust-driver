@@ -89,25 +89,26 @@ def fail_all():
     scan = (
         ("call", "std", "std::sync::OnceLock::<T>::get_or_init", CLOSED,
          ("closure", name + "{closure#0}", borrow(("arg", 2)))),
-        FENCE, ("call", "core", ITER, segments),
-        core("iter::Iterator::filter_map", result(2), ("function", "std::sync::OnceLock::<T>::get")),
-        core("iter::Iterator::flat_map", result(3), ("closure", name + "{closure#1}")),
-        core("iter::IntoIterator::into_iter", result(4)),
-        core("iter::Iterator::next", ("mut", result(5))),
+        FENCE, local("KeyspaceOrder::close", ("ref", at(SELF, "*", ".keyspace"))),
+        ("call", "core", ITER, segments),
+        core("iter::Iterator::filter_map", result(3), ("function", "std::sync::OnceLock::<T>::get")),
+        core("iter::Iterator::flat_map", result(4), ("closure", name + "{closure#1}")),
+        core("iter::IntoIterator::into_iter", result(5)),
+        core("iter::Iterator::next", ("mut", result(6))),
     )
-    yield scan + (("branch", result(6), "None"), UNIT), None, ()
-    locked = scan + (("branch", result(6), "Some"), lock(borrow(at(result(6), "Some", 0))), unwrap(8), mutable(9))
-    slot = at(result(10), "*")
+    yield scan + (("branch", result(7), "None"), UNIT), None, ()
+    locked = scan + (("branch", result(7), "Some"), lock(borrow(at(result(7), "Some", 0))), unwrap(9), mutable(10))
+    slot = at(result(11), "*")
     for tag in ("Free", "Orphaned", "Ready"):
-        yield locked + (("branch", slot, tag), ("drop", result(9))), 6, ()
+        yield locked + (("branch", slot, tag), ("drop", result(10))), 7, ()
     waiting = locked + (
         ("branch", slot, "Waiting"),
         core("option::Option::<T>::take", ("mut", at(slot, "Waiting", 0))),
         core("clone::Clone::clone", borrow(result(0))),
     )
-    notify = waiting + publish(9, 14, failure(13)) + (core("mem::drop", result(9)),)
-    yield notify + (("branch", result(12), "None"),), 6, ()
-    yield notify + (("branch", result(12), "Some"), core("task::Waker::wake", at(result(12), "Some", 0))), 6, ()
+    notify = waiting + publish(10, 15, failure(14)) + (core("mem::drop", result(10)),)
+    yield notify + (("branch", result(13), "None"),), 7, ()
+    yield notify + (("branch", result(13), "Some"), core("task::Waker::wake", at(result(13), "Some", 0))), 7, ()
 
 
 def slot_loops(inventory):

@@ -188,6 +188,7 @@ def _storage(units):
 def _private_calls(inventory, units):
     """Reject additional observed callers that can mutate a reservation."""
     writes = {units[role]["source_receipt"]["def_path"] for role in (
+        "ordered_slots", "keyspace_register", "keyspace_received", "keyspace_close",
         "allocate", "slots", "resolve", "shutdown", "clear", "claim_bit", "clear_bit",
         "insert", "remove", "release", "register", "drop")}
     callers = {unit["target_id"] for unit in units.values()}
@@ -236,9 +237,22 @@ def _inspect(bundle):
             and nested[3][0].endswith("::reserve()}")
             and nested[3][1:] == nested[0] == drops[0] == ["scylla_cql::frame::SerializedRequest"],
             "unsupported request cancellation glue")
+    ordered, = units["ordered_send"]["source_receipt"]["coroutines"]
+    access, = units["keyspace_acquire"]["source_receipt"]["coroutines"]
+    gate_drops, ordered_drops = _glue(access), _glue(ordered)
+    request_type = "scylla_cql::frame::SerializedRequest"
+    require(gate_drops == {0: [], 3: ["{async fn body of tokio::sync::Semaphore::acquire_many_owned()}"]}
+            and ordered_drops == {
+                0: [],
+                3: ["{async fn body of " + MODULE + "KeyspaceOrder::acquire()}", request_type],
+                4: ["{async fn body of tokio::sync::mpsc::Sender<" + request_type + ">::reserve()}",
+                    "tokio::sync::OwnedSemaphorePermit", request_type],
+                5: [MODULE + "ResponseFuture<'_>"],
+            }, "unsupported ordered request cancellation glue")
     _tracker(units)
     rules = _decode(units, request)
     evidence = dict(request=canonical_digest(request), drops=drops, boxed=nested,
+                    admission_drops=gate_drops, ordered_drops=ordered_drops,
                     guards={str(key): rule._asdict() for key, rule in rules.items()},
                     claim=_atomic(units["claim_bit"], True), clear=_atomic(units["clear_bit"], False))
     require(evidence["claim"] == ((0, 1), (1, 1)) and evidence["clear"] == ((0, 0), (1, 0)),
@@ -459,7 +473,7 @@ def derive_cancellation(bundle, tools):
     for role, frame in zip(("outer", "boxed"), frames, strict=True):
         checked = derive_frame(inventory, units["send"], frame, tools=tools)
         sources[role] = checked["sources"]["frame"]
-    files = ("cancellation_refinement.py", "request_evidence.py", "ownership.py", "async_paths.py",
+    files = ("cancellation_refinement.py", "keyspace_evidence.py", "request_evidence.py", "ownership.py", "async_paths.py",
              "synchronization.py", "slot_layout.py", "slot_loops.py")
     bindings = {name: sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in files}
     bindings["memory.py"] = sha256(Path(memory.__file__).read_bytes()).hexdigest()

@@ -9,6 +9,7 @@ from cpp_contracts.rust_frontend.suspension import trace_poll_paths
 from cpp_contracts.shared.schema import canonical_digest
 
 from async_paths import FRAME, Path as PollPath, require, yields
+from keyspace_evidence import ORDERED, inspect_order
 from ownership import POLL, SELF, STREAM, UNIT, borrow, core, local, ownership_paths
 from slot_layout import check_layout
 from slot_loops import allocate, slot_loops
@@ -19,6 +20,7 @@ CONNECTION = "network::connection::"
 ROUTER = CONNECTION + "RouterHandle::"
 SLOTS = MODULE + "StreamSlots::"
 ROLES = {
+    **ORDERED,
     "send": ROUTER + "send_request", "submit": ROUTER + "submit",
     "guard": "<" + CONNECTION + "RouterGuard as std::ops::Drop>::drop",
     "router": CONNECTION + "Connection::router", "reader": CONNECTION + "Connection::reader",
@@ -178,6 +180,7 @@ def _reader(path, frame, *, event=None, invalid=None):
     response = ("construct", CONNECTION + "TaskResponse", "TaskResponse", *(at(triple, i) for i in range(3)))
     if order != "Greater":
         return "other-frame" if event is None else event(path, frame, order, response)
+    path.call("scylla", ORDERED["keyspace_received"], ("ref", at(FRAME, 1, "*", ".keyspace")), stream)
     accepted = path.call("scylla", SLOTS + "complete", ("ref", at(FRAME, 1, "*")), stream, response)
     if not path.branch(accepted, True, False):
         return "not-waiting" if invalid is None else invalid(path, stream)
@@ -243,13 +246,19 @@ def inspect_request(inventory):
     units = selected(inventory)
     for unit in units.values():
         _span(unit)
-    checks = {}
+    # The extractor treats format strings and the channel error closures as opaque.
+    for name, digest in {
+        "ordered_use": "de22e76c5033ab794034299c152cee90e1f8a324b87d9cadeee521c4040df41a",
+        "ordered_send": "959f6aad446e998b26242b3c9207d9d27502cc61e5701dbf1136250be0bcaf1b",
+    }.items():
+        require(units[name]["freshness"]["source_fingerprint"] == digest, "review changed " + name)
+    checks = {"keyspace": inspect_order({k: units[k]["source_receipt"] for k in ORDERED})}
     for rule in (request_paths, ownership_paths, slot_loops, completion_paths, check_layout, slot_order):
         checked = rule(inventory)
         require(checked["passed"], f"unsupported {rule.__name__}")
         checks[rule.__name__] = checked
     hashes = {ROLES[k]: u["source_receipt"]["def_hash"] for k, u in units.items()}
-    for role in ("guard", "submit", "send", "reader", "router"):
+    for role in ("guard", "submit", "send", "reader", "router", *ORDERED):
         receipt = units[role]["source_receipt"]
         for graph in receipt["coroutines"] or [receipt["effects"]]:
             for block in graph["blocks"]:

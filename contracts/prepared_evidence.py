@@ -326,8 +326,10 @@ def prepare(units):
     for row in paths(units, CONNECTION + "prepare_raw", 14):
         e = row["events"]
         require(e[0][2:] == (DEREF, ref(ARGS, ".contents"))
-                and e[1][2:5] == (CONNECTION + "send_request", ref(SELF),
-                    ref(("construct", "scylla_cql::frame::request::Prepare", "Prepare", ref(result(0), "*")))),
+                and e[1][2:] == (CONNECTION + "send_keyspace_request", ref(SELF),
+                    ref(("construct", "scylla_cql::frame::request::Prepare", "Prepare", ref(result(0), "*"))),
+                    ("construct", "network::connection::stream_slots::KeyspaceRequest", "Prepare"),
+                    at(ARGS, ".config", ".tracing")),
                 "wrong PREPARE target or query")
         if e[-1] == ok(result(18)):
             response = at(result(10), "Continue", 0)

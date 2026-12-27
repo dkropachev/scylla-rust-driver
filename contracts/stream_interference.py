@@ -11,10 +11,15 @@ from synchronization import MODULE, SLOT
 def stream_protocol(inventory):
     tasks = {k: ROLES[k] for k in ("send", "submit", "guard", "register", "slots", "resolve", "shutdown",
                                     "allocate", "slot", "clear", "claim_bit", "clear_bit")}
+    for op in ("register", "received", "close"):
+        role = "keyspace_" + op
+        tasks[role] = ROLES[role]
     tasks["cancel"] = "<" + MODULE + DROP
     tasks["notify"] = MODULE + "StreamSlots::notify_orphan"
     tasks["deadline"] = MODULE + "StreamSlots::remaining_lifetime"
     locks = {
+        **{role: {("ref", at(SELF, "*", ".in_flight")): "keyspace-mutex"}
+           for role in ("keyspace_register", "keyspace_received", "keyspace_close")},
         "deadline": {("ref", at(SELF, "*", ".orphans")): "orphan-mutex"},
         "register": {borrow(result(0)): "slot-mutex"},
         "cancel": {borrow(result(0)): "slot-mutex",
@@ -22,7 +27,7 @@ def stream_protocol(inventory):
         "resolve": {borrow(at(result(3), "Some", 0)): "slot-mutex",
                     ("ref", at(SELF, "*", ".orphans")): "orphan-mutex"},
         "allocate": {borrow(result(13)): "slot-mutex"},
-        "shutdown": {borrow(at(result(6), "Some", 0)): "slot-mutex"},
+        "shutdown": {borrow(at(result(7), "Some", 0)): "slot-mutex"},
     }
     atomics = {"allocate": {borrow(at(result(3), "Some", 0, 1)): "bitmap"},
                "claim_bit": {borrow(SELF): "bitmap"}, "clear_bit": {borrow(SELF): "bitmap"}}
@@ -39,6 +44,13 @@ def stream_protocol(inventory):
         "OrphanageTracker::insert", "OrphanageTracker::remove", "StreamSlots::locate",
         "needs_orphan_tracking", "stream_id", "stream_mask", "won_claim")})
     calls.update({
+        ("tokio", "tokio::sync::Semaphore::close"): ("wake-callback",),
+        ("tokio", "tokio::sync::Semaphore::is_closed"): (),
+        ("tokio", "tokio::sync::Semaphore::available_permits"): (),
+        ("std", "std::collections::HashMap::<K, V, S, A>::insert"): (),
+        ("std", "std::collections::HashMap::<K, V, S, A>::remove"): (),
+        ("core", "std::option::Option::<T>::is_none"): (),
+        ("core", "std::mem::drop"): ("drop-callback", "wake-callback"),
         ("alloc", "std::collections::BTreeSet::<T, A>::first"): (),
         ("tokio", "tokio::time::Instant::elapsed"): (),
         ("core", "std::time::Duration::saturating_sub"): (),
@@ -80,7 +92,7 @@ def stream_protocol(inventory):
     services = {"capacity": (), "response": ("register", "resolve", "shutdown"),
                 "once-initializer": (), "wake-callback": (), "clone-callback": (), "drop-callback": ()}
     drops = {name: ("drop-callback",) for name in ("cancel", "resolve", "shutdown", "allocate",
-                                                     "slots", "register", "guard")}
+                                                     "slots", "register", "guard", "keyspace_register")}
     drops["send"] = ("cancel", "drop-callback")
     return Protocol(tasks=tasks, locks=locks, calls=calls, services=services, awaits=awaits, drops=drops,
                     atomics=atomics, publication=(("allocate", SLOT, "once-read"),

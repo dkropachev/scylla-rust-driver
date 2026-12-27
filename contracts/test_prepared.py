@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from prepared_evidence import (
-    ADMIT, BATCH, COLUMN, EXEC, LOOKUP, MAP, MATCH, PARAMS, PREP,
+    ADMIT, BATCH, COLUMN, CONNECTION, EXEC, LOOKUP, MAP, MATCH, PARAMS, PREP,
     PUBLISH, RAW, RECOVER, ROTATE, ROW, SESSION, binding, cache, comparison, decoding, dispatch,
     members, metadata, prepare, publication, recovery,
 )
@@ -68,6 +68,8 @@ def controls(units):
            change_field(".col_specs", ".other"))
     reject("ignore-specs", matches, MATCH, change_field(".col_specs", ".other"))
     reject("ignore-pk-order", matches, MATCH, change_field(".sequence", ".index"))
+    switch("unordered-prepare", prepare, CONNECTION + "prepare_raw", CONNECTION + "send_keyspace_request",
+           CONNECTION + "send_request")
     switch("different-target-layout", prepare, SESSION + "prepare_on_all", MATCH, "ignore")
     switch("skip-id-check", recovery, RECOVER, RAW + "get_id", "skip")
     switch("reuse-old-markers", recovery, RECOVER, MATCH, "ignore")
