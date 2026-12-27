@@ -14,6 +14,10 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/s
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib query_tests
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib paging_tests
+if [[ "$1" == full ]]; then
+    CARGO_TARGET_DIR=/driver/build/check/stable python3 contracts/paging_mutations.py build/check/paging/controls
+fi
 python3 contracts/writer.py build/check/writer --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public

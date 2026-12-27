@@ -215,5 +215,5 @@ async fn dropping_unread_stream_aborts_pending_prefetch() {
         }
     })
     .await
-    .unwrap();
+    .expect("dropped pager retained its in-flight guard");
 }
