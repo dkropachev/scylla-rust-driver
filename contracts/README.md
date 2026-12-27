@@ -50,6 +50,9 @@ done
 to operation laws, effect frames, cancellation and cleanup obligations. It
 includes the independent compiler replay, caller model and mutation checks.
 
+[Public request completion](COMPLETION.md) covers admission through return,
+including cache wrappers, first pages, response side effects and caller drop.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
