@@ -14,6 +14,7 @@ use futures::poll;
 use tokio::time::advance;
 
 mod cooperative;
+mod nested;
 
 const LIMIT: Duration = Duration::from_secs(10);
 

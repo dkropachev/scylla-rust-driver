@@ -742,3 +742,41 @@ slot after marking it orphaned and completion holds the tracker before
 inspecting that slot. Each waits for the other. The second weakens the
 registration fence, allowing two stale reads. The kernel logs, source
 receipts, contract and normal path projections are under `stream/`.
+
+### Nested request progress
+
+Run this check in the pinned image after preparing the experiment lockfile.
+
+```sh
+python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
+```
+
+The adapter follows the live `Connection::send_request` future from its first
+poll. A serialization error can return locally. Otherwise the same serialized
+request moves to the selected router. The adapter checks both permit paths,
+enters their common submission continuation and propagates the router error
+or passes the response to the parser. The result concerns eventual return,
+including a local or connection error. Parsing and serialization have
+separate functional obligations.
+
+The compiler-derived capacity and response contracts supply the child
+graphs. The proof covers queue saturation and receiver closure, an immediate
+child result, reply publication racing registration, replacement of an old
+waker and progress through the parent continuation. The stream interference
+analysis supplies the wait graph. The task must stay live. All library,
+transport, scheduling, CPU and lock progress premises remain explicit in
+`report.json`. Each justice condition has an omitted-premise witness there.
+In particular, finite synchronous bitmap work is a premise at this boundary.
+A caller can otherwise lose claims indefinitely in the original allocator.
+The
+`poll3/response/finite-work` condition can be discharged for the bounded
+allocator by replaying [#162](https://github.com/dkropachev/cpp-contracts/issues/162)
+against the same source revision. Its step bound rules out the abstract
+lost-race cycle given CPU service and terminating primitives. The result
+gives no time bound or claim of successful allocation.
+
+The in-process cases in `deadline_tests::nested` run the production connection
+through a full channel. They replace the current task's waker, select a ready
+branch while dropping its waiting sibling, and join a request observing
+receiver closure. These cancellation scenarios are separate from the live
+outer-call proof.
