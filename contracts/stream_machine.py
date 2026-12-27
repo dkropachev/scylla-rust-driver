@@ -33,6 +33,11 @@ FRAME, CX, OUT = Address("frame"), Address("cx"), Address("out")
 STREAMS, IDENT = Address("streams"), Value("id")
 PENDING, ERROR, OK = 254, 255, 0
 MASK64 = (1 << 64) - 1
+# An aligned, non-null representative address for the same boxed slice
+# in both functions. Release tests alignment before indexing the slice.
+BITMAP, WORDS = 0x1000, 512
+ITERATOR = Value("enumerated-bitmap")
+WINNER = Value("previous-word-with-low-bit-clear")
 
 
 def handle(m, addr, live=True):
@@ -230,14 +235,14 @@ class Stream(Paths):
                 require(arg("rdi", 4) == 0, "wrong bit offset")
                 m.reg("rax", 1)
             elif name == NAMES["clear_bit"]:
-                require(arg("rdi") == 0x1000 and arg("rsi") == MASK64-1, "wrong cleared word or mask")
+                require(arg("rdi") == BITMAP and arg("rsi") == MASK64-1, "wrong cleared word or mask")
             else:
                 unexpected(m, name, arg)
             calls.append(name)
 
         m = self.machine("clear", rdi=STREAMS, rsi=0)
-        m.put(STREAMS, 0x1000)
-        m.put(STREAMS+8, 512)
+        m.put(STREAMS, BITMAP)
+        m.put(STREAMS+8, WORDS)
         m.run(reset)
         require(calls[2:] == [ROLES["stream_mask"], NAMES["clear_bit"]], "different bitmap operation")
 
@@ -393,23 +398,35 @@ class Stream(Paths):
                 m.reg("rax", MUTEX)
             elif role == "shutdown" and any(k in name for k in ("::filter_map::<", "::flat_map::<", "::into_iter")):
                 require(name.startswith("<std::") and "OnceLock" in name and "SlotState" in name, "wrong scan")
-            elif role == "allocate" and name.endswith("::next"):
-                m.reg("rax", 0)
-                m.reg("rdx", Address("bitmap"))
-            elif role == "allocate" and name.endswith(("::iter", "::enumerate", "::into_iter")):
+            elif role == "allocate" and name.endswith(("::iter", "::enumerate", "::into_iter", "::next")):
                 require("Atomic<u64>" in name, "wrong bitmap iterator")
+                if name.endswith("::iter"):
+                    require(dest == BITMAP and src == WORDS, "different bitmap slice")
+                    m.reg("rax", BITMAP)
+                    m.reg("rdx", BITMAP + 8*WORDS)
+                elif name.endswith("::enumerate"):
+                    require(src == BITMAP and arg("rdx") == BITMAP + 8*WORDS, "wrong bitmap bounds")
+                    m.put(dest, ITERATOR, 24)
+                elif name.endswith("::into_iter"):
+                    require(m.load(src, 24) == ITERATOR, "different enumeration")
+                    m.put(dest, ITERATOR, 24)
+                else:
+                    require(m.load(dest, 24) == ITERATOR and not state["visits"], "wrong first word")
+                    state["visits"] += 1
+                    m.reg("rax", 0)
+                    m.reg("rdx", BITMAP)
             elif name == ORDER+"load":
-                require(dest == Address("bitmap") and arg("rsi", 1) == 0, "wrong scan ordering")
+                require(dest == BITMAP and arg("rsi", 1) == 0, "wrong scan ordering")
                 m.reg("rax", 0)
             elif name == ROLES["stream_mask"]:
                 require(arg("rdi", 4) == 0, "wrong bitmap offset")
                 m.reg("rax", 1)
             elif name == NAMES["claim_bit"]:
-                require(dest == Address("bitmap") and src == 1, "wrong claim bit")
-                m.reg("rax", 0)
+                require(dest == BITMAP and src == 1, "wrong claim bit")
+                m.reg("rax", WINNER)
                 events.append("claim")
             elif name == ROLES["won_claim"]:
-                require(dest == 0 and src == 1, "wrong returned bitmap word")
+                require(dest == WINNER and src == 1, "wrong returned bitmap word")
                 m.reg("rax", 1)
             elif name == ROLES["stream_id"]:
                 require(dest == 0 and arg("rsi", 4) == 0, "wrong id")
@@ -427,6 +444,9 @@ class Stream(Paths):
             m.put(FRAME+8, 0, 2)
         else:
             m = self.machine(role, rdi=STREAMS, rsi=0, rdx=incoming)
+        if role == "allocate":
+            m.put(STREAMS, BITMAP)
+            m.put(STREAMS+8, WORDS)
         m.put(slot, Value("first"), 40)
         m.put(incoming, Value("response"), 40)
         m.put(slot+36, initial, 1)
@@ -462,6 +482,8 @@ class Stream(Paths):
             else:
                 require(m.load(OUT+36, 1) == initial and m.load(slot+36, 1) == FREE, "wrong resolved result")
         elif role == "allocate":
+            require(state["visits"] == 1 and m.get("rax") == STREAMS and m.get("rdx", 2) == 0,
+                    "wrong allocated handle")
             require(m.load(slot+36, 1) == (ERROR if closed else WAITING) and (closed or m.load(slot) == 0),
                     "wrong registration result")
         elif role == "destructor":
@@ -522,8 +544,9 @@ PREMISES = [
     "resolve as emitted. Rust personality dispatches action-zero cleanups. No foreign exception or double panic.",
     "Ordinary Rust and x86 memory rules. OnceLock is monotone. Atomic u32 compare-exchange and futex imports "
     "honor their contracts. A contender gets CPU time and a finite number of interfering word changes per RMW.",
-    "Direct permit and successful submit. One live generation of stream zero on its first candidate. No stale "
-    "frame or ID reuse. The selected iterator steps, slot and segment lookups designate the same mutex.",
+    "Direct permit, successful submit and one live generation of stream zero. The first relaxed sample "
+    "is zero. The winning RMW observes a clear low bit. The boxed bitmap uses an aligned representative "
+    "address. No stale frame or ID reuse. The selected scan and slot lookup designate the same mutex.",
     "Poll, resume and cancellation are serialized on a stable frame. Normal library calls, callbacks and "
     "destructors terminate without reentry or poisoning. The exceptional cases concern cleanup invocation "
     "after a child poll panic or cancellation drop panic, with terminating cleanup.",
