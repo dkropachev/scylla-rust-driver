@@ -19,7 +19,18 @@ use std::sync::Arc;
 use crate::client::pager::QueryPager;
 use crate::client::session::Session;
 
-/// Provides auto caching while executing queries
+#[derive(Debug)]
+struct CacheEntry {
+    epoch: Arc<()>,
+    raw: UnconfiguredPreparedStatement,
+}
+
+/// Provides automatic caching while executing queries.
+///
+/// After changing the session keyspace, the next lookup prepares again.
+/// As with [Session::use_keyspace], requests overlapping a switch may see
+/// either keyspace. Incompatible schema changes require a fresh cache and
+/// newly prepared handles.
 pub struct CachingSession<S = RandomState>
 where
     S: Clone + BuildHasher,
@@ -29,7 +40,7 @@ where
     /// If a prepared statement is added while the limit is reached, the oldest prepared statement
     /// is removed from the cache
     max_capacity: usize,
-    cache: DashMap<String, UnconfiguredPreparedStatement, S>,
+    cache: DashMap<String, CacheEntry, S>,
     use_cached_metadata: bool,
 }
 
@@ -203,9 +214,12 @@ where
     ) -> Result<PreparedStatement, PrepareError> {
         let query = query.into();
 
-        if let Some(raw) = self.cache.get(&query.contents) {
+        let epoch = self.session.keyspace_epoch();
+        if let Some(entry) = self.cache.get(&query.contents)
+            && Arc::ptr_eq(&entry.epoch, &epoch)
+        {
             let page_size = query.get_validated_page_size();
-            let mut stmt = raw.make_configured_handle(query.config, page_size);
+            let mut stmt = entry.raw.make_configured_handle(query.config, page_size);
             stmt.set_use_cached_result_metadata(self.use_cached_metadata);
             Ok(stmt)
         } else {
@@ -238,7 +252,7 @@ where
             }
 
             let raw = prepared.make_unconfigured_handle();
-            self.cache.insert(query_contents, raw);
+            self.cache.insert(query_contents, CacheEntry { epoch, raw });
 
             Ok(prepared)
         }

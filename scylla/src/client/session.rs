@@ -2780,6 +2780,10 @@ impl Session {
         self.keyspace_name.load_full()
     }
 
+    pub(crate) fn keyspace_epoch(&self) -> Arc<()> {
+        self.cluster.keyspace_epoch.load_full()
+    }
+
     /// Returns the identifier of this session.
     ///
     /// Every connection the session opens reports this value to the cluster
