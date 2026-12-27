@@ -133,7 +133,10 @@ query, host reduction, join, comparison, retry and timeout. It checks
 saved poll links and the normal targets of the four fetch outcome arms.
 The tracer stops at a suspension, first backedge or return. Rustc may emit
 infeasible switch arms, including Some on a literal None. The check records
-those paths without inferring their feasibility. Two failure slots with
+those paths without inferring their feasibility. Both arms for a changed
+prepared statement's metadata must occur in the per-node query trace.
+Swapping that error for an ID change fails even at the same path count.
+Two failure slots with
 the same initial None depend on the reviewed Rust storage identities.
 
 `span_and_edges_only` lists methods whose correspondence relies on review
