@@ -102,7 +102,7 @@ suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
 
-### Preservation through optimized LLVM IR
+### Preservation through Linux x86-64 object code
 
 Run the following commands under the same mounts in the pinned image.
 They also run after the public operation and CQL checks in source and full CI.
@@ -110,7 +110,7 @@ They also run after the public operation and CQL checks in source and full CI.
 ```sh
 cd /driver
 export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
-python3 contracts/scalar_preservation.py build/check/source-llvm --verifier /workspace
+python3 contracts/scalar_preservation.py build/check/source-object --verifier /workspace
 python3 contracts/test_scalar_preservation.py
 ```
 
@@ -118,7 +118,8 @@ The first command uses real dev and release Cargo builds. It requires the
 same production definitions, unsigned 64-bit contracts and successful
 replay through both AnTT kernels. The reports include typed source,
 drop-elaborated MIR, the optimized `instance_mir` query, codegen partitions,
-settings, emitted LLVM bodies, selected SSA intervals and proofs. Both
+settings, emitted LLVM bodies, selected SSA intervals, object bytes,
+relocations and proofs. Both
 helpers have standalone LLVM definitions in dev. The release proof keeps
 production inlining and local ThinLTO enabled.
 
@@ -145,8 +146,20 @@ source and contracts. It checks the original dev mutations, wrong inlined
 constants, a misfolded timeout, a missing site, a bypass redirected to
 itself and a lost consumer operand. LLVM controls change a wrapping flag,
 a bias copy, the saturated result, a comparison, a truncation promise,
-the copy inventory and a report field offset. Source and full CI both run
-these checks.
+the copy inventory and a report field offset. Machine controls change
+the dev conditional branch, an inlined XOR mask, a timeout conditional
+move and a spill address. Source and full CI both run these checks.
+
+The machine check reads each rustc archive twice, using the same codegen
+units as the LLVM proof. It covers both standalone dev functions under
+the System V integer ABI. In release, `scalar_machine.py` names the
+function-relative byte intervals and live locations for all 12 token
+inputs and five timeout values. The iterators share machine tails. One
+timeout is split across report construction, requiring the value in
+`rbx` and the aligned private spill at `rsp+232` to survive the gap.
+The verifier decodes every selected interval and compares its execution
+with the corresponding LLVM transfer for all admitted values. A changed
+register map, missing site or overlapping relocation fails the gate.
 
 The theorem covers transfers from the observed scalar inputs to the live
 outputs in the selected scopes. It trusts rustc's type checks, partition
@@ -154,9 +167,13 @@ and source-scope attribution, the LLVM inline identities, typed adapters
 and core arithmetic. At every release interval, caller-supplied token bits,
 shift-count byte, seconds and subsecond word must be defined and free of
 poison. The mask bounds an already defined byte. The proof does not establish
-these facts about caller loads or return values. The release theorem ends at the consumer operand.
-It excludes caller memory operations, serialization, progress, downstream
-instantiations and native code. See the verifier's `docs/rust-llvm.md`
+these facts about caller loads or return values. The release object
+theorems assume the reviewed instruction boundaries and register inputs,
+including high and low halves after the timeout scale. They end at the
+result register. They assume private scratch locations and preserved
+live values between separate ranges. Caller execution, serialization,
+downstream instantiations and final linkage remain outside the proof.
+See the verifier's `docs/rust-llvm.md` and `docs/rust-machine.md`
 at `contracts/verifier.rev`.
 
 ## Routing arithmetic
