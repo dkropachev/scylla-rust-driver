@@ -30,6 +30,7 @@ from bindings import bind_claims
 from inventory import PACKAGES, backlog
 from callbacks import verify_callback
 from observers import verify_observers
+from test_observers import check_observer_rejections
 from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
@@ -309,6 +310,8 @@ def main():
     }
     measured = inventory_from_bundle(extract("scylla", inventory=True, features=("metrics",)))
     observers = verify_observers(driver, measured, lock, root / "observers", tools)
+    observers["negatives"] = dict(disabled=check_observer_rejections(driver, False),
+                                  enabled=check_observer_rejections(measured, True))
     del measured
     write(root / "observers/binding.json", observers)
     summary["observers"] = {"outcome": observers["outcome"], "digest": canonical_digest(observers)}

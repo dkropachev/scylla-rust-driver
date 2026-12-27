@@ -122,8 +122,6 @@ def _request(unit):
     wrapper, runner, generator = unit["coroutines"]
     _closures(wrapper, runner, generator)
     _dispatch(runner)
-    for frame in unit["coroutines"]:
-        require(check_frame(frame)["status"] == "checked", "unsupported history repoll")
     edges = set()
     cases = Counter()
     for row in _paths(wrapper):
@@ -139,6 +137,8 @@ def _request(unit):
             edges.update([("requestStart", value), (value, finish), (finish, "returned")])
     require(cases == Counter((mode, result) for mode in ("Some", "None")
                              for result in ("pending", "no-history", "Ok", "Err")), "missing request route")
+    for frame in unit["coroutines"]:
+        require(check_frame(frame)["status"] == "checked", "unsupported history repoll")
     return edges
 
 
