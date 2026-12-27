@@ -53,6 +53,9 @@ includes the independent compiler replay, caller model and mutation checks.
 [Public request completion](COMPLETION.md) covers admission through return,
 including cache wrappers, first pages, response side effects and caller drop.
 
+[Session shutdown](SESSION.md) follows admission through cancellation and
+drain, forced worker teardown, public pager ownership and final drop.
+
 [Prepared statements](PREPARED.md) covers keyspace changes, concurrent
 cache misses, binding order, metadata snapshots and UNPREPARED recovery.
 
@@ -170,6 +173,12 @@ these facts about caller loads or return values. The release theorem ends at the
 It excludes caller memory operations, serialization, progress, downstream
 instantiations and native code. See the verifier's `docs/rust-llvm.md`
 at `contracts/verifier.rev`.
+
+## Cluster metadata
+
+[Metadata snapshots and schema agreement](METADATA.md) covers retained
+routing views, overlapping full and partial updates, refresh responses,
+observed schema versions and convergence before a deadline.
 
 ## Routing arithmetic
 

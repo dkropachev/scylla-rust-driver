@@ -217,3 +217,36 @@ async fn dropping_unread_stream_aborts_pending_prefetch() {
     .await
     .expect("dropped pager retained its in-flight guard");
 }
+
+#[tokio::test]
+async fn force_closes_the_transport_of_an_admitted_page() {
+    let (session, _proxy, mut requests) = peer(vec![
+        page(&[1], Some(b"next")),
+        RequestReaction::drop_frame(),
+    ])
+    .await;
+    let mut query = Statement::new(SELECT);
+    query.set_request_timeout(Some(10 * LIMIT));
+    let mut stream = session
+        .query_iter(query, ())
+        .await
+        .unwrap()
+        .rows_stream::<(i32,)>()
+        .unwrap();
+    check(&mut requests, false, None).await;
+    check(&mut requests, false, Some(b"next")).await;
+    let mut drain = std::pin::pin!(session.shutdown());
+    assert!(futures::poll!(drain.as_mut()).is_pending());
+    timeout(LIMIT, session.shutdown_forced()).await.unwrap();
+    timeout(LIMIT, drain).await.unwrap();
+    assert_eq!(session.in_flight.count(), 0);
+    // Preserve the buffered row. The next fetch had already passed admission.
+    assert_eq!(stream.next().await.unwrap().unwrap(), (1,));
+    assert!(matches!(
+        timeout(LIMIT, stream.next()).await.unwrap(),
+        Some(Err(NextRowError::NextPageError(
+            NextPageError::RequestFailure(_)
+        )))
+    ));
+    assert!(timeout(LIMIT, stream.next()).await.unwrap().is_none());
+}
