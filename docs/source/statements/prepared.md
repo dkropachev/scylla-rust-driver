@@ -52,8 +52,27 @@ In such cases use a [paged query](paged.md) instead.
 :::
 
 ### `Session::prepare`
-`Session::prepare` takes statement text and prepares the statement on all nodes and shards.
-If at least one succeeds returns success.
+The session prepares the text on one working connection per node. If all
+attempts fail it can try every working shard. At least one attempt must
+succeed. Successful preparations must agree on the ID, bind variables and
+partition key positions.
+
+### Cached statements and schema changes
+
+`CachingSession` reuses statements for the same text and session keyspace
+generation. Finish switching keyspaces before using unqualified table names.
+A failed switch can leave different connections using different keyspaces.
+After a successful switch the first lookup prepares again. An existing
+handle keeps its original identity even if its cache entry is evicted.
+
+If a server forgets an ID, the driver can prepare again before repeating
+the execution. Changed bind metadata stops the retry with
+`RequestAttemptError::RepreparedMetadataChanged`. Discard existing handles,
+bound values and caches after incompatible schema changes and prepare again.
+Another client may have refreshed the server cache already, so the driver
+might never receive notice that the schema changed. On servers without
+metadata IDs, only enable cached result metadata when the result columns
+will stay unchanged.
 
 ### `Session::execute_[unpaged/single_page/iter]`
 `Session::execute_[unpaged/single_page/iter]` family of functions all take a prepared statement and bound values and execute the statement.

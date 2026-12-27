@@ -9,6 +9,7 @@ python3 contracts/test_reader_progress.py build/check/reader/target
 python3 contracts/frames.py build/check
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib query_tests
 python3 contracts/writer.py build/check/writer --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public
