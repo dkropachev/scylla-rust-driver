@@ -22,6 +22,7 @@ from attempt_consistency import verify_attempts
 from page_consistency import inspect_pages
 from orphan_progress import verify_retirement
 from placement import verify_placement
+from prepared import verify_prepared
 from poll_work import verify_work
 from retry_accounting import verify_retry
 from execution_limits import verify_limits
@@ -216,6 +217,7 @@ def main():
         if package == "scylla-cql":
             cql = inv
         if package == "scylla-cql-core":
+            core = inv
             readers = reader_paths(inv)
             cursor = verify_readers(ROOT, lock, root / "readers", tools)
             print("cursor arithmetic", cursor["passed"])
@@ -280,6 +282,9 @@ def main():
     attempts["negatives"] = check_attempt_rejections(driver)
     write(root / "attempts/binding.json", attempts)
     print("attempt consistency", attempts["outcome"], len(attempts["negatives"]), "mutations")
+    prepared = verify_prepared((driver, cql, core), attempts, limits, lock, root / "prepared", tools)
+    write(root / "prepared/binding.json", prepared)
+    print("prepared identity and binding", prepared["passed"], prepared["mutations"], "mutations")
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
@@ -295,6 +300,7 @@ def main():
                         "checks": {k: {"status": r["status"], "cycles": len(r.get("omitted", {})),
                                        "steps": len(r.get("steps", []))}
                                    for k, r in live["checks"].items()}},
+        "prepared": prepared,
         "placement": {"passed": placement["passed"], "digest": canonical_digest(placement)},
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
         "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
@@ -437,7 +443,7 @@ def main():
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
         passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
                 and not over_budget and not summary["remaining_suites"]
-                and placement["passed"]
+                and placement["passed"] and prepared["passed"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
