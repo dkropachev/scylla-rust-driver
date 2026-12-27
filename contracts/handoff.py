@@ -16,6 +16,7 @@ from public_api import ROOT, check_bindings
 from scalar_handoff import complete
 from structured_values import prove as prove_structured
 from test_handoff import controls, scalar_controls, serial_control
+from test_structured_values import controls as structured_controls
 
 
 def read(path):
@@ -215,6 +216,7 @@ def run(base, all_features, validate):
         for key, claims in transfers.items():
             evidence.setdefault(key, []).extend(claims)
         result = reconcile(profile, specs, evidence, output, validate)
+        result["rejected_structured"] = structured_controls(profile)
         summary["profiles"].append(result)
         print(output.name, result["id"], "roots", result["roots"], "reachable definitions",
               result["reachable_definitions"], "open obligations", sum(result["blockers"].values()), flush=True)

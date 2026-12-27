@@ -95,6 +95,11 @@ retained certificate, command lines, proof inputs and transcripts.
   expected values. Integer operands assume rustc constant evaluation.
   The external providers of timestamp bounds remain separate obligations.
 
+[Mutation controls](test_structured_values.py) change the socket address
+variant, replace the minimum timestamp field bits and redirect the error
+edge to Ready. Each change must fail at the named definition in each
+profile. See `rejected_structured` under that profile in the summary.
+
 The ledger keeps the original selector in `previous_blocker` and records
 the next obligation in `blocker`. Assumptions include valid initialized
 inputs, Rust ownership, live borrows and authentic compiler observations.
