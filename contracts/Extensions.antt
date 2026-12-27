@@ -1,0 +1,323 @@
+from Prim.Native.Nat use ℕ, zero, ◌+◌, ◌≤◌
+from std.Path use ◌≡◌, refl, ap, ◌∙◌
+from std.Bool use Bool, true, false, cond, not, ◌&&◌
+from native.Bool use eqb
+
+-- Slot zero is unknown. Other numbers are one-based Rust field positions.
+-- All names outside the six accepted literals have the same wildcard arm.
+pub data Shape : Type 0 where
+  row udt blank flat : Shape
+
+pub data Name : Type 0 where
+  k other details v revision extra unknown : Name
+
+pub data Operation : Type 0 where
+  write check read : Operation
+
+-- The declared layout comes from the Rust fields, independent of expansion.
+abbrev declared : Shape → Name → ℕ
+declared row k = 1
+declared row other = 2
+declared row details = 3
+declared udt v = 1
+declared udt revision = 2
+declared flat k = 1
+declared flat other = 2
+declared flat details = 3
+declared flat extra = 4
+declared _ _ = 0
+
+-- The driver adapter substitutes the writer's field access, the type
+-- checker's visited flag and the reader's final destination for each arm.
+-- No DeserializeRow implementation is assumed for the flattened view.
+-- EXPANSION
+
+pub data Meta : Type 0 where
+  stop : Meta
+  column : Name → Bool → Meta → Meta
+
+pub data Reason : Type 0 where
+  absent duplicate excess wrong : Reason
+
+-- The path records the exact successful prefix in schema order. During
+-- type checking no payload is accessed. During writing keep this prefix
+-- and discard the containing writer on failure.
+pub data Plan : Type 0 where
+  finish : Plan
+  reject : Reason → Plan
+  step : ℕ → Plan → Plan
+
+abbrev Seen : Type 0
+Seen = ℕ → Bool
+
+abbrev none : Seen
+none i = false
+
+abbrev visit : Seen → ℕ → Seen
+visit s i j = cond (eqb i j) true (s j)
+
+abbrev complete : Shape → Seen → Bool
+complete row s = s 1 && s 2 && s 3
+complete udt s = s 1
+complete blank s = true
+complete flat s = s 4 && s 1 && s 2 && s 3
+
+abbrev plan : (Name → ℕ) → Shape → Bool → Seen → Meta → Plan
+plan pick shape unique s stop = cond (complete shape s) finish (reject absent)
+plan pick shape unique s (column n good rest) =
+  let i = pick n in
+  cond (eqb i 0) (reject excess)
+    (cond (unique && s i) (reject duplicate)
+      (cond good (step i (plan pick shape unique (visit s i) rest)) (reject wrong)))
+
+-- All finite metadata sequences, including absent, repeated and foreign
+-- names. The Boolean on each column is that operation's child result.
+pub named : (op : Operation) → (shape : Shape) → (unique : Bool) → (s : Seen) → (m : Meta) →
+  plan (selected op shape) shape unique s m ≡ plan (contract op shape) shape unique s m
+named op shape unique s m =
+  ap (λ pick. plan pick shape unique s m) (λ i n. correspondence op shape n i)
+
+abbrev inspect : Shape → Meta → Plan
+inspect shape = plan (selected check shape) shape true none
+
+abbrev bind : Shape → Meta → Plan
+bind shape = plan (selected write shape) shape false none
+
+pub repeated : (rest : Meta) →
+  inspect row (column k true (column k false rest)) ≡ step 1 (reject duplicate)
+repeated rest = refl
+
+pub markers : (rest : Meta) →
+  bind row (column k true (column k true rest)) ≡
+    step 1 (step 1 (plan (selected write row) row false (visit (visit none 1) 1) rest))
+markers rest = refl
+
+pub incompatible : (rest : Meta) →
+  inspect udt (column revision true (column v false rest)) ≡ step 2 (reject wrong)
+incompatible rest = refl
+
+pub missing : inspect row (column k true (column other true stop)) ≡ step 1 (step 2 (reject absent))
+missing = refl
+
+pub excess_field : (rest : Meta) → bind udt (column v true (column unknown true rest)) ≡
+  step 1 (reject excess)
+excess_field rest = refl
+
+pub empty : (bind blank stop ≡ finish) × (inspect blank (column k true stop) ≡ reject excess)
+empty = (refl, refl)
+
+pub flattened : bind flat (column other true (column extra true (column details true (column k true stop)))) ≡
+  step 2 (step 4 (step 3 (step 1 finish)))
+flattened = refl
+
+-- Symbolic observations. The child codec laws give these values on
+-- success. A nested pair represents Details after default normalization.
+pub data Cell : Type 0 where
+  null : Cell
+  scalar : ℕ → Cell
+  nested : ℕ → ℕ → Cell
+
+pub data Wire : Type 0 where
+  end : Wire
+  push : Cell → Wire → Wire
+
+abbrev emit : Plan → (ℕ → Cell) → Wire → Wire
+emit (step i tail) env xs = push (env i) (emit tail env xs)
+emit _ env xs = xs
+
+abbrev consume : Plan → Wire → Wire
+consume (step i tail) (push x xs) = consume tail xs
+consume _ xs = xs
+
+pub suffix : (p : Plan) → (env : ℕ → Cell) → (xs : Wire) →
+  consume p (emit p env xs) ≡ xs
+suffix finish env xs = refl
+suffix (reject r) env xs = refl
+suffix (step i tail) env xs = suffix tail env xs
+
+-- Read the cell assigned to a particular field. For successful type
+-- checks it occurs only once, irrespective of traversal order.
+abbrev lookup : Plan → Wire → ℕ → Cell
+lookup (step i tail) (push x xs) j = cond (eqb i j) x (lookup tail xs j)
+lookup _ _ j = null
+
+pub data Contains (i : ℕ) : Plan → Type 0 where
+  head : (tail : Plan) → Contains i (step i tail)
+  later : (j : ℕ) → (tail : Plan) → eqb j i ≡ false → Contains i tail → Contains i (step j tail)
+
+pub recover : (i : ℕ) → (p : Plan) → Contains i p → (env : ℕ → Cell) → (xs : Wire) →
+  lookup p (emit p env xs) i ≡ env i
+recover i _ (head tail) env xs =
+  let same : eqb i i ≡ true = grind in
+  ap (λ b. cond b (env i) (lookup tail (emit tail env xs) i)) same
+recover i _ (later j tail distinct h) env xs =
+  ap (λ b. cond b (env j) (lookup tail (emit tail env xs) i)) distinct ∙ recover i tail h env xs
+
+-- Every permutation of the concrete generic Record schema. Slots one
+-- and two may have identical types and unrelated payloads. Slot three
+-- is the optional UDT. The skipped scratch field receives its default.
+pub data Order : Type 0 where
+  abc acb bac bca cab cba : Order
+
+abbrev spec : Name → Name → Name → Meta
+spec a b c = column a true (column b true (column c true stop))
+
+abbrev schema : Order → Meta
+schema abc = spec k other details
+schema acb = spec k details other
+schema bac = spec other k details
+schema bca = spec other details k
+schema cab = spec details k other
+schema cba = spec details other k
+
+abbrev recordValues : Cell → Cell → Cell → ℕ → Cell
+recordValues a b c i = cond (eqb i 1) a (cond (eqb i 2) b c)
+
+abbrev extract : Meta → Wire → Cell × Cell × Cell × Bool
+extract m xs =
+  let p = plan (selected read row) row true none m in
+  (lookup p xs 1, lookup p xs 2, lookup p xs 3, false)
+
+pub record_round : (order : Order) → (a b c : Cell) → (xs : Wire) →
+  let m = schema order in
+  let wire = emit (bind row m) (recordValues a b c) xs in
+  (inspect row m ≡ bind row m) × (extract m wire ≡ (a, b, c, false)) × (consume (inspect row m) wire ≡ xs)
+record_round abc a b c xs = (refl, refl, refl)
+record_round acb a b c xs = (refl, refl, refl)
+record_round bac a b c xs = (refl, refl, refl)
+record_round bca a b c xs = (refl, refl, refl)
+record_round cab a b c xs = (refl, refl, refl)
+record_round cba a b c xs = (refl, refl, refl)
+
+abbrev defaulted : Cell → Cell
+defaulted null = scalar 0
+defaulted x = x
+
+abbrev inner : ℕ → ℕ → ℕ → Cell
+inner x y i = cond (eqb i 1) (scalar x) (scalar y)
+
+abbrev unpack : Plan → Wire → Cell × Cell
+unpack p xs = (lookup p xs 1, defaulted (lookup p xs 2))
+
+pub failed_child : (x y : ℕ) → (partial : Wire) →
+  let p = bind udt (column v true (column revision false stop)) in
+  (p ≡ step 1 (reject wrong)) × (emit p (inner x y) partial ≡ push (scalar x) partial)
+failed_child x y partial = (refl, refl)
+
+pub nested_fields : (x y : ℕ) → (xs : Wire) →
+  let m = column revision true (column v true stop) in
+  unpack (inspect udt m) (emit (bind udt m) (inner x y) xs) ≡ (scalar x, scalar y)
+nested_fields x y xs = refl
+
+pub defaults : (x y : ℕ) → (xs : Wire) →
+  let m = column v true stop in
+  unpack (inspect udt m) (emit (bind udt m) (inner x y) xs) ≡ (scalar x, scalar 0)
+defaults x y xs = refl
+
+pub nested_record : (order : Order) → (x y a b : ℕ) → (xs : Wire) →
+  let m = schema order in
+  let cell = nested x y in
+  let wire = emit (bind row m) (recordValues (scalar a) (scalar b) cell) xs in
+  extract m wire ≡ (scalar a, scalar b, nested x y, false)
+nested_record order x y a b xs = (record_round order (scalar a) (scalar b) (nested x y) xs).1
+
+pub data ValueResult : Type 0 where
+  decoded : Cell → ValueResult
+  wrongNull rawError childError : ValueResult
+
+abbrev decode : Bool → Bool → Bool → Cell → ValueResult
+decode false optional ok x = rawError
+decode true true ok null = decoded null
+decode true false ok null = wrongNull
+decode true optional true x = decoded x
+decode true optional false x = childError
+
+pub nullable : (ok : Bool) →
+  (decode true true ok null ≡ decoded null) × (decode true false ok null ≡ wrongNull) ×
+  (defaulted null ≡ scalar 0)
+nullable ok = (refl, refl, refl)
+
+pub damaged : (x : ℕ) →
+  (decode false true false null ≡ rawError) × (decode true false false (scalar x) ≡ childError)
+damaged x = (refl, refl)
+
+-- Ordered checks use the exact two slots. Position has an open suffix
+-- and no name checks. Ordered first checks arity, then names and types.
+abbrev orderedCheck : Bool → Bool → Bool → Bool → Bool → Plan
+orderedCheck arity a b x y =
+  cond arity (cond a (cond x (step orderedFirst (cond b (cond y (step orderedSecond finish)
+    (reject wrong)) (reject excess))) (reject wrong)) (reject excess)) (reject absent)
+
+pub ordering : (x y : Bool) →
+  (orderedCheck true false true x y ≡ reject excess) ×
+  (orderedCheck false true true x y ≡ reject absent) ×
+  (orderedCheck true true false true y ≡ step 1 (reject excess))
+ordering x y = (refl, refl, refl)
+
+abbrev position : Bool → Bool → Bool → Plan
+position present x y = cond present (cond x (step posFirst (cond y (step posSecond finish)
+  (reject wrong))) (reject wrong)) (reject absent)
+
+pub positions : (env : ℕ → Cell) → (xs : Wire) →
+  (emit (orderedCheck true true true true true) env xs ≡ push (env 1) (push (env 2) xs)) ×
+  (emit (position true true true) env xs ≡ push (env 1) (push (env 2) xs)) ×
+  (position true true false ≡ step 1 (reject wrong))
+positions env xs = (refl, refl, refl)
+
+-- Once::decide, the request caller and the state of one retry session.
+pub data Decision : Type 0 where
+  sameTarget stopRetry : Decision
+
+abbrev policy : Bool → Bool → Decision × Bool
+policy idem used = cond (idem && not used) (sameTarget, true) (stopRetry, used)
+
+pub data Outcome : Type 0 where
+  retry : ℕ → ℕ → Outcome
+  failure : ℕ → Outcome
+
+abbrev invoke : Decision → ℕ → ℕ → ℕ → Outcome
+invoke sameTarget target consistency error = retry target consistency
+invoke stopRetry target consistency error = failure error
+
+pub once : (target consistency error : ℕ) →
+  let d = policy true false in
+  (invoke d.0 target consistency error ≡ retry target consistency) ×
+  (invoke (policy true d.1).0 target consistency error ≡ failure error)
+once target consistency error = (refl, refl)
+
+pub unsafe_write : (used : Bool) → policy false used ≡ (stopRetry, used)
+unsafe_write used = refl
+
+abbrev reset : Bool → Bool
+reset old = false
+
+pub fresh_session : (old other_session : Bool) →
+  ◌≡◌ {A = (Decision × Bool) × Bool} (policy true (reset old), other_session) ((sameTarget, true), other_session)
+fresh_session old other_session = refl
+
+-- Any finite prefix between explicit resets, allowing mixed idempotence.
+pub data Calls : Type 0 where
+  done : Calls
+  call : Bool → Calls → Calls
+
+abbrev charge : Decision → ℕ
+charge sameTarget = 1
+charge stopRetry = zero
+
+abbrev spent : Calls → Bool → ℕ
+spent done used = zero
+spent (call idem rest) used =
+  let d = policy idem used in charge d.0 + spent rest d.1
+
+pub credit : (xs : Calls) → (spent xs false ≤ 1) × (spent xs true ≡ 0)
+credit done = (omega, refl)
+credit (call false rest) = (omega (credit rest).0, omega (credit rest).1)
+credit (call true rest) = (omega (credit rest).1, omega (credit rest).1)
+
+-- The open caller can use the same law only under a provider obligation.
+pub delegated : (external : Bool → Bool → Decision × Bool) →
+  ((idem used : Bool) → external idem used ≡ policy idem used) →
+  (used : Bool) → (target consistency error : ℕ) →
+  invoke (external false used).0 target consistency error ≡ failure error
+delegated external law used target consistency error =
+  ap (λ d. invoke d.0 target consistency error) (law false used)
