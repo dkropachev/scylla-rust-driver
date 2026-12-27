@@ -1,9 +1,12 @@
 """Negative controls for binding and cross-field checks, independent of Cargo."""
 
 from copy import deepcopy
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import public_api as api
+from scalar_handoff import compiler_digest
 
 
 def method(name, signature="fn() -> ()", error=None):
@@ -34,6 +37,17 @@ def check(source, op):
 
 
 class PublicOperations(unittest.TestCase):
+    @patch("scalar_handoff.ROOT", Path("/driver"))
+    def test_driver_source_with_embedded_mount_name(self):
+        path = "scylla/src/client/driver_config.rs"
+        plain = "<workspace>/" + path
+        encoded = plain.replace("/driver", "<workspace>")
+        for name in (plain, encoded):
+            self.assertEqual(compiler_digest({"inputs": {name: "expected"}}, path), "expected")
+        for inputs in ({plain: "one", encoded: "two"}, {"<workspace>/elsewhere/driver_config.rs": "other"}):
+            with self.assertRaisesRegex(ValueError, "missing or ambiguous scalar source"):
+                compiler_digest({"inputs": inputs}, path)
+
     def test_different_session_with_same_method_needs_own_rule(self):
         with self.assertRaisesRegex(ValueError, "missing qualified selector"):
             api.operation(method("scylla::other::Session::query_unpaged"))

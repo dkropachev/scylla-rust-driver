@@ -43,11 +43,12 @@ ASSERTS = set("stream-id stream-mask launch-budget token-scale source-port first
 
 
 def compiler_digest(invocation, path):
-    # coverage._capture normalizes every occurrence of the absolute root.
-    # Under /driver this includes the second /driver in client/driver_config.rs.
-    key = str(ROOT / path).replace(str(ROOT), "<workspace>")
-    require(key in invocation["inputs"], "missing scalar source " + path)
-    return invocation["inputs"][key]
+    # Decode the compiler's workspace tokens. In a /driver mount the
+    # input name client/driver_config.rs may itself contain a token.
+    matches = [digest for key, digest in invocation["inputs"].items()
+               if key.startswith("<workspace>/") and key.replace("<workspace>", str(ROOT)) == str(ROOT / path)]
+    require(len(matches) == 1, "missing or ambiguous scalar source " + path)
+    return matches[0]
 
 
 def cursor(source, invocation):
