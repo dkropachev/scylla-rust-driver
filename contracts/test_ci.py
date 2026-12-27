@@ -1,0 +1,207 @@
+"""Cross-job controls in addition to the verifier's complete dev/release fixture."""
+
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+from ci import FULL, MINUTES, OUTCOMES, SENTINELS, consolidate, digest, markdown, measure, runtime_counts, stages, write
+
+
+BINDING = dict(run_id="1-2", driver="abc", verifier="xyz", lock="l")
+SPACE = {"requests": 1 << 32, "axes": ["metrics"]}
+
+
+def claim():
+    return dict(outcome="conditional", premises={"delivery": "wakes eventually reach the task"})
+
+
+def receipt(job):
+    phases = {name: dict(command=cmd, seconds=1, peak_process_kib=20, minimum_free_bytes=10000,
+                         exit_code=0, log_sha256="abc") for name, cmd in stages(job).items()}
+    if job in ("source", "full"):
+        builds = [dict(features=f, id=p, definitions=3, reachable_definitions=3, instances=1,
+                       reachable_instances=1, boundaries=1, reachable_boundaries=1, unsafe_impls=0,
+                       annotations=dict(ready=1, pending=2), complete_public_source_laws=0,
+                       aliases=0, roots=1, blockers={"helper": 1}, outcomes={"unsupported": 5},
+                       operations="handoff/" + p + ".jsonl", sha256="xyz")
+                  for f in (["default", "including unstable"] if job == "full" else ["default"])
+                  for p in ("dev", "release")]
+        result = "proved" if job == "full" else "unproved"
+        progress = {"async/repoll": claim(), **{str(i): claim() for i in range(11)}}
+        scalar = dict(cases=[dict(role="production", name="bias", outcome=result, passed=True),
+                             dict(role="mutation", name="bad_bias", outcome="violated", passed=True)],
+                      outcomes={result: 1, "violated": 1})
+        objects = {"source-object/" + p: dict(kind="rust-source-object", profile=p, machine="checked",
+                                              linkage="unproved", premises=["ABI"], claims={
+                                                  "scylla::client::driver_config::positive_timeout": {},
+                                                  "scylla::routing::sharding::bias_token": {}})
+                   for p in ("dev", "release")}
+        selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
+                        stream=dict(profile="dev", outcome="conditional", symbols=23, paths=347, premises=["lock"],
+                                    handoff=["service"], fairness={"delivery": 1, "scheduler": 1},
+                                    certificates={"events": "abc", "progress": "def"}),
+                        linkage=dict(entry="_start", exchange="abc", premises={"peer": "one reply"},
+                                     upstream={"events": "abc", "progress": "def"}, outcome="conditional",
+                                     session="unproved", obligations=["entry", "providers", "allocation",
+                                                                      "runtime", "request"]),
+                        decoder_requests=[0, 1, 2],
+                        handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
+    elif job == "matrix":
+        builds = [dict(profile=p, request=r, class_id=p, claims=["bias", "flags"], **claim())
+                  for p in ("dev", "release") for r in range(3)]
+        selected = dict(whole_driver="unproved", space=SPACE, equivalent_default_decoders=True, builds=builds,
+                        unexamined_requests=SPACE["requests"] - 3, checked_classes={"dev": 1, "release": 1})
+    elif job == "loaded":
+        requests = [dict(defaults=True, features=flags) for flags in ([], SPACE["axes"])]
+        def pair(request, cache):
+            return dict(cells=[dict(profile=p, request=request, checked={"variants": list(range(11))},
+                                    roots=1, premises=["loader"],
+                                    outcomes={"conditional": 1}, executable="unproved",
+                                    runtime_obligations=["providers"], build=dict(request=request, profile=p,
+                                    revision="abc", verifier="xyz", cache=cache))
+                               for p in ("dev", "release")])
+        builds = {digest(r): {c: pair(r, c) for c in ("empty", "primed")} for r in requests}
+        selected = dict(space=SPACE, requests=requests, builds=builds, selected_cells=4, stable_cells=2**33,
+                        missing_cells=2**33 - 4, roots=4, outcomes={"conditional": 4},
+                        transferred=0, complete=False, whole_executable="unproved")
+    elif job == "runtime":
+        selected = dict(tests={s: dict(passed=4, skipped=0, filtered=5, sentinel=name)
+                               for s, name in SENTINELS.items()}, ccm="unexamined")
+    else:
+        selected = dict(warm_matches_cold=True, edit_matches_fresh_verification=True,
+                        stable=dict(runtime=dict(calls_per_sample=100, median_delta_percent=0.0)),
+                        phases=dict(warm=dict(hits=1), edit=dict(misses=1)))
+    return dict(job=job, identity=BINDING.copy(), budget_seconds=MINUTES[job] * 60, stages=phases,
+                seconds=10, passed=True, selection=selected, selection_sha256=digest(selected))
+
+
+class DriverGate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for job in FULL:
+            write(self.root / (job + ".json"), receipt(job))
+
+    def verify(self, job, mutate, reason, *, rehash=True):
+        row = receipt(job)
+        mutate(row)
+        if rehash:
+            row["selection_sha256"] = digest(row["selection"])
+        path = self.root / (job + ".json")
+        write(path, row)
+        report = consolidate("full", self.root, BINDING)
+        self.assertFalse(report["selected_passed"])
+        self.assertIn(reason, markdown(report))
+        write(path, receipt(job))
+
+    def test_both_stream_certificates_and_fairness_are_required(self):
+        for mutation in (lambda s: s["certificates"].pop("progress"),
+                         lambda s: s["fairness"].pop("delivery"), lambda s: s.update(profile="release"),
+                         lambda s: s.update(outcome="proved")):
+            self.verify("full", lambda row: mutation(row["selection"]["stream"]), "incomplete stream event transfer")
+
+    def test_loaded_exchange_is_separate_from_session(self):
+        for mutation in (lambda s: s["upstream"].update(progress="stale"),
+                         lambda s: s.update(entry="main"), lambda s: s.update(session="proved"),
+                         lambda s: s["obligations"].remove("providers")):
+            self.verify("full", lambda row: mutation(row["selection"]["linkage"]), "incomplete Session linkage")
+
+    def test_loaded_matrix_requires_replay_and_keeps_omissions(self):
+        self.verify("loaded", lambda r: r["selection"].update(missing_cells=0), "incomplete executable matrix")
+        self.verify("loaded", lambda r: r["selection"].update(complete=True), "promoted result")
+        def cold(row):
+            return next(iter(row["selection"]["builds"].values()))["empty"]["cells"]
+        self.verify("loaded", lambda r: cold(r)[0]["checked"]["variants"].pop(), "divergent executable")
+        self.verify("loaded", lambda r: cold(r)[0].update(premises=[]), "divergent executable")
+
+    def test_object_profiles_and_linkage(self):
+        def release(row):
+            return row["selection"]["projects"]["source-object/release"]
+        for mutation in (lambda r: release(r).update(profile="dev"),
+                         lambda r: release(r).update(linkage="checked"),
+                         lambda r: release(r)["claims"].pop("scylla::routing::sharding::bias_token"),
+                         lambda r: r["selection"]["projects"].pop("source-object/release")):
+            self.verify("full", mutation, "missing release object transfer")
+
+    def test_positive_selected_never_promotes_the_workspace(self):
+        result = consolidate("full", self.root, BINDING)
+        self.assertTrue(result["selected_passed"], result["errors"])
+        self.assertEqual(result["whole_driver"], "unproved")
+        self.assertIn("3 of 4294967296", markdown(result))
+        self.assertFalse(result["progress_discharged_by_safety"])
+        write(self.root / "source.json", receipt("source"))
+        partial = consolidate("source", self.root, BINDING)
+        self.assertTrue(partial["selected_passed"])
+        self.assertEqual(set(partial["jobs"]), {"source"})
+        self.assertIn("PR selection omits", markdown(partial))
+
+    def test_missing_job_profile_request_or_replay(self):
+        self.verify("full", lambda r: r["selection"]["builds"].pop(), "missing operation inventory")
+        self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "release feature certificate")
+        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "different decoder requests")
+        self.verify("matrix", lambda r: r["selection"].update(equivalent_default_decoders=False), "disagree")
+        self.verify("benchmark", lambda r: r["selection"].update(warm_matches_cold=False), "incremental")
+        self.verify("runtime", lambda r: r["stages"].pop("integration"), "incomplete")
+        (self.root / "runtime.json").unlink()
+        self.assertIn("runtime.json", markdown(consolidate("full", self.root, BINDING)))
+
+    def test_unchecked_helper_stale_success_and_missing_premise(self):
+        self.verify("full", lambda r: r["selection"]["builds"][0].update(definitions=4), "unaccounted")
+        self.verify("full", lambda r: r["identity"].update(run_id="1-1"), "stale")
+        self.verify("full", lambda r: r["identity"].update(driver="previous"), "stale")
+        self.verify("full", lambda r: r["selection"]["progress"].pop("async/repoll"), "changed selection", rehash=False)
+        self.verify("full", lambda r: r["selection"]["progress"]["async/repoll"]["premises"].clear(), "conditional")
+        self.verify("full", lambda r: r["selection"].update(whole_driver="proved"), "cannot assert")
+        self.verify("full", lambda r: r.update(seconds=100000), "over-budget")
+
+    def test_one_unexpected_result_per_outcome(self):
+        for outcome in OUTCOMES:
+            # Proving a negative control loses its required counterexample.
+            index = 1 if outcome == "proved" else 0
+            with self.subTest(outcome=outcome):
+                self.verify("full", lambda r: r["selection"]["scalar"]["cases"][index].update(outcome=outcome),
+                            "unexpected " + outcome)
+
+    def test_failed_command_is_measured(self):
+        result = measure(["false"], time.monotonic() + 15, self.root / "failure.log")
+        self.assertEqual(result["exit_code"], 1)
+        self.assertGreater(result["peak_process_kib"], 0)
+        self.assertGreater(result["seconds"], 0)
+        with self.assertRaises(TimeoutError):
+            measure(["true"], time.monotonic() - 1, self.root / "late.log")
+
+    def test_runtime_counts_require_a_passing_sentinel_and_nonempty_suite(self):
+        empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n"
+        for suite, sentinel in SENTINELS.items():
+            with self.subTest(suite=suite):
+                if suite in ("stable", "integration"):
+                    zero = "  Summary [  0.1s] 0 tests run: 0 passed, 2 skipped\n"
+                    log = (f"  PASS [  0.02s] (  1/1) {sentinel}\n"
+                           "  Summary [  0.1s] 1 test run: 1 passed (1 slow), 2 skipped\n")
+                else:
+                    zero = empty
+                    count = 4 if suite == "miri" else 1
+                    log = (f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; "
+                           "10 filtered out; finished in 1s\n")
+                    if suite == "miri":
+                        log += f"test {sentinel} ... ok\n"
+                        log += "".join(f"test slots::stale_responses::{i} ... ok\n" for i in range(3))
+                    else:
+                        log += f"test scylla/src/client/session.rs - {sentinel} (line 100) ... ok\n" + empty
+                row = runtime_counts(suite, log)
+                self.assertEqual(row["passed"], 4 if suite == "miri" else 1)
+                self.assertEqual(row["skipped"], 2 if suite in ("stable", "integration") else 0)
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, zero)
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, log.replace(sentinel, "other_test"))
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, log.replace(f"{row['passed']} passed", "999 passed"))
+                self.verify("runtime", lambda r: r["selection"]["tests"][suite].update(passed=0),
+                            "empty or incomplete " + suite)
+
+
+if __name__ == "__main__":
+    unittest.main()
