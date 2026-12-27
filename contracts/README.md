@@ -918,6 +918,13 @@ kernel model. This bound permits indefinitely many polls of a live task.
 decoded body limits, codec negotiation, extensions, fragmentation and
 the connection state after malformed input.
 
+## Connection setup
+
+[Connection admission](CONNECTION_SETUP.md) covers the selected transport,
+TLS identity inputs, CQL startup, repeated authentication challenges, control
+connection registration and cancellation before handoff. The suite extracts
+the ordinary dev build and all three combinations of TLS features separately.
+
 ## CQL values and nested frames
 
 [The CQL cell contract](CQL.md) defines the type matrix, canonical

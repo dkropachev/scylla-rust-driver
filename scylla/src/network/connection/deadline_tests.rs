@@ -275,3 +275,21 @@ async fn silent_peer_and_late_success_share_the_same_deadline_outcome() {
         assert_eq!(silent, delayed);
     }
 }
+
+#[tokio::test]
+async fn setup_handoff_observes_failure_before_receiver_notification() {
+    let (connection, _queue) = fixture();
+    let (_send, receiver) = tokio::sync::oneshot::channel();
+    let connection = Arc::into_inner(connection).unwrap();
+    let error = BrokenConnectionErrorKind::UnexpectedStreamId(42).into();
+    // This is the point in the router between fail_all and error_sender.send.
+    connection.router_handle.streams.fail_all(&error);
+    let Err(ConnectionError::BrokenConnection(observed)) = finish_setup(connection, receiver)
+    else {
+        panic!("handed off a connection after failure publication");
+    };
+    assert!(matches!(
+        observed.downcast_ref::<BrokenConnectionErrorKind>(),
+        Some(BrokenConnectionErrorKind::UnexpectedStreamId(42))
+    ));
+}

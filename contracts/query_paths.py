@@ -4,7 +4,7 @@ from collections import Counter
 
 from cpp_contracts.rust_frontend.effects import at, result
 
-from async_paths import FRAME, RESULT, Path, require
+from async_paths import FRAME, RESULT, Path, require, yields
 from completion_evidence import METHODS, RESPONSE
 from prepared_evidence import (
     A, ARGS, B, BATCH, C, CLONE, CONNECTION, DEREF, EXEC, PREP, SELF, SESSION, STMT,
@@ -162,6 +162,34 @@ def batch_inputs(units):
     return sorted(seen)
 
 
+def submit(units):
+    name = CONNECTION + "send_request"
+    wait, = yields(units[name]["coroutines"][0])
+    routes = []
+    for row in paths(units, name, 4):
+        p = Path(row)
+        request = p.propagate(p.call("scylla", CONNECTION + "serialize_request", ref(SELF),
+                                    ref(ARGS), at(FRAME, 2), at(FRAME, 3)))
+        if request is None:
+            routes.append("encode failure")
+            continue
+        handle = p.call("core", DEREF, ref(SELF, ".router_handle"))
+        future = p.call("scylla", "network::connection::RouterHandle::send_request", ref(handle, "*"), request)
+        polled = p.poll(future, wait)
+        if polled is None:
+            routes.append("pending")
+            continue
+        reply = p.propagate(polled)
+        if reply is None:
+            routes.append("transport failure")
+            continue
+        value = p.call("scylla", CONNECTION + "parse_task_response", ref(SELF), reply, at(FRAME, 4))
+        p.finish(("return", value))
+        routes.append("parser")
+    require(len(set(routes)) == 4, "missing submission route")
+    return routes
+
+
 def builders(units):
     seen = Counter()
     for name, count in ((QUERY, 3), (EXEC, 125), (BATCH, 100)):
@@ -191,6 +219,9 @@ def builders(units):
                         at(FRAME, 3), at(FRAME, 4), result(t+1), result(t-1), result(t+2))
             elif name == EXEC:
                 execute_inputs(e)
+                for j in call_indexes(e, "network::connection::RouterHandle::send_request"):
+                    require(e[i+1][2:] == (TRY, result(i)) and e[i+2] == ("branch", result(i+1), "Continue")
+                            and e[j][4] == at(result(i+1), "Continue", 0), "sent a different EXECUTE")
                 require(e[2][3:] == (TABLETS, at(ARGS, ".tablet_block_hint"))
                         and e[9][3:] == (at(ARGS, ".page_size"), INTO)
                         and e[10][2:] == (CLONE, ref(ARGS, ".paging_state", "*")), "wrong execute options")
@@ -299,6 +330,10 @@ def accessors(units):
           at(rows, "Some", 0), at(A, ".tracing_id"), at(A, ".warnings")))),
         (("branch", rows, "None"), err(("construct", RESULTS + "IntoRowsResultError", "ResultNotRows", A)))],
         "rows or metadata replaced")
+    kind = at(THIS, ".deserialized_metadata_and_rows")
+    require(effects(units[OUTPUT + "result_not_rows"]["effects"], 2) == [
+        (("branch", kind, "Some"), err(("construct", RESULTS + "ResultNotRowsError", "ResultNotRowsError"))),
+        (("branch", kind, "None"), ok(("tuple",)))], "accepted rows as void")
     for prefix in (OUTPUT, DATA):
         single(prefix + "tracing_id", ("return", at(THIS, ".tracing_id")))
         view = ("cast", "BoxDerefTransmute", "*const [std::string::String]", at(THIS, ".warnings", 0))
@@ -314,6 +349,20 @@ def accessors(units):
 
 
 def errors(units):
+    execution = "errors::ExecutionError"
+    wrapper = f"<{execution} as std::convert::From<{ERROR}>>::from"
+    require(effects(units[wrapper]["effects"], 1) == [(("return", ("construct", execution, "LastAttemptError", A)),)],
+            "wrong attempt error wrapper")
+    frame = "scylla_cql::frame::frame_errors::"
+    for source, variant in (("errors::BrokenConnectionError", "BrokenConnectionError"),
+                            ("scylla_cql::serialize::SerializationError", "SerializationError"),
+                            (frame + "CqlErrorParseError", "CqlErrorParseError"),
+                            (frame + "CqlResultParseError", "CqlResultParseError"),
+                            (frame + "CqlRequestSerializationError", "CqlRequestSerialization"),
+                            (frame + "FrameBodyExtensionsParseError", "BodyExtensionsParseError")):
+        wrapper = f"<{ERROR} as std::convert::From<{source}>>::from"
+        require(effects(units[wrapper]["effects"], 1) == [(("return", ("construct", ERROR, variant, A)),)],
+                "wrong error conversion for " + source)
     require(effects(units[DATABASE]["effects"], 1) == [
         (("return", ("construct", ERROR, "DbError", at(A, ".error"), at(A, ".reason"))),)],
         "server error or reason replaced")

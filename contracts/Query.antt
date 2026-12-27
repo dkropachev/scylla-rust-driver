@@ -241,6 +241,23 @@ mismatch_rejected k ss vs o hint different =
   ap (λ b. cond b (batch batchOp (kindTag k) (count ss) (serialize ss vs) o.consistency
     (16 * bit o.serial + 32 * bit o.timestamp) o.serial o.timestamp hint o.tracing) error) invalid
 
+-- A completed transmission has a checked count *and* a paired
+-- statement/value sequence. Read the header and entries back together.
+abbrev inspect : Packet → ℕ × ℕ × Entries
+inspect error = (0, 0, empty)
+inspect (batch op k n xs c flags serial time hint tracing) = (k, n, read xs)
+
+aligned : (f : ℕ → Field) → (xs : Entries) → count (prepare f xs) ≡ rows (values xs)
+aligned f empty = refl
+aligned f (entry s v xs) = ap suc (aligned f xs)
+
+pub admitted_batch : (f : ℕ → Field) → (xs : Entries) → (k : Kind) → (o : Options) → (hint : Field) →
+  count (prepare f xs) ≤ 65535 →
+  inspect (pack k (prepare f xs) (values xs) o hint) ≡ (kind k, rows (values xs), expected f xs)
+admitted_batch f xs k o hint bound =
+  ap inspect (batch_options k (prepare f xs) (values xs) o hint bound (aligned f xs)) ∙
+  ap₂ (λ n es. (kind k, n, es)) (aligned f xs) (batch_order f xs)
+
 -- The winner of the retry/speculation protocol is a terminal decision.
 -- A lost reply is a broken connection observation, never a server error.
 -- Effects of a server-side application are hidden even after local drop.
@@ -362,6 +379,14 @@ cancelled manual xs r h = selected manual xs ∙ ap (finish manual) h
 pub ambiguous : (manual : Bool) → (c w : ℕ) → (t : Field) → (applied : Bool) →
   finish manual (terminal c t w (lost applied)) ≡ last disconnected
 ambiguous manual c w t applied = refl
+
+-- A replay that eventually succeeds does not resolve a previous lost
+-- reply. Neither does cancellation of the operation. The visibility
+-- lemma is parametric in every subsequent attempt and its outcome.
+pub lost_prefix : (manual : Bool) → (xs : Attempts) →
+  (expose manual (retry (lost true) xs) ≡ expose manual (retry (lost false) xs)) ×
+  (expose manual (discard (lost true) xs) ≡ finish manual (winner xs))
+lost_prefix manual xs = (refl, selected manual xs)
 
 -- Without the target identity premise the driver faithfully sends the
 -- returned id, which in this witness names another operation.

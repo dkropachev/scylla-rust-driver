@@ -124,6 +124,10 @@ def _logging(path):
     # the exact error, without completing a stream or sending another event.
     while path.index + 2 < len(path.events):
         _, e = path.next()
+        # An unexpected event logs a constant diagnostic. In particular,
+        # no field of a misdirected authentication response is formatted.
+        if e == ("call", "core", "std::fmt::Arguments::<'a>::from_str", "string-literal"):
+            continue
         require(e[0] == "branch" or e[0] == "call" and (
             e[1] in ("tracing_core", "tracing") or e[1] == "core" and e[2] in (
                 "std::cmp::PartialOrd::le", "std::ops::Fn::call", "std::fmt::Arguments::<'a>::new",

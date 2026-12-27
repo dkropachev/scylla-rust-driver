@@ -285,9 +285,10 @@ def inspect_paths(name, graph):
 # checking selected calls and operands. Hashes detect changes only.
 REVIEWED = {
     CONNECTION + "get_options": "30eaafccdf7f2c3485281486422ec9efdfe5b16c6a8cef00cef555d658788545",
-    CONNECTION + "parse_response": "4b4db6295e87922ca0f8d199218db08cdbccd0cf468e235e13cac2a81a9004b7",
+    CONNECTION + "parse_response": "6c190d01bf05137f028f22081c067cb4e4b2800c5ba54c6a799956905c488da2",
+    CONNECTION + "decode_response": "a3c809118ecfc74b3444bb989e170d367ca4977430ecc69dbe3812000297baf0",
     CONNECTION + "startup": "8952266e9bfcb92e51e43a2f8e9c407f17239198f0152afe45cb5d5b05694402",
-    "network::connection::open_connection": "1a4d435a7c4b0572af27c537f81b6cb15bb8660d9eb35cc864e7a84bc71e4faf",
+    "network::connection::open_connection": "78e8c1aacd9b15a8389c7ebda8cce5d259eb8942165e20371dd9b6782b4818f4",
     "frame::SerializedRequest::make": "b3a551fe39cb7f8596cde94d80220f9d7c5d8b6ebd20886e3f84ad6477c51ef7",
     "frame::compress_append": "fc11117f6195b002435ee0308a2fbd2c612bb7a431b60b53297b29f380509c6c",
     "frame::decompress": "6795ec0528e75d92e0717b4f26e235f9bb8cddced428a17ba3014b54ae9b8a6f",
@@ -308,7 +309,7 @@ def span(source):
 
 def bridge(units):
     for name, expected in (
-        (CONNECTION + "parse_response", ["frame::parse_response_body_extensions",
+        (CONNECTION + "decode_response", ["frame::parse_response_body_extensions",
                                         "frame::response::Response::deserialize"]),
         ("frame::types::parse_prefix", ["FnOnce::call_once", "Bytes::len", "Buf::advance"]),
         ("frame::SerializedRequest::make", ["SerializableRequest::to_bytes", "frame::compress_append",
@@ -324,6 +325,7 @@ def bridge(units):
         ("frame::request::SerializableRequest::to_bytes", "frame::request_size", 2),
         ("frame::compress_append", "frame::request_size", 2),
         (CONNECTION + "parse_task_response", CONNECTION + "parse_response", 1),
+        (CONNECTION + "parse_response", CONNECTION + "decode_response", 1),
     ):
         blocks = units[parent]["source_receipt"]["effects"]["blocks"]
         targets = [b["def_hash"] for b in blocks if b.get("callee") == child]

@@ -1,5 +1,12 @@
+<errors::ExecutionError as std::convert::From<errors::RequestAttemptError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
+<errors::RequestAttemptError as std::convert::From<errors::BrokenConnectionError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
 <errors::RequestAttemptError as std::convert::From<errors::InternalRequestError>>::from	96fe5cb21b9fa6bafe27caeb9b0a6393564aeb9fb712d093d05d6da2f2225895
+<errors::RequestAttemptError as std::convert::From<scylla_cql::frame::frame_errors::CqlErrorParseError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
+<errors::RequestAttemptError as std::convert::From<scylla_cql::frame::frame_errors::CqlRequestSerializationError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
+<errors::RequestAttemptError as std::convert::From<scylla_cql::frame::frame_errors::CqlResultParseError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
+<errors::RequestAttemptError as std::convert::From<scylla_cql::frame::frame_errors::FrameBodyExtensionsParseError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
 <errors::RequestAttemptError as std::convert::From<scylla_cql::frame::response::Error>>::from	02c79bddf8c94f94bc0cd3a392e8ed8d253fb725951c8282fb741c96207d2f75
+<errors::RequestAttemptError as std::convert::From<scylla_cql::serialize::SerializationError>>::from	54a0e8c17ebb21a11f8a25b8042786ef7efe52441e6cc87e92c67e0c4c0c6e78
 <frame::request::batch::Batch<'_, Statement, Values> as frame::request::SerializableRequest>::serialize	03f36c7f1d938e936c5c47f119621822f15088bc31e2833ea974fa832c97a828
 <frame::request::execute::Execute<'_> as frame::request::SerializableRequest>::serialize	8a7e95f0ef6505880695435ad2f67ee004a5e9dd6cafa903ab9bd2079ef100ed
 <frame::request::query::Query<'_> as frame::request::SerializableRequest>::serialize	472e8da4a410655991e04a215e73c7e89f5e6f5f5fe1f823dc842884481cbff1
