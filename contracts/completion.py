@@ -1,7 +1,6 @@
 """Conditional progress from the public future through its last normal drop."""
 
 import json
-from pathlib import Path
 
 from cpp_contracts.rust_frontend.refinement import make_obligations, rust_source
 from cpp_contracts.shared.schema import canonical_digest
@@ -102,10 +101,12 @@ def _sequence(name, path, mode):
             stage = "agreement"
         elif op == "process":
             stage = "first-page"
-        elif op in ("convert", "batch_result", "finished", "unpaged_prepared_result"):
+        elif op == "convert":
             stage = "conversion"
-        elif op in ("mock", "outer", "timeout", "bind"):
-            # Mock creation, serialization and binding are synchronous.
+        elif op in ("bind", "batch_result", "finished", "unpaged_prepared_result"):
+            stage = op
+        elif op in ("mock", "outer", "timeout"):
+            # Mock creation is synchronous.
             # A timeout is a wrapper around the preceding child.
             continue
         else:
@@ -117,7 +118,7 @@ def _sequence(name, path, mode):
     if "prepare" in steps and name.startswith("cache_"):
         steps.insert(steps.index("prepare") + 1, "evict")
     # Guard the full operation or just that specific awaited child.
-    if mode != "outer" and "runner" in steps and mode == "direct":
+    if mode == "direct" and "runner" in steps:
         steps[steps.index("runner")] = "attempts"
     return tuple(steps)
 
@@ -127,7 +128,9 @@ OWNER = {
     "admit": "admit", "readmit": "admit", "prepare": "prepare_raw", "version": "internal_query",
     "runner": "wrapper", "attempts": "fiber", "keyspace": "cluster_keyspace", "metadata": "cluster_refresh",
     "first-page": "process", "agreement": "await_schema_agreement_with_required_node",
-    "conversion": "convert", "trace-delay": "get_tracing_info",
+    "conversion": "convert", "trace-delay": "get_tracing_info", "bind": "bind",
+    "finished": "do_query_unpaged", "unpaged_prepared_result": "unpaged_prepared_result",
+    "batch_result": "batch_result",
 }
 
 
@@ -203,11 +206,14 @@ def _cancel(graph, entries):
     for name in sorted(entries):
         graph.add("start", name, "dropping", name)
     _wait(graph, "dropping", "cleanup", "drop-blocked")
-    outcomes = {"no-stream": "router", "orphan": "cancel", "already-ready": "resolve",
-                "worker-outstanding": "cluster_keyspace"}
-    for label, role in outcomes.items():
-        graph.add("dropping", "drop-" + label, label, role)
-    return graph.finish("cancel", ["start"], sorted(outcomes), sorted(outcomes))
+    graph.add("dropping", "unpolled", "no-stream", "admit")
+    graph.add("dropping", "cancel-reserve", "no-stream", "router")
+    graph.add("dropping", "worker-has-message", "worker-outstanding", "cluster_keyspace")
+    graph.add("dropping", "submitted", "slot", "router")
+    graph.add("slot", "lock-insert", "orphan", "cancel")
+    graph.add("slot", "lock-free", "already-ready", "cancel")
+    outcomes = ["no-stream", "worker-outstanding", "orphan", "already-ready"]
+    return graph.finish("cancel", ["start"], outcomes, outcomes)
 
 
 def compose(evidence, mode):
@@ -246,8 +252,8 @@ def compose(evidence, mode):
             add(stage, "closed-after-token", "failed", "admit")
         elif stage in ("cache", "evict"):
             _wait(graph, stage, "cache", "cache-starved")
-        elif stage in ("first-page", "conversion"):
-            _wait(graph, stage, "callbacks", "blocked-conversion")
+        elif stage in ("bind", "batch_result", "first-page", "conversion", "finished", "unpaged_prepared_result"):
+            _wait(graph, stage, "callbacks", "blocked-" + stage)
         elif stage == "trace-delay":
             _wait(graph, stage, "clock", "frozen-tracing-clock")
             add(stage, "interval", "trace-timer", owner)

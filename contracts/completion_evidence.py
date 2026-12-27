@@ -231,6 +231,57 @@ def _calls(events, index):
     return tuple(calls)
 
 
+def _awaited(events, index, selected, role):
+    """Match each IntoFuture and poll back to this path's child constructor."""
+    children = [result(i) for i, e in enumerate(events) if e[0] == "call"
+                and e[2] in index and selected[index[e[2]]]["is_async"]]
+    consumed = []
+
+    def origin(value):
+        require(value[0] == "result" and events[value[1]][0] == "call", "not a constructed child")
+        return events[value[1]]
+
+    for i, e in enumerate(events):
+        if e[:3] != ("call", "core", "std::future::IntoFuture::into_future"):
+            continue
+        require(events[i+1:i+4] == (
+            ("call", "core", "std::pin::Pin::<Ptr>::new_unchecked", ("mut", result(i))),
+            ("call", "core", "std::future::get_context", ("arg", 2)),
+            ("call", "core", "futures::Future::poll", result(i+1), ("mut", at(result(i+2), "*"))),
+        ) and events[i+4][:2] == ("branch", result(i+3)) and events[i+4][2] in ("Ready", "Pending"),
+                f"wrong child poll in {role}")
+        child = e[3]
+        call = origin(child)
+        if call[2] == "std::future::poll_fn":
+            closure = call[3]
+            if role == "try_getting_tracing_info":
+                pair = closure[-1]
+                require(pair[0] == "mut" and pair[1][0] == "tuple" and len(pair[1]) == 3, "wrong trace join")
+                for member in pair[1][1:]:
+                    done = origin(member)
+                    require(done[2] == "tokio::macros::support::maybe_done", "wrong joined future")
+                    consumed.append(done[3])
+                continue
+            pin = origin(closure[-1])
+            require(pin[2] == "std::pin::pin_new_unchecked_in_helper" and pin[3][0] == "mut"
+                    and pin[3][1][:3] == ("construct", "std::pin::PinMacroHelper", "PinMacroHelper"),
+                    "different pinned tracing child")
+            child = pin[3][1][3]
+        elif call[2] in ("std::boxed::Box::<T>::pin", "tokio::time::timeout"):
+            child = call[-1]
+        elif call[2] in ("futures::future::join_all", "futures::future::try_join_all"):
+            mapping = origin(call[3])
+            require(mapping[2] == "std::iter::Iterator::map" and mapping[-1][0] == "closure",
+                    "join was not built from mapped children")
+            continue
+        elif call[2] == "tokio::time::sleep" and role == "get_tracing_info":
+            continue
+        elif role == "batch" and call[2] == METHODS["outer"]:
+            consumed.append(call[4])
+        consumed.append(child)
+    require(consumed == children, f"unawaited or substituted child in {role}")
+
+
 def _paths(role, frame, selected):
     observation = _exits(frame, role)
     index = {v: k for k, v in METHODS.items()}
@@ -243,6 +294,7 @@ def _paths(role, frame, selected):
     ready, pending, exits, repeats = set(), set(), {}, []
     for row in trace["paths"]:
         events = row["events"]
+        _awaited(events, index, selected, role)
         calls = _calls(events, index)
         if "restart" in row:
             require(role in RECURS, f"unexpected backedge in {role}")
