@@ -42,6 +42,14 @@ ASSERTS = set("stream-id stream-mask launch-budget token-scale source-port first
               "zigzag-encode zigzag-decode vint-width vint-mask".split())
 
 
+def compiler_digest(invocation, path):
+    # coverage._capture normalizes every occurrence of the absolute root.
+    # Under /driver this includes the second /driver in client/driver_config.rs.
+    key = str(ROOT / path).replace(str(ROOT), "<workspace>")
+    require(key in invocation["inputs"], "missing scalar source " + path)
+    return invocation["inputs"][key]
+
+
 def cursor(source, invocation):
     """The scalar theorem gives success and length. Check both returned payloads and the only write."""
     count, buf = ("arg", 1), at(("arg", 2), "*")
@@ -60,7 +68,7 @@ def cursor(source, invocation):
     # MIR aggregate fields are positional. Pin the field order of the error variant.
     path = "scylla-cql-core/src/frame/frame_errors.rs"
     declaration = (ROOT / path).read_bytes()
-    require(sha256(declaration).hexdigest() == invocation["inputs"]["<workspace>/" + path]
+    require(sha256(declaration).hexdigest() == compiler_digest(invocation, path)
             and declaration.count(b"TooFewBytesReceived { expected: usize, received: usize }") == 1,
             "different short-read error fields")
     paths = trace_effects(source["effects"])
@@ -101,7 +109,7 @@ def ordinary(inventory, invocation, row, binding):
     text = full.replace(b"\r\n", b"\n")[start["offset"]:unit["source"]["end"]["offset"]]
     require(origin["source_dirty"] is False and origin["source_revision"] == binding["source_revision"]
             and start == row["source"]["begin"] and row["name"] == unit["qualified_name"] == binding["qualified_name"]
-            and sha256(full).hexdigest() == invocation["inputs"]["<workspace>/" + path]
+            and sha256(full).hexdigest() == compiler_digest(invocation, path)
             and sha256(text).hexdigest() == origin["source_sha256"]
             and all(unit["freshness"][k] == binding["freshness"][k] for k in
                     ("source_fingerprint", "ir_fingerprint", "contract_fingerprint"))
