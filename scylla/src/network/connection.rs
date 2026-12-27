@@ -68,6 +68,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod durability_tests;
 mod stream_slots;
+#[cfg(test)]
+mod writer_tests;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
 use stream_slots::{ResponseFuture, StreamSlots};
@@ -1815,25 +1817,32 @@ impl Connection {
         }
     }
 
+    // A continually replenished channel cannot serve as a batch boundary.
+    // Bound the work before a flush even when every try_recv succeeds.
+    const WRITE_BATCH_LIMIT: usize = 64;
+
     async fn writer(
         mut write_half: impl AsyncWrite + Unpin,
         request_receiver: &mut mpsc::Receiver<SerializedRequest>,
         write_coalescing_delay: Option<WriteCoalescingDelay>,
     ) -> Result<(), BrokenConnectionError> {
-        // When the Connection object is dropped, the sender half
-        // of the channel will be dropped, this task will return an error
-        // and the whole worker will be stopped
+        // On channel EOF the last batch has already been flushed.
         while let Some(mut req) = request_receiver.recv().await {
             let mut num_requests = 0;
-            let mut total_sent = 0;
+            let mut total_sent = 0usize;
             loop {
                 let req_data: &[u8] = req.get_data();
-                total_sent += req_data.len();
+                total_sent = total_sent.saturating_add(req_data.len());
                 num_requests += 1;
                 write_half
                     .write_all(req_data)
                     .await
                     .map_err(BrokenConnectionErrorKind::WriteError)?;
+                // Leave the next request (and its channel capacity) in the
+                // queue until the current batch has flushed successfully.
+                if num_requests == Self::WRITE_BATCH_LIMIT {
+                    break;
+                }
                 req = match request_receiver.try_recv() {
                     Ok(r) => r,
                     Err(_) => match write_coalescing_delay {
@@ -1863,6 +1872,10 @@ impl Connection {
                 .flush()
                 .await
                 .map_err(BrokenConnectionErrorKind::WriteError)?;
+            if num_requests == Self::WRITE_BATCH_LIMIT {
+                // Even a flush can complete immediately under load.
+                tokio::task::yield_now().await;
+            }
         }
 
         Ok(())
