@@ -45,7 +45,7 @@ for kind, name in [("query", "statement::unprepared::Statement::"),
 # handler. Do not accept extra code before or after a matching expression.
 REVIEWED = {
     "wrapper": "314dcb23dd1765f7f52a047d337536cdf158d50a213546ac97c6db2b14fe01ec",
-    "fiber": "0d1debead54d81ef4e1600a2961d32fbe65370de5c46e429318029af1c265236",
+    "fiber": "b3db73d93d5321c054de7491c2a127d23673cbc39abcf9a11a98d2e9b972745f",
     "shared": "1c2e8e5e357abb2b93ce795854bed0c7493800682d2c78c40be6ae6f0b45a935",
     "select": "a91a6fd81f067feed091ebb75c4fb0d1c329cce0b09a183ff6016d9186b9674e",
     "default": "672f3c3d56a3741c5311a5a1d715e3a3a353ba968cde0fc21023da8c687504a4",
@@ -267,7 +267,7 @@ def _session(units):
 # these intermediates owns a detached task. Follow the *first* normal drop
 # from each state before destruction of other locals.
 NESTED = {
-    "fiber": ("impl futures::Future", "QueryFut", "std::pin::PinMacroHelper<QueryFut>"),
+    "fiber": ("tracing::Span", "impl futures::Future", "QueryFut", "std::pin::PinMacroHelper<QueryFut>"),
     "query": ("::query_raw_with_consistency()", "::prepare()", "::execute_raw_with_consistency()"),
     "execute": ("::execute_raw_with_consistency()",),
     "query_raw_with_consistency": ("Connection::send_request<",),
@@ -293,11 +293,25 @@ def _drops(frame, role):
             seen.add(block["block"])
             target, = block["successors"]
             block = blocks[target]
+        if role == "fiber" and variant == 3:
+            # No attempt is in flight at a checkpoint. Charge borrows the
+            # counter and needs no drop. The first owner is the target span,
+            # addressed through a shared field of another suspension.
+            field = block["field"]
+            require(not pin["needs_drop"] and pin["type"] == "utils::poll_budget::Charge<'_>"
+                    and pin["variant"] == variant and block["kind"] == "drop" and not block["cleanup"]
+                    and block["drop_type"] == expected
+                    and block["ownership"]["term"]["drop"] == [1, block["variant"], field]
+                    and frame["layout"]["variants"][block["variant"]][field]
+                    in frame["layout"]["variants"][variant],
+                    "wrong cancellation at checkpoint")
+            drops.append((variant, block["block"], block["drop_type"]))
+            continue
         require(block["kind"] == "drop" and not block["cleanup"] and block["variant"] == variant == pin["variant"]
                 and expected in block["drop_type"]
                 and block["ownership"]["term"]["drop"] == [1, variant, block["field"]],
                 "missing child drop in " + role)
-        if role == "fiber" and variant == 5:
+        if role == "fiber" and variant == 6:
             # Tracing polls a borrowed pin. The owned QueryFut is the
             # PinMacroHelper local next to the non-owning PollFn.
             require(not pin["needs_drop"] and "PollFn" in pin["type"], "unexpected tracing owner")

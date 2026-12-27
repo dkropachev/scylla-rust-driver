@@ -851,3 +851,10 @@ before the change and 10.38 to 11.18 million afterward. The measurements
 include scheduling variation on a shared host, so they cannot isolate
 the cost of the additional local OR on a loss. The test hook compiles out
 of production.
+
+## Bounded synchronous work
+
+[Work in one request poll](POLL_WORK.md) describes the per-frame costs,
+cooperative checkpoints, source checks and external service assumptions.
+The ordinary verification job checks both the compiler graphs and the
+kernel model. This bound permits indefinitely many polls of a live task.

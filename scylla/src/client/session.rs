@@ -57,6 +57,7 @@ use crate::statement::prepared::{PartitionKeyError, PreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::statement::{Consistency, PageSize};
 use crate::utils::background_tasks::BackgroundTasks;
+use crate::utils::poll_budget::PollBudget;
 use arc_swap::ArcSwapOption;
 use futures::future::join_all;
 use futures::future::try_join_all;
@@ -2905,28 +2906,14 @@ impl Session {
         // The future passed to timeout returns either Ok(Uuid) if agreement was
         // reached, or Err(SchemaAgreementError) if there was an error that should
         // stop the waiting before timeout.
-        let agreement_result = timeout(self.schema_agreement_timeout, async {
-            loop {
-                let result = self
-                    .check_schema_agreement_with_required_node(request_token, required_node)
-                    .await;
-                debug!("Schema agreement check result: {:?}", result);
-                match result {
-                    Ok(Some(agreed_version)) => return Ok(agreed_version),
-                    Ok(None) => last_agreement_failure = Some(Ok(())),
-                    Err(err) => {
-                        let decision = Self::classify_schema_check_error(&err);
-                        match decision {
-                            ControlFlow::Continue(_) => {
-                                last_agreement_failure = Some(Err(err));
-                            }
-                            ControlFlow::Break(_) => return Err(err),
-                        }
-                    }
-                }
-                tokio::time::sleep(self.schema_agreement_interval).await;
-            }
-        })
+        let agreement_result = timeout(
+            self.schema_agreement_timeout,
+            Self::retry_schema_agreement(
+                || self.check_schema_agreement_with_required_node(request_token, required_node),
+                || tokio::time::sleep(self.schema_agreement_interval),
+                &mut last_agreement_failure,
+            ),
+        )
         .await;
         match agreement_result {
             Err(_timeout) => {
@@ -2946,6 +2933,39 @@ impl Session {
             Ok(Err(inner_error)) => Err(inner_error),
             // Agreement successful
             Ok(Ok(uuid)) => Ok(uuid),
+        }
+    }
+
+    async fn retry_schema_agreement<Check, Delay>(
+        mut check: impl FnMut() -> Check,
+        mut delay: impl FnMut() -> Delay,
+        last_agreement_failure: &mut Option<Result<(), SchemaAgreementError>>,
+    ) -> Result<Uuid, SchemaAgreementError>
+    where
+        Check: Future<Output = Result<Option<Uuid>, SchemaAgreementError>>,
+        Delay: Future<Output = ()>,
+    {
+        // A failed check and an elapsed interval can both be ready. Give
+        // the enclosing timeout a chance to observe expiry in that case.
+        let mut budget = PollBudget::new();
+        loop {
+            budget.charge().await;
+            let result = check().await;
+            debug!("Schema agreement check result: {:?}", result);
+            match result {
+                Ok(Some(agreed_version)) => return Ok(agreed_version),
+                Ok(None) => *last_agreement_failure = Some(Ok(())),
+                Err(err) => {
+                    let decision = Self::classify_schema_check_error(&err);
+                    match decision {
+                        ControlFlow::Continue(_) => {
+                            *last_agreement_failure = Some(Err(err));
+                        }
+                        ControlFlow::Break(_) => return Err(err),
+                    }
+                }
+            }
+            delay().await;
         }
     }
 
@@ -3129,3 +3149,7 @@ impl Session {
 #[cfg(test)]
 #[path = "session_shutdown_tests.rs"]
 mod shutdown_tests;
+
+#[cfg(test)]
+#[path = "session_agreement_tests.rs"]
+mod agreement_tests;

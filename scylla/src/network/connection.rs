@@ -42,6 +42,7 @@ use crate::statement::prepared::{PreparedStatement, RawPreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::statement::{Consistency, PageSize};
 use crate::utils::background_tasks::{BackgroundTasks, TaskHandle};
+use crate::utils::poll_budget::PollBudget;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -1364,7 +1365,9 @@ impl Connection {
                 BatchStatement::Query(_) => None,
             });
 
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             // Scoped, so that the response is not kept in this future's state
             // while repreparing.
             let statement_id = {
@@ -3673,3 +3676,19 @@ mod tests {
 mod callback_tests;
 #[cfg(test)]
 mod deadline_tests;
+
+#[cfg(test)]
+mod test_support {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    #[derive(Default)]
+    pub(super) struct WakeCount(pub(super) AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}

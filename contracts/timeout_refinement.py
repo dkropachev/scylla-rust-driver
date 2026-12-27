@@ -15,7 +15,8 @@ from timeout_evidence import inspect_timeout
 
 COMMON = {
     "live": "The caller reaches the runner and remains live. No abort, panic, poisoning or external cancellation.",
-    "cooperative": "Each poll yields or returns even under allocator contention or immediately ready retries. "
+    "cooperative": "The finite segment, child-poll cost and service premises in POLL_WORK.md hold. "
+                   "The executor retains checkpoint wakes across replacement and Pending races. "
                    "All synchronous callbacks and destructors finish, including history, tracing, metrics, "
                    "and acquisition of slot and orphan tracker locks during cancellation.",
     "scheduler": "A live runnable caller eventually runs with its current context.",

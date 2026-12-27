@@ -1,17 +1,9 @@
 //! Poll a real connection through queue, reader and parent task boundaries.
 
+use super::super::test_support::WakeCount;
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Wake, Waker};
-
-#[derive(Default)]
-struct Count(AtomicUsize);
-
-impl Wake for Count {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-}
+use std::sync::atomic::Ordering;
+use std::task::{Context, Waker};
 
 #[tokio::test]
 async fn queue_service_and_response_wake_the_latest_task() {
@@ -24,8 +16,8 @@ async fn queue_service_and_response_wake_the_latest_task() {
         .unwrap();
     let mut pending =
         std::pin::pin!(connection.send_request(&request::Options {}, false, false, None));
-    let first = Arc::<Count>::default();
-    let last = Arc::<Count>::default();
+    let first = Arc::<WakeCount>::default();
+    let last = Arc::<WakeCount>::default();
     let w1 = Waker::from(first.clone());
     let w2 = Waker::from(last.clone());
     let mut c1 = Context::from_waker(&w1);

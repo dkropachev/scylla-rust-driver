@@ -15,6 +15,7 @@ use tokio::time::advance;
 
 mod cooperative;
 mod nested;
+mod poll_budget;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
