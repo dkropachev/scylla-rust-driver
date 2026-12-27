@@ -52,7 +52,9 @@ and `Box::new` semantics.
 For the default policy, the existing decision adapter and `take_retry`
 source contract give R = 2. Each same-target decision spends one unused
 read or write timeout flag. Repeated next-target decisions still need
-plan entries. Fallthrough has R = 0. The generic retry trait imposes
+plan entries. [Downgrading](CONSISTENCY.md) has R = 1 because every
+same-target route consumes the single shared allowance. Fallthrough
+has R = 0. The generic retry trait imposes
 no finite R. An always-retry policy may run indefinitely on one target,
 even if each poll yields according to the [poll bound](POLL_WORK.md).
 An iterator that produces infinitely many targets also violates the

@@ -189,8 +189,9 @@ ordinary consistency and both idempotency settings. It checks decisions,
 all flags and an independent session after each error, including after
 reset. The contract on `DefaultRetrySession::reset` itself checks all
 three final fields for every initial state. The mutation preserves a used
-write-timeout flag. Translation from full error payloads to candidates
-and from the chosen target to `RetryDecision` remains covered by tests.
+write-timeout flag. The [policy and consistency checks](CONSISTENCY.md)
+trace full error payloads into candidates, policy state and subsequent
+attempts for queries, prepared statements, batches and automatic pages.
 
 ## Stable annotation dependency
 
