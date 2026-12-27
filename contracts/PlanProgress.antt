@@ -1,0 +1,42 @@
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, descend, absent, compose
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌≤◌
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl
+
+-- One pick, one leader, at most three replica groups and five groups
+-- of hosts. Count a skip as well as a yield. The final None is separate.
+abbrev pub limit : ℕ → ℕ → ℕ
+limit replicas nodes = 2 + 3 * replicas + 5 * nodes
+
+pub buckets : (r n a b c d e f g h : ℕ) →
+  a ≤ r → b ≤ r → c ≤ r → d ≤ n → e ≤ n → f ≤ n → g ≤ n → h ≤ n →
+  2 + a + b + c + d + e + f + g + h ≤ limit r n
+buckets r n a b c d e f g h i j k l m p q s = omega
+
+pub data Prefix (r n : ℕ) : ℕ → ℕ → Type 0 where
+  begin : Prefix r n (limit r n) zero
+  skip : {k i : ℕ} → Prefix r n (suc k) i → Prefix r n k i
+  yield : {k i : ℕ} → Prefix r n (suc k) i → Prefix r n k (suc i)
+
+pub finite : {r n k i : ℕ} → Prefix r n k i → k + i ≤ limit r n
+finite begin = omega
+finite (skip xs) = omega (finite xs)
+finite (yield xs) = omega (finite xs)
+
+-- A finite iterator can exhaust early. Observe unused credits as
+-- skipped at that instant. No wall-clock or demand bound follows.
+pub exhaust : (active : ℕ → ℕ → Type 0) → (done : ℕ → Type 0) →
+  ((k : ℕ) → Leads (active (suc k)) (active k)) → Leads (active zero) done →
+  (r n : ℕ) → Leads (active (limit r n)) done
+exhaust active done service finish r n = compose (descend active service (limit r n)) finish
+
+abbrev yes : ℕ → Type 0
+yes t = true ≡ true
+abbrev no : ℕ → Type 0
+no t = false ≡ true
+
+pub replenished : (limit zero zero + 1 ≤ limit zero zero) → false ≡ true
+replenished h = absurd omega
+pub stalled : yes zero × (Eventually no zero → false ≡ true)
+stalled = (refl, absent (λ t p. p) zero)

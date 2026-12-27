@@ -21,6 +21,7 @@ from allocation import verify_scan
 from attempt_consistency import verify_attempts
 from page_consistency import inspect_pages
 from orphan_progress import verify_retirement
+from placement import verify_placement
 from poll_work import verify_work
 from retry_accounting import verify_retry
 from execution_limits import verify_limits
@@ -136,6 +137,9 @@ def save_summary(root, summary):
     lines += ["", "## Conditional models", "",
               f"The [cursor model](readers/report.json) has {len(summary['reader_model']['claims'])} "
               f"theorems. Model checks passed {summary['reader_model']['passed']}.", "",
+              f"The [placement checks](placement/binding.json) passed **{summary['placement']['passed']}**. "
+              "See the [snapshot](placement/safety/report.json) and "
+              "[plan exhaustion](placement/progress/report.json) models. Full Rust refinement remains open.", "",
               f"The [port arithmetic model](ports/report.json) has {len(summary['port_model']['claims'])} "
               f"theorems. Model checks passed {summary['port_model']['passed']}. "
               f"Selection paths matched {summary['port_paths']['passed']}.", "",
@@ -215,6 +219,9 @@ def main():
             write(root / "wire.json", wire)
             print("CQL reader and VInt paths", readers["passed"], codecs["passed"], wire["passed"])
         write(root / "inventory" / package / "inventory.json", inv)
+    placement = verify_placement(driver, lock, root / "placement", tools)
+    write(root / "placement/binding.json", placement)
+    print("snapshot placement and finite plans", placement["passed"], len(placement["negatives"]), "controls")
     ports = range_path(driver)
     choices = port_paths(driver)
     arithmetic = verify_ports(ROOT, lock, root / "ports", tools)
@@ -281,6 +288,7 @@ def main():
                         "checks": {k: {"status": r["status"], "cycles": len(r.get("omitted", {})),
                                        "steps": len(r.get("steps", []))}
                                    for k, r in live["checks"].items()}},
+        "placement": {"passed": placement["passed"], "digest": canonical_digest(placement)},
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
         "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
                          "claims": cursor["claims"]},
@@ -418,6 +426,7 @@ def main():
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
         passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
                 and not over_budget and not summary["remaining_suites"]
+                and placement["passed"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]

@@ -75,6 +75,17 @@ def controls(driver, cql):
         unit, = [u for u in inv["profiles"][0]["definitions"] if u["source_receipt"]["def_path"] == name]
         frame = frames[role] = async_constructor(unit["source_receipt"])
         _check_resumes(role, frame)
+    for role, suffix in (("reader", "Ord::cmp"), ("frame_decode", "PartialEq::eq")):
+        for field, value in ((0, frames["body"]["def_hash"]), (1, 2)):
+            frame = deepcopy(frames[role])
+            call = next(b for b in frame["blocks"] if b.get("callee", "").endswith(suffix))
+            origin, = [s["value"]["promoted"] for s in call["facts"]["assignments"]
+                       if "promoted" in (s.get("value") or {})]
+            origin[field] = value
+            _, classify, expected = CHECKS[role]
+            report = check_paths(frame, lambda p: classify(p, frame), expected)
+            require(not report["passed"] and "unexpected arguments or call" in report["reason"]
+                    and suffix in report["reason"], f"accepted unrelated promotion in {role}")
     for role, suffix, argument, index in (
         ("reader", "::complete", 1, 0),        # Dispatch an unrelated stream.
         ("reader", "::handle_event", 2, 0),    # Forward to an unrelated queue.

@@ -150,3 +150,47 @@ async fn test_cqlvalue_duration() {
 
     session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
 }
+
+#[tokio::test]
+async fn prepared_nested_codec_boundaries() {
+    setup_tracing();
+    let session = create_new_session_builder().build().await.unwrap();
+    let ks = unique_keyspace_name();
+    session
+        .ddl(format!(
+            "CREATE KEYSPACE {ks} WITH REPLICATION = \
+             {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}"
+        ))
+        .await
+        .unwrap();
+    session.use_keyspace(&ks, false).await.unwrap();
+    session
+        .ddl("CREATE TABLE nested_codec (k int PRIMARY KEY, payload list<frozen<tuple<bigint, text>>>, tail int)")
+        .await
+        .unwrap();
+    let insert = session
+        .prepare("INSERT INTO nested_codec (k, payload, tail) VALUES (?, ?, ?)")
+        .await
+        .unwrap();
+    let select = session
+        .prepare("SELECT payload, tail FROM nested_codec WHERE k = ?")
+        .await
+        .unwrap();
+
+    type Entry = (i64, Option<String>);
+    let entries = vec![(i64::MIN, Some(String::new())), (i64::MAX, None)];
+    session
+        .execute_unpaged(&insert, (i32::MIN, &entries, i32::MAX))
+        .await
+        .unwrap();
+    let row = session
+        .execute_unpaged(&select, (i32::MIN,))
+        .await
+        .unwrap()
+        .into_rows_result()
+        .unwrap()
+        .single_row::<(Vec<Entry>, i32)>()
+        .unwrap();
+    assert_eq!(row, (entries, i32::MAX));
+    session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
+}

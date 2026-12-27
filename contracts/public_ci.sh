@@ -16,3 +16,8 @@ if [[ "$1" == full ]]; then
     python3 contracts/public_api.py replay build/check/public-all
     python3 contracts/public_api.py prove build/check/public-all
 fi
+if [[ "$1" == full ]]; then
+    python3 contracts/codec.py build/check --full
+else
+    python3 contracts/codec.py build/check
+fi

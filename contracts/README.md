@@ -104,6 +104,11 @@ insufficient. The safety suite leaves asynchronous progress open.
 
 ## Routing arithmetic
 
+[Partition placement](PLACEMENT.md) follows the encoded key through
+token and shard calculation, replica selection and default plan exhaustion.
+It distinguishes arbitrary input invariants, concrete snapshot results,
+production checks and their remaining assumptions.
+
 Run the second suite with the same image and mounts.
 
 ```sh
@@ -876,3 +881,10 @@ It includes the saturated writer comparison and proof commands.
 cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
+
+## CQL values and nested frames
+
+[The CQL cell contract](CQL.md) defines the type matrix, canonical
+observations, malformed inputs and partial writes. The public CI step
+checks the built-in method matrix and normal MIR paths independently
+of the two-kernel model proof. Full Rust refinement remains unproved.
