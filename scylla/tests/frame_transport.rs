@@ -214,7 +214,7 @@ struct Request(usize);
 impl SerializableRequest for Request {
     const OPCODE: RequestOpcode = RequestOpcode::Query;
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
-        (self.0, None)
+        (self.0, Some(usize::MAX))
     }
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         assert!(self.0 < LIMIT as usize);
