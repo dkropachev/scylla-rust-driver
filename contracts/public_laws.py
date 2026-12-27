@@ -173,7 +173,9 @@ bind("PreparedStatement", """get_current_result_set_col_specs get_id get_keyspac
 bind("ColumnSpecsGuard", "get", "Borrow the column specifications pinned by the guard.")
 bind("PreparedStatement", "bind", "Serialize markers against the prepared parameter types and capture the prepared statement and encoded row together.", "callbacks")
 bind("BoundStatement", "prepared", "Borrow the preparation captured when binding this row.")
-bind("PreparedStatement", "compute_partition_key", "Extract components in partition-key index order. A composite key length-prefixes each component and appends a zero terminator.", "callbacks")
+bind("PreparedStatement", "compute_partition_key",
+     "Gather bound values by marker index, then emit present values in partition-key sequence order. "
+     "A single value is unframed. Each composite value has a big-endian u16 length and zero terminator.", "callbacks")
 bind("PreparedStatement BoundStatement ClusterState", "calculate_token compute_token",
      "Hash the encoded partition key with the selected partitioner. Preserve absent routing information where the type permits None.", "callbacks")
 
@@ -222,8 +224,9 @@ bind("ReplicaSet", "into_replicas_ordered", "Consume this replica view and enume
 bind("TokenRing ReplicaSet", "is_empty len", "Return cardinality or the predicate that it is zero.")
 bind("TokenRing", "iter", "Enumerate ring entries in ascending token order.")
 bind("TokenRing", "ring_range ring_range_full get_elem_for_token",
-     "Start at an equal token or the next greater one, wrapping at end. Traverse once with or without tokens, or return just the first member if any.")
-bind("Token", "new value", "Preserve the signed token exactly on construction and projection.")
+     "Start at the first equal token or the next greater one, wrapping at end. Traverse once with or without tokens, or return just the first member if any.")
+bind("Token", "new", "Normalize i64::MIN to i64::MAX. Preserve every other signed token.")
+bind("Token", "value", "Project the stored signed token, including the short CDC sentinel.")
 bind("Partitioner", "build_hasher", "Initialize the chosen partitioner's empty byte stream.")
 bind("Partitioner", "hash_one", "Return the token from one write followed by finish with this partitioner.")
 bind("PartitionerHasher", "write", "Append the entire byte chunk to the logical partition key.", "hasher")
@@ -501,10 +504,11 @@ bind("DowngradingConsistencyRetrySession", "decide_should_retry",
      "and stops otherwise. Other retries preserve consistency.", "policy")
 bind("FallthroughRetrySession", "decide_should_retry", "Always return DontRetry without spending any allowance.")
 bind("DefaultPolicy", "pick fallback",
-     "Prefer eligible replicas when token and strategy are known. Try preferred rack then datacenter. "
-     "Permit remote failover only where configured and consistency permits. Keep LWT replica preference deterministic. "
-     "Allow deferred selection by returning None from pick. Route fallback through eligible replicas then other targets, "
-     "deferring slow targets when latency awareness applies.", "policy rng clock observers")
+     "Prefer an eligible known leader for global keyspaces except at ONE and LOCAL_ONE, then eligible replicas in "
+     "the preferred rack and datacenter. With a preferred datacenter, use remote nodes only with failover enabled. "
+     "Keep LWT replica ordering deterministic before latency penalties. Defer expensive selection to fallback. "
+     "Try connected replicas, then connected nodes and finally enabled nodes. Defer slow targets when latency "
+     "awareness applies.", "policy rng clock observers")
 bind("SingleTargetLoadBalancingPolicy", "pick",
      "Keep the specified shard. Return the supplied node directly, look up by host ID or choose the first matching socket address. "
      "Return None and allow a rate-limited warning on a miss.", "observers clock")
@@ -579,7 +583,9 @@ bind("DefaultPolicy DefaultPolicyBuilder", "default",
 bind("InFlightRequests", "default", "Open admission with zero active requests.")
 bind("SharedPlan", "next", "Advance the underlying iterator while holding the shared lock. Each yielded entry is consumed by one caller.", "cursor callbacks", "The plan mutex is not poisoned.")
 bind("Plan", "next",
-     "Use pick once then fallback, including when pick deferred. Suppress repeats of the initial target. Supply a random shard if unknown. Return None on exhaustion.",
+     "Use pick once then fallback, including when pick deferred. Supply a random shard if unknown. "
+     "On the first target's host skip later unknown shards and repeats of the first resolved shard. "
+     "Keep distinct explicit shards. Return None on exhaustion.",
      "cursor callbacks rng observers")
 bind("ByteIterator", "next",
      "Yield the next field slice, preserving CQL null for length-prefixed fields. Return None on exhaustion.",
