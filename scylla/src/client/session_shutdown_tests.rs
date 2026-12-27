@@ -348,3 +348,132 @@ async fn unread_pager_does_not_delay_shutdown() {
         NextRowError::NextPageError(NextPageError::SessionShutDown(_))
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_and_last_admissions_race_with_close() {
+    use crate::client::in_flight::InFlightRequests;
+    use tokio::sync::Barrier;
+
+    for round in 0..64 {
+        let requests = Arc::new(InFlightRequests::new());
+        // Race with an idle counter and with the last guard dropping.
+        let last = (round % 2 == 1).then(|| requests.try_enter().unwrap());
+        let start = Arc::new(Barrier::new(2));
+        let contender = tokio::spawn({
+            let requests = Arc::clone(&requests);
+            let start = Arc::clone(&start);
+            async move {
+                start.wait().await;
+                let closed = requests.is_closed();
+                let token = requests.try_enter();
+                assert!(!closed || token.is_none());
+                token
+            }
+        });
+        start.wait().await;
+        requests.close();
+        drop(last);
+        let mut idle = pin!(requests.wait_idle());
+        let ready = futures::poll!(idle.as_mut()).is_ready();
+        let token = contender.await.unwrap();
+        assert!(requests.try_enter().is_none());
+        assert_eq!(requests.count(), usize::from(token.is_some()));
+        if token.is_some() {
+            assert!(!ready, "drain missed the accepted operation");
+            assert!(futures::poll!(idle.as_mut()).is_pending());
+        }
+        drop(token);
+        if !ready {
+            tokio::time::timeout(TEST_TIMEOUT, idle).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn forced_shutdown_does_not_join_a_parked_caller() {
+    let (session, mut proxy) = connect().await;
+    let other = Arc::clone(&session);
+    let (sent, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    proxy.running_nodes[0].prepend_request_rules(vec![query_rule(
+        SLOW_QUERY,
+        RequestReaction::drop_frame().with_feedback_when_performed(sent),
+    )]);
+
+    let mut request = Box::pin(other.query_unpaged(SLOW_QUERY, ()));
+    tokio::select! {
+        result = &mut request => panic!("silent request completed early: {result:?}"),
+        frame = tokio::time::timeout(TEST_TIMEOUT, frames.recv()) => { frame.unwrap().unwrap(); }
+    }
+    let mut drain = pin!(session.shutdown());
+    assert!(futures::poll!(drain.as_mut()).is_pending());
+    assert!(other.is_shutdown());
+    assert_matches!(
+        other.query_unpaged(SLOW_QUERY, ()).await,
+        Err(ExecutionError::SessionShutDown(_))
+    );
+    tokio::time::timeout(TEST_TIMEOUT, other.shutdown_forced())
+        .await
+        .unwrap();
+    assert_closed(&session, &session.get_cluster_state());
+    // The socket closed but no caller poll has observed the error yet.
+    assert_eq!(session.in_flight.count(), 1);
+    assert!(futures::poll!(drain.as_mut()).is_pending());
+    drop(request);
+    tokio::time::timeout(TEST_TIMEOUT, drain).await.unwrap();
+    assert_eq!(session.in_flight.count(), 0);
+}
+
+#[tokio::test]
+async fn force_interrupts_a_stalled_metadata_refresh() {
+    let (session, mut proxy) = connect().await;
+    let (sent, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    proxy.running_nodes[0].prepend_request_rules(vec![RequestRule(
+        Condition::any([
+            Condition::RequestOpcode(RequestOpcode::Query),
+            Condition::RequestOpcode(RequestOpcode::Prepare),
+            Condition::RequestOpcode(RequestOpcode::Execute),
+        ]),
+        RequestReaction::drop_frame().with_feedback_when_performed(sent),
+    )]);
+    let mut refresh = pin!(session.refresh_metadata());
+    tokio::select! {
+        result = &mut refresh => panic!("refresh completed early: {result:?}"),
+        frame = tokio::time::timeout(Duration::from_secs(5), frames.recv()) => { frame.unwrap().unwrap(); }
+    }
+    assert_eq!(session.in_flight.count(), 1);
+    assert!(futures::poll!(pin!(session.shutdown())).is_pending());
+    tokio::time::timeout(TEST_TIMEOUT, session.shutdown_forced())
+        .await
+        .unwrap();
+    assert_closed(&session, &session.get_cluster_state());
+    assert_matches!(
+        tokio::time::timeout(TEST_TIMEOUT, refresh).await.unwrap(),
+        Err(crate::errors::MetadataError::SessionShutDown(_))
+    );
+    assert_eq!(session.in_flight.count(), 0);
+}
+
+#[tokio::test]
+async fn cancelled_force_can_rejoin_a_running_blocking_task() {
+    let (session, _proxy) = connect().await;
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let job = session.background_tasks.spawn_blocking(move || {
+        started.send(()).unwrap();
+        held.recv_timeout(Duration::from_secs(10)).unwrap();
+    });
+    tokio::time::timeout(TEST_TIMEOUT, ready)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut first = Box::pin(session.shutdown_forced());
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    drop(first);
+    assert!(session.is_shutdown());
+    let mut second = pin!(session.shutdown_forced());
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    release.send(()).unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, second).await.unwrap();
+    job.await.unwrap();
+    assert_closed(&session, &session.get_cluster_state());
+}
