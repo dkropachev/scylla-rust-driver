@@ -65,43 +65,73 @@ impl Default for DowngradingConsistencyRetrySession {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(result == (received < required)))]
+fn insufficient(received: i32, required: i32) -> bool {
+    received < required
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (received > 0)))]
+fn acknowledged(received: i32) -> bool {
+    received > 0
+}
+
+#[repr(u8)]
+enum Reduction {
+    Stop = 0,
+    One = 1,
+    Two = 2,
+    Three = 3,
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(result == if known_ok >= 3 { 3 } else {
+        if known_ok == 2 { 2 } else { if known_ok == 1 || each_quorum { 1 } else { 0 } }
+    })
+)]
+fn reduction(known_ok: i32, each_quorum: bool) -> Reduction {
+    if known_ok >= 3 {
+        Reduction::Three
+    } else if known_ok == 2 {
+        Reduction::Two
+    } else if known_ok == 1 || each_quorum {
+        // JAVA-1005: EACH_QUORUM does not report a global number of alive replicas.
+        // A node in another datacenter might still be up.
+        Reduction::One
+    } else {
+        Reduction::Stop
+    }
+}
+
+fn max_likely_to_work_cl(known_ok: i32, previous_cl: Consistency) -> RetryDecision {
+    let level = match reduction(known_ok, matches!(previous_cl, Consistency::EachQuorum)) {
+        Reduction::Three => Consistency::Three,
+        Reduction::Two => Consistency::Two,
+        Reduction::One => Consistency::One,
+        Reduction::Stop => return RetryDecision::DontRetry,
+    };
+    log_reduction(previous_cl, level);
+    RetryDecision::RetrySameTarget(Some(level))
+}
+
+fn log_reduction(previous_cl: Consistency, level: Consistency) {
+    debug!(
+        "Decided to lower required consistency from {} to {:?}.",
+        previous_cl,
+        Some(level)
+    );
+}
+
 impl RetrySession for DowngradingConsistencyRetrySession {
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
-        let cl = match request_info.consistency {
-            Consistency::Serial | Consistency::LocalSerial => {
-                return match request_info.error {
-                    RequestAttemptError::DbError(DbError::Unavailable { .. }, _) => {
-                        // JAVA-764: if the requested consistency level is serial, it means that the operation failed at
-                        // the paxos phase of a LWT.
-                        // Retry on the next target, on the assumption that the initial coordinator could be network-isolated.
-                        RetryDecision::RetryNextTarget(None)
-                    }
-                    _ => RetryDecision::DontRetry,
-                };
-            }
-            cl => cl,
-        };
-
-        fn max_likely_to_work_cl(known_ok: i32, previous_cl: Consistency) -> RetryDecision {
-            let decision = if known_ok >= 3 {
-                RetryDecision::RetrySameTarget(Some(Consistency::Three))
-            } else if known_ok == 2 {
-                RetryDecision::RetrySameTarget(Some(Consistency::Two))
-            } else if known_ok == 1 || previous_cl == Consistency::EachQuorum {
-                // JAVA-1005: EACH_QUORUM does not report a global number of alive replicas
-                // so even if we get 0 alive replicas, there might be
-                // a node up in some other datacenter
-                RetryDecision::RetrySameTarget(Some(Consistency::One))
-            } else {
-                RetryDecision::DontRetry
+        let cl = request_info.consistency;
+        if cl.is_serial() {
+            // JAVA-764: the coordinator may be isolated during the Paxos phase of an LWT.
+            return match request_info.error {
+                RequestAttemptError::DbError(DbError::Unavailable { .. }, _) => {
+                    RetryDecision::RetryNextTarget(None)
+                }
+                _ => RetryDecision::DontRetry,
             };
-            if let RetryDecision::RetrySameTarget(new_cl) = decision {
-                debug!(
-                    "Decided to lower required consistency from {} to {:?}.",
-                    previous_cl, new_cl
-                );
-            }
-            decision
         }
 
         // Do not remove this lint!
@@ -152,7 +182,7 @@ impl RetrySession for DowngradingConsistencyRetrySession {
                     } => {
                         if self.was_retry {
                             RetryDecision::DontRetry
-                        } else if received < required {
+                        } else if insufficient(*received, *required) {
                             self.was_retry = true;
                             max_likely_to_work_cl(*received, cl)
                         } else if !*data_present {
@@ -173,7 +203,7 @@ impl RetrySession for DowngradingConsistencyRetrySession {
                         } else {
                             self.was_retry = true;
                             match write_type {
-                                WriteType::Batch | WriteType::Simple if *received > 0 => {
+                                WriteType::Batch | WriteType::Simple if acknowledged(*received) => {
                                     RetryDecision::IgnoreWriteError
                                 }
 
@@ -230,6 +260,42 @@ impl RetrySession for DowngradingConsistencyRetrySession {
 
     fn reset(&mut self) {
         *self = DowngradingConsistencyRetrySession::new();
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (received < required)))]
+fn enough_is_short(received: i32, required: i32) -> bool {
+    received <= required
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (received > 0)))]
+fn ignore_zero(received: i32) -> bool {
+    received >= 0
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if known_ok >= 3 { 3 } else {
+        if known_ok == 2 { 2 } else { if known_ok == 1 || each_quorum { 1 } else { 0 } }
+    })
+)]
+fn forget_each_quorum(known_ok: i32, each_quorum: bool) -> Reduction {
+    let _ = each_quorum;
+    if known_ok >= 3 {
+        Reduction::Three
+    } else if known_ok == 2 {
+        Reduction::Two
+    } else if known_ok == 1 {
+        // JAVA-1005: EACH_QUORUM does not report a global number of alive replicas.
+        // A node in another datacenter might still be up.
+        Reduction::One
+    } else {
+        Reduction::Stop
     }
 }
 
