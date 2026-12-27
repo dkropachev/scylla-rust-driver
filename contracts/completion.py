@@ -326,6 +326,8 @@ def _support(bundle, driver, cql, inputs, progress, limits, work, retry, retirem
 
 
 def verify_completion(bundle, driver, cql, lock, output, tools, progress, limits, work, retry, retirement):
+    from test_completion import check_completion_rejections
+
     inputs = bindings(bundle, cql, lock, tools)
     deps, transport = _support(bundle, driver, cql, inputs, progress, limits, work, retry, retirement)
     sources, evidence = inspect_completion(bundle, driver)
@@ -333,6 +335,7 @@ def verify_completion(bundle, driver, cql, lock, output, tools, progress, limits
             "different timeout wrapper")
     output.mkdir(parents=True, exist_ok=False)
     (output / "paths.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    rejections = check_completion_rejections(driver, evidence)
     cases = {}
     for mode in MODES:
         def derive():
@@ -354,5 +357,5 @@ def verify_completion(bundle, driver, cql, lock, output, tools, progress, limits
         print("public completion", mode, len(cases[mode]["entries"]), "entries", len(omitted), "cycles", flush=True)
     require(bindings(bundle, cql, lock, tools) == inputs, "completion inputs changed during replay")
     return dict(source_revision=driver["source_revision"], source_correspondence="checked",
-                paths=canonical_digest(evidence), dependencies=deps, claims=cases,
+                paths=canonical_digest(evidence), dependencies=deps, claims=cases, rejections=rejections,
                 passed=True, outcome="conditional")
