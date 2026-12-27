@@ -73,7 +73,7 @@ flag false = 0
 abbrev execute : Target → ℕ → Field → Options → Field → Field → Message
 execute d id vs o n p = parameters executeOp id d.meta o (flag d.skip) vs n p d.tablet
 
-abbrev dispatch : Target → Input → Options → Field → Field → Dispatch
+abbrev pub dispatch : Target → Input → Options → Field → Field → Dispatch
 dispatch d (simple q absent) o n p = send (parameters queryOp q absent o 0 absent n p absent)
 dispatch d (simple q (present v)) o n p =
   let id = d.identify q in first prepareOp q o.tracing (execute d id (d.bind id v) o n p)

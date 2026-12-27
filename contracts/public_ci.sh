@@ -29,11 +29,13 @@ python3 contracts/writer.py build/check/writer --lock /workspace/environment/too
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public
 python3 contracts/public_api.py prove build/check/public
+python3 contracts/handoff.py build/check
 if [[ "$1" == full ]]; then
     python3 contracts/public_api.py replay build/check/public
     python3 contracts/public_api.py capture --all-features build/check/public-all
     python3 contracts/public_api.py replay build/check/public-all
     python3 contracts/public_api.py prove build/check/public-all
+    python3 contracts/handoff.py build/check --all-features
 fi
 if [[ "$1" == full ]]; then
     python3 contracts/codec.py build/check --full
