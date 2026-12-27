@@ -229,3 +229,117 @@ async fn session_limits_cover_preparation_and_repeated_unprepared_batches() {
         Err(error) => panic!("{error}"),
     }
 }
+
+#[tokio::test]
+async fn public_completion_across_admission_reader_failure_and_postprocessing() {
+    use scylla::client::session::ExecutionLimits;
+    use scylla::errors::RequestAttemptError;
+    use scylla::policies::retry::FallthroughRetryPolicy;
+
+    setup_tracing();
+    let result = test_with_3_node_cluster(
+        scylla_proxy::ShardAwareness::QueryNode,
+        async move |addresses, translation, mut proxy| {
+            const QUERY: &str = "SELECT key FROM system.local WHERE key=?";
+            const LIMIT: Duration = Duration::from_secs(2);
+            let profile = ExecutionProfile::builder()
+                .retry_policy(Arc::new(FallthroughRetryPolicy))
+                .request_timeout(None)
+                .build();
+            let session = SessionBuilder::new()
+                .known_node(addresses[0].as_str())
+                .address_translator(Arc::new(translation))
+                .default_execution_profile_handle(profile.into_handle())
+                .execution_limits(ExecutionLimits {
+                    max_request_duration: Some(LIMIT),
+                    ..Default::default()
+                })
+                .build()
+                .await
+                .unwrap();
+
+            // Dropping an unpolled future must not even convert the statement.
+            struct NeverAdmitted;
+            impl From<NeverAdmitted> for Statement {
+                fn from(_: NeverAdmitted) -> Self {
+                    panic!("cancelled call entered admission")
+                }
+            }
+            drop(session.query_unpaged(NeverAdmitted, ()));
+
+            let cold = session.query_unpaged(QUERY, ("local",)).await.unwrap();
+            let prepared = session.prepare(QUERY).await.unwrap();
+            let warm = session
+                .execute_unpaged(&prepared, ("local",))
+                .await
+                .unwrap();
+            for result in [cold, warm] {
+                let (key,) = result
+                    .into_rows_result()
+                    .unwrap()
+                    .single_row::<(String,)>()
+                    .unwrap();
+                assert_eq!(key, "local");
+            }
+
+            let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+            for node in &mut proxy.running_nodes {
+                node.change_request_rules(Some(vec![RequestRule(
+                    Condition::RequestOpcode(RequestOpcode::Prepare).and(
+                        Condition::BodyContainsCaseSensitive(QUERY.as_bytes().into()),
+                    ),
+                    RequestReaction::drop_frame().with_feedback_when_performed(tx.clone()),
+                )]));
+            }
+            // A query with bound values must prepare before the first page.
+            // Cancel while waiting there. No result or late reply is needed.
+            let mut pending = Box::pin(session.query_iter(QUERY, ("local",)));
+            tokio::select! {
+                frame = received.recv() => { frame.unwrap(); }
+                _ = &mut pending => panic!("preparation finished without a reply"),
+            }
+            drop(pending);
+
+            for node in &mut proxy.running_nodes {
+                node.change_request_rules(Some(vec![RequestRule(
+                    Condition::RequestOpcode(RequestOpcode::Execute),
+                    RequestReaction::drop_connection(),
+                )]));
+            }
+            assert_matches!(
+                session.execute_unpaged(&prepared, ("local",)).await,
+                Err(ExecutionError::LastAttemptError(
+                    RequestAttemptError::BrokenConnectionError(_)
+                ))
+            );
+
+            // A real SET_KEYSPACE response completes the statement runner.
+            // Silence only the subsequent quoted USE fanout.
+            let (tx, mut observed) = tokio::sync::mpsc::unbounded_channel();
+            for node in &mut proxy.running_nodes {
+                node.change_request_rules(Some(vec![RequestRule(
+                    Condition::RequestOpcode(RequestOpcode::Query).and(
+                        Condition::BodyContainsCaseSensitive(br#"USE "system""#.as_slice().into()),
+                    ),
+                    RequestReaction::drop_frame().with_feedback_when_performed(tx.clone()),
+                )]));
+            }
+            assert_matches!(
+                tokio::time::timeout(LIMIT * 5, session.query_unpaged("USE system", ()))
+                    .await
+                    .unwrap(),
+                Err(ExecutionError::RequestTimeout(LIMIT))
+            );
+            observed
+                .try_recv()
+                .expect("the runner must have returned before expiry");
+            assert_eq!(session.get_keyspace().as_deref().unwrap(), "system");
+            proxy
+        },
+    )
+    .await;
+    match result {
+        Ok(()) | Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(error) => panic!("{error}"),
+    }
+}

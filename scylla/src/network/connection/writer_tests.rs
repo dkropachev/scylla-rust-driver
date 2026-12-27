@@ -270,6 +270,7 @@ async fn router_reports_failure_to_admitted_and_blocked_requests() {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: std::sync::OnceLock::new(),
         });
         let mut responses = Vec::new();
         for i in 0..65 {

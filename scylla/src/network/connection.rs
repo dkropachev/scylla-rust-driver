@@ -53,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU64;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{
     cmp::Ordering,
@@ -138,6 +138,10 @@ struct RouterHandle {
     /// already hold, so the hint needs no extra plumbing through
     /// `HostConnectionConfig` or `router()`.
     keepalive_hint: Notify,
+
+    // Empty until STARTUP selects a supported algorithm. Response waiters
+    // and the already running event reader must see the same choice.
+    compression: OnceLock<Compression>,
 }
 
 /// The part of [`HostConnectionConfig`] that the router uses.
@@ -147,7 +151,6 @@ struct RouterConfig {
     keepalive_timeout: Option<Duration>,
     orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
-    compression: Option<Compression>,
 }
 
 impl RouterConfig {
@@ -161,7 +164,6 @@ impl RouterConfig {
                 .event_sender
                 .as_ref()
                 .map(|(sender, _)| sender.clone()),
-            compression: config.compression,
         }
     }
 }
@@ -653,6 +655,7 @@ impl Connection {
             submit_channel: sender,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: OnceLock::new(),
         });
 
         let _worker_handle = Self::run_router(
@@ -1591,7 +1594,7 @@ impl Connection {
         tracing: bool,
     ) -> Result<SerializedRequest, CqlRequestSerializationError> {
         let compression = if compress {
-            self.config.compression
+            self.router_handle.compression.get().copied()
         } else {
             None
         };
@@ -1605,7 +1608,7 @@ impl Connection {
     ) -> Result<QueryResponse, InternalRequestError> {
         let response = Self::parse_response(
             task_response,
-            self.config.compression,
+            self.router_handle.compression.get().copied(),
             &self.features.protocol_features,
             cached_metadata,
         )?;
@@ -1750,7 +1753,7 @@ impl Connection {
             BufReader::with_capacity(8192, read_half),
             streams,
             config.event_sender,
-            config.compression,
+            &guard.router_handle.compression,
         );
         let w = Self::writer(
             BufWriter::with_capacity(8192, write_half),
@@ -1784,7 +1787,7 @@ impl Connection {
         mut read_half: impl AsyncRead + Unpin,
         streams: &StreamSlots,
         event_sender: Option<mpsc::Sender<Event>>,
-        compression: Option<Compression>,
+        compression: &OnceLock<Compression>,
     ) -> Result<(), BrokenConnectionError> {
         loop {
             let (params, opcode, body) = frame::read_response_frame(&mut read_half)
@@ -1805,7 +1808,7 @@ impl Connection {
                 }
                 Ordering::Equal => {
                     if let Some(event_sender) = event_sender.as_ref() {
-                        Self::handle_event(response, compression, event_sender)
+                        Self::handle_event(response, compression.get().copied(), event_sender)
                             .await
                             .map_err(BrokenConnectionErrorKind::CqlEventHandlingError)?
                     }
@@ -2343,8 +2346,12 @@ pub(crate) async fn open_connection(
     if let Some(compression) = &config.compression {
         let compression_str = compression.as_str();
         if supported_compression.iter().any(|c| c == compression_str) {
-            // Compression is reported to be supported by the server,
-            // request it from the server
+            // STARTUP itself is plain but its reply may already be compressed.
+            connection
+                .router_handle
+                .compression
+                .set(*compression)
+                .expect("compression selected once per connection");
             options.insert(
                 Cow::Borrowed(options::COMPRESSION),
                 Cow::Borrowed(compression_str),
@@ -2355,7 +2362,6 @@ pub(crate) async fn open_connection(
                 "Requested compression <{}> is not supported by the cluster. Falling back to no compression",
                 compression_str
             );
-            connection.config.compression = None;
         }
     }
 

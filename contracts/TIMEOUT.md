@@ -1,5 +1,6 @@
 # Unpaged request deadlines
 
+For admission, public return and cancellation see [public request completion](COMPLETION.md).
 This is the inner timer. The optional [session limits](EXECUTION_LIMITS.md)
 cover a larger interval. The observation here starts when the live caller reaches
 `Request::run_request_no_side_effects` and ends with its returned

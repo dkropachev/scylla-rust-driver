@@ -50,6 +50,9 @@ done
 to operation laws, effect frames, cancellation and cleanup obligations. It
 includes the independent compiler replay, caller model and mutation checks.
 
+[Public request completion](COMPLETION.md) covers admission through return,
+including cache wrappers, first pages, response side effects and caller drop.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
@@ -102,7 +105,36 @@ suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
 
+### Source to MIR preservation
+
+Run the following commands under the same mounts in the pinned image.
+They also run after the public operation and CQL checks in source and full CI.
+
+```sh
+cd /driver
+export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
+python3 contracts/scalar_preservation.py build/check/source-mir --verifier /workspace
+python3 contracts/test_scalar_preservation.py
+```
+
+The first command checks both helpers with their production inline contracts
+in dev and release. It requires the same source definitions, the reviewed
+unsigned 64-bit laws and successful replay through both AnTT kernels.
+The reports retain independent typed source trees and drop-elaborated MIR,
+their checked execution relation and proof logs. Reversing the timeout
+branch or changing only the MIR bias must fail the preservation theorem.
+
+The relation covers every input bit pattern under the pinned Rust frontend,
+typed-tree translation and core arithmetic assumptions. It ends at
+`mir_drops_elaborated_and_const_checked`. The caller conversions, async
+progress and executable semantics remain outside this claim.
+
 ## Routing arithmetic
+
+[Partition placement](PLACEMENT.md) follows the encoded key through
+token and shard calculation, replica selection and default plan exhaustion.
+It distinguishes arbitrary input invariants, concrete snapshot results,
+production checks and their remaining assumptions.
 
 Run the second suite with the same image and mounts.
 
@@ -876,3 +908,10 @@ It includes the saturated writer comparison and proof commands.
 cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
+
+## CQL values and nested frames
+
+[The CQL cell contract](CQL.md) defines the type matrix, canonical
+observations, malformed inputs and partial writes. The public CI step
+checks the built-in method matrix and normal MIR paths independently
+of the two-kernel model proof. Full Rust refinement remains unproved.
