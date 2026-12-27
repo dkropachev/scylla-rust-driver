@@ -105,6 +105,30 @@ suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
 
+### Source to MIR preservation
+
+Run the following commands under the same mounts in the pinned image.
+They also run after the public operation and CQL checks in source and full CI.
+
+```sh
+cd /driver
+export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
+python3 contracts/scalar_preservation.py build/check/source-mir --verifier /workspace
+python3 contracts/test_scalar_preservation.py
+```
+
+The first command checks both helpers with their production inline contracts
+in dev and release. It requires the same source definitions, the reviewed
+unsigned 64-bit laws and successful replay through both AnTT kernels.
+The reports retain independent typed source trees and drop-elaborated MIR,
+their checked execution relation and proof logs. Reversing the timeout
+branch or changing only the MIR bias must fail the preservation theorem.
+
+The relation covers every input bit pattern under the pinned Rust frontend,
+typed-tree translation and core arithmetic assumptions. It ends at
+`mir_drops_elaborated_and_const_checked`. The caller conversions, async
+progress and executable semantics remain outside this claim.
+
 ## Routing arithmetic
 
 [Partition placement](PLACEMENT.md) follows the encoded key through
