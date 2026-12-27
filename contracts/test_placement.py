@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from placement_evidence import (
     CDC, ENCODE, FALLBACK, HASH, KEY, LOC, NEXT, NTS, ORDER, PART, PICK, POLICY, RING,
-    encoding, fallback, replicas, ring, source, syntax,
+    HERE, ROOT, encoding, fallback, replicas, ring, source, syntax, vectors,
 )
 
 
@@ -84,4 +84,8 @@ def controls(driver):
     negative_call("down-replica", FALLBACK, fallback, "is_alive", "is_enabled", "wrong liveness gate", 2)
     negative_call("disabled-target", FALLBACK, fallback, "is_enabled", "is_connected", "disabled fallback", 11)
     negative_call("lost-host-marker", FALLBACK, fallback, "insert", "remove", "wrong deduplication key", 15)
+    test = (ROOT / "scylla/src/statement/prepared.rs").read_text()
+    model = (HERE / "Placement.antt").read_text()
+    reject("token-sign", lambda text: vectors(text, model),
+           test.replace("-7_806_323_199_459_600_809", "7_806_323_199_459_600_809"), "wrong signed token vector")
     return rejected

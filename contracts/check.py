@@ -133,6 +133,9 @@ def save_summary(root, summary):
     lines += ["", "## Conditional models", "",
               f"The [cursor model](readers/report.json) has {len(summary['reader_model']['claims'])} "
               f"theorems. Model checks passed {summary['reader_model']['passed']}.", "",
+              f"The [placement checks](placement/binding.json) passed **{summary['placement']['passed']}**. "
+              "See the [snapshot](placement/safety/report.json) and "
+              "[plan exhaustion](placement/progress/report.json) models. Full Rust refinement remains open.", "",
               f"The [port arithmetic model](ports/report.json) has {len(summary['port_model']['claims'])} "
               f"theorems. Model checks passed {summary['port_model']['passed']}. "
               f"Selection paths matched {summary['port_paths']['passed']}.", "",

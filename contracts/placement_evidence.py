@@ -465,10 +465,23 @@ def partition_constants():
     return words
 
 
+def vectors(test, model):
+    # The test uses signed i64 literals. The kernels compute the low
+    # word as an unsigned natural. Check the conversion for every tail.
+    body = test.split("fn nine_reversed_components_cover_every_murmur_tail_length()", 1)[1]
+    values = body.split("let expected = [", 1)[1].split("];", 1)[0]
+    signed = [int(n) for n in values.split(",") if n.strip()]
+    claims = [(int(n), int(word)) for n, word in re.findall(r"\(vector (\d+) ≡ (\d+)\)", model)]
+    require(len(signed) == 16 and all(-(1 << 63) <= w < (1 << 63) for w in signed)
+            and claims == [(i, w % (1 << 64)) for i, w in enumerate(signed)], "wrong signed token vector")
+    return signed
+
+
 def inspect_placement(driver):
     sources, edges, bodies, graphs = source(driver)
     syntax(bodies)
-    return dict(source_revision=driver["source_revision"], sources=sources, edges=edges,
+    words = vectors((ROOT / "scylla/src/statement/prepared.rs").read_text(), (HERE / "Placement.antt").read_text())
+    return dict(source_revision=driver["source_revision"], sources=sources, edges=edges, vectors=words,
                 source_correspondence="selected MIR paths and reviewed source bodies",
                 full_refinement="unproved", constants=partition_constants(), encoding=encoding(graphs),
                 ring=ring(graphs), replicas=replicas(graphs), plans=fallback(graphs[FALLBACK]))

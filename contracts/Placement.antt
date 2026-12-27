@@ -1,7 +1,7 @@
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, bit_xor
 from native.Bool use eqb, ltb, leb
 from std.Bool use Bool, true, false, false≢true, cond, not, ◌&&◌, ◌||◌
-from std.Path use ◌≡◌, refl
+from std.Path use ◌≡◌, refl, ap, ap₂, sym, ◌∙◌
 
 -- Components and host numbers use the same finite sequence type.
 pub data Items : Type 0 where
@@ -80,21 +80,174 @@ mix x =
   let b = word (shiftXor a * 14181476777654086739) in
   shiftXor b
 
-abbrev blocks : ℕ → ℕ → ℕ → ℕ → Items → ℕ
-blocks zero len h j xs =
-  let a = bit_xor len (bit_xor h (first (little true 8 xs))) in
-  let b = bit_xor len (bit_xor j (second (little true 8 (drop 8 xs)))) in
+abbrev update : ℕ × ℕ → ℕ → ℕ → ℕ × ℕ
+update state x y =
+  let a = bit_xor state.0 (first x) in
+  let b = bit_xor state.1 (second y) in
+  let h = word ((rot a 27 + state.1) * 5 + 1390208809) in
+  let j = word ((rot b 31 + h) * 5 + 944331445) in
+  (h, j)
+abbrev consume : ℕ × ℕ → Items → ℕ × ℕ
+consume state xs = update state (little false 8 xs) (little false 8 (drop 8 xs))
+abbrev finish : ℕ → ℕ × ℕ → Items → ℕ
+finish len state xs =
+  let a = bit_xor len (bit_xor state.0 (first (little true 8 xs))) in
+  let b = bit_xor len (bit_xor state.1 (second (little true 8 (drop 8 xs)))) in
   let k = word (a + b) in
   token (word (mix k + mix (word (b + k))))
-blocks (suc n) len h j xs =
-  let a = bit_xor h (first (little false 8 xs)) in
-  let b = bit_xor j (second (little false 8 (drop 8 xs))) in
-  let h' = word ((rot a 27 + j) * 5 + 1390208809) in
-  let j' = word ((rot b 31 + h') * 5 + 944331445) in
-  blocks n len h' j' (drop 16 xs)
 
+abbrev blocks : ℕ → ℕ → ℕ × ℕ → Items → ℕ
+blocks zero len state xs = finish len state xs
+blocks (suc n) len state xs = blocks n len (consume state xs) (drop 16 xs)
+abbrev hash : ℕ → ℕ × ℕ → Items → ℕ
+hash len state xs = blocks (count xs / 16) len state xs
 abbrev murmur : Items → ℕ
-murmur xs = blocks (count xs / 16) (count xs) zero zero xs
+murmur xs = hash (count xs) (zero, zero) xs
+
+-- Fragments describe either received value slices or writer callbacks.
+pub data Fragments : Type 0 where
+  emptyInput : Fragments
+  more : Items → Fragments → Fragments
+abbrev join : Fragments → Items
+join emptyInput = end
+join (more xs rest) = append xs (join rest)
+abbrev arity : Fragments → ℕ
+arity emptyInput = zero
+arity (more xs rest) = suc (arity rest)
+abbrev composite : Fragments → Items
+composite emptyInput = end
+composite (more xs rest) = append (component xs) (composite rest)
+
+-- Follow any one sequence slot through the scatter of bind-order values.
+-- Each later write to another slot preserves this slot.
+pub data Written (i : ℕ) (value : Items) : (ℕ → Items) → Type 0 where
+  store : (cells : ℕ → Items) → Written i value (put cells i value)
+  other : {cells : ℕ → Items} → (j : ℕ) → (xs : Items) → eqb j i ≡ false →
+    Written i value cells → Written i value (put cells j xs)
+
+pub recover : {i : ℕ} → {xs : Items} → {cells : ℕ → Items} →
+  Written i xs cells → cells i ≡ xs
+recover {i} {xs} (store cells) =
+  let same : eqb i i ≡ true = grind in ap (λ b. cond b xs (cells i)) same
+recover {i} (other {cells} j ys h previous) =
+  ap (λ b. cond b ys (cells i)) h ∙ recover previous
+
+pub data Sequence (cells : ℕ → Items) : ℕ → Fragments → Type 0 where
+  done : {i : ℕ} → Sequence cells i emptyInput
+  next : {i : ℕ} → {xs : Items} → {rest : Fragments} → Written i xs cells →
+    count xs < 65536 → Sequence cells (suc i) rest → Sequence cells i (more xs rest)
+
+-- Iterate over all slots in increasing sequence order. Each composite
+-- component contributes three writer invocations, including empty values.
+abbrev emit : (ℕ → Items) → ℕ → ℕ → Fragments
+emit cells i zero = emptyInput
+emit cells i (suc n) =
+  let xs = cells i in
+  more (add (count xs / 256) (add (count xs % 256) end))
+    (more xs (more (add zero end) (emit cells (suc i) n)))
+
+assoc : (xs ys zs : Items) → append (append xs ys) zs ≡ append xs (append ys zs)
+assoc end ys zs = refl
+assoc (add x xs) ys zs = ap (add x) (assoc xs ys zs)
+right : (xs : Items) → append xs end ≡ xs
+right end = refl
+right (add x xs) = ap (add x) (right xs)
+
+pub framing : {cells : ℕ → Items} → {i : ℕ} → {xs : Fragments} →
+  Sequence cells i xs → join (emit cells i (arity xs)) ≡ composite xs
+framing done = refl
+framing {cells} {i} (next {xs = x} {rest = rest} w h seq) =
+  let suffix = join (emit cells (suc i) (arity rest)) in
+  sym (ap (λ a. add (count (cells i) / 256) (add (count (cells i) % 256) a))
+    (assoc (cells i) (add zero end) suffix)) ∙
+  ap₂ (λ a b. append a b) (ap component (recover w)) (framing seq)
+
+addCount : (xs ys : Items) → count (append xs ys) ≡ count xs + count ys
+addCount end ys = omega
+addCount (add x xs) ys = omega (addCount xs ys)
+
+prefix : (n : ℕ) → (xs ys : Items) → n ≤ count xs →
+  little false n (append xs ys) ≡ little false n xs
+prefix zero xs ys h = refl
+prefix (suc n) end ys h = absurd omega
+prefix (suc n) (add x xs) ys h =
+  ap (λ z. bit_xor x (word (z * 256))) (prefix n xs ys omega)
+
+split : (n : ℕ) → (xs ys : Items) → n ≤ count xs →
+  drop n (append xs ys) ≡ append (drop n xs) ys
+split zero xs ys h = refl
+split (suc n) end ys h = absurd omega
+split (suc n) (add x xs) ys h = split n xs ys omega
+
+remaining : (n : ℕ) → (xs : Items) → count (drop n xs) ≡ count xs - n
+remaining zero xs = omega
+remaining (suc n) end = omega
+remaining (suc n) (add x xs) = omega (remaining n xs)
+
+suffix : (n : ℕ) → (xs ys : Items) → count xs ≡ n → drop n (append xs ys) ≡ ys
+suffix zero end ys h = refl
+suffix zero (add x xs) ys h = absurd omega
+suffix (suc n) end ys h = absurd omega
+suffix (suc n) (add x xs) ys h = suffix n xs ys omega
+
+-- Extracting the oldest complete block never reads bytes of its suffix.
+oneBlock : (len : ℕ) → (state : ℕ × ℕ) → (xs ys : Items) → count xs ≡ 16 →
+  hash len state (append xs ys) ≡ hash len (consume state xs) ys
+oneBlock len state xs ys size =
+  let input = append xs ys in
+  let n = count ys / 16 in
+  let chunks : count input / 16 ≡ suc n = omega (addCount xs ys) in
+  let secondWord = ap (little false 8) (split 8 xs ys omega) ∙
+        prefix 8 (drop 8 xs) ys (omega (remaining 8 xs)) in
+  let step = ap₂ (update state) (prefix 8 xs ys omega) secondWord in
+  ap (λ k. blocks k len state input) chunks ∙ ap₂ (blocks n len) step (suffix 16 xs ys size)
+
+-- A write can append a fragment, consume a complete block from the
+-- buffer or directly from the caller slice, or finish on 0..15 bytes.
+-- The relation allows every segmentation of the same input.
+pub data Feed (len : ℕ) : ℕ × ℕ → Items → Fragments → ℕ → Type 0 where
+  receive : {state : ℕ × ℕ} → {pending xs : Items} → {rest : Fragments} → {out : ℕ} →
+    Feed len state (append pending xs) rest out → Feed len state pending (more xs rest) out
+  block : {state : ℕ × ℕ} → (xs ys : Items) → {rest : Fragments} → {out : ℕ} →
+    count xs ≡ 16 → Feed len (consume state xs) ys rest out → Feed len state (append xs ys) rest out
+  tail : (state : ℕ × ℕ) → (xs : Items) → count xs < 16 →
+    Feed len state xs emptyInput (finish len state xs)
+
+equivalent : {len : ℕ} → {state : ℕ × ℕ} → {pending : Items} → {rest : Fragments} → {out : ℕ} →
+  Feed len state pending rest out → hash len state (append pending (join rest)) ≡ out
+equivalent {len} {state} {pending} (receive {xs = xs} {rest = rest} history) =
+  ap (hash len state) (sym (assoc pending xs (join rest))) ∙ equivalent history
+equivalent {len} {state} (block xs ys {rest} size history) =
+  ap (hash len state) (assoc xs ys (join rest)) ∙
+  oneBlock len state xs (append ys (join rest)) size ∙ equivalent history
+equivalent {len} (tail state xs h) =
+  let complete : count xs / 16 ≡ zero = omega in
+  ap (hash len state) (right xs) ∙ ap (λ n. blocks n len state xs) complete
+
+pub streaming : {xs : Fragments} → {out : ℕ} →
+  Feed (count (join xs)) (zero, zero) end xs out → murmur (join xs) ≡ out
+streaming history = equivalent history
+
+-- Compose the scatter, framing and hasher invariants for any number
+-- of composite key components and any number of consumed blocks.
+pub key_token : {cells : ℕ → Items} → {xs : Fragments} → {out : ℕ} →
+  Sequence cells zero xs → 2 ≤ arity xs →
+  let input = emit cells zero (arity xs) in
+  Feed (count (join input)) (zero, zero) end input out → murmur (composite xs) ≡ out
+key_token seq h history = ap murmur (sym (framing seq)) ∙ streaming history
+
+bigPrefix : (n : ℕ) → (xs ys : Items) → n ≤ count xs →
+  big n (append xs ys) ≡ big n xs
+bigPrefix zero xs ys h = refl
+bigPrefix (suc n) end ys h = absurd omega
+bigPrefix (suc n) (add x xs) ys h =
+  ap (λ z. x * 256 ^ n + z) (bigPrefix n xs ys omega)
+
+pub cdc_prefix : (xs ys : Items) → count xs ≡ 8 → cdc (append xs ys) ≡ token (big 8 xs)
+cdc_prefix xs ys size =
+  let complete : ltb (count (append xs ys)) 8 ≡ false = grind (addCount xs ys) in
+  ap (λ b. cond b 9223372036854775808 (token (big 8 (append xs ys)))) complete ∙
+  ap token (bigPrefix 8 xs ys omega)
 
 abbrev number : Items
 number = add 255 (add 255 (add 255 (add 239 end)))
@@ -285,3 +438,109 @@ pub no_normalization : bias 9223372036854775808 ≡ zero
 no_normalization = refl
 pub unchecked : unique (λ _. true) (add 5 end) ≡ add 5 end
 unchecked = refl
+
+-- Represent None by zero and Some(s) by suc s. The default fallback
+-- enumerates every explicit candidate before unknown-shard candidates.
+-- For an explicit hint it inserts the host marker first, then tests
+-- insertion of the exact pair. A host marker never hides another hint.
+abbrev Seen : Type 0
+Seen = ℕ → ℕ → Bool
+abbrev mark : Seen → ℕ → ℕ → Seen
+mark seen h key x y = (eqb h x && (eqb zero y || eqb key y)) || seen x y
+
+pub data Recorded (h key : ℕ) : Seen → Type 0 where
+  recordPair : (seen : Seen) → Recorded h key (mark seen h key)
+  laterPair : {seen : Seen} → (x y : ℕ) → Recorded h key seen → Recorded h key (mark seen x y)
+
+kept : (b c : Bool) → c ≡ true → (b || c) ≡ true
+kept true c h = refl
+kept false c h = h
+
+pub reserved : {h key : ℕ} → {seen : Seen} → Recorded h key seen →
+  (seen h key ≡ true) × (seen h zero ≡ true)
+reserved {h = h} {key = key} (recordPair seen) =
+  let sameHost : eqb h h ≡ true = grind in
+  let sameKey : eqb key key ≡ true = grind in
+  (ap₂ (λ b c. (b && (eqb zero key || c)) || seen h key) sameHost sameKey ∙
+    ap (λ b. b || seen h key) (kept (eqb zero key) true refl),
+   ap (λ b. (b && true) || seen h zero) sameHost)
+reserved {h = h} {key = key} (laterPair x y history) =
+  let prior = reserved history in
+  (kept (eqb x h && (eqb zero key || eqb y key)) _ prior.0,
+   kept (eqb x h && (eqb zero zero || eqb y zero)) _ prior.1)
+
+pub distinct_hint : (seen : Seen) → (h i j : ℕ) → eqb i j ≡ false →
+  mark seen h (suc i) h (suc j) ≡ seen h (suc j)
+distinct_hint seen h i j separate =
+  let fresh : (eqb h h && (eqb zero (suc j) || eqb (suc i) (suc j))) ≡ false = grind in
+  ap (λ b. b || seen h (suc j)) fresh
+
+-- Plan remembers the *resolved* first shard even if pick had no hint.
+-- The second unknown shard could resolve to any valid index.
+abbrev collision : ℕ → ℕ → ℕ → ℕ → Bool
+collision h i x zero = eqb h x
+collision h i x (suc j) = eqb h x && eqb i j
+abbrev resolve : ℕ → ℕ → ℕ
+resolve zero drawn = drawn
+resolve (suc j) drawn = j
+
+pub suppress : (h i x key drawn : ℕ) → x ≡ h → resolve key drawn ≡ i →
+  collision h i x key ≡ true
+suppress h i x zero drawn same equal = grind
+suppress h i x (suc j) drawn same equal = grind
+
+pub mixed_pair : (eqb zero (suc zero) ≡ false) × (resolve zero zero ≡ resolve (suc zero) zero)
+mixed_pair = (refl, refl)
+pub host_only : (eqb 1 1 ≡ true) × (eqb (suc 3) (suc 7) ≡ false)
+host_only = (refl, refl)
+
+-- Without consuming the first complete block, the same input length
+-- and the same tail can still yield a different final word.
+pub dropped_block : eqb (finish 18 (zero, zero) (drop 16 encoded)) (murmur encoded) ≡ false
+dropped_block = refl
+pub short_prefix : (cdc (drop 11 encoded) ≡ 9223372036854775808) ×
+  (eqb (cdc (drop 11 encoded)) (cdc encoded) ≡ false)
+short_prefix = (refl, refl)
+
+-- Independent whole-input normalization for the nine-component Rust
+-- regression, including both an empty component and every tail length.
+abbrev repeatByte : ℕ → ℕ → Items
+repeatByte zero b = end
+repeatByte (suc n) b = add b (repeatByte n b)
+abbrev payload : ℕ → ℕ → Fragments
+payload zero n = more (repeatByte n 136) emptyInput
+payload (suc i) n = more (repeatByte 7 (135 - i)) (payload i n)
+abbrev vector : ℕ → ℕ
+vector n = murmur (composite (payload 8 n))
+pub tails :
+  (vector 0 ≡ 7438905943360442260) ×
+  (vector 1 ≡ 4903198475122233452) ×
+  (vector 2 ≡ 8028394456563405395) ×
+  (vector 3 ≡ 10640420874249950807) ×
+  (vector 4 ≡ 10805748114254164292) ×
+  (vector 5 ≡ 6628341282427342228) ×
+  (vector 6 ≡ 13904211116862344717) ×
+  (vector 7 ≡ 10502465744870850772) ×
+  (vector 8 ≡ 5084492642017301471) ×
+  (vector 9 ≡ 10946289811597477105) ×
+  (vector 10 ≡ 3736182863481945650) ×
+  (vector 11 ≡ 16346050533891414930) ×
+  (vector 12 ≡ 7093427073806801190) ×
+  (vector 13 ≡ 14737544127442893857) ×
+  (vector 14 ≡ 18097947062548577732) ×
+  (vector 15 ≡ 15112953418723344464)
+tails = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- All rotations of eu's unique-host list. Only B and C may swap
+-- behind the two ordered owners. No probability premise is needed.
+pub rotations :
+  (plan false owners (add 2 (add 3 (add 7 (add 1 end)))) ≡ add 1 (add 7 (add 2 (add 3 end)))) ×
+  (plan false owners (add 3 (add 7 (add 1 (add 2 end)))) ≡ add 1 (add 7 (add 3 (add 2 end)))) ×
+  (plan false owners (add 7 (add 1 (add 2 (add 3 end)))) ≡ add 1 (add 7 (add 2 (add 3 end)))) ×
+  (plan false owners fallback ≡ add 1 (add 7 (add 2 (add 3 end))))
+rotations = (refl, refl, refl, refl)
+
+pub invalid_primary : member 1 (orderedOwners zero 2 (route (murmur encoded))) ≡ false
+invalid_primary = refl
+pub excess_factor : count (dc true 3 (route (murmur encoded))) ≡ 3
+excess_factor = refl
