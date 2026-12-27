@@ -8,10 +8,10 @@ use crate::routing::Shard;
 enum PlanState<'a> {
     Created,
     PickedNone, // This always means an abnormal situation: it means that no nodes satisfied locality/node filter requirements.
-    Picked((NodeRef<'a>, Option<Shard>)),
+    Picked((NodeRef<'a>, Shard)),
     Fallback {
         iter: FallbackPlan<'a>,
-        target_to_filter_out: (NodeRef<'a>, Option<Shard>),
+        target_to_filter_out: (NodeRef<'a>, Shard),
     },
 }
 
@@ -115,8 +115,9 @@ impl<'a> Iterator for Plan<'a> {
             PlanState::Created => {
                 let picked = self.policy.pick(self.routing_info, self.cluster);
                 if let Some(picked) = picked {
-                    self.state = PlanState::Picked(picked);
-                    Some(Self::with_random_shard_if_unknown(picked))
+                    let target = Self::with_random_shard_if_unknown(picked);
+                    self.state = PlanState::Picked(target);
+                    Some(target)
                 } else {
                     // `pick()` returned None, which semantically means that a first node cannot be computed _cheaply_.
                     // This, however, does not imply that fallback would return an empty plan, too.
@@ -126,11 +127,12 @@ impl<'a> Iterator for Plan<'a> {
                     let mut iter = self.policy.fallback(self.routing_info, self.cluster);
                     let first_fallback_node = iter.next();
                     if let Some(node) = first_fallback_node {
+                        let target = Self::with_random_shard_if_unknown(node);
                         self.state = PlanState::Fallback {
                             iter,
-                            target_to_filter_out: node,
+                            target_to_filter_out: target,
                         };
-                        Some(Self::with_random_shard_if_unknown(node))
+                        Some(target)
                     } else {
                         error!(
                             "Load balancing policy returned an empty plan! The query cannot be executed. Routing info: {:?}",
@@ -153,12 +155,15 @@ impl<'a> Iterator for Plan<'a> {
                 iter,
                 target_to_filter_out: node_to_filter_out,
             } => {
-                for node in iter {
-                    if node == *node_to_filter_out {
+                for (node, shard) in iter {
+                    // A random shard can coincide with a specific replica.
+                    // Preserve other explicit shards on the same host.
+                    if node == node_to_filter_out.0
+                        && shard.is_none_or(|s| s == node_to_filter_out.1)
+                    {
                         continue;
-                    } else {
-                        return Some(Self::with_random_shard_if_unknown(node));
                     }
+                    return Some(Self::with_random_shard_if_unknown((node, shard)));
                 }
 
                 None
