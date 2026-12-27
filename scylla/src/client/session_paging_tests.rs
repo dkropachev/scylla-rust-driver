@@ -2,11 +2,14 @@
 //! scripted peer. The script advances by request number, never by token.
 
 use super::Session;
+use crate::client::PoolSize;
 use crate::client::session_builder::SessionBuilder;
 use crate::errors::{DbError, NextPageError, NextRowError, RequestAttemptError, RequestError};
 use crate::frame::protocol_features::ProtocolFeatures;
 use crate::frame::request::Request;
 use crate::frame::response::result::{ColumnSpec, ColumnType, NativeType, TableSpec};
+use crate::frame::types::Consistency;
+use crate::policies::retry::{RequestInfo, RetryDecision, RetryPolicy, RetrySession};
 use crate::statement::Statement;
 use crate::test_utils::{dry_mode_handshake_rules, setup_tracing};
 use futures::StreamExt;
@@ -15,7 +18,10 @@ use scylla_proxy::{
     RequestRule, ResponseFrame, RunningProxy, TargetShard,
 };
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -41,6 +47,13 @@ fn page(rows: &'static [i32], next: Option<&'static [u8]>) -> RequestReaction {
 }
 
 async fn peer(script: Vec<RequestReaction>) -> (Session, RunningProxy, Requests) {
+    peer_with_pool(script, PoolSize::default()).await
+}
+
+async fn peer_with_pool(
+    script: Vec<RequestReaction>,
+    pool_size: PoolSize,
+) -> (Session, RunningProxy, Requests) {
     setup_tracing();
     let address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
     let (tx, requests) = mpsc::unbounded_channel();
@@ -86,13 +99,14 @@ async fn peer(script: Vec<RequestReaction>) -> (Session, RunningProxy, Requests)
         .unwrap();
     let session = SessionBuilder::new()
         .known_node_addr(address)
+        .pool_size(pool_size)
         .build()
         .await
         .unwrap();
     (session, proxy, requests)
 }
 
-async fn check(requests: &mut Requests, prepared: bool, token: Option<&[u8]>) {
+async fn check(requests: &mut Requests, prepared: bool, token: Option<&[u8]>) -> Consistency {
     let (frame, _) = timeout(LIMIT, requests.recv()).await.unwrap().unwrap();
     let params = match frame.deserialize(&ProtocolFeatures::default()).unwrap() {
         Request::Query(q) if !prepared => {
@@ -116,6 +130,7 @@ async fn check(requests: &mut Requests, prepared: bool, token: Option<&[u8]>) {
         params.paging_state.as_bytes_slice().map(AsRef::as_ref),
         token
     );
+    params.consistency
 }
 
 #[tokio::test]
@@ -249,4 +264,128 @@ async fn force_closes_the_transport_of_an_admitted_page() {
         )))
     ));
     assert!(timeout(LIMIT, stream.next()).await.unwrap().is_none());
+}
+
+/// Spend exactly one retry across all pages. A second disconnect is
+/// terminal, even though the worker starts a fresh policy per page.
+#[derive(Clone, Debug, Default)]
+struct RetryDisconnect(Arc<AtomicUsize>);
+
+impl RetryPolicy for RetryDisconnect {
+    fn new_session(&self) -> Box<dyn RetrySession> {
+        Box::new(self.clone())
+    }
+}
+
+impl RetrySession for RetryDisconnect {
+    fn decide_should_retry(&mut self, info: RequestInfo<'_>) -> RetryDecision {
+        assert!(info.is_idempotent);
+        assert_eq!(info.consistency, Consistency::One);
+        assert!(matches!(
+            info.error,
+            RequestAttemptError::BrokenConnectionError(_)
+        ));
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            RetryDecision::RetrySameTarget(Some(Consistency::Quorum))
+        } else {
+            RetryDecision::DontRetry
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+#[tokio::test]
+async fn prepared_page_retries_after_disconnect_and_releases_admission() {
+    for force in [false, true] {
+        timeout(LIMIT, async {
+            // Leave a live peer connection for the retry. Its successful
+            // EXECUTE must arrive on a different socket from the lost one.
+            let (session, _proxy, mut requests) = peer_with_pool(
+                vec![
+                    page(&[], Some(b"opaque")),
+                    RequestReaction::drop_connection(),
+                    page(&[9], Some(b"")),
+                    RequestReaction::drop_frame(),
+                ],
+                PoolSize::PerHost(NonZeroUsize::new(2).unwrap()),
+            )
+            .await;
+            let state = session.get_cluster_state();
+            let [node] = state.get_nodes_info() else {
+                panic!("expected one node")
+            };
+            let original = loop {
+                let members = node.get_working_connections().unwrap();
+                if members.len() == 2 {
+                    break members;
+                }
+                tokio::task::yield_now().await;
+            };
+            let mut prepared = session.prepare(PREPARED).await.unwrap();
+            let retries = RetryDisconnect::default();
+            prepared.set_retry_policy(Some(Arc::new(retries.clone())));
+            prepared.set_is_idempotent(true);
+            prepared.set_consistency(Consistency::One);
+            prepared.set_request_timeout(Some(10 * LIMIT));
+            let mut rows = session
+                .execute_iter(prepared, (42_i32,))
+                .await
+                .unwrap()
+                .rows_stream::<(i32,)>()
+                .unwrap();
+            assert_eq!(rows.next().await.unwrap().unwrap(), (9,));
+            assert_eq!(rows.request_coordinators().count(), 2);
+            for (token, level) in [
+                (None, Consistency::One),
+                (Some(&b"opaque"[..]), Consistency::One),
+                (Some(&b"opaque"[..]), Consistency::Quorum),
+                (Some(&b""[..]), Consistency::One),
+            ] {
+                assert_eq!(check(&mut requests, true, token).await, level);
+            }
+            assert_eq!(retries.0.load(Ordering::SeqCst), 1);
+            // Observe refill of the same node after one original Arc is
+            // evicted. Holding both original Arcs prevents address reuse.
+            loop {
+                let live = node.get_working_connections().unwrap();
+                if live.len() == 2 {
+                    assert_eq!(
+                        live.iter()
+                            .filter(|c| original.iter().any(|old| Arc::ptr_eq(c, old)))
+                            .count(),
+                        1
+                    );
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            drop(original);
+            assert_eq!(session.in_flight.count(), 1);
+            let mut drain = pin!(session.shutdown());
+            assert!(futures::poll!(drain.as_mut()).is_pending());
+            if force {
+                session.shutdown_forced().await;
+                assert!(matches!(
+                    rows.next().await,
+                    Some(Err(NextRowError::NextPageError(
+                        NextPageError::RequestFailure(RequestError::LastAttemptError(
+                            RequestAttemptError::BrokenConnectionError(_)
+                        ))
+                    )))
+                ));
+                assert!(rows.next().await.is_none());
+                assert_eq!(retries.0.load(Ordering::SeqCst), 2);
+            } else {
+                drop(rows);
+            }
+            drain.await;
+            assert_eq!(session.in_flight.count(), 0);
+            assert_eq!(session.background_tasks.len(), 0);
+            assert!(!node.is_connected());
+            assert!(requests.try_recv().is_err());
+        })
+        .await
+        .expect("paged operation stalled");
+    }
 }
