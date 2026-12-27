@@ -201,6 +201,6 @@ Omit `--full` for default features only. The job creates a fresh
 `build/check/codec` directory for each run. The job retains compiler bindings,
 positive logs for both kernels, individual altered modules and their named
 proof rejections, source and MIR mutations, elapsed time and peak memory.
-The default run rejects 48 source and MIR mutations. The full run
+The default run rejects 49 source and MIR mutations. The full run
 also removes one of the two num-bigint implementations to check the
 distinction between dependency versions.

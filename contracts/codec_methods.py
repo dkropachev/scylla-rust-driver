@@ -133,26 +133,55 @@ def native_decode(rust, tag, feature):
 
 def encoding_operands(name, rust, tag, events):
     writes = [e for e in events if e[0] == "call" and e[2] == WRITER + "set_value"]
-    if writes:
+    wrapped = rust in ("value::Counter", "value::CqlDate", "value::CqlTime", "value::CqlTimestamp")
+    if tag in ("Time", "Timestamp", "Date") and not wrapped:
+        require(events[2][3:] == (SELF,), name)
+        fallible_time = rust == "chrono::NaiveTime"
+        if not fallible_time or events[5][2] == "Continue":
+            converted = payload(4) if fallible_time else result(2)
+            require(events[6 if fallible_time else 3][2:] == (
+                SER + "SerializeValue::serialize", ("ref", converted), ("ref", at(("arg", 2), "*")), ("arg", 3)), name)
+        return
+    if tag != "Decimal":
+        require(len(writes) == 1 and writes[0][3] == ("arg", 3), name)
         write, = writes
-        require(write[3] == ("arg", 3), name)
-    if rust in FIXED or rust in ("value::Counter", "value::CqlDate", "value::CqlTime", "value::CqlTimestamp"):
+    if rust in FIXED or wrapped:
         receiver = SELF if rust in FIXED else at(SELF, 0)
         require(events[2][3:] == (receiver,) and events[3][3:] == (("ref", result(2)),)
                 and write[4] == ("ref", at(result(3), "*")) and events[5][3:] == (result(4),)
                 and events[-1] == success(result(5)), name)
     elif tag == "Boolean":
         require(write[4] == unsize(("array", ("cast", "bool as u8", "u8", SELF))), name)
+    elif tag == "Inet":
+        require(events[2][1] == SELF and events[3][3:] == (("ref", at(SELF, events[2][2], 0)),)
+                and write[4] == unsize(result(3)), name)
+    elif tag in ("Blob", "Ascii", "Text", "Uuid", "Timeuuid", "Varint"):
+        value = SELF
+        if rust != "&[u8]":
+            require(events[2][3:] == (("ref", SELF),), name)
+            value = result(2)
+            if tag in ("Uuid", "Timeuuid") or rust == "num_bigint::BigInt":
+                ref = value if tag == "Varint" else at(value, "*")
+                require(events[3][3:] == (("ref", ref),), name)
+                value = result(3)
+        require(write[4] == ("ref", at(value, "*")), name)
     elif tag == "Duration":
         require([e[3] for e in events[4:7]] == [
             ("cast", "i32 as i64", "i64", at(SELF, ".months")),
             ("cast", "i32 as i64", "i64", at(SELF, ".days")), at(SELF, ".nanoseconds")], name)
     elif tag == "Decimal":
-        require(events[2][3:] == (("arg", 3),), name)
+        require(events[2][3:] == (("arg", 3),) and events[3][3:] == (("ref", SELF),)
+                and events[4][3:] == (at(result(3), 1),), name)
         appends = [e for e in events if e[0] == "call" and e[2] == BUILDER + "append_bytes"]
         if appends:
             index, = [i for i, e in enumerate(events) if e[0] == "call" and e[2].endswith("::to_be_bytes")]
-            require(len(appends) == 2 and appends[0][4] == unsize(result(index)), name)
+            digits = at(result(3), 0)
+            if rust == "bigdecimal::BigDecimal":
+                require(events[index][3:] == (payload(6),) and events[10][3:] == (("ref", digits),)
+                        and events[11][3:] == (("ref", result(10)),), name)
+                digits = result(11)
+            require([e[3:] for e in appends] == [
+                (("mut", result(2)), unsize(result(index))), (("mut", result(2)), ("ref", at(digits, "*")))], name)
 
 
 def native_method(receipt, op, rust, family, feature):
@@ -455,6 +484,20 @@ def methods(inventory, selected):
         # Their distinct expansion sites are checked in codec_sources.
         expected.setdefault(key, []).append((op, rust, record["family"], feature))
     checked = {}
+    local = {row["source_receipt"]["def_hash"]: row["source_receipt"]["def_path"]
+             for row in profile["definitions"]}
+    traits = {SER + "SerializeValue::serialize", DES + "DeserializeValue::deserialize",
+              DES + "DeserializeValue::type_check"}
+
+    def check_calls(graph):
+        if graph is None:
+            return
+        for block in graph["blocks"]:
+            if block.get("crate") == "scylla_cql_core" and block["callee"] not in traits:
+                require(local.get(block["def_hash"]) == block["callee"], block["callee"])
+        for closure in graph["closures"]:
+            check_calls(closure["effects"])
+
     for row in profile["definitions"]:
         name = row["qualified_name"]
         receipt = row["source_receipt"]
@@ -462,6 +505,7 @@ def methods(inventory, selected):
             continue
         require(expected[name], f"extra implementation {name}")
         op, rust, family, feature = expected[name].pop()
+        check_calls(receipt["effects"])
         if family in NATIVE or family == "Ascii|Text":
             count = native_method(receipt, op, rust, family, feature)
         elif family == "tuple":

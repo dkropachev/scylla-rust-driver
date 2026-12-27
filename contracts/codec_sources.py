@@ -215,6 +215,9 @@ def native_path(rust, family, feature, body, op):
             require("writer.set_value(me.as_bytes().as_ref()).unwrap()" in body, rust)
         elif family == "Ascii|Text":
             require("writer.set_value(me.as_bytes())" in body, rust)
+        elif family == "Blob":
+            payload = "me" if rust in ("&[u8]", "bytes::Bytes") else "me.as_ref()"
+            require(f"writer.set_value({payload})" in body, rust)
         elif family == "Inet":
             for v in (4, 6):
                 require(f"IpAddr::V{v}(ip)=>writer.set_value(&ip.octets()).unwrap()" in body, rust)

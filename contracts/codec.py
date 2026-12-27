@@ -224,6 +224,7 @@ def source_controls(files, profile, inventory):
     # closure reference or generated tuple field still has to fail.
     receipts = {r["source_receipt"]["def_path"]: r["source_receipt"] for r in
                 inventory["profiles"][0]["definitions"]}
+
     def reader(rust):
         return copy.deepcopy(receipts[f"<{rust} as deserialize::value::DeserializeValue<'frame, 'metadata>>::deserialize"])
 
@@ -235,6 +236,10 @@ def source_controls(files, profile, inventory):
     numeric = reader("i32")
     numeric["effects"]["closures"][0]["def_path"] += "_wrong"
     outcomes["mir_closure"] = reject(lambda: native_method(numeric, "deserialize", "i32", "Int", None), "closure")
+    blob = copy.deepcopy(receipts["<&[u8] as serialize::value::SerializeValue>::serialize"])
+    write, = [b for b in blob["effects"]["blocks"] if b.get("callee", "").endswith("::set_value")]
+    write["args"][1] = "byte-string"
+    outcomes["mir_blob"] = reject(lambda: native_method(blob, "serialize", "&[u8]", "Blob", None), "payload")
     pair = reader("(T0, T1)")
     fields = [b for b in pair["effects"]["blocks"] if b.get("callee", "").endswith("::deserialize")]
     require(len(fields) == 2, "tuple arity")
