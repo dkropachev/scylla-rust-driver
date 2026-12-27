@@ -125,5 +125,5 @@ jobs:
             !driver/build/check/**/bazel-*/**
             !driver/build/check/**/proof-cache/**
             !driver/build/check/source/**
-            !driver/build/check/target/**
+            !driver/build/check/**/target/**
             !driver/build/check/stable/**
