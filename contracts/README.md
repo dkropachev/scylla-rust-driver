@@ -151,7 +151,10 @@ these checks.
 The theorem covers transfers from the observed scalar inputs to the live
 outputs in the selected scopes. It trusts rustc's type checks, partition
 and source-scope attribution, the LLVM inline identities, typed adapters
-and core arithmetic. The release theorem ends at the consumer operand.
+and core arithmetic. At every release interval, caller-supplied token bits,
+shift-count byte, seconds and subsecond word must be defined and free of
+poison. The mask bounds an already defined byte. The proof does not establish
+these facts about caller loads or return values. The release theorem ends at the consumer operand.
 It excludes caller memory operations, serialization, progress, downstream
 instantiations and native code. See the verifier's `docs/rust-llvm.md`
 at `contracts/verifier.rev`.

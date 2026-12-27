@@ -159,6 +159,27 @@ class ProductionControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "LLVM timeout destination"):
             check_llvm_targets("release", "timeout-floor", spec["claims"][name])
 
+    def test_changed_shift_count_origin(self):
+        def change(emitted):
+            target, = [e for e in emitted if e["symbol"].endswith("19with_computed_shard")]
+            line, = [s for s in target["body"].splitlines()
+                     if " = extractvalue { i16, i8 }" in s and s.endswith(", 1")]
+            target["body"] = target["body"].replace(line, "  " + line.split()[0] + " = add i8 0, 0")
+
+        self.check_mutation("token-bias", change, profile="release", llvm=True,
+                            rejection="shift-count producer")
+
+    def test_unmasked_poison_escape(self):
+        def change(emitted):
+            target, = emitted
+            cast, = [s.split()[0] for s in target["body"].splitlines() if " = trunc nuw i128 %_24.i " in s]
+            anchor = "  store i64 %_4.sroa.0.0.i,"
+            self.assertIn(anchor, target["body"])
+            target["body"] = target["body"].replace(anchor, f"  %extra = add i64 {cast}, 1\n" + anchor, 1)
+
+        self.check_mutation("timeout-floor", change, profile="release", llvm=True,
+                            rejection="escaping speculative LLVM value")
+
 
 if __name__ == "__main__":
     unittest.main()
