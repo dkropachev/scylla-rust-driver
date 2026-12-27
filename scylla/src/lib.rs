@@ -133,6 +133,8 @@ pub mod frame {
         FrameParams, SerializedRequest, parse_response_body_extensions, read_response_frame,
         request, server_event_type,
     };
+    #[cfg(test)]
+    pub(crate) use scylla_cql::frame::{compress_append, flag};
     pub use scylla_cql_core::frame::frame_errors;
     pub use scylla_cql_core::frame::protocol_features;
     pub use scylla_cql_core::frame::{Authenticator, Compression};
@@ -142,7 +144,7 @@ pub mod frame {
 
         #[cfg(test)]
         pub(crate) use scylla_cql::frame::types::{
-            read_long_string, read_string_map, write_bytes_opt,
+            read_long_string, read_string_map, write_bytes_opt, write_string_multimap,
         };
         pub(crate) use scylla_cql_core::frame::types::RawValue;
         pub use scylla_cql_core::frame::types::{Consistency, SerialConsistency};
