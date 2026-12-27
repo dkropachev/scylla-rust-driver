@@ -596,3 +596,25 @@ mod tls {
         }
     }
 }
+
+#[tokio::test]
+async fn cancel_tcp_before_reactor_reports_connect_completion() {
+    let (server, endpoint) = listener().await;
+    let config = HostConnectionConfig::default();
+    let mut open = Box::pin(open_connection(&endpoint, None, &config));
+    // A single-thread runtime cannot dispatch socket readiness before
+    // control returns to the reactor. Do not yield until after cancellation.
+    assert!(futures::poll!(&mut open).is_pending());
+    assert_eq!(config.background_tasks.len(), 0);
+    drop(open);
+    let (mut socket, _) = timeout(LIMIT, server.accept()).await.unwrap().unwrap();
+    assert_eq!(
+        timeout(LIMIT, socket.read_u8())
+            .await
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+    assert_eq!(config.background_tasks.len(), 0);
+}
