@@ -1,4 +1,4 @@
-"""Check the two production scalar contracts through rustc codegen MIR."""
+"""Check the production scalar contracts through rustc's optimized LLVM IR."""
 
 import argparse
 import json
@@ -27,6 +27,58 @@ TIMEOUT_USES = {
     ("reconnection_policy_report", "ReconnectionPolicyReport", "Exponential", 0),
     ("reconnection_policy_report", "ReconnectionPolicyReport", "Exponential", 1),
 }
+
+# These actual stack destinations are where the selected u64s reach
+# their report fields. LLVM splits the reconnection variant into two
+# scalar slots. Its second destination is selected by a parallel phi.
+TIMEOUT_STORAGE = {
+    ("connection_report", 0): ("%_4", "[144 x i8]", 112),
+    ("control_plane_report", 0): ("%report", "[376 x i8]", 160),
+    ("query_report", 0): ("%report", "[376 x i8]", 184),
+    ("reconnection_policy_report", 0): ("%_20.sroa.4.i", "i64", 0),
+    ("reconnection_policy_report", 1): ("%_20.sroa.8.i", "i64", 0),
+}
+
+
+def check_llvm_targets(profile, area, claim):
+    trees = claim["trees"]
+    regions = claim["llvm_regions"]
+    if profile == "dev":
+        if regions or not claim.get("llvm") or trees["lto"] != "off":
+            raise ValueError("expected both standalone dev LLVM definitions")
+        return
+    if trees["lto"] != "thin-local" or "llvm" in claim:
+        raise ValueError("missing production ThinLTO inline transfer")
+    if area == "token-bias":
+        # Each copy must use the identified source of the token bits.
+        # Two generic choose instantiations and both iterators inline
+        # the enclosing function a second time.
+        expected = [
+            ("19with_computed_shard", ["%token"]),
+            ("10ReplicaSet6choose", ["%_72", "%_122", "%_171"]),
+            ("10ReplicaSet6choose", ["%_72", "%_122", "%_171"]),
+            ("18ReplicaSetIterator", ["%_9", "%_27", "%_42"]),
+            ("26ReplicasOrderedNTSIterator", ["%_17", "%_55"]),
+        ]
+        seen = []
+        for target in trees["llvm"]:
+            key, = {key for key, _ in expected if key in target["symbol"]}
+            inputs = [r["input"] for r in regions if r["symbol"] == target["symbol"]]
+            seen.append((key, inputs))
+        if sorted(seen) != sorted(expected) or len(regions) != 12:
+            raise ValueError("missing or changed emitted token bias copy")
+        return
+    actual = {}
+    for region in regions:
+        index = region["site"]
+        dynamic, _ = [p for p in claim["fragments"] if p["site"] == index]
+        owner = trees["sites"][index]["owner"].split("::")[-1]
+        handoff = region["handoff"]
+        if not region["symbol"].endswith("20DriverConfigReporter6report"):
+            raise ValueError("unexpected LLVM timeout owner")
+        actual[owner, dynamic["consumer"]["field"]] = (handoff["base"], handoff["allocation"], handoff["offset"])
+    if len(regions) != len(TIMEOUT_STORAGE) or actual != TIMEOUT_STORAGE:
+        raise ValueError("missing or changed LLVM timeout destination")
 
 
 def check_targets(profile, area, claim):
@@ -60,7 +112,7 @@ def check_targets(profile, area, claim):
 def check_profile(verifier, output, profile):
     report = verify_preservation(
         ROOT / "Cargo.toml", verifier / "environment/toolchain.lock.json", output, TOOLS,
-        package="scylla", roots=list(HELPERS.values()), profile=profile, codegen=True,
+        package="scylla", roots=list(HELPERS.values()), profile=profile, codegen=True, llvm=True,
         target_dir=ROOT / "build" / "preservation-target" / profile,
     )
     if not report["passed"]:
@@ -68,6 +120,7 @@ def check_profile(verifier, output, profile):
     spec = json.loads((output / "spec.json").read_text())
     if (set(report["kernels"]) != {"new", "proved"} or report["source_correspondence"] != "checked"
             or report["lowering"] != "checked" or report["codegen_stage"] != "instance_mir"
+            or report["llvm"] != "checked" or report["llvm_stage"] != "post-optimization LLVM IR"
             or spec["profile"]["opt_level"] != ("No" if profile == "dev" else "Aggressive")
             or spec["profile"]["overflow_checks"] != (profile == "dev")
             or canonical_digest(spec) != report["binding"]["spec"]
@@ -77,7 +130,9 @@ def check_profile(verifier, output, profile):
     for area, name in HELPERS.items():
         claim = spec["claims"][name]
         check_targets(profile, area, claim)
-        if len(report["claims"][name]["theorems"]) != 8 + 2 * len(claim["fragments"]):
+        check_llvm_targets(profile, area, claim)
+        expected_count = 9 + 2 * len(claim["fragments"]) + 2 * (len(claim["llvm_regions"]) or 1)
+        if len(report["claims"][name]["theorems"]) != expected_count:
             raise ValueError(f"{profile} missing lowering theorem for {name}")
         expected = {"modifies": [], "requires": [], "ensures": [LAWS[area]]}
         if (claim["contract"]["raw_clauses"] != expected or claim["trees"]["mir"]["arguments"] != 1
@@ -100,4 +155,4 @@ if __name__ == "__main__":
     parser.add_argument("--verifier", type=Path, required=True)
     args = parser.parse_args()
     check(args.verifier.resolve(), args.output.resolve())
-    print("Checked the production token bias and timeout floor through codegen MIR in dev and release.")
+    print("Checked the production token bias and timeout floor through LLVM IR in dev and release.")
