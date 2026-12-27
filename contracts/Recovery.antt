@@ -1,0 +1,62 @@
+-- Observe a stable layout and keyspace after outstanding old callbacks
+-- drain. n counts missing members. The next useful admission can follow
+-- any finite number k of refused, failed or wrong-shard batches.
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, now, descend, absent, compose, cases, Choice
+from Prim.Native.Nat use ℕ, zero, suc
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl
+
+pub data Scheduled (wait : ℕ → ℕ → Type 0) (t : ℕ) : Type 0 where
+  timer : (k : ℕ) → wait k t → Scheduled wait t
+
+-- Service a sequence of waits, including the first zero-delay fill.
+-- No uniform delay or deterministic shard distribution is required.
+pub retry : (wait opening : ℕ → ℕ → Type 0) → (useful : ℕ → Type 0) →
+  ((k : ℕ) → Leads (wait k) (opening k)) →
+  ((k : ℕ) → Leads (opening (suc k)) (Choice useful (wait k))) →
+  Leads (opening zero) useful → (k : ℕ) → Leads (wait k) useful
+retry wait opening useful clock batch peer zero = compose (clock zero) peer
+retry wait opening useful clock batch peer (suc k) =
+  compose (clock (suc k)) (compose (batch k)
+    (cases (λ t p. now p) (retry wait opening useful clock batch peer k)))
+
+resume : (wait : ℕ → ℕ → Type 0) → (useful : ℕ → Type 0) →
+  ((k : ℕ) → Leads (wait k) useful) → Leads (Scheduled wait) useful
+resume wait useful serve t (timer k state) = serve k t state
+
+pub recover :
+  (need : ℕ → ℕ → Type 0) →
+  (wait opening : ℕ → ℕ → ℕ → Type 0) →
+  (useful : ℕ → ℕ → Type 0) →
+  ((n : ℕ) → Leads (need (suc n)) (Scheduled (wait n))) →
+  ((n k : ℕ) → Leads (wait n k) (opening n k)) →
+  ((n k : ℕ) → Leads (opening n (suc k)) (Choice (useful n) (wait n k))) →
+  ((n : ℕ) → Leads (opening n zero) (useful n)) →
+  ((n : ℕ) → Leads (useful n) (need n)) →
+  (n : ℕ) → Leads (need n) (need zero)
+recover need wait opening useful schedule clock batch peer commit =
+  descend need (λ n. compose (schedule n)
+    (compose (resume (wait n) (useful n)
+      (retry (wait n) (opening n) (useful n) (clock n) (batch n) (peer n))) (commit n)))
+
+-- A pool eviction alone cannot reclaim an old checkout's stream table.
+-- After every other owner releases it, task progress drops the router
+-- guard. The last RouterHandle release destroys the table.
+pub retirement : (evicted unheld stopped reclaimed : ℕ → Type 0) →
+  Leads evicted unheld → Leads unheld stopped → Leads stopped reclaimed →
+  Leads evicted reclaimed
+retirement evicted unheld stopped reclaimed clients executor storage =
+  compose clients (compose executor storage)
+
+abbrev yes : ℕ → Type 0
+yes t = true ≡ true
+abbrev no : ℕ → Type 0
+no t = false ≡ true
+
+pub stalled : yes zero × (Eventually no zero → false ≡ true)
+stalled = (refl, absent (λ t p. p) zero)
+pub unavailable : Leads yes yes × (Eventually no zero → false ≡ true)
+unavailable = ((λ t h. now h), absent (λ t p. p) zero)
+pub held : yes zero × (Eventually no zero → false ≡ true)
+held = (refl, absent (λ t p. p) zero)
