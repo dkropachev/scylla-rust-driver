@@ -329,6 +329,9 @@ preservation and other driver paths open.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
+* [Execution profiles and observers](OBSERVERS.md) cover selection,
+  remapping, per-attempt history and metrics, tracing and conditional
+  result preservation with both metrics feature configurations.
 * [Optional session limits](EXECUTION_LIMITS.md) share retry credit across
   fibers and automatic repreparation. They cover one outer duration per
   request or page and propagate orphan age to the connection monitor.
