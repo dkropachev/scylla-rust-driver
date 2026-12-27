@@ -14,7 +14,7 @@ use futures::future::try_join_all;
 use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::BuildHasher;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::client::pager::QueryPager;
 use crate::client::session::Session;
@@ -36,11 +36,10 @@ where
     S: Clone + BuildHasher,
 {
     session: Arc<Session>,
-    /// The prepared statement cache size
-    /// If a prepared statement is added while the limit is reached, the oldest prepared statement
-    /// is removed from the cache
     max_capacity: usize,
     cache: DashMap<String, CacheEntry, S>,
+    // Serializes only writers. No guard spans preparation or execution.
+    publication: Mutex<()>,
     use_cached_metadata: bool,
 }
 
@@ -75,6 +74,7 @@ where
             session: Arc::new(session),
             max_capacity: cache_size,
             cache: Default::default(),
+            publication: Mutex::new(()),
             use_cached_metadata: false,
         }
     }
@@ -99,6 +99,7 @@ where
             session: Arc::new(session),
             max_capacity: cache_size,
             cache: DashMap::with_hasher(hasher),
+            publication: Mutex::new(()),
             use_cached_metadata: false,
         }
     }
@@ -221,41 +222,31 @@ where
             let page_size = query.get_validated_page_size();
             let mut stmt = entry.raw.make_configured_handle(query.config, page_size);
             stmt.set_use_cached_result_metadata(self.use_cached_metadata);
-            Ok(stmt)
-        } else {
-            let query_contents = query.contents.clone();
-            let prepared = {
-                let mut stmt = self.session.prepare(query).await?;
-                stmt.set_use_cached_result_metadata(self.use_cached_metadata);
-                stmt
-            };
-
-            // This loop was added to prevent a race condition (+ memory leak).
-            // When 2 threads enter this because cache is full, they may remove the same element,
-            // but add different ones. Then we get cache overflow.
-            // If we don't have a loop here, then this overflow would never disappear during typical
-            // operation of caching session.
-            // The loop has downsides: it could evict more entries than strictly necessary, or starve
-            // some thread for a bit. If this becomes a problem then maybe we should research how
-            // some more robust caching crates are implemented?
-            while self.max_capacity <= self.cache.len() {
-                // Cache is full, remove the first entry
-                // Don't hold a reference into the map (that's why the to_string() is called)
-                // This is because the documentation of the remove fn tells us that it may deadlock
-                // when holding some sort of reference into the map
-                let query = self.cache.iter().next().map(|c| c.key().to_string());
-
-                // Don't inline this: https://stackoverflow.com/questions/69873846/an-owned-value-is-still-references-somehow
-                if let Some(q) = query {
-                    self.cache.remove(&q);
-                }
-            }
-
-            let raw = prepared.make_unconfigured_handle();
-            self.cache.insert(query_contents, CacheEntry { epoch, raw });
-
-            Ok(prepared)
+            return Ok(stmt);
         }
+
+        let query_contents = query.contents.clone();
+        let mut prepared = self.session.prepare(query).await?;
+        prepared.set_use_cached_result_metadata(self.use_cached_metadata);
+        self.publish(
+            query_contents,
+            CacheEntry {
+                epoch,
+                raw: prepared.make_unconfigured_handle(),
+            },
+        );
+        Ok(prepared)
+    }
+
+    fn publish(&self, query: String, entry: CacheEntry) {
+        let _guard = self.publication.lock().unwrap();
+        if self.cache.len() == self.max_capacity && !self.cache.contains_key(&query) {
+            // Positive capacity implies a victim exists. Drop the iterator
+            // and its shard guard before trying to lock the victim for removal.
+            let victim = self.cache.iter().next().unwrap().key().clone();
+            self.cache.remove(&victim);
+        }
+        self.cache.insert(query, entry);
     }
 
     /// Retrieves the maximum capacity of the prepared statements cache.
@@ -370,6 +361,7 @@ where
             session: self.session,
             max_capacity: self.max_capacity,
             cache: DashMap::with_hasher(self.hasher),
+            publication: Mutex::new(()),
             use_cached_metadata: self.use_cached_metadata,
         }
     }
