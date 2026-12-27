@@ -235,4 +235,46 @@ mod tests {
         }
         assert!(tasks.registry.lock().unwrap().handles.len() <= 64);
     }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn unwind_after_registration_aborts_before_first_poll() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use std::sync::atomic::AtomicUsize;
+
+        struct Resource(Arc<AtomicUsize>);
+        impl Drop for Resource {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let tasks = BackgroundTasks::new();
+        let polled = Arc::new(AtomicBool::new(false));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let resource = Resource(Arc::clone(&drops));
+        let started = Arc::clone(&polled);
+        // No yield between registration and unwinding. Destruction of the
+        // local handle must abort the task without relying on stop_all.
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            let _handle = tasks.spawn(async move {
+                let _resource = resource;
+                started.store(true, Ordering::Relaxed);
+                std::future::pending::<()>().await;
+            });
+            assert_eq!(tasks.len(), 1);
+            panic!("caller failed after registration");
+        }));
+        assert_eq!(
+            failure.unwrap_err().downcast_ref::<&str>(),
+            Some(&"caller failed after registration")
+        );
+        // Closing the tracker only enables observation of the final drop.
+        tasks.tracker.close();
+        tokio::time::timeout(TEST_TIMEOUT, tasks.wait())
+            .await
+            .unwrap();
+        assert_eq!(tasks.len(), 0);
+        assert!(!polled.load(Ordering::Relaxed));
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+    }
 }
