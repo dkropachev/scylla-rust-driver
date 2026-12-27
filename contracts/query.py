@@ -13,7 +13,7 @@ from async_paths import RESULT, require
 from prepared_evidence import A, B, BATCH, C, EXEC, ROOT, effects, ref, select
 from query_paths import (
     CONVERT, FILTER, MAP, accessors, attempt, batch_inputs, builders, classify, convert, entered, errors,
-    map_rows, results,
+    map_rows, results, submit,
 )
 from query_wire import BATCH_WRITE, PARAMS, batch, envelope, parameters, serializer, statement
 from test_query import alter_claims, controls
@@ -50,6 +50,8 @@ CLAIMS = {
                       "batch 13 (kind k)", "batch 13 0"),
     "mismatch_rejected": ("A different number of value lists cannot produce a message.",
                           "vs) ≡ false", "vs) ≡ true"),
+    "admitted_batch": ("Decoding a whole admitted batch recovers its kind, count and each ordered pair.",
+                       "kind k, rows (values xs)", "kind k, 0"),
     "result_codes": ("All five result kind codes agree with the typed parser.", "rowsCode ≡ 2", "rowsCode ≡ 1"),
     "selected": ("Earlier retries and discarded speculative siblings cannot replace the winner.",
                  "finish manual (winner xs)", "finish manual dropped"),
@@ -67,6 +69,8 @@ CLAIMS = {
                "success c absent noRows 0", "local e"),
     "cancelled": ("A dropped call exposes no result, including after a sibling reply.",
                   "≡ noResult", "≡ last disconnected"),
+    "lost_prefix": ("Remote application of an unresolved request remains unobservable after any winning decision.",
+                    "finish manual (winner xs)", "noResult"),
     "ambiguous": ("Lost replies yield the same disconnect whether or not the peer applied the write.",
                   "≡ last disconnected", "≡ last (server 0 0)"),
 }
@@ -140,7 +144,7 @@ def inspect(inventories):
     return dict(revision=inventories[0]["source_revision"], bodies={k: canonical_digest(v) for k, v in units.items()},
                 codes=codes(units), entries=statement(units), kinds=batch(units[BATCH_WRITE]["effects"]),
                 params=parameters(units[PARAMS]["effects"]), inputs=entered(units), callback=attempt(units),
-                rebuilt=batch_inputs(units), frames=builders(units), results=results(units),
+                rebuilt=batch_inputs(units), frames=builders(units), submit=submit(units), results=results(units),
                 serializers={name: envelope(units[serializer(name)]["effects"], name)
                              for name in ("Query", "Execute", "Batch")},
                 responses=classify(units[FILTER]["effects"]), convert=convert(units[CONVERT]["effects"]),
