@@ -24,7 +24,9 @@ async fn lifetime_does_not_depend_on_the_aggregate_threshold() {
             advance(Duration::from_secs(2)).await;
             assert_eq!(streams.old_orphans_count(), count as usize);
             if count > 1024 {
-                let error = monitor.await.unwrap_err();
+                let Poll::Ready(Err(error)) = poll!(&mut monitor) else {
+                    panic!("the aggregate monitor must reject 1025 old orphans on this tick");
+                };
                 assert!(matches!(
                     error.downcast_ref::<BrokenConnectionErrorKind>(),
                     Some(BrokenConnectionErrorKind::TooManyOrphanedStreamIds(1025))
