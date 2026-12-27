@@ -5,6 +5,7 @@ from copy import deepcopy
 import attempt_consistency as attempts
 import page_consistency as pages
 from observer_events import CONTEXT, HISTORY, PARAMS, _project, _request
+from observers import match_edges
 from profile_snapshot import CONFIG, OPTION, Definitions, _configure, _pager
 from timeout_evidence import ROLES, _selection
 
@@ -77,4 +78,11 @@ def check_observer_rejections(driver, metrics):
     poll = find(traced["effects"]["blocks"], "futures::Future::poll")
     poll["args"].reverse()
     reject("wrong-traced-poll", _project, fiber)
+    if metrics:
+        # Remove the success event on the metrics build alone. Keep the
+        # downstream edge reachable so a mere sink-count check cannot suffice.
+        edges = _project(units["fiber"]["coroutines"][0])
+        changed = edges - {("latency", "success"), ("success", "feedbackOk")}
+        changed.add(("latency", "feedbackOk"))
+        reject("metrics-only-missing-success", match_edges, edges, changed)
     return failures
