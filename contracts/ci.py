@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -19,6 +20,13 @@ CHECK = BUILD / "check"
 MINUTES = {"source": 60, "full": 270, "matrix": 215, "benchmark": 275, "runtime": 95}
 FULL = ("full", "matrix", "benchmark", "runtime")
 OUTCOMES = ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")
+RACE = "network::connection::stream_slots::tests::stream_slots_fail_all_concurrent_with_allocate"
+SENTINELS = {
+    "stable": "scylla " + RACE,
+    "miri": RACE,
+    "doctests": "client::session::Session::query_unpaged",
+    "integration": "scylla::integration session::public_contracts::public_query_observations",
+}
 
 
 def read(path):
@@ -65,7 +73,8 @@ def stages(job):
         commands["costs"] = ["python3", "-u", "/driver/contracts/benchmark.py", check,
                              "--scope", "full", "--verifier", "/workspace"]
     elif job == "runtime":
-        stable = ["cargo", "+stable", "nextest", "run", "--locked", "--all-features", "-E"]
+        stable = ["cargo", "+stable", "nextest", "run", "--locked", "--all-features",
+                  "--color", "never", "--no-tests", "fail", "-E"]
         commands["stable"] = [*stable, "not binary_id(scylla::integration)"]
         commands["miri"] = ["cargo", "+nightly-2026-08-20", "miri", "test", "--locked", "-p", "scylla", "--lib",
                             "--", "stream_slots_fail_all_concurrent_with_allocate", "stale_responses"]
@@ -103,12 +112,41 @@ def measure(command, deadline, log):
                 log=log.name, log_sha256=hashlib.sha256(log.read_bytes()).hexdigest())
 
 
+def runtime_counts(suite, log):
+    """Require a passing named case in addition to each test runner's totals."""
+    sentinel = SENTINELS[suite]
+    if suite in ("stable", "integration"):
+        summaries = re.findall(
+            r"^ *Summary +\[[^\n]+?\] (\d+) tests? run: (\d+) passed(?: \([^\n]*\))?(?:, (\d+) skipped)?$",
+            log, re.MULTILINE)
+        if len(summaries) != 1:
+            raise ValueError(f"missing {suite} nextest summary")
+        total, passed, skipped = summaries[0]
+        if total != passed:
+            raise ValueError(f"incomplete {suite} nextest run")
+        passed, skipped, filtered = int(passed), int(skipped or 0), 0
+        names = re.findall(r"^ *PASS +\[[^\n]+?\] +\( *\d+/\d+\) (.+)$", log, re.MULTILINE)
+        observed = sentinel in names
+    else:
+        # Cargo emits separate libtest summaries for each doctest crate.
+        summaries = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; "
+                               r"0 measured; (\d+) filtered out;", log, re.MULTILINE)
+        passed, skipped, filtered = (sum(int(row[i]) for row in summaries) for i in range(3))
+        names = re.findall(r"^test (.+) \.\.\. ok$", log, re.MULTILINE)
+        if suite == "miri":
+            observed = (sentinel in names and passed == 4 and not skipped
+                        and len({name for name in names if "::stale_responses::" in name}) == 3)
+        else:
+            observed = any(f" - {sentinel} (line " in name for name in names)
+    if not passed or len(names) != passed or not observed:
+        raise ValueError(f"incomplete {suite} pass list or missing {sentinel}")
+    return dict(passed=passed, skipped=skipped, filtered=filtered, sentinel=sentinel)
+
+
 def selected(job, binding, logs):
     if job == "runtime":
-        miri = (logs / "miri.log").read_text()
-        if "test result: ok. 4 passed" not in miri or "stream_slots_fail_all_concurrent_with_allocate ... ok" not in miri:
-            raise ValueError("missing Miri interleavings or stale reply regressions")
-        return dict(tests=["stable", "miri", "doctests", "integration"], ccm="unexamined")
+        tests = {name: runtime_counts(name, (logs / (name + ".log")).read_text()) for name in SENTINELS}
+        return dict(tests=tests, ccm="unexamined")
     if job == "benchmark":
         data = read(CHECK / "benchmark.json")
         if (data["revision"] != binding["driver"] or data["cargo_lock_sha256"] != binding["lock"]
@@ -197,6 +235,8 @@ def validate(job, receipt, binding):
     if job in ("source", "full", "matrix") and selected["whole_driver"] != "unproved":
         raise ValueError("a selected result cannot assert whole-driver success")
     if job in ("source", "full"):
+        if not selected["decoder_requests"]:
+            raise ValueError("missing default decoder requests")
         expected = [(f, p) for f in (["default", "including unstable"] if job == "full" else ["default"])
                     for p in ("dev", "release")]
         if ([(r["features"], r["id"]) for r in selected["builds"]] != expected
@@ -235,8 +275,15 @@ def validate(job, receipt, binding):
                     or len({r["class_id"] for r in rows}) != selected["checked_classes"][profile]
                     or any(r["outcome"] != "conditional" or not r["premises"] or len(r["claims"]) != 2 for r in rows)):
                 raise ValueError(f"missing or changed {profile} feature certificate")
-    if job == "runtime" and selected["tests"] != ["stable", "miri", "doctests", "integration"]:
-        raise ValueError("missing regression suite")
+    if job == "runtime":
+        tests = selected["tests"]
+        if tests.keys() != SENTINELS.keys() or selected["ccm"] != "unexamined":
+            raise ValueError("missing regression suite")
+        for name, row in tests.items():
+            if (row["sentinel"] != SENTINELS[name] or row["passed"] < 1
+                    or min(row["skipped"], row["filtered"]) < 0
+                    or name == "miri" and (row["passed"] != 4 or row["skipped"])):
+                raise ValueError(f"empty or incomplete {name} suite")
     if job == "benchmark" and not (selected["warm_matches_cold"] and selected["edit_matches_fresh_verification"]
                                   and selected["stable"]["runtime"]["calls_per_sample"]):
         raise ValueError("missing runtime or incremental observations")
@@ -263,6 +310,10 @@ def consolidate(scope, directory, binding):
             matrix = reports["matrix"]["selection"]
             if matrix["space"] != space:
                 errors.append("driver and matrix select different Cargo inputs")
+            wanted = Counter((profile, digest(request)) for profile in ("dev", "release")
+                             for request in selected["decoder_requests"])
+            if Counter((r["profile"], digest(r["request"])) for r in matrix["builds"]) != wanted:
+                errors.append("driver and matrix select different decoder requests")
             checked = space["requests"] - matrix["unexamined_requests"]
             blockers.append(f"Only {checked} of {space['requests']} stable requests per profile have decoder certificates. "
                             f"The remaining {matrix['unexamined_requests']} lack them.")
@@ -322,6 +373,10 @@ def markdown(report):
                           f"Routing microbenchmark median delta with annotations {delta:+.3f}%.",
                           f"Warm evidence hits {benchmark['phases']['warm']['hits']}. "
                           f"Edited misses {benchmark['phases']['edit']['misses']}."])
+            lines.extend(["", "## Runtime regressions", "", "| Suite | Passed | Skipped | Filtered by libtest |",
+                          "|---|---:|---:|---:|"])
+            for suite, row in report["jobs"]["runtime"]["selection"]["tests"].items():
+                lines.append(f"| {suite} | {row['passed']} | {row['skipped']} | {row['filtered']} |")
     lines.extend(["", "## Blockers", "", *("- " + s for s in report["errors"] + report["blockers"])])
     return "\n".join(lines) + "\n"
 

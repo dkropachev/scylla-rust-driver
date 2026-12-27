@@ -8,7 +8,7 @@ from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification.check import file_hash
 
 from async_evidence import OUTCOMES, SUPPORT, read, require
-from build_matrix import domain
+from build_matrix import domain, selected as default_requests
 from check import SUITES, verdict
 from scalars import EXTRA_MUTATIONS
 
@@ -163,4 +163,5 @@ def summarize(root, scope, revision, verifier):
             ["default", "openssl-010", "rustls-023", "openssl-010,rustls-023"], "missing TLS build")
     return dict(builds=builds, projects=projects, handoff=handoff, progress=progress(root, summary, full),
                 scalar=scalars(root, summary, full), setup=setup, space=space, whole_driver="unproved",
+                decoder_requests=[dict(defaults=d, features=list(f)) for d, f in default_requests(space)],
                 async_clean_replay=full, executable_preservation="unsupported")
