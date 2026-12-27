@@ -38,6 +38,16 @@ async fn answer(
     expected: (u8, u8, &[u8]),
     reply: Option<(u8, u8, &[u8])>,
 ) {
+    let stream = read_request(peer, expected).await;
+    if let Some((opcode, flags, data)) = reply {
+        respond(peer, stream, opcode, flags, data).await;
+    } else {
+        // Disconnect only after consuming the whole message.
+        peer.shutdown().await.unwrap();
+    }
+}
+
+async fn read_request(peer: &mut DuplexStream, expected: (u8, u8, &[u8])) -> [u8; 2] {
     let mut header = [0; 9];
     peer.read_exact(&mut header).await.unwrap();
     let (opcode, flags, body) = expected;
@@ -47,15 +57,14 @@ async fn answer(
     let mut actual = vec![0; n];
     peer.read_exact(&mut actual).await.unwrap();
     assert_eq!(actual, body);
-    if let Some((opcode, flags, data)) = reply {
-        let mut response = vec![0x84, flags, header[2], header[3], opcode];
-        response.put_u32(data.len().try_into().unwrap());
-        response.extend(data);
-        peer.write_all(&response).await.unwrap();
-    } else {
-        // Disconnect only after consuming the whole message.
-        peer.shutdown().await.unwrap();
-    }
+    [header[2], header[3]]
+}
+
+async fn respond(peer: &mut DuplexStream, stream: [u8; 2], opcode: u8, flags: u8, data: &[u8]) {
+    let mut response = vec![0x84, flags, stream[0], stream[1], opcode];
+    response.put_u32(data.len().try_into().unwrap());
+    response.extend(data);
+    peer.write_all(&response).await.unwrap();
 }
 
 const VOID: &[u8] = &[0, 0, 0, 1];
@@ -125,8 +134,9 @@ async fn query_preserves_rows_extensions_and_distinguishes_failures() {
             response::CqlResponseKind::Result
         ))
     ));
+    let denied = next(&mut peer, Some((0, 0, b"\0\0\x22\0\0\x03bad"))).await;
     assert!(
-        matches!(next(&mut peer, Some((0,0,b"\0\0\x22\0\0\x03bad"))).await, Err(RequestAttemptError::DbError(DbError::Invalid, msg)) if msg == "bad")
+        matches!(denied, Err(RequestAttemptError::DbError(DbError::Invalid, msg)) if msg == "bad")
     );
     next(&mut peer, Some((8, 0, VOID)))
         .await
@@ -259,4 +269,31 @@ async fn empty_and_maximum_batch_counts_are_encoded_exactly() {
             Response::Result(result::Result::Void)
         ));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_write_cannot_publish_its_reply_to_a_live_query() {
+    let (conn, mut peer) = connection().await;
+    let mut write = Statement::new("UPDATE ks.t SET v = 42 WHERE k = 1");
+    write.set_consistency(Consistency::One);
+    let mut body = text(&write.contents);
+    body.extend([0, 1, 0]);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // Both stream generations have crossed the wire before either
+        // response arrives. Only the second operation still has a caller.
+        let cancelled = tokio::select! {
+            _ = conn.query_unpaged(&write) => panic!("completed without a reply"),
+            id = read_request(&mut peer, (7, 0, &body)) => id,
+        };
+        let server = async {
+            let live = read_request(&mut peer, (7, 0, &body)).await;
+            assert_ne!(live, cancelled);
+            respond(&mut peer, cancelled, 8, 0, VOID).await;
+            respond(&mut peer, live, 0, 0, b"\0\0\x22\0\0\x04live").await;
+        };
+        let (outcome, ()) = tokio::join!(conn.query_unpaged(&write), server);
+        assert!(matches!(outcome, Err(RequestAttemptError::DbError(DbError::Invalid, msg)) if msg == "live"));
+    })
+    .await
+    .unwrap();
 }

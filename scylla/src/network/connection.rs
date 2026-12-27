@@ -3751,6 +3751,6 @@ mod test_support {
 }
 
 #[cfg(test)]
-mod reader_tests;
-#[cfg(test)]
 mod query_tests;
+#[cfg(test)]
+mod reader_tests;
