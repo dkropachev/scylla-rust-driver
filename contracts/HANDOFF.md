@@ -117,7 +117,7 @@ entire operation law. Follow `dependencies` in the same listing and
 `predecessor` back to one shortest public witness. A boundary identifies
 its owner. A missing witness means no path through the captured graph.
 Open dispatch can hide a path, so these entries remain blocked. Unsafe
-implementations also remain open without a callable root. The counts
+implementations have their own rows even without a callable root. The counts
 include distinct instances and per-owner boundary obligations. They must
 reconcile independently to the compiler counts.
 
@@ -190,6 +190,42 @@ Another may appear after that one closes.
 | external | [Provider contracts](https://github.com/dkropachev/cpp-contracts/issues/267) |
 | async, drop, panic | [Suspension and destruction](https://github.com/dkropachev/cpp-contracts/issues/268) |
 | law, callee | [Functional contracts and composition](https://github.com/dkropachev/cpp-contracts/issues/269) |
+
+## Loans, writes and unsafe implementations
+
+[The loan checker](loan_evidence.py) selects every original borrow, place
+and unsafe definition in each build, including those without a public
+path. It also selects the peer replacement and Clone methods needed by
+unsafe markers. See `loans-dev/spec.json` and `loans-release/spec.json`
+in the corresponding handoff directory. Every selected definition is
+either in `claims` or in `open_sites` with the stopping reason. A claim
+can cover a prefix. Check `stop` before relying on a return. The handoff
+summary keeps those counts separate. The ledger retains each unresolved
+operation and the previous blocker when the next obligation changes.
+
+The proof assumes valid initialized Rust values with the required argument
+permissions on entry. Check the compiler layout at each projected access
+and the separation of every sibling of a written field. No byte reads of
+record padding are authorized. Both AnTT kernels replay the concrete
+intervals, permissions and generic access, separation and frame lemmas.
+The controls expire a reference, overlap mutable loans, interchange two
+in-bounds field offsets and remove an unsafe implementation.
+
+* `PartialMetadataChanges::merge_peers` moves the new peers into Some,
+  drops the old peers and immediately installs the replacement on normal
+  return. The two maps retain their values if the old destructor confines
+  its effects to the replaced field. The schema and route merges borrow
+  their respective fields. Their later branch and call effects remain open.
+* `SerializedRequest::get_data` reborrows the full initialized byte slice
+  through the resolved Vec index implementation. The pinned alloc contract
+  supplies the slice length, provenance and lifetime.
+* A generated TrivialClone commitment is conditional on the matching
+  nominal Clone method returning exactly a copy of its shared receiver.
+  StableDeref and CloneableCart delegate to the selected bytes 1.12.2
+  methods. Their storage and ownership guarantees remain external premises.
+  The Yokeable lifetime conversion remains open. The checker neither
+  infers provider behavior from an artifact hash nor extends a prefix
+  across an arbitrary call, cleanup or raw pointer operation.
 
 ## Replay
 
