@@ -12,10 +12,12 @@ import time
 
 import cpp_contracts
 from cpp_contracts.rust_frontend.coverage import validate_coverage
+from cpp_contracts.rust_frontend.inventory import inventory_rust
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.check import invoke
 from cpp_contracts.verification.temporal import ModelClaim, verify_safety_model
 
+from codec_methods import methods, native_method, tuple_method
 from codec_paths import mir
 from codec_sources import CORE, FILES, ROOT, compiler, operations, require, sources
 
@@ -32,6 +34,19 @@ PREMISES = {
 # One independently elaborated semantic mutation per public claim. A syntax
 # error or tool failure is not evidence that a changed implementation failed.
 CLAIMS = {
+    "metadata_round": ("Read nested fields using recursive metadata and each wire count.",
+                       "on_count (parse u s) (get32 xs)", "on_count (parse u s) (suc (get32 xs))"),
+    "mixed_counts": ("One schema reads lists of different counts.", "counted (cell fixed (raw 4))",
+                     "counted (cell fixed (raw 2))"),
+    "mixed_nulls": ("One tuple schema reads empty and null fields.", "(cell fixed (raw 8)) optional_bytes",
+                    "(cell fixed (raw 8)) (variable fixed)"),
+    "raw_priority": ("A key read failure has priority.", "0 4) 3) 2) 1", "0 4) 3) 2) 2"),
+    "key_priority": ("A typed key failure precedes a typed value failure.", "0 4) 3) 2) 1", "0 4) 4) 2) 1"),
+    "value_failure": ("A bad value follows a valid key.", "0 4) 3) 2) 1", "0 0) 3) 2) 1"),
+    "map_truncated": ("A truncated value precedes a wrong-width key and leaves its header intact.",
+                      "0 4) 3) 2) 1", "0 4) 3) 3) 1"),
+    "map_both": ("A map consumes two complete raw cells before key conversion.",
+                 "(val ys), tail)", "(val ys), ys)"),
     "day_clock": ("Recover all sub-day fields.", "(t / 60000000000) % 60", "(t / 60000000000) % 59"),
     "day_bound": ("Time fields stay within a day.", "h * 3600 + m", "h * 3601 + m"),
     "millis": ("Only sub-millisecond precision is lost.", "sec * 1000 + subsec", "sec * 100 + subsec"),
@@ -93,8 +108,8 @@ CLAIMS = {
     "reject_before_write": ("Early rejection preserves the destination.", "reserved partial)) before", "reserved partial)) end"),
     "unfinished": ("A failed compound write keeps the poison and partial payload.", "append reserved partial",
                    "append reserved end"),
-    "incompatible": ("An incompatible type fails before decoding.", "3) 2) 1", "3) 2) 0"),
-    "nonnull": ("A strict codec rejects null.", "3) 2) 1", "3) 0) 1"),
+    "incompatible": ("An incompatible type fails before decoding.", "within 0 7) 3) 2) 1", "within 0 7) 3) 2) 0"),
+    "nonnull": ("A strict codec rejects null.", "within 0 7) 3) 2) 1", "within 0 7) 3) 0) 1"),
     "bad_width": ("A fixed-width mismatch is an error.", "within 0 7) 3", "within 0 7) 0"),
     "time_range": ("Reject out-of-day time bits.", "within 0 7", "within 0 0"),
     "decimal_length": ("Reject a short scale.", "(ltb n 4) 5", "(ltb n 4) 0"),
@@ -106,6 +121,12 @@ CLAIMS = {
 }
 
 SOURCE_CHANGES = {
+    "native_return": ("deserialize/value", "CqlValue::Int(i)", "CqlValue::Int(0)"),
+    "date_order": ("deserialize/value", "let days = u32::from_be_bytes(*arr);\n    let days_since_epoch",
+                   "let days = u32::from_le_bytes(*arr);\n    let days_since_epoch"),
+    "map_pair": ("deserialize/value", "let raw_v_result = self.raw_iter.next();",
+                 "let raw_v_result = self.raw_iter.clone().next();"),
+    "map_return": ("deserialize/value", "Ok((k, v))", "Ok((v, k))"),
     "leap_second": ("value", "value.nanosecond() >= 1_000_000_000", "value.nanosecond() > 1_000_000_000"),
     "epoch_bias": ("value", "(1 << 31) + value.signed_duration_since", "(1 << 30) + value.signed_duration_since"),
     "millis": ("value", "value.unix_timestamp() * 1000", "value.unix_timestamp() * 1001"),
@@ -172,7 +193,40 @@ def source_controls(files, profile, inventory):
     block, = [b for b in writer["source_receipt"]["effects"]["blocks"] if b.get("callee", "").endswith("::to_be_bytes")]
     block["callee"] = block["callee"].replace("to_be_bytes", "to_le_bytes")
     outcomes["changed_mir"] = reject(lambda: mir(altered), "changed_mir")
+    # Keep the names and the path shapes intact. A stale operand, promoted
+    # closure reference or generated tuple field still has to fail.
+    receipts = {r["source_receipt"]["def_path"]: r["source_receipt"] for r in
+                inventory["profiles"][0]["definitions"]}
+    def reader(rust):
+        return copy.deepcopy(receipts[f"<{rust} as deserialize::value::DeserializeValue<'frame, 'metadata>>::deserialize"])
+
+    numeric = reader("i32")
+    child, = numeric["effects"]["closures"]
+    width, = [b for b in child["effects"]["blocks"] if b.get("callee", "").endswith("::ensure_exact_length")]
+    width["constants"] = ["3"]
+    outcomes["mir_width"] = reject(lambda: native_method(numeric, "deserialize", "i32", "Int", None), "width")
+    numeric = reader("i32")
+    numeric["effects"]["closures"][0]["def_path"] += "_wrong"
+    outcomes["mir_closure"] = reject(lambda: native_method(numeric, "deserialize", "i32", "Int", None), "closure")
+    pair = reader("(T0, T1)")
+    fields = [b for b in pair["effects"]["blocks"] if b.get("callee", "").endswith("::deserialize")]
+    require(len(fields) == 2, "tuple arity")
+    fields[1]["args"][1] = {"copy": [2]}
+    outcomes["mir_tuple"] = reject(lambda: tuple_method(pair, "deserialize", "(T0, T1)"), "tuple field")
     return outcomes
+
+
+def bind_methods(base, selected, default, revision):
+    if selected["id"] == "dev" and not selected["features"]:
+        inventory = default
+    else:
+        inventory = inventory_rust(ROOT / "Cargo.toml", package="scylla-cql-core",
+                                   profile=selected["id"], features=selected["features"],
+                                   target_dir=ROOT / "build/check-target")
+        path = base / "codec" / (inventory["profiles"][0]["id"] + ".json")
+        path.write_text(json.dumps(inventory) + "\n")
+    require(inventory["source_revision"] == revision and inventory["source_dirty"] is False, "stale method MIR")
+    selected["mir"] = methods(inventory, selected)
 
 
 def correspondence(base, full):
@@ -183,7 +237,7 @@ def correspondence(base, full):
     inventory = json.loads((base / "inventory/scylla-cql-core/inventory.json").read_text())
     require(inventory["source_revision"] == revision and inventory["source_dirty"] is False, "stale MIR")
     report = {"revision": revision, "dev_default_mir": mir(inventory), "profiles": {},
-              "source_correspondence": "selected guards, trait calls and MIR paths",
+              "source_correspondence": "all built-in value methods, normal MIR paths and selected helper guards",
               "arbitrary_rust_refinement": "unproved", "whole_driver": "unproved"}
     for name in (("public", "public-all") if full else ("public",)):
         coverage = json.loads((base / name / "coverage.json").read_text())
@@ -197,6 +251,7 @@ def correspondence(base, full):
         rows = [compiler(profile, files) for profile in coverage["profiles"]]
         for row in rows:
             require(("full-serialization" in row["features"]) == (name == "public-all"), name)
+            bind_methods(base, row, inventory, revision)
         report["profiles"][name] = {"fingerprint": coverage["fingerprint"], "profiles": rows}
         if name == "public":
             report["source_controls"] = source_controls(files, coverage["profiles"][0], inventory)
@@ -226,6 +281,7 @@ def prove(output):
     require(set(re.findall(r"^pub (\w+) :", code, re.M)) == set(CLAIMS), "untracked theorem")
     claims = [ModelClaim(name, law, PREMISES, {}) for name, (law, _, _) in CLAIMS.items()]
     context = [output / "source.json", Path(__file__), HERE / "codec_sources.py", HERE / "codec_paths.py",
+               HERE / "codec_methods.py",
                *(CORE / (name + ".rs") for name in FILES)]
     report = verify_safety_model(MODEL, claims, lock, output / "positive", tools, context=context)
     if not report["passed"]:
@@ -266,7 +322,7 @@ def main():
     (output / "source.json").write_text(json.dumps(source, indent=2) + "\n")
     print("CQL source checks passed for", list(source["profiles"]), flush=True)
     negative = prove(output)
-    summary = {"source": "selected paths checked", "model": "conditional", "whole_driver": "unproved",
+    summary = {"source": "value method paths checked", "model": "conditional", "whole_driver": "unproved",
                "negative": negative, "seconds": time.monotonic() - start,
                "max_self_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                "max_child_kib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}

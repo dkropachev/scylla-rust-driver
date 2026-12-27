@@ -88,6 +88,10 @@ pub data Schema : Type 0 where
   int : Schema
   then_read : Schema → Schema → Schema
   cell : Mode → Schema → Schema
+  nullable : Schema → Schema
+  optional_bytes : Schema
+  repeated : Schema → ℕ → Schema
+  counted : Schema → Schema
 
 abbrev pub schema : Value → Schema
 schema (atom xs) = raw (length xs)
@@ -127,7 +131,22 @@ bind f a = (pair a.0 (f a.1).0, (f a.1).1)
 abbrev pub isolate : Mode → (Bytes → Value × Bytes) → (Bytes × Bytes) → Value × Bytes
 isolate m f ab = (sized m (f ab.0).0, ab.1)
 
+abbrev pub many : (Bytes → Value × Bytes) → ℕ → Bytes → Value × Bytes
+many f zero xs = (atom end, xs)
+many f (suc n) xs = bind (many f n) (f xs)
+
+abbrev pub on_count : (Bytes → Value × Bytes) → ℕ → Bytes → Value × Bytes
+on_count f n xs = (pair (word n) (many f n xs).0, (many f n xs).1)
+
+abbrev pub if_present : Bytes → (Value × Bytes) → Value × Bytes
+if_present xs r = cond (ltb (get32 xs) 2147483648) r (word 4294967295, drop 4 xs)
+
 abbrev pub parse : Unsigned → Schema → Bytes → Value × Bytes
+parse u (counted s) xs = on_count (parse u s) (get32 xs) (drop 4 xs)
+parse u (repeated s n) xs = many (parse u s) n xs
+parse u (nullable s) xs = if_present xs (isolate fixed (parse u s) (split (read_header u fixed xs)))
+parse u optional_bytes xs = if_present xs
+  (blob fixed (split (read_header u fixed xs)).0, (split (read_header u fixed xs)).1)
 parse u (raw n) xs = (atom (take n xs), drop n xs)
 parse u (variable m) xs = (blob m (split (read_header u m xs)).0, (split (read_header u m xs)).1)
 parse u int xs = (word (get32 xs), drop 4 xs)
@@ -648,3 +667,131 @@ decimal_read xs = (decimal (length xs), (get32 xs, drop 4 xs))
 pub decimal_fields : (scale : ℕ) → (digits : Bytes) → scale < 4294967296 → 0 < length digits →
   decimal_read (put32 scale digits) ≡ (0, (scale, digits))
 decimal_fields scale digits h k = grind
+
+-- One metadata tree, independent of all runtime list counts, variable
+-- byte lengths and null choices. The typing derivation witnesses that
+-- each slot uses the declared child decoder, including nested collections.
+pub data Admits : Schema → Value → Type 0 where
+  exact : (xs : Bytes) → Admits (raw (length xs)) (atom xs)
+  bytes : (m : Mode) → (xs : Bytes) → length xs < 2147483648 → Admits (variable m) (blob m xs)
+  tuple : (s t : Schema) → (a b : Value) → Admits s a → Admits t b →
+    Admits (then_read s t) (pair a b)
+  boxed : (m : Mode) → (s : Schema) → (v : Value) → Admits s v →
+    length (emit lengths v end) < 2147483648 → Admits (cell m s) (sized m v)
+  null_bytes : Admits optional_bytes (word 4294967295)
+  some_bytes : (xs : Bytes) → length xs < 2147483648 → Admits optional_bytes (blob fixed xs)
+  null_value : (s : Schema) → Admits (nullable s) (word 4294967295)
+  some_value : (s : Schema) → (v : Value) → Admits s v →
+    length (emit lengths v end) < 2147483648 → Admits (nullable s) (sized fixed v)
+  no_items : (s : Schema) → Admits (repeated s zero) (atom end)
+  more : (s : Schema) → (n : ℕ) → (a b : Value) → Admits s a → Admits (repeated s n) b →
+    Admits (repeated s (suc n)) (pair a b)
+  list : (s : Schema) → (n : ℕ) → (v : Value) → n < 2147483648 → Admits (repeated s n) v →
+    Admits (counted s) (pair (word n) v)
+
+some_frame : (xs ys : Bytes) → (r : Value × Bytes) → length xs < 2147483648 →
+  if_present (wrap lengths fixed xs ys) r ≡ r
+some_frame xs ys r h = grind
+
+pub metadata_round : {s : Schema} → {v : Value} → Admits s v → (ys : Bytes) →
+  parse lengths s (emit lengths v ys) ≡ (v, ys)
+metadata_round (exact xs) ys = λ i. (atom (prefix xs ys i), suffix xs ys i)
+metadata_round (bytes m xs h) ys = ap (λ r. (blob m r.0, r.1)) (unwrap lengths m xs ys h)
+metadata_round (tuple s t a b h k) ys =
+  ap (bind (parse lengths t)) (metadata_round h (emit lengths b ys)) ∙
+  ap (λ r. (pair a r.0, r.1)) (metadata_round k ys)
+metadata_round (boxed m s v h k) ys =
+  ap (isolate m (parse lengths s)) (unwrap lengths m (emit lengths v end) ys k) ∙
+  ap (λ r. (sized m r.0, ys)) (metadata_round h end)
+metadata_round null_bytes ys = refl
+metadata_round (some_bytes xs h) ys =
+  some_frame xs ys (parse lengths (variable fixed) (wrap lengths fixed xs ys)) h ∙
+  ap (λ r. (blob fixed r.0, r.1)) (unwrap lengths fixed xs ys h)
+metadata_round (null_value s) ys = refl
+metadata_round (some_value s v h k) ys =
+  some_frame (emit lengths v end) ys (parse lengths (cell fixed s) (emit lengths (sized fixed v) ys)) k ∙
+  ap (isolate fixed (parse lengths s)) (unwrap lengths fixed (emit lengths v end) ys k) ∙
+  ap (λ r. (sized fixed r.0, ys)) (metadata_round h end)
+metadata_round (no_items s) ys = refl
+metadata_round (more s n a b h k) ys =
+  ap (bind (many (parse lengths s) n)) (metadata_round h (emit lengths b ys)) ∙
+  ap (λ r. (pair a r.0, r.1)) (metadata_round k ys)
+metadata_round (list s n v h k) ys =
+  ap (λ c. on_count (parse lengths s) c (emit lengths v ys)) (word32 n (emit lengths v ys) omega) ∙
+  ap (λ r. (pair (word n) r.0, r.1)) (metadata_round k ys)
+
+-- Witnesses use one metadata tree for both elements. Counts and nulls
+-- come from the wire. The trailing bytes are completely arbitrary.
+abbrev pub one_int : Value
+one_int = sized fixed (atom (put32 7 end))
+
+abbrev pub short_list : Value
+short_list = sized fixed (pair (word 1) (pair one_int (atom end)))
+
+abbrev pub long_list : Value
+long_list = sized fixed (pair (word 2) (pair one_int (pair one_int (atom end))))
+
+abbrev pub nested_lists : Value
+nested_lists = pair (word 2) (pair short_list (pair long_list (atom end)))
+
+pub mixed_counts : (ys : Bytes) →
+  parse lengths (counted (cell fixed (counted (cell fixed (raw 4))))) (emit lengths nested_lists ys) ≡
+    (nested_lists, ys)
+mixed_counts ys = refl
+
+abbrev pub prepared_entry : ℕ → Value → Value
+prepared_entry bits text_field = sized fixed (pair (sized fixed (atom (put64 bits end))) text_field)
+
+abbrev pub prepared : Value
+prepared = pair (word 2)
+  (pair (prepared_entry 9223372036854775808 (blob fixed end))
+    (pair (prepared_entry 9223372036854775807 (word 4294967295)) (atom end)))
+
+pub mixed_nulls : (ys : Bytes) →
+  parse lengths (counted (cell fixed (then_read (cell fixed (raw 8)) optional_bytes)))
+    (emit lengths prepared ys) ≡ (prepared, ys)
+mixed_nulls ys = refl
+
+-- MapIterator reads two raw cells before either typed conversion.
+-- 1, 2 are raw key/value failures. 3, 4 are typed key/value failures.
+abbrev pub map_status : ℕ → ℕ → ℕ → ℕ → ℕ
+map_status rk rv tk tv = cond (ltb rk 2)
+  (cond (ltb rv 2) (cond (eqb tk 0) (cond (eqb tv 0) 0 4) 3) 2) 1
+
+abbrev pub map_pair : (Bytes → ℕ) → (Bytes → ℕ) → Bytes → ℕ × Bytes
+map_pair key val xs =
+  (map_status (read_cell xs).0 (read_cell (read_cell xs).1).0
+    (checked key xs).0 (checked val (read_cell xs).1).0, (read_cell (read_cell xs).1).1)
+
+pub raw_priority : (tk tv : ℕ) → (rk rv : ℕ) → 2 ≤ rk → map_status rk rv tk tv ≡ 1
+raw_priority tk tv rk rv h = grind
+
+pub key_priority : (tk tv : ℕ) → 0 < tk → map_status 0 0 tk tv ≡ 3
+key_priority tk tv h = grind
+
+pub value_failure : (tv : ℕ) → 0 < tv → map_status 0 0 0 tv ≡ 4
+value_failure tv h = grind
+
+map_after_key : (key val : Bytes → ℕ) → (xs ys : Bytes) → length xs < 2147483648 →
+  map_pair key val (wrap lengths fixed xs ys) ≡
+    (map_status 0 (read_cell ys).0 (key xs) (checked val ys).0, (read_cell ys).1)
+map_after_key key val xs ys h =
+  ap₂ (λ r q. (map_status r.0 (read_cell r.1).0 q.0 (checked val r.1).0, (read_cell r.1).1))
+      (checked_frame xs ys h) (typed_frame key xs ys h)
+
+pub map_truncated : (utf : Bytes → Bool) → (val : Bytes → ℕ) → (w n : ℕ) → (xs tail : Bytes) →
+  length xs < 2147483648 → eqb w (length xs) ≡ false → length tail < n → n < 2147483648 →
+  ((checked (validate utf (width w)) (wrap lengths fixed xs (put32 n tail))).0 ≡ 3) ×
+  (map_pair (validate utf (width w)) val (wrap lengths fixed xs (put32 n tail)) ≡ (2, put32 n tail))
+map_truncated utf val w n xs tail h wrong short bound =
+  (ap (λ r. r.0) (numeric_cell utf w xs (put32 n tail) h) ∙ ap (λ b. cond b 0 3) wrong,
+   map_after_key (validate utf (width w)) val xs (put32 n tail) h ∙ grind)
+
+pub map_both : (key val : Bytes → ℕ) → (xs ys tail : Bytes) →
+  length xs < 2147483648 → length ys < 2147483648 →
+  map_pair key val (wrap lengths fixed xs (wrap lengths fixed ys tail)) ≡
+    (map_status 0 0 (key xs) (val ys), tail)
+map_both key val xs ys tail h k =
+  map_after_key key val xs (wrap lengths fixed ys tail) h ∙
+  ap₂ (λ r q. (map_status 0 r.0 (key xs) q.0, r.1))
+      (checked_frame ys tail k) (typed_frame val ys tail k)

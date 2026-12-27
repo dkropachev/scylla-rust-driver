@@ -20,6 +20,17 @@ OK = "branch Continue"
 
 def projections():
     """Event order through each exit and loop backedge, including errors."""
+    yield "frame::types::classify_length", [
+        "('i32', -1) return", "('i32', -2) return",
+        "('otherwise', 'i32', (-2, -1)) True return", "('otherwise', 'i32', (-2, -1)) False return"]
+    yield "frame::types::read_bytes_opt", [
+        "read_int " + BREAK, "read_int branch Continue True return",
+        "read_int branch Continue False read_raw_bytes " + BREAK,
+        "read_int branch Continue False read_raw_bytes branch Continue return"]
+    for tag in ("set_null", "set_unset"):
+        yield WRITER + tag, ["to_be_bytes extend_from_slice new return"]
+    yield BUILDER + "new", ["len Omitted return", "len UnsignedVint extend_from_slice return",
+                            "len Int to_be_bytes extend_from_slice return"]
     yield FRAME + "read_cql_bytes", ["read_bytes_opt " + BREAK, "read_bytes_opt branch Continue write map return"]
     yield FRAME + "read_exact_bytes", ["read_raw_bytes " + BREAK, "read_raw_bytes branch Continue write return"]
     yield "frame::types::read_int_length", [
@@ -128,6 +139,34 @@ def unsize(value):
 
 def arguments(name, events):
     """Check data dependencies that call names alone cannot distinguish."""
+    if name == "frame::types::classify_length":
+        require(events[0][1] == ("arg", 1), name)
+        if len(events) == 2:
+            tag = {("i32", -1): "Null", ("i32", -2): "Unset"}[events[0][2]]
+        else:
+            require(events[1][1] == ("Le", "i32", ("i32", 0), ("arg", 1)), name)
+            tag = "Bytes" if events[1][2] else "Invalid"
+        require(events[-1] == ("return", ("construct", "frame::types::ValueLength", tag)), name)
+    if name == "frame::types::read_bytes_opt":
+        cursor = ("mut", at(("arg", 1), "*"))
+        require(events[0][3:] == (cursor,), name)
+        if events[2][2] == "Continue":
+            size = at(result(1), "Continue", 0)
+            require(events[3][1] == ("Lt", "i32", size, ("i32", 0)), name)
+            if events[3][2]:
+                require(events[-1][1][3] == ("construct", "std::option::Option", "None"), name)
+            else:
+                require(events[4][3:] == (("cast", "i32 as usize", "usize", size), cursor), name)
+                if events[6][2] == "Continue":
+                    require(events[-1][1][3] == ("construct", "std::option::Option", "Some",
+                                                 at(result(5), "Continue", 0)), name)
+    if name in (WRITER + "set_null", WRITER + "set_unset"):
+        bits = -1 if name.endswith("set_null") else -2
+        require(events[0][2:] == ("core::num::<impl i32>::to_be_bytes", ("i32", bits))
+                and events[1][3:] == (("mut", at(("arg", 1), ".buf", "*")), unsize(result(0))), name)
+    if name == BUILDER + "new" and events[1][2] == "Int":
+        require(events[2][2:] == ("core::num::<impl i32>::to_be_bytes", ("i32", -3))
+                and events[3][3:] == (("mut", at(("arg", 1), "*")), unsize(result(2))), name)
     if name.startswith(FRAME):
         frame = at(("arg", 1), "*", ".frame_subslice")
         prefix = (("arg", 2),) if name.endswith("read_exact_bytes") else ()

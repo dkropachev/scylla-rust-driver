@@ -305,84 +305,171 @@ def ordered(source, *parts):
         require(found, f"missing or reordered operation {part}")
 
 
-def operations(files):
-    encode, decode, writers, frame, types, result, values = (compact(files[k]) for k in FILES)
+def body(source, anchor):
+    """Select exactly one balanced Rust block. Never borrow a later method's guard."""
+    require(source.count(anchor) == 1, f"ambiguous block {anchor}")
+    start = source.index("{", source.index(anchor))
+    level = 0
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', source[start:]):
+        if token.group() == "{":
+            level += 1
+        elif token.group() == "}":
+            level -= 1
+            if level == 0:
+                return source[start:start + token.end()]
+    raise ValueError(f"CQL correspondence failure, unterminated block {anchor}")
+
+
+def macros(encode, decode):
     for code in (encode, decode):
-        ordered(code, "macro_rules!exact_type_check", "match$typ{$(ColumnType::Native(NativeType::$cql))|*=>{},",
+        ordered(body(code, "macro_rules!exact_type_check"), "match$typ{$(ColumnType::Native(NativeType::$cql))|*=>{},",
                 "_=>returnErr(mk_typck_err::<Self>(", "BuiltinTypeCheckErrorKind::MismatchedType")
-    ordered(decode, "macro_rules!impl_strict_type", "exact_type_check!(typ,$($cql),*);Ok(())",
-            "$conv(typ,v)", "macro_rules!impl_fixed_numeric_type", "constSIZE:usize=std::mem::size_of::<$t>();",
+    ordered(body(encode, "macro_rules!impl_serialize_via_writer"),
+            "let$writer=writer;let$typ=typ;let$me=self;letproof=$e;Ok(proof)")
+    ordered(body(decode, "macro_rules!impl_strict_type"), "exact_type_check!(typ,$($cql),*);Ok(())", "$conv(typ,v)")
+    ordered(body(decode, "macro_rules!impl_fixed_numeric_type"), "constSIZE:usize=std::mem::size_of::<$t>();",
             "letval=ensure_not_null_slice::<Self>(typ,v)?;letarr=ensure_exact_length::<Self,SIZE>(typ,val)?;",
             "Ok(<$t>::from_be_bytes(*arr))")
-    ordered(decode, "Ok(arr[0]!=0x00)", "fnget_unscaled_and_scale_from_decimal_column",
-            "ensure_not_empty::<T>(typ,val)?", "types::read_int(&mutval)", "ifval.is_empty()",
-            "EmptyDecimalUnscaledValue", "Ok((val,scale))", "macro_rules!impl_string_type",
-            "[Ascii|Text]", "ColumnType::Native(NativeType::Ascii))&&!s.is_ascii()",
-            "ExpectedAscii", "fnget_nanos_from_time_column", "if!(0..=86399999999999).contains(&nanoseconds)")
-    ordered(encode, "let$writer=writer;let$typ=typ;let$me=self;letproof=$e;Ok(proof)",
-            "builder.append_bytes(&scale.to_be_bytes());builder.append_bytes(bytes);", "writer.set_value(&[*measu8])",
-            "None=>Ok(writer.set_null())", "vint_encode(me.monthsasi64,&mutunused);",
-            "vint_encode(me.daysasi64,&mutunused);", "vint_encode(me.nanoseconds,&mutunused);",
-            "MaybeUnset::Unset=>Ok(writer.set_unset())", "if!typ.supports_special_empty_value()",
-            "MaybeEmpty::Empty=>Ok(writer.set_value(&[]).unwrap())")
-    ordered(decode, "letmonths_i64=types::vint_decode", "i32::try_from(months_i64)",
-            "letdays_i64=types::vint_decode", "i32::try_from(days_i64)", "letnanoseconds=types::vint_decode")
-    ordered(writers, "fnset_null(", "extend_from_slice(&(-1i32).to_be_bytes())", "fnset_unset(",
-            "extend_from_slice(&(-2i32).to_be_bytes())", "letvalue_len:i32=contents.len().try_into()",
+    ordered(body(decode, "macro_rules!impl_string_type"), "[Ascii|Text]")
+    ordered(body(encode, "macro_rules!impl_tuple{"), "[$($tidents),*,..]=>",
+            "<$typsasSerializeValue>::serialize($fidents,$tidents,builder.make_sub_writer())")
+    ordered(body(decode, "macro_rules!impl_tuple{"), "letcql_bytes=ifv.is_empty(){None}else{v.read_cql_bytes()",
+            "<$Ti>::deserialize($idf,cql_bytes)")
+
+
+def primitive_helpers(decode):
+    ordered(body(decode, "fnget_unscaled_and_scale_from_decimal_column"), "ensure_not_empty::<T>(typ,val)?",
+            "types::read_int(&mutval)", "ifval.is_empty()", "EmptyDecimalUnscaledValue", "Ok((val,scale))")
+    ordered(body(decode, "fncheck_ascii"), "ColumnType::Native(NativeType::Ascii))&&!s.is_ascii()", "ExpectedAscii")
+    ordered(body(decode, "fnget_days_since_epoch_from_date_column"), "ensure_exact_length::<T,4>(typ,val)?;",
+            "letdays=u32::from_be_bytes(*arr);letdays_since_epoch=daysasi64-(1i64<<31);Ok(days_since_epoch)")
+    ordered(body(decode, "fnget_nanos_from_time_column"), "ensure_exact_length::<T,8>(typ,val)?;",
+            "letnanoseconds=i64::from_be_bytes(*arr);if!(0..=86399999999999).contains(&nanoseconds)",
+            "ValueOverflow", "Ok(nanoseconds)")
+    ordered(body(decode, "fnget_millis_from_timestamp_column"), "ensure_exact_length::<T,8>(typ,val)?;",
+            "letmillis=i64::from_be_bytes(*arr);Ok(millis)")
+    ordered(body(decode, "fnensure_not_null_frame_slice"), "v.ok_or_else(", "ExpectedNonNull")
+    ordered(body(decode, "fnensure_not_empty"), "ifv.is_empty()", "ExpectedNonEmpty", "Ok(v)")
+    ordered(body(decode, "fnensure_exact_length"), "v.try_into().map_err(", "ByteLengthMismatch{expected:SIZE,got:v.len()")
+    ordered(body(decode, "impl_strict_type!(bool,"), "Ok(arr[0]!=0x00)")
+    ordered(body(decode, "impl_strict_type!(CqlDuration,"), "letmonths_i64=types::vint_decode", "i32::try_from(months_i64)",
+            "letdays_i64=types::vint_decode", "i32::try_from(days_i64)", "letnanoseconds=types::vint_decode",
+            "Ok(CqlDuration{months,days,nanoseconds,})")
+    ordered(body(decode, "impl_strict_type!(time_03::OffsetDateTime,"),
+            "from_unix_timestamp_nanos(millisasi128*1_000_000)")
+
+
+def dynamic_decoder(decode, result):
+    implementation = body(decode, "DeserializeValue<'frame,'metadata>forCqlValue{")
+    dynamic = body(implementation, "fndeserialize(")
+    ordered(dynamic, "ifframe_slice.as_slice().is_empty()", "Native(Ascii)|Native(Blob)|Native(Text)=>{}",
+            "_=>returnOk(CqlValue::Empty)", "letv=Some(frame_slice);")
+    dynamic = dynamic.partition("letv=Some(frame_slice);")[2]
+    vector_size = body(body(result, "implNativeType{"), "fntype_size_for_vector(")
+    # Each arm has to pass the exact decoded operand to the corresponding
+    # enum constructor. Check the receiver too, including UUID and Counter.
+    for tag, (rust, width) in NATIVE.items():
+        stride = f"Some({width})" if tag in STRIDE else "None"
+        ordered(vector_size, f"NativeType::{tag}=>{stride},")
+        receiver = {"Blob": "Vec::<u8>", "Counter": "crate::value::Counter", "Uuid": "uuid::Uuid"}.get(
+            tag, rust.split("::")[-1])
+        arm = body(dynamic, f"Native({tag})=>")
+        pattern = (r"\{let([a-z_]+)=" + re.escape(receiver) +
+                   r"::deserialize\(typ,v\)\?;CqlValue::" + tag + r"\(\1\)\}")
+        require(re.fullmatch(pattern, arm), f"dynamic return operand {tag}")
+    require(set(re.findall(r"Native\((\w+)\)=>", dynamic)) == set(NATIVE), "native dispatch")
+
+
+def framing(writers, frame, types):
+    for method, sentinel in (("set_null", -1), ("set_unset", -2)):
+        ordered(body(writers, "fn" + method + "("), f"extend_from_slice(&({sentinel}i32).to_be_bytes())")
+    ordered(body(writers, "fnset_value("), "letvalue_len:i32=contents.len().try_into()",
             "SizePrefix::Int=>self.buf.extend_from_slice(&value_len.to_be_bytes())",
             "SizePrefix::UnsignedVint=>unsigned_vint_encode(contents.len()asu64,self.buf)",
-            "SizePrefix::Omitted=>{}" + "}self.buf.extend_from_slice(contents);",
+            "SizePrefix::Omitted=>{}}self.buf.extend_from_slice(contents);")
+    ordered(body(writers, "fnnew(buf:&'bufmutVec<u8>,size_prefix:SizePrefix)"),
             "SizePrefix::Int=>buf.extend_from_slice(&(-3i32).to_be_bytes())",
-            "SizePrefix::UnsignedVint=>buf.extend_from_slice(&[0])", "self.buf.len()-self.starting_pos-4",
-            "self.buf[self.starting_pos..self.starting_pos+4].copy_from_slice(&value_len.to_be_bytes())",
-            "buf.copy_within(contents_start..contents_end,contents_start+rest.len());",
+            "SizePrefix::UnsignedVint=>buf.extend_from_slice(&[0])")
+    ordered(body(writers, "fnfinish("), "self.buf.len()-self.starting_pos-4",
+            "self.buf[self.starting_pos..self.starting_pos+4].copy_from_slice(&value_len.to_be_bytes())")
+    ordered(body(writers, "fnwrite_vint_size("), "buf.copy_within(contents_start..contents_end,contents_start+rest.len());",
             "buf[contents_start..contents_start+rest.len()].copy_from_slice(rest);")
-    ordered(types, "fnread_bytes_opt", "letlen=read_int(buf)?;iflen<0{returnOk(None);}",
+    ordered(body(types, "fnread_bytes_opt"), "letlen=read_int(buf)?;iflen<0{returnOk(None);}",
             "letlen=lenasusize;letv=Some(read_raw_bytes(len,buf)?);Ok(v)")
     for method, read in (("read_cql_bytes", "read_bytes_opt(&mutslice)"),
                          ("read_exact_bytes", "read_raw_bytes(count,&mutslice)")):
-        ordered(frame, "fn" + method, "{letmutslice=self.frame_subslice;letcql_bytes=types::" + read +
+        ordered(body(frame, "fn" + method + "("), "{letmutslice=self.frame_subslice;letcql_bytes=types::" + read +
                 "?;self.frame_subslice=slice;Ok(", "frame_subslice:" + ("slice" if method == "read_cql_bytes" else "cql_bytes") +
                 ",original_frame:self.original_frame,")
-    ordered(encode, "fnserialize_udt", "for(fname,ftyp)infield_types", "field_values.take(fname)",
-            "None=>writer.set_null()", "serialize_cql_value(v,ftyp,writer)", "field_values.smallest_leftover()",
-            "fnserialize_tuple_like", "field_values.zip(field_types).enumerate()", "None=>sub.set_null()",
-            "serialize_cql_value(el,el_typ,sub)", "macro_rules!impl_tuple", "[$($tidents),*,..]=>",
-            "<$typsasSerializeValue>::serialize($fidents,$tidents,builder.make_sub_writer())",
-            "fnserialize_sequence", "builder.append_bytes(&element_count.to_be_bytes());foreliniter{",
-            "T::serialize(el,elt,builder.make_sub_writer())", "builder.make_sub_writer_without_size()",
-            "builder.make_sub_writer_with_vint_size()", "fnserialize_vector", "iflen!=dimensionsasusize",
-            "fnserialize_mapping", "builder.append_bytes(&element_count.to_be_bytes());for(k,v)initer{",
+
+
+def writer_rules(encode):
+    ordered(body(encode, "implSerializeValueforbool{"), "writer.set_value(&[*measu8])")
+    ordered(body(encode, "SerializeValueforOption<T>{"), "None=>Ok(writer.set_null())")
+    ordered(body(encode, "implSerializeValueforCqlDuration{"), "vint_encode(me.monthsasi64,&mutunused);",
+            "vint_encode(me.daysasi64,&mutunused);", "vint_encode(me.nanoseconds,&mutunused);")
+    ordered(body(encode, "SerializeValueforMaybeUnset<V>{"), "MaybeUnset::Unset=>Ok(writer.set_unset())")
+    ordered(body(encode, "SerializeValueforMaybeEmpty<T>{"), "if!typ.supports_special_empty_value()",
+            "MaybeEmpty::Empty=>Ok(writer.set_value(&[]).unwrap())")
+    ordered(body(encode, "fnserialize_udt<"), "for(fname,ftyp)infield_types", "field_values.take(fname)",
+            "None=>writer.set_null()", "serialize_cql_value(v,ftyp,writer)", "field_values.smallest_leftover()")
+    ordered(body(encode, "fnserialize_tuple_like<"), "field_values.zip(field_types).enumerate()", "None=>sub.set_null()",
+            "serialize_cql_value(el,el_typ,sub)")
+    ordered(body(encode, "fnserialize_sequence<"), "builder.append_bytes(&element_count.to_be_bytes());foreliniter{",
+            "T::serialize(el,elt,builder.make_sub_writer())")
+    ordered(body(encode, "fnserialize_next_constant_length_elem<"), "builder.make_sub_writer_without_size()")
+    ordered(body(encode, "fnserialize_next_variable_length_elem<"), "builder.make_sub_writer_with_vint_size()")
+    ordered(body(encode, "fnserialize_vector<"), "iflen!=dimensionsasusize")
+    ordered(body(encode, "fnserialize_mapping<"), "builder.append_bytes(&element_count.to_be_bytes());for(k,v)initer{",
             "K::serialize(k,ktyp,builder.make_sub_writer())", "V::serialize(v,vtyp,builder.make_sub_writer())")
-    ordered(decode, "letbulk=(self.slice.as_slice().len()/element_length).min(self.remaining);",
-            "self.slice.split_at(bulk*element_length)", "forrawinrun.chunks_exact(element_length)",
-            "self.slice.read_exact_bytes(element_length)", "types::unsigned_vint_decode(self.slice.as_slice_mut())",
-            "self.slice.read_exact_bytes(size)", "letraw_k_result=self.raw_iter.next();letraw_v_result=self.raw_iter.next();",
-            "K::deserialize(self.k_typ,raw_k)", "V::deserialize(self.v_typ,raw_v)", "macro_rules!impl_tuple",
-            "letcql_bytes=ifv.is_empty(){None}else{v.read_cql_bytes()", "<$Ti>::deserialize($idf,cql_bytes)")
-    ordered(values, "((1<<31)+value.signed_duration_since(unix_epoch).num_days())asu32",
-            "Self(value.timestamp_millis())", "ifvalue.nanosecond()>=1_000_000_000{returnErr(ValueOverflow);}",
-            "self.0/1_000_000_000", "self.0%1_000_000_000",
+
+
+def iterator_rules(decode):
+    ordered(body(decode, "fninto_vec("), "letbulk=(self.slice.as_slice().len()/element_length).min(self.remaining);",
+            "self.slice.split_at(bulk*element_length)", "forrawinrun.chunks_exact(element_length)")
+    ordered(body(decode, "fnnext_constant_length_elem("), "self.slice.read_exact_bytes(element_length)")
+    ordered(body(decode, "fnnext_variable_length_elem("), "types::unsigned_vint_decode(self.slice.as_slice_mut())",
+            "self.slice.read_exact_bytes(size)")
+    ordered(body(decode, "fncollect_exact_vec<"), "foriteminiter{collected.push(item?);}")
+    for name, ops in {
+        "MapIterator": ("letraw_k_result=self.raw_iter.next();letraw_v_result=self.raw_iter.next();",
+                        "letraw_k=matchraw_k_result", "RawCqlBytesReadError(err)",
+                        "letraw_v=matchraw_v_result", "RawCqlBytesReadError(err)",
+                        "K::deserialize(self.k_typ,raw_k)", "KeyDeserializationFailed(err)",
+                        "V::deserialize(self.v_typ,raw_v)", "ValueDeserializationFailed(err)", "Ok((k,v))"),
+        "ListlikeIterator": ("self.raw_iter.next()?", "raw.and_then(", "T::deserialize(self.elem_typ,raw)"),
+        "FixedLengthBytesSequenceIterator": ("self.remaining=self.remaining.checked_sub(1)?;Some(self.slice.read_cql_bytes())",),
+    }.items():
+        selected = body(decode, ">Iteratorfor" + name + "<")
+        ordered(body(selected, "fnnext("), *ops)
+
+
+def calendar(values):
+    ordered(body(values, "implFrom<chrono_04::NaiveDate>forCqlDate{"),
+            "((1<<31)+value.signed_duration_since(unix_epoch).num_days())asu32")
+    ordered(body(values, "implFrom<chrono_04::DateTime<chrono_04::Utc>>forCqlTimestamp{"), "Self(value.timestamp_millis())")
+    ordered(body(values, "implTryFrom<chrono_04::NaiveTime>forCqlTime{"),
+            "ifvalue.nanosecond()>=1_000_000_000{returnErr(ValueOverflow);}")
+    ordered(body(values, "implTryInto<chrono_04::NaiveTime>forCqlTime{"),
+            "self.0/1_000_000_000", "self.0%1_000_000_000")
+    ordered(body(values, "implFrom<time_03::Date>forCqlDate{"),
             "(1<<31)-time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day()asi64",
-            "value.to_julian_day()asi64+JULIAN_DAY_OFFSET",
-            "Self(value.unix_timestamp()*1000+value.millisecond()asi64)",
-            "(hasi64*3600+masi64*60+sasi64)*1_000_000_000+nasi64",
+            "value.to_julian_day()asi64+JULIAN_DAY_OFFSET")
+    ordered(body(values, "implFrom<time_03::OffsetDateTime>forCqlTimestamp{"),
+            "Self(value.unix_timestamp()*1000+value.millisecond()asi64)")
+    ordered(body(values, "implFrom<time_03::Time>forCqlTime{"),
+            "(hasi64*3600+masi64*60+sasi64)*1_000_000_000+nasi64")
+    ordered(body(values, "implTryInto<time_03::Time>forCqlTime{"),
             "leth=self.0/3_600_000_000_000;letm=self.0/60_000_000_000%60;",
             "lets=self.0/1_000_000_000%60;letn=self.0%1_000_000_000;")
-    ordered(decode, "fnget_days_since_epoch_from_date_column", "ensure_exact_length::<T,4>(typ,val)?;",
-            "daysasi64-(1i64<<31)", "fnget_nanos_from_time_column", "ensure_exact_length::<T,8>(typ,val)?;",
-            "i64::from_be_bytes(*arr)", "fnget_millis_from_timestamp_column", "ensure_exact_length::<T,8>(typ,val)?;",
-            "i64::from_be_bytes(*arr)", "from_unix_timestamp_nanos(millisasi128*1_000_000)",
-            "fnensure_not_null_frame_slice", "v.ok_or_else(", "ExpectedNonNull", "fnensure_not_empty",
-            "ifv.is_empty()", "ExpectedNonEmpty", "fnensure_exact_length", "v.try_into().map_err(",
-            "ByteLengthMismatch{expected:SIZE,got:v.len()")
-    ordered(decode, "fncollect_exact_vec", "foriteminiter{collected.push(item?);}",
-            "IteratorforListlikeIterator", "self.raw_iter.next()?", "raw.and_then(",
-            "T::deserialize(self.elem_typ,raw)", "IteratorforFixedLengthBytesSequenceIterator",
-            "self.remaining=self.remaining.checked_sub(1)?;Some(self.slice.read_cql_bytes())")
-    dynamic = decode.partition("ifframe_slice.as_slice().is_empty()")[2].partition("Collection{")[0]
-    for tag, (_, width) in NATIVE.items():
-        stride = f"Some({width})" if tag in STRIDE else "None"
-        ordered(result, "fntype_size_for_vector(", f"NativeType::{tag}=>{stride},")
-        ordered(dynamic, f"Native({tag})=>", "::deserialize(typ,v)?;", f"CqlValue::{tag}(")
-    require(set(re.findall(r"Native\((\w+)\)=>", dynamic)) == set(NATIVE), "native dispatch")
+
+
+def operations(files):
+    encode, decode, writers, frame, types, result, values = (compact(files[k]) for k in FILES)
+    macros(encode, decode)
+    primitive_helpers(decode)
+    dynamic_decoder(decode, result)
+    framing(writers, frame, types)
+    writer_rules(encode)
+    iterator_rules(decode)
+    calendar(values)
