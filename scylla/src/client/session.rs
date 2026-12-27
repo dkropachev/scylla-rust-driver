@@ -2596,7 +2596,7 @@ impl Session {
     /// 1. The session stops accepting new requests. Each method that sends
     ///    requests to the cluster then returns a `SessionShutDown` error,
     ///    for example [`ExecutionError::SessionShutDown`].
-    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`](crate::errors::NextPageError::SessionShutDown)
+    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`]
     ///    when it must fetch a new page.
     /// 2. The session waits until the requests in flight complete.
     ///    A page that a [`QueryPager`] fetched before the shutdown stays available.
