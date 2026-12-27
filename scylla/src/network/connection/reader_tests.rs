@@ -315,7 +315,7 @@ async fn body_read_error_does_not_publish_partial_bytes() {
 #[tokio::test]
 async fn handshake_and_event_reader_share_the_accepted_compressor() {
     use crate::cluster::node::ResolvedContactPoint;
-    use scylla_cql::frame::{compress_append, flag};
+    use crate::frame::{compress_append, flag};
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
@@ -358,12 +358,12 @@ async fn handshake_and_event_reader_share_the_accepted_compressor() {
                     options.insert("COMPRESSION".to_owned(), vec![codec.as_str().to_owned()]);
                 }
                 let mut body = Vec::new();
-                scylla_cql::frame::types::write_string_multimap(&options, &mut body).unwrap();
+                crate::frame::types::write_string_multimap(&options, &mut body).unwrap();
                 peer.write_all(&frame(id, ResponseOpcode::Supported, &body))
                     .await
                     .unwrap();
                 let (id, body) = request(&mut peer, 1, false).await;
-                let startup = scylla_cql::frame::types::read_string_map(&mut &body[..]).unwrap();
+                let startup = crate::frame::types::read_string_map(&mut &body[..]).unwrap();
                 assert_eq!(
                     startup.get("COMPRESSION").map(String::as_str),
                     accepted.then_some(codec.as_str())
