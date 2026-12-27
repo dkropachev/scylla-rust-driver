@@ -5,7 +5,9 @@
 use super::execution::RequestPaging;
 use super::execution_profile::{ExecutionProfile, ExecutionProfileHandle};
 use super::in_flight::{InFlightGuard, InFlightRequests};
-use super::pager::QueryPager;
+use super::limits::AttemptBudget;
+pub use super::limits::ExecutionLimits;
+use super::pager::{NextPageError, QueryPager};
 use super::{Compression, PoolSize, SelfIdentity, WriteCoalescingDelay};
 use crate::authentication::AuthenticatorProvider;
 use crate::client::client_routes::ClientRoutesConfig;
@@ -96,8 +98,15 @@ struct InternalStatements {
     schema_version: OnceLock<Statement>,
 }
 
+fn pager_timeout(duration: Duration) -> PagerExecutionError {
+    PagerExecutionError::NextPageError(NextPageError::RequestFailure(RequestError::RequestTimeout(
+        duration,
+    )))
+}
+
 /// `Session` manages connections to the cluster and allows to execute CQL requests.
 pub struct Session {
+    pub(crate) execution_limits: ExecutionLimits,
     cluster: Cluster,
     default_execution_profile_handle: ExecutionProfileHandle,
     schema_agreement_interval: Duration,
@@ -230,6 +239,9 @@ impl From<Arc<rustls::ClientConfig>> for TlsContext {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SessionConfig {
+    /// Optional ceilings on execution and cleanup. All are disabled by default.
+    pub execution_limits: ExecutionLimits,
+
     /// The preferred location of nodes to contact.
     ///
     /// When set to a specific datacenter (or datacenter and rack), the driver
@@ -494,6 +506,7 @@ impl SessionConfig {
     /// ```
     pub fn new() -> Self {
         SessionConfig {
+            execution_limits: ExecutionLimits::default(),
             node_location_preference: NodeLocationPreference::Any,
             known_nodes: Vec::new(),
             local_ip_address: None,
@@ -774,8 +787,15 @@ impl Session {
         statement: impl Into<Statement>,
         values: impl SerializeRow,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_unpaged(&request_token, &statement.into(), values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_unpaged(&request_token, &statement.into(), values)
+                        .await
+                },
+                ExecutionError::RequestTimeout,
+            )
             .await
     }
 
@@ -836,8 +856,20 @@ impl Session {
         values: impl SerializeRow,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_single_page(&request_token, &statement.into(), values, paging_state)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_single_page(
+                        &request_token,
+                        &statement.into(),
+                        values,
+                        paging_state,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
             .await
     }
 
@@ -884,8 +916,15 @@ impl Session {
         statement: impl Into<Statement>,
         values: impl SerializeRow,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_iter(&request_token, statement.into(), values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_iter(&request_token, statement.into(), values)
+                        .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -939,24 +978,31 @@ impl Session {
         prepared: &PreparedStatement,
         values: impl SerializeRow,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        // Moved into a block, so that the values are dropped once serialized:
-        // borrowing the argument would keep it in this future's state.
-        let serialized_values = {
-            let values = values;
-            prepared.serialize_values(&values)?
-        };
-        let response = self
-            .execute(
-                &request_token,
-                prepared,
-                &serialized_values,
-                None,
-                START_PAGING_STATE,
-                RequestPaging::Unpaged,
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Moved into a block, so that the values are dropped once serialized:
+                    // borrowing the argument would keep it in this future's state.
+                    let serialized_values = {
+                        let values = values;
+                        prepared.serialize_values(&values)?
+                    };
+                    let response = self
+                        .execute(
+                            &request_token,
+                            prepared,
+                            &serialized_values,
+                            None,
+                            START_PAGING_STATE,
+                            RequestPaging::Unpaged,
+                        )
+                        .await?;
+                    Self::unpaged_prepared_result(response)
+                },
+                ExecutionError::RequestTimeout,
             )
-            .await?;
-        Self::unpaged_prepared_result(response)
+            .await
     }
 
     /// Checks that an unpaged prepared request got its whole result in one page.
@@ -1025,18 +1071,25 @@ impl Session {
         &self,
         bound: &BoundStatement,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        let response = self
-            .execute(
-                &request_token,
-                &bound.prepared,
-                &bound.values,
-                None,
-                START_PAGING_STATE,
-                RequestPaging::Unpaged,
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let response = self
+                        .execute(
+                            &request_token,
+                            &bound.prepared,
+                            &bound.values,
+                            None,
+                            START_PAGING_STATE,
+                            RequestPaging::Unpaged,
+                        )
+                        .await?;
+                    Self::unpaged_prepared_result(response)
+                },
+                ExecutionError::RequestTimeout,
             )
-            .await?;
-        Self::unpaged_prepared_result(response)
+            .await
     }
 
     /// Executes a prepared statement, restricting results to single page.
@@ -1101,22 +1154,29 @@ impl Session {
         values: impl SerializeRow,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        // Moved into a block, so that the values are dropped once serialized:
-        // borrowing the argument would keep it in this future's state.
-        let serialized_values = {
-            let values = values;
-            prepared.serialize_values(&values)?
-        };
-        self.execute(
-            &request_token,
-            prepared,
-            &serialized_values,
-            Some(prepared.get_validated_page_size()),
-            &paging_state,
-            RequestPaging::Manual,
-        )
-        .await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Moved into a block, so that the values are dropped once serialized:
+                    // borrowing the argument would keep it in this future's state.
+                    let serialized_values = {
+                        let values = values;
+                        prepared.serialize_values(&values)?
+                    };
+                    self.execute(
+                        &request_token,
+                        prepared,
+                        &serialized_values,
+                        Some(prepared.get_validated_page_size()),
+                        &paging_state,
+                        RequestPaging::Manual,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Executes a bound statement, restricting results to single page.
@@ -1183,16 +1243,23 @@ impl Session {
         bound: &BoundStatement,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.execute(
-            &request_token,
-            &bound.prepared,
-            &bound.values,
-            Some(bound.prepared.get_validated_page_size()),
-            &paging_state,
-            RequestPaging::Manual,
-        )
-        .await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.execute(
+                        &request_token,
+                        &bound.prepared,
+                        &bound.values,
+                        Some(bound.prepared.get_validated_page_size()),
+                        &paging_state,
+                        RequestPaging::Manual,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Execute a prepared statement with paging.
@@ -1239,17 +1306,29 @@ impl Session {
         prepared: impl Into<PreparedStatement>,
         values: impl SerializeRow,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        // Scoped, so that the values are dropped once serialized: borrowed, the
-        // values and the statement would be kept in this future's state.
-        let (prepared, serialized_values) = {
-            let values = values;
-            let prepared = prepared.into();
-            let serialized_values = prepared.serialize_values(&values)?;
-            (prepared, serialized_values)
-        };
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Scoped, so that the values are dropped once serialized: borrowed, the
+                    // values and the statement would be kept in this future's state.
+                    let (prepared, serialized_values) = {
+                        let values = values;
+                        let prepared = prepared.into();
+                        let serialized_values = prepared.serialize_values(&values)?;
+                        (prepared, serialized_values)
+                    };
 
-        QueryPager::new_for_prepared_statement(&request_token, self, prepared, serialized_values)
+                    QueryPager::new_for_prepared_statement(
+                        &request_token,
+                        self,
+                        prepared,
+                        serialized_values,
+                    )
+                    .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -1302,8 +1381,20 @@ impl Session {
         &self,
         bound: BoundStatement,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        QueryPager::new_for_prepared_statement(&request_token, self, bound.prepared, bound.values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    QueryPager::new_for_prepared_statement(
+                        &request_token,
+                        self,
+                        bound.prepared,
+                        bound.values,
+                    )
+                    .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -1354,6 +1445,19 @@ impl Session {
     /// # }
     /// ```
     pub async fn batch(
+        &self,
+        batch: &Batch,
+        values: impl BatchValues,
+    ) -> Result<QueryResult, ExecutionError> {
+        self.execution_limits
+            .run(
+                self.execute_batch(batch, values),
+                ExecutionError::RequestTimeout,
+            )
+            .await
+    }
+
+    async fn execute_batch(
         &self,
         batch: &Batch,
         values: impl BatchValues,
@@ -1425,7 +1529,9 @@ impl Session {
 
         let span = RequestSpan::new_batch();
 
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| async move {
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| async move {
             connection
                 .batch_with_consistency(
                     batch,
@@ -1433,6 +1539,7 @@ impl Session {
                     consistency,
                     serial_consistency,
                     routing_hint,
+                    attempts,
                 )
                 .await
                 .and_then(QueryResponse::into_non_error_query_response)
@@ -1441,6 +1548,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -1547,7 +1655,7 @@ impl Session {
                 .then_some(config.write_coalescing_delay),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
-            orphan_lifetime: None,
+            orphan_lifetime: config.execution_limits.orphan_lifetime,
             identity: config.identity,
             session_id,
             background_tasks: background_tasks.clone(),
@@ -1604,6 +1712,7 @@ impl Session {
         let default_execution_profile_handle = config.default_execution_profile_handle;
 
         let session = Self {
+            execution_limits: config.execution_limits,
             cluster,
             default_execution_profile_handle,
             schema_agreement_interval: config.schema_agreement_interval,
@@ -1763,7 +1872,9 @@ impl Session {
         };
 
         let span = RequestSpan::new_query(&statement.contents);
-        let run_request_once = async |connection: Arc<Connection>, consistency: Consistency| {
+        let run_request_once = async |connection: Arc<Connection>,
+                                      consistency: Consistency,
+                                      attempts: AttemptBudget| {
             if values.is_empty() {
                 span.record_request_size(0);
                 connection
@@ -1794,6 +1905,7 @@ impl Session {
                 span.record_request_size(serialized.buffer_size());
                 connection
                     .execute_raw_with_consistency(&ExecuteArgs {
+                        attempts,
                         prepared_statement: &prepared,
                         values: &serialized,
                         consistency,
@@ -1810,6 +1922,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -1995,9 +2108,16 @@ impl Session {
         &self,
         statement: impl Into<Statement>,
     ) -> Result<PreparedStatement, PrepareError> {
-        let request_token = self.enter_request()?;
-        let statement = statement.into();
-        self.prepare_nongeneric(&request_token, &statement).await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let statement = statement.into();
+                    self.prepare_nongeneric(&request_token, &statement).await
+                },
+                PrepareError::RequestTimeout,
+            )
+            .await
     }
 
     // Introduced to avoid monomorphisation of this large function.
@@ -2039,7 +2159,7 @@ impl Session {
     /// Returns:
     /// - `Ok(PreparedStatement)`, if preparation succeeded on at least one connection;
     /// - `Err(PrepareError)`, if no connection is working or preparation failed on all attempted connections.
-    // TODO: There are no timeouts here. So, just one stuck node freezes the driver here, potentially indefinitely long.
+    // With no outer duration, one stuck node can keep the join pending indefinitely.
     // Also, what the driver requires to get from the cluster is the prepared statement metadata.
     // It suffices that it gets only one copy of it, just from one success response. Therefore, it's a possible
     // optimisation that the function only waits for one preparation to finish successfully, and then it returns.
@@ -2125,25 +2245,32 @@ impl Session {
         paged: bool,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        let (page_size, request_paging) = if paged {
-            (
-                Some(prepared.get_validated_page_size()),
-                RequestPaging::Manual,
-            )
-        } else {
-            (None, RequestPaging::Unpaged)
-        };
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let (page_size, request_paging) = if paged {
+                        (
+                            Some(prepared.get_validated_page_size()),
+                            RequestPaging::Manual,
+                        )
+                    } else {
+                        (None, RequestPaging::Unpaged)
+                    };
 
-        self.execute(
-            &request_token,
-            prepared,
-            serialized_values,
-            page_size,
-            &paging_state,
-            request_paging,
-        )
-        .await
+                    self.execute(
+                        &request_token,
+                        prepared,
+                        serialized_values,
+                        page_size,
+                        &paging_state,
+                        request_paging,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Sends a prepared request to the database, optionally continuing from a saved point.
@@ -2219,10 +2346,13 @@ impl Session {
             span.record_replicas(replicas)
         }
 
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| {
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| {
             // Built outside of the attempt's future, which then keeps only the
             // arguments, not also the values they are built from.
             let args = ExecuteArgs {
+                attempts,
                 prepared_statement: prepared,
                 values: serialized_values,
                 consistency,
@@ -2242,6 +2372,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -2284,8 +2415,16 @@ impl Session {
         prepared: PreparedStatement,
         values: SerializedValues,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        QueryPager::new_for_prepared_statement(&request_token, self, prepared, values).await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    QueryPager::new_for_prepared_statement(&request_token, self, prepared, values)
+                        .await
+                },
+                pager_timeout,
+            )
+            .await
     }
 
     /// Prepares all statements within the batch and returns a new batch where every
@@ -2317,25 +2456,30 @@ impl Session {
     /// # }
     /// ```
     pub async fn prepare_batch(&self, batch: &Batch) -> Result<Batch, PrepareError> {
-        let request_token = self.enter_request()?;
-        let request_token = &request_token;
-        let mut prepared_batch = batch.clone();
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let request_token = &request_token;
+                    let mut prepared_batch = batch.clone();
 
-        try_join_all(
-            prepared_batch
-                .statements
-                .iter_mut()
-                .map(|statement| async move {
-                    if let BatchStatement::Query(query) = statement {
-                        let prepared = self.prepare_nongeneric(request_token, query).await?;
-                        *statement = BatchStatement::PreparedStatement(prepared);
-                    }
-                    Ok::<(), PrepareError>(())
-                }),
-        )
-        .await?;
+                    try_join_all(prepared_batch.statements.iter_mut().map(
+                        |statement| async move {
+                            if let BatchStatement::Query(query) = statement {
+                                let prepared =
+                                    self.prepare_nongeneric(request_token, query).await?;
+                                *statement = BatchStatement::PreparedStatement(prepared);
+                            }
+                            Ok::<(), PrepareError>(())
+                        },
+                    ))
+                    .await?;
 
-        Ok(prepared_batch)
+                    Ok(prepared_batch)
+                },
+                PrepareError::RequestTimeout,
+            )
+            .await
     }
 
     /// Sends `USE <keyspace_name>` request on all connections.
@@ -2390,8 +2534,15 @@ impl Session {
         keyspace_name: impl Into<String>,
         case_sensitive: bool,
     ) -> Result<(), UseKeyspaceError> {
-        let request_token = self.enter_request()?;
-        self.do_use_keyspace(&request_token, keyspace_name.into(), case_sensitive)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_use_keyspace(&request_token, keyspace_name.into(), case_sensitive)
+                        .await
+                },
+                UseKeyspaceError::RequestTimeout,
+            )
             .await
     }
 
@@ -2445,7 +2596,7 @@ impl Session {
     /// 1. The session stops accepting new requests. Each method that sends
     ///    requests to the cluster then returns a `SessionShutDown` error,
     ///    for example [`ExecutionError::SessionShutDown`].
-    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`](crate::errors::NextPageError::SessionShutDown)
+    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`]
     ///    when it must fetch a new page.
     /// 2. The session waits until the requests in flight complete.
     ///    A page that a [`QueryPager`] fetched before the shutdown stays available.
@@ -2726,7 +2877,7 @@ impl Session {
         request: &Request<'_, F>,
     ) -> Result<(RunRequestResult<NonErrorQueryResponse>, Coordinator), ExecutionError>
     where
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         let mut request_plan = load_balancing::Plan::new(
@@ -2881,9 +3032,9 @@ impl Session {
                 PrepareError::AllAttemptsFailed { first_attempt } => {
                     classify_attempt_error(first_attempt)
                 }
-                PrepareError::PreparedStatementIdsMismatch | PrepareError::SessionShutDown(_) => {
-                    ControlFlow::Break(())
-                }
+                PrepareError::RequestTimeout(_)
+                | PrepareError::PreparedStatementIdsMismatch
+                | PrepareError::SessionShutDown(_) => ControlFlow::Break(()),
             },
         }
     }

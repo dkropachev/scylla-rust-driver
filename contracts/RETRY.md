@@ -56,7 +56,10 @@ plan entries. Fallthrough has R = 0. The generic retry trait imposes
 no finite R. An always-retry policy may run indefinitely on one target,
 even if each poll yields according to the [poll bound](POLL_WORK.md).
 An iterator that produces infinitely many targets also violates the
-premises. These bounds introduce no new runtime limits.
+premises. These policy bounds are independent of the [optional session
+limit](EXECUTION_LIMITS.md). With the limit enabled, a completed checkpoint
+can also lead to denial. A fiber then returns its last error or `None`
+when it has no prior attempt. It sends nothing on that branch.
 
 ## Service and results
 

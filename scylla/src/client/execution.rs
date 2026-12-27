@@ -32,6 +32,7 @@ use tracing::trace;
 use tracing::trace_span;
 
 use crate::client::execution_profile::ExecutionProfileInner;
+use crate::client::limits::AttemptBudget;
 use crate::cluster::{ClusterState, NodeRef};
 use crate::errors::{ConnectionPoolError, RequestAttemptError, RequestError};
 use crate::frame::response::result::TableSpec;
@@ -198,6 +199,7 @@ pub(crate) struct Request<'a, F> {
     /// Performs a single attempt, on the given connection and with the given
     /// consistency.
     pub(crate) run_once: F,
+    pub(crate) attempts: AttemptBudget,
     pub(crate) span: &'a RequestSpan,
 }
 
@@ -446,7 +448,7 @@ impl<'a, F> Request<'a, F> {
     ) -> Result<RequestExecutionOutcome<Target::Coordinator>, RequestError>
     where
         Target: AttemptTarget,
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         let history_listener_and_id: Option<(&dyn HistoryListener, history::RequestId)> = self
@@ -548,7 +550,8 @@ impl<'a, F> Request<'a, F> {
     /// Iterates the execution plan, picking a connection for each target and attempt,
     /// running the attempt and consulting the retry policy on failure.
     ///
-    /// Returns `None` only if the plan was empty.
+    /// Returns `None` when the fiber cannot start its first attempt,
+    /// either because the plan is empty or the shared budget is exhausted.
     async fn run_request_speculative_fiber<Target, QueryFut>(
         &self,
         request_plan: impl Iterator<Item = Target>,
@@ -558,7 +561,7 @@ impl<'a, F> Request<'a, F> {
     ) -> Option<Result<RequestExecutionOutcome<Target::Coordinator>, RequestError>>
     where
         Target: AttemptTarget,
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         // Boxed, as it is set only after a failed attempt: inline, its size and
@@ -572,6 +575,11 @@ impl<'a, F> Request<'a, F> {
             'same_target_retries: loop {
                 // Charge failed connection selection as well as both retry routes.
                 budget.charge().await;
+                if !self.attempts.admit() {
+                    // A speculative fiber without a first attempt reports
+                    // exhaustion. Already admitted fibers can still win.
+                    return last_error.map(|error| Err(*error));
+                }
                 trace!(parent: &span, "Execution attempt started");
                 let connection = match target.get_connection().await {
                     Ok(connection) => connection,
@@ -605,8 +613,10 @@ impl<'a, F> Request<'a, F> {
 
                 let coordinator = target.coordinator(&connection);
 
-                let request_result: Result<NonErrorQueryResponse, RequestAttemptError> =
-                    await_in_span!((self.run_once)(connection, current_consistency), &span);
+                let request_result: Result<NonErrorQueryResponse, RequestAttemptError> = await_in_span!(
+                    (self.run_once)(connection, current_consistency, self.attempts.clone()),
+                    &span
+                );
 
                 let elapsed = request_start.elapsed();
                 let request_error: RequestAttemptError = match request_result {

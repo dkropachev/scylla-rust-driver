@@ -566,6 +566,7 @@ pub(crate) type ErrorReceiver = tokio::sync::oneshot::Receiver<ConnectionError>;
 /// they are passed by a single reference: an async fn keeps arguments taken by
 /// value twice in its state, and the caller's future keeps them too.
 pub(crate) struct ExecuteArgs<'a> {
+    pub(crate) attempts: crate::client::limits::AttemptBudget,
     pub(crate) prepared_statement: &'a PreparedStatement,
     pub(crate) values: &'a SerializedValues,
     pub(crate) consistency: Consistency,
@@ -1258,8 +1259,8 @@ impl Connection {
                 else {
                     return Ok(query_response);
                 };
-                // Still `Unprepared` after repreparing: give up, and return it.
-                if reprepared {
+                // Preserve the server error after one retry or when the shared budget runs out.
+                if reprepared || !args.attempts.admit() {
                     return Ok(query_response);
                 }
                 debug!(
@@ -1310,6 +1311,7 @@ impl Connection {
         consistency: Consistency,
         serial_consistency: Option<SerialConsistency>,
         routing_hint: batch::BatchRoutingHint,
+        attempts: crate::client::limits::AttemptBudget,
     ) -> Result<QueryResponse, RequestAttemptError> {
         // Set only if some statements had to be prepared. Boxed, as a `Cow` would
         // take a whole `Batch` in this future's state even when borrowing.
@@ -1387,7 +1389,7 @@ impl Connection {
 
                 match query_response.response {
                     Response::Error(err) => match err.error {
-                        DbError::Unprepared { statement_id } => statement_id,
+                        DbError::Unprepared { statement_id } if attempts.admit() => statement_id,
                         _ => return Err(err.into()),
                     },
                     Response::Result(_) => {
