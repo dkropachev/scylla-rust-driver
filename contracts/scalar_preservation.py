@@ -1,4 +1,4 @@
-"""Check the production scalar contracts through rustc's optimized LLVM IR."""
+"""Check the production scalar contracts through Linux x86-64 object code."""
 
 import argparse
 import json
@@ -7,6 +7,7 @@ from pathlib import Path
 from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.preservation import verify_preservation
+from scalar_machine import release_sites
 from scalars import ROOT, SUITES
 
 TOOLS = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
@@ -109,10 +110,33 @@ def check_targets(profile, area, claim):
         raise ValueError("changed or incomplete timeout report consumers")
 
 
+def check_machine_targets(report, profile, name, claim):
+    targets = claim["trees"]["llvm"]
+    for target in targets:
+        obj = target["object"]
+        if obj["cpu"] != "x86-64" or obj["function"]["name"] != target["symbol"]:
+            raise ValueError("changed CPU or machine symbol")
+        for receipt in report["archives"]:
+            member, = [m for m in receipt["members"].values() if m["unit"] == target["unit"]]
+            if receipt["archive"] != obj["archive"] or any(obj[k] != v for k, v in member.items()):
+                raise ValueError("archive receipts differ from selected object")
+    if profile == "dev":
+        abi = claim["machine_abi"]
+        if (not claim["machine"] or abi["calls"] or abi["unresolved"]
+                or abi["arguments"] != ["rdi"] or abi["result_bits"] != 64):
+            raise ValueError("expected a closed System V scalar leaf")
+        return
+    sites = release_sites(HELPERS)[name]
+    actual = [r["machine"]["site"] for r in claim["llvm_regions"]]
+    if sorted(map(canonical_digest, sites)) != sorted(map(canonical_digest, actual)):
+        raise ValueError("incomplete or changed native register map")
+
+
 def check_profile(verifier, output, profile):
     report = verify_preservation(
         ROOT / "Cargo.toml", verifier / "environment/toolchain.lock.json", output, TOOLS,
-        package="scylla", roots=list(HELPERS.values()), profile=profile, codegen=True, llvm=True,
+        package="scylla", roots=list(HELPERS.values()), profile=profile, codegen=True, llvm=True, machine=True,
+        inline_sites=release_sites(HELPERS) if profile == "release" else None,
         target_dir=ROOT / "build" / "preservation-target" / profile,
     )
     if not report["passed"]:
@@ -121,6 +145,8 @@ def check_profile(verifier, output, profile):
     if (set(report["kernels"]) != {"new", "proved"} or report["source_correspondence"] != "checked"
             or report["lowering"] != "checked" or report["codegen_stage"] != "instance_mir"
             or report["llvm"] != "checked" or report["llvm_stage"] != "post-optimization LLVM IR"
+            or report["machine"] != "checked" or report["machine_stage"] != "Linux x86-64 ELF64 relocatable object"
+            or len(report["archives"]) != 2 or report["linkage"] != "unproved" or report["executable"] != "not-claimed"
             or spec["profile"]["opt_level"] != ("No" if profile == "dev" else "Aggressive")
             or spec["profile"]["overflow_checks"] != (profile == "dev")
             or canonical_digest(spec) != report["binding"]["spec"]
@@ -131,7 +157,8 @@ def check_profile(verifier, output, profile):
         claim = spec["claims"][name]
         check_targets(profile, area, claim)
         check_llvm_targets(profile, area, claim)
-        expected_count = 9 + 2 * len(claim["fragments"]) + 2 * (len(claim["llvm_regions"]) or 1)
+        check_machine_targets(report, profile, name, claim)
+        expected_count = 9 + 2 * len(claim["fragments"]) + (3 * len(claim["llvm_regions"]) or 4)
         if len(report["claims"][name]["theorems"]) != expected_count:
             raise ValueError(f"{profile} missing lowering theorem for {name}")
         expected = {"modifies": [], "requires": [], "ensures": [LAWS[area]]}
@@ -155,4 +182,4 @@ if __name__ == "__main__":
     parser.add_argument("--verifier", type=Path, required=True)
     args = parser.parse_args()
     check(args.verifier.resolve(), args.output.resolve())
-    print("Checked the production token bias and timeout floor through LLVM IR in dev and release.")
+    print("Checked the production token bias and timeout floor through Linux x86-64 objects in dev and release.")
