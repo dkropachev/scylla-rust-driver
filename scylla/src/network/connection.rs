@@ -848,6 +848,12 @@ impl Connection {
             });
         }
 
+        // The statement ID need not include the schema. Reusing bytes
+        // serialized before a type or marker change can silently misbind.
+        if !raw_prepared.matches_bindings(previous_prepared) {
+            return Err(RequestAttemptError::RepreparedMetadataChanged);
+        }
+
         let response = raw_prepared.into_response();
 
         if response.result_metadata.id().is_none() {

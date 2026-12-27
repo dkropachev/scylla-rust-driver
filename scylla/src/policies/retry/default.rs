@@ -326,6 +326,7 @@ impl RetrySession for DefaultRetrySession {
             | RequestAttemptError::CqlResultParseError(_)
             | RequestAttemptError::NonfinishedPagingState
             | RequestAttemptError::RepreparedIdChanged { .. }
+            | RequestAttemptError::RepreparedMetadataChanged
             | RequestAttemptError::RepreparedIdMissingInBatch
             | RequestAttemptError::SerializationError(_)
             | RequestAttemptError::UnexpectedResponse(_) => RetryCandidate::Never,

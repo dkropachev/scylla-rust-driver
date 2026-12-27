@@ -252,6 +252,7 @@ impl RetrySession for DowngradingConsistencyRetrySession {
             | RequestAttemptError::CqlResultParseError(_)
             | RequestAttemptError::NonfinishedPagingState
             | RequestAttemptError::RepreparedIdChanged { .. }
+            | RequestAttemptError::RepreparedMetadataChanged
             | RequestAttemptError::RepreparedIdMissingInBatch
             | RequestAttemptError::SerializationError(_)
             | RequestAttemptError::UnexpectedResponse(_) => RetryDecision::DontRetry,

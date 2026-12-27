@@ -168,6 +168,7 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
                     | RequestAttemptError::CqlErrorParseError(_)
                     | RequestAttemptError::UnexpectedResponse(_)
                     | RequestAttemptError::RepreparedIdChanged { .. }
+                    | RequestAttemptError::RepreparedMetadataChanged
                     | RequestAttemptError::RepreparedIdMissingInBatch
                     | RequestAttemptError::NonfinishedPagingState => false,
 
