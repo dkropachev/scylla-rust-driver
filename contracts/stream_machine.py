@@ -11,6 +11,9 @@ from request_evidence import MODULE, ROLES
 FUTURE = MODULE + "ResponseFuture<'_>"
 HANDLE = MODULE + "AllocatedStream<'_>"
 SLOT = MODULE + "SlotState"
+TRACKER = MODULE + "OrphanageTracker"
+TRACKER_GUARD = f"std::sync::MutexGuard<'_, {TRACKER}>"
+FREE, WAITING, ORPHAN = 17, 18, 20
 GUARD = f"std::sync::MutexGuard<'_, {SLOT}>"
 RESULT = "std::result::Result<network::connection::TaskResponse, errors::BrokenConnectionError>"
 REQUEST = "scylla_cql::frame::SerializedRequest"
@@ -19,6 +22,7 @@ POLL = ROLES["send"] + "::{closure#0}"
 ORDER = "std::sync::atomic::Atomic::<u64>::"
 NAMES = dict(
     poll=POLL, cancel=drop_glue("{async fn body of " + ROLES["send"] + "()}"),
+    destructor=f"<{HANDLE} as std::ops::Drop>::drop", tracking=MODULE + "needs_orphan_tracking",
     guard=drop_glue(GUARD), unlock_value=f"std::mem::drop::<{GUARD}>", release=ROLES["release"],
     child=f"<{FUTURE} as futures::Future>::poll", option=drop_glue(OPTION), future=drop_glue(FUTURE),
     handle=drop_glue(HANDLE), lock=f"std::sync::Mutex::<{SLOT}>::lock", unlock=f"<{GUARD} as std::ops::Drop>::drop",
@@ -69,7 +73,7 @@ class Stream(Paths):
 
         def call(m, name, arg):
             require(arg("rdi") == self.saved, "wrong drop receiver")
-            if role == "handle" and name == f"<{HANDLE} as std::ops::Drop>::drop":
+            if role == "handle" and name == NAMES["destructor"]:
                 events.append("destroy")
                 return
             nested = {"future": "option", "option": "handle"}[role]
@@ -206,7 +210,7 @@ class Stream(Paths):
         if result == PENDING:
             require(owns(m, self.saved) and m.load(OUT) == MASK64-1, "lost Pending or saved stream")
         elif result != "panic":
-            require(m.load(OUT) == (MASK64 if result == OK else 0), "different result or residual")
+            require(m.load(OUT) == (0 if result == ERROR else MASK64), "different result or residual")
         for offset, value in self.layout["mapping"][4]["flags"]:
             require(m.load(FRAME+offset, 1) == value, "wrong drop flag")
         return dict(events=events, tag=m.load(self.tag, 1))
@@ -258,7 +262,7 @@ class Stream(Paths):
         closure = Address("error")
         events = []
         seen = []
-        state = {"lock": False, "visits": 0}
+        state = {"lock": False, "tracker": False, "visits": 0}
         order = []
 
         def call(m, name, arg):
@@ -275,10 +279,38 @@ class Stream(Paths):
                 m.reg("rax", slot)
             elif name in (NAMES["guard"], NAMES["unlock_value"]):
                 receiver = m.load(dest) if name == NAMES["guard"] else dest
-                require(state["lock"] and receiver == MUTEX, "different released guard")
-                state["lock"] = False
+                require(state["lock"] and not state["tracker"] and receiver == MUTEX, "different released guard")
                 seen.append(m.bytes(slot, 40))
+                state["lock"] = False
                 events.append("unlock")
+            elif name == NAMES["tracking"]:
+                require(state["lock"] and dest == slot and m.load(dest+36, 1) == initial, "wrong drop tag")
+                check = self.machine("tracking", rdi=slot)
+                check.put(slot+36, initial, 1)
+                check.run(unexpected)
+                m.reg("rax", check.get("rax", 1))
+            elif name == f"std::sync::Mutex::<{TRACKER}>::lock":
+                require(state["lock"] and not state["tracker"] and src == STREAMS+256, "wrong tracker lock")
+                m.put(dest, 0)
+                m.put(dest+8, src)
+                m.put(dest+16, 0, 1)
+                state["tracker"] = True
+            elif name == f"<{TRACKER_GUARD} as std::ops::DerefMut>::deref_mut":
+                require(state["tracker"] and m.load(dest) == STREAMS+256, "wrong tracker guard")
+                m.reg("rax", Address("tracker"))
+            elif name in (TRACKER+"::insert", TRACKER+"::remove"):
+                require(state["tracker"] and dest == Address("tracker") and arg("rsi", 2) == 0,
+                        "unguarded or different orphan")
+                events.append(name.split("::")[-1])
+            elif name == drop_glue(TRACKER_GUARD):
+                require(state["tracker"] and m.load(dest) == STREAMS+256, "wrong tracker release")
+                state["tracker"] = False
+            elif name == MODULE+"StreamSlots::notify_orphan":
+                require(not state["lock"] and dest == STREAMS, "wrong or locked orphan notification")
+                events.append("notify")
+            elif name == NAMES["clear"]:
+                require(not state["lock"] and dest == STREAMS and arg("rsi", 2) == 0, "wrong or locked clear")
+                events.append("clear")
             elif name == ROLES["slot"]:
                 require(dest == STREAMS and arg("rsi", 2) == 0, "wrong stream")
                 m.reg("rax", MUTEX)
@@ -286,7 +318,7 @@ class Stream(Paths):
             elif name == f"std::mem::take::<{SLOT}>":
                 require(src == slot and state["lock"], "unguarded take")
                 m.put(dest, m.bytes(slot, 40), 40)
-                m.put(slot+36, 17, 1)
+                m.put(slot+36, FREE, 1)
                 events.append("extract")
             elif name == "std::task::Context::<'_>::waker":
                 require(dest == CX and state["lock"], "obsolete Context")
@@ -316,8 +348,16 @@ class Stream(Paths):
             elif name == drop_glue("network::connection::TaskResponse"):
                 require(dest == incoming and initial != 18 and not state["lock"], "wrong duplicate drop")
             elif name == drop_glue(SLOT):
-                require(dest == slot and state["lock"] and (m.load(dest+36, 1) == 17 or
-                        (m.load(dest+36, 1) == 18 and m.load(dest) == 0)), "unexpected slot drop")
+                if role == "resolve" and initial == ORPHAN and dest.region == "stack":
+                    require(m.load(dest+36, 1) == ORPHAN, "dropping a different extracted value")
+                    return
+                require(dest == slot and state["lock"], "unguarded slot drop")
+                if role == "destructor":
+                    require(m.bytes(dest, 40) == original, "dropping different slot contents")
+                    events.append("discard")
+                else:
+                    require(m.load(dest+36, 1) == FREE or (m.load(dest+36, 1) == WAITING and m.load(dest) == 0),
+                            "unexpected slot drop")
             elif name == ROLES["locate"]:
                 require(arg("rdi", 2) == 0, "wrong resolver id")
                 m.reg("rax", 0)
@@ -377,7 +417,11 @@ class Stream(Paths):
             else:
                 unexpected(m, name, arg)
 
-        if role == "register":
+        if role == "destructor":
+            m = self.machine(role, rdi=FRAME)
+            m.put(FRAME, STREAMS)
+            m.put(FRAME+8, 0, 2)
+        elif role == "register":
             m = self.machine(role, rdi=OUT, rsi=FRAME, rdx=CX)
             m.put(FRAME, STREAMS)
             m.put(FRAME+8, 0, 2)
@@ -390,6 +434,13 @@ class Stream(Paths):
         m.put(slot, (previous if role == "register" else waker)[0] if waiting else 0)
         m.put(slot+8, (previous if role == "register" else waker)[1])
         original = m.bytes(slot, 40)
+        def authorize(addr, size, writing):
+            if addr.region == slot.region:
+                require(state["lock"] and 0 <= addr.offset <= 40-size, "unlocked or foreign slot access")
+            elif writing:
+                require(addr.region in ("stack", "out"), "unexpected write in critical section")
+
+        m.access = authorize
         if role == "shutdown":
             next_site, = [i.offset for i in m.code.values() if i.relocation and i.relocation.symbol_name
                           and m.record["calls"][i.relocation.symbol_name].endswith("::next")]
@@ -401,25 +452,30 @@ class Stream(Paths):
             require(state["visits"] == 1, "no selected slot")
         else:
             m.run(call)
+        m.access = None
         published, = seen
         require(m.bytes(slot, 40) == published, "slot changed after unlock")
         if role == "register":
-            if initial == 18:
+            if initial == WAITING:
                 require(m.load(OUT+36, 1) == PENDING and (m.load(slot), m.load(slot+8)) == waker
-                        and m.load(slot+36, 1) == 18, "wrong Pending or stored waker")
+                        and m.load(slot+36, 1) == WAITING, "wrong Pending or stored waker")
             else:
-                require(m.load(OUT+36, 1) == initial and m.load(slot+36, 1) == 17, "wrong resolved result")
+                require(m.load(OUT+36, 1) == initial and m.load(slot+36, 1) == FREE, "wrong resolved result")
         elif role == "allocate":
-            require(m.load(slot+36, 1) == (ERROR if closed else 18) and (closed or m.load(slot) == 0),
+            require(m.load(slot+36, 1) == (ERROR if closed else WAITING) and (closed or m.load(slot) == 0),
                     "wrong registration result")
-        elif initial != 18:
+        elif role == "destructor":
+            require(m.load(slot+36, 1) == (ORPHAN if initial == WAITING else FREE), "wrong cancellation tag")
+        elif initial == ORPHAN and role == "resolve":
+            require(m.load(slot+36, 1) == FREE, "missing late response reset")
+        elif initial != WAITING:
             require(m.bytes(slot, 40) == original, "replaced the first publication")
         else:
             require(m.load(slot+36, 1) == (ready if role == "resolve" else ERROR), "wrong publication")
             if role == "resolve":
                 require(m.bytes(slot, 40) == m.bytes(incoming, 40), "changed response payload")
         if role == "resolve":
-            require(m.get("rax", 1) == int(initial == 18), "wrong resolution status")
+            require(m.get("rax", 1) == int(initial in (WAITING, ORPHAN)), "wrong resolution status")
         return dict(events=events, order=order)
 
     def evidence(self, orders):
@@ -433,16 +489,29 @@ class Stream(Paths):
             poll=[{label: self.poll(i, value) for label, value in (
                 ("pending", PENDING), ("success", OK), ("failed", ERROR), ("panicked", "panic"),
             )} for i in (0, 4)],
-            register=[self.slot("register", 18, waiting=w) for w in (False, True)],
+            register=[self.slot("register", WAITING, waiting=w) for w in (False, True)],
             receive=[self.slot("register", result) for result in (OK, ERROR)],
-            install=[self.slot("allocate", 17, closed=w) for w in (False, True)],
-            resolve=[self.slot("resolve", 18, waiting=w) for w in (False, True)],
-            shutdown=[self.slot("shutdown", 18, waiting=w) for w in (False, True)],
+            install=[self.slot("allocate", FREE, closed=w) for w in (False, True)],
+            resolve=[self.slot("resolve", WAITING, waiting=w) for w in (False, True)],
+            shutdown=[self.slot("shutdown", WAITING, waiting=w) for w in (False, True)],
+            abandon=[self.slot("destructor", WAITING, waiting=w) for w in (False, True)],
+            discard=[self.slot("destructor", result) for result in (OK, ERROR)],
+            retire=self.slot("resolve", ORPHAN), orphanShutdown=self.slot("shutdown", ORPHAN),
             lateReply=[self.slot("resolve", result) for result in (OK, ERROR)],
             lateShutdown=[self.slot("shutdown", result) for result in (OK, ERROR)],
         )
         cases["sc"] = {side: all(row["order"] == [4] for row in cases[side]) for side in ("install", "shutdown")}
-        require(all(row["order"] == [4] for row in cases["lateShutdown"]), "different shutdown fence")
+        require(all(row["order"] == [4] for row in [*cases["lateShutdown"], cases["orphanShutdown"]]), "different shutdown fence")
+        # Every non-error result carries its opcode here. Check the full
+        # valid range including unused values between the enum variants.
+        for opcode in range(1, 17):
+            require(all(self.poll(i, opcode) == row["success"] for i, row in zip((0, 4), cases["poll"]))
+                    and self.slot("register", opcode) == cases["receive"][0]
+                    and self.slot("resolve", opcode) == cases["lateReply"][0]
+                    and self.slot("shutdown", opcode) == cases["lateShutdown"][0]
+                    and self.slot("destructor", opcode) == cases["discard"][0]
+                    and all(self.slot("resolve", WAITING, waiting=w, ready=opcode) == cases["resolve"][int(w)]
+                            for w in (False, True)), "nonuniform TaskResponse variant")
         return cases
 
 
@@ -458,9 +527,9 @@ PREMISES = [
     "Poll, resume and cancellation are serialized on a stable frame. Normal library calls, callbacks and "
     "destructors terminate without reentry or poisoning. The exceptional cases concern cleanup invocation "
     "after a child poll panic or cancellation drop panic, with terminating cleanup.",
-    "A waiting peer uses the checked slot protocol. A resolver sees Waiting or an existing publication. "
-    "One representative success opcode (0), the error and Pending discriminants are selected. "
-    "The proof concerns ownership and notification rather than decoding response bytes.",
+    "A resolver sees Waiting, an existing publication or the orphan from cancellation. "
+    "The TaskResponse opcode is in 0..=16. Error and Pending use 255 and 254. "
+    "Ownership and notification are checked. Response decoding is outside the proof.",
 ]
 
 
@@ -483,6 +552,11 @@ def derive():
     frame, = [f for f in units["send"]["source_receipt"]["coroutines"] if f["def_path"] == POLL]
     records = observe(bundle, target, NAMES)
     bound = {}
+    for role in ("destructor", "tracking"):
+        unit, = [u for u in inventory["profiles"][0]["definitions"]
+                 if u["source_receipt"]["def_path"] == NAMES[role]]
+        bound[role] = rust_source(inventory, unit)
+        require(bound[role]["def_hash"] == records[role]["def_hash"], "wrong destructor instance " + role)
     for role in ("claim_bit", "clear_bit", "register", "release", "resolve", "shutdown", "clear", "allocate", "poll"):
         bound[role] = rust_source(inventory, units[role])
         machine_role = "child" if role == "poll" else role
@@ -493,7 +567,7 @@ def derive():
     graph = _waker(inventory, units, frame, adapter)
     stream = Stream(records, frame)
     facts = stream.evidence(source["orders"])
-    return dict(records=records, sources=bound, layout=stream.layout, runs=stream.runs,
+    return dict(records=records, frame=frame, sources=bound, layout=stream.layout, runs=stream.runs,
                 facts=facts, handoff=graph, premises=PREMISES, checks=source["checks"])
 
 
