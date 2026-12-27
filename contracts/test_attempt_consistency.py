@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from attempt_consistency import (
-    EXECUTE, OPTION, QUERY, _Inputs, _connection, _entry, _fiber, _selection_source, _settings, _units,
+    EXECUTE, OPTION, QUERY, _Inputs, _connection, _dispatch, _entry, _fiber, _selection_source, _settings, _units,
 )
 from downgrade import CALLBACK, CONSISTENCY, MODULE, _check, decisions, reductions
 import page_consistency as pager
@@ -59,6 +59,13 @@ def check_attempt_rejections(driver):
     variant("same-instead-of-next", "RetryNextTarget", "RetrySameTarget")
     variant("return-error-after-ignore", "IgnoreWriteError", "DontRetry")
     variant("wrong-downgrade", "Two", "One", level=True)
+
+    runner = deepcopy(units["wrapper"]["coroutines"][1])
+    guard, = [b for b in runner["blocks"] if b.get("facts", {}).get("boolean")]
+    denied, = guard["cases"]
+    denied["target"], guard["otherwise"] = guard["otherwise"], denied["target"]
+    guard["successors"] = [denied["target"], guard["otherwise"]]
+    reject("speculate-when-not-idempotent", _dispatch, runner)
 
     # Feed the callback a different value than the one used for the attempt.
     original, = units["fiber"]["coroutines"]

@@ -20,6 +20,10 @@ does not trigger the serial guard in the table below. That guard tests
 the **regular** consistency of the failed attempt for `Serial` or
 `LocalSerial`.
 
+Only a declared idempotent request with the metrics context and a
+configured speculative policy enters the speculative executor. Other
+requests enter a single fiber directly.
+
 Each fiber starts at the selected regular consistency with an empty
 retry session slot. On an attempt error it lazily obtains its own
 session and passes the error, the statement's idempotence flag and the

@@ -1,6 +1,6 @@
 """Trace consistency, idempotence and retry decisions in the ordinary driver."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from cpp_contracts.rust_frontend.effects import at, result, trace_effects
@@ -11,7 +11,7 @@ from async_paths import require
 from downgrade import CONSISTENCY, inspect_downgrade, observed_rows
 from poll_work import BODIES, REVIEW, _graph, _select
 from retry_accounting import RETRY, SESSION, TAGS
-from timeout_evidence import REVIEWED, ROLES, ROOT, _selection
+from timeout_evidence import REVIEWED, ROLES, ROOT, _paths, _selection
 
 HERE = Path(__file__).parent
 QUERY = "query_raw_with_consistency"
@@ -114,6 +114,32 @@ class _Inputs:
 
 def _dest(block):
     return tuple(block["facts"]["dest"])
+
+
+def _dispatch(runner):
+    """A retry policy is not the only way to launch another copy of a request."""
+    params = at(("arg", 1), 0, "*", ".params")
+    metrics = at(params, ".metrics_and_speculative_policy")
+    policy = at(metrics, "Some", 0, 1)
+    enabled = (("branch", metrics, "Some"), ("branch", policy, "Some"))
+    declared = at(params, ".is_idempotent")
+    ordinary = ROLES["fiber"]
+    expected = {
+        (("branch", metrics, "None"),): ordinary,
+        (("branch", metrics, "Some"), ("branch", policy, "None")): ordinary,
+        (*enabled, ("branch", declared, False)): ordinary,
+        (*enabled, ("branch", declared, True)): BODIES["spec"],
+    }
+    seen = Counter()
+    for path in _paths(runner):
+        events = path["events"]
+        i, = [i for i, e in enumerate(events) if e[:2] == ("call", "scylla")]
+        inputs = tuple(e for e in events[:i] if e[0] == "branch")
+        answer, = [e[2] for e in events[i:] if e[0] == "branch"]
+        seen[inputs, events[i][2], answer] += 1
+    require(seen == Counter((inputs, call, answer) for inputs, call in expected.items()
+                            for answer in ("Ready", "Pending")), "wrong speculation guard")
+    return sum(seen.values())
 
 
 def _saved(frame, replacements):
@@ -304,7 +330,7 @@ def _entry(frames, kind, units):
 
 
 def _units(driver):
-    names = {k: ROLES[k] for k in ("select", "fiber", "query", "execute", "run_request", QUERY, EXECUTE)}
+    names = {k: ROLES[k] for k in ("select", "fiber", "wrapper", "query", "execute", "run_request", QUERY, EXECUTE)}
     names.update(batch=BODIES["batch"], batch_body=BODIES["batch_body"])
     return _select(driver, names, {**REVIEW, **REVIEWED})
 
@@ -319,13 +345,14 @@ def inspect_attempts(driver, retry):
     units = _units(driver)
     _selection(_selection_source(driver))
     require(retry["passed"] and retry["binding"]["source_revision"] == driver["source_revision"]
-            and retry["binding"]["sources"]["fiber"] == canonical_digest(units["fiber"]),
+            and all(retry["binding"]["sources"][k] == canonical_digest(units[k]) for k in ("fiber", "wrapper")),
             "different retry route proof")
     fiber, = units["fiber"]["coroutines"]
     settings = _settings({u["source_receipt"]["def_path"]: u["source_receipt"]
                           for u in driver["profiles"][0]["definitions"]})
     return dict(source_revision=driver["source_revision"], sources={k: canonical_digest(v) for k, v in units.items()},
                 fiber=_fiber(fiber), accounting=canonical_digest(retry), settings=settings,
+                dispatch_paths=_dispatch(units["wrapper"]["coroutines"][1]),
                 entries={k: _entry(units[k]["coroutines"], k, units) for k in ("query", "execute", "batch_body")},
                 builders={k: _connection(units[k]["coroutines"][0], k) for k in (QUERY, EXECUTE, "batch")},
                 downgrade=inspect_downgrade(driver))
