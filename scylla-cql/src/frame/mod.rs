@@ -31,6 +31,17 @@ use response::ResponseOpcode;
 
 const HEADER_SIZE: usize = 9;
 
+// CQL v4 §2.5. Also limit the *uncompressed* body independently so the
+// decoder never reserves an unbounded amount based on the codec prefix.
+const MAX_BODY_SIZE: usize = 256 * 1024 * 1024;
+
+fn request_size(n: usize) -> Result<u32, CqlRequestSerializationError> {
+    if n > MAX_BODY_SIZE {
+        return Err(CqlRequestSerializationError::BodyTooLarge(n));
+    }
+    Ok(n as u32)
+}
+
 pub mod flag {
     //! Frame flags
 
@@ -82,6 +93,7 @@ impl SerializedRequest {
             compress_append(&body, compression, &mut data)?;
         } else {
             let (min_body_size, max_body_size) = req.serialized_size_hint();
+            request_size(min_body_size)?;
             data = Vec::with_capacity(HEADER_SIZE + min_body_size);
             data.resize(HEADER_SIZE, 0);
             req.serialize(&mut data)?;
@@ -101,7 +113,7 @@ impl SerializedRequest {
         // Leave space for the stream number
         data[4] = R::OPCODE as u8;
 
-        let req_size = (data.len() - HEADER_SIZE) as u32;
+        let req_size = request_size(data.len() - HEADER_SIZE)?;
         data[5..9].copy_from_slice(&req_size.to_be_bytes());
 
         Ok(Self { data })
@@ -148,6 +160,8 @@ impl Default for FrameParams {
 
 /// Reads a response frame from the provided reader (usually, a socket).
 /// Then parses and validates the frame header and extracts the body.
+/// On any error discard the connection. The reader may be between frame
+/// boundaries, including when it rejects a body over 256 MiB.
 pub async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<(FrameParams, ResponseOpcode, Bytes), FrameHeaderParseError> {
@@ -159,7 +173,6 @@ pub async fn read_response_frame(
 
     let [version, flags, stream_hi, stream_lo, opcode, length @ ..] = raw_header;
 
-    // TODO: Validate version
     if version & 0x80 != 0x80 {
         return Err(FrameHeaderParseError::FrameFromClient);
     }
@@ -177,8 +190,10 @@ pub async fn read_response_frame(
 
     let opcode = ResponseOpcode::try_from(opcode)?;
 
-    // TODO: Guard from frames that are too large
     let length = u32::from_be_bytes(length) as usize;
+    if length > MAX_BODY_SIZE {
+        return Err(FrameHeaderParseError::BodyTooLarge(length));
+    }
 
     // Every successful write gets a RESULT Void response, so serving its body
     // from a static buffer saves an allocation per write.
@@ -298,36 +313,44 @@ pub fn compress_append(
     compression: Compression,
     out: &mut Vec<u8>,
 ) -> Result<(), CqlRequestSerializationError> {
+    let uncomp_len = request_size(uncomp_body.len())?;
     match compression {
         Compression::Lz4 => {
-            let uncomp_len = uncomp_body.len() as u32;
             let tmp = lz4_flex::compress(uncomp_body);
-            out.reserve_exact(std::mem::size_of::<u32>() + tmp.len());
+            let encoded = std::mem::size_of::<u32>() + tmp.len();
+            request_size(encoded)?;
+            out.try_reserve_exact(encoded)?;
             out.put_u32(uncomp_len);
             out.extend_from_slice(&tmp[..]);
             Ok(())
         }
         Compression::Snappy => {
             let old_size = out.len();
-            out.resize(old_size + snap::raw::max_compress_len(uncomp_body.len()), 0);
+            let capacity = snap::raw::max_compress_len(uncomp_body.len());
+            out.try_reserve_exact(capacity)?;
+            out.resize(old_size + capacity, 0);
             let compressed_size = snap::raw::Encoder::new()
                 .compress(uncomp_body, &mut out[old_size..])
                 .map_err(|err| CqlRequestSerializationError::SnapCompressError(Arc::new(err)))?;
+            if compressed_size > MAX_BODY_SIZE {
+                out.truncate(old_size);
+                return Err(CqlRequestSerializationError::BodyTooLarge(compressed_size));
+            }
             out.truncate(old_size + compressed_size);
             Ok(())
         }
     }
 }
 
-/// Deompresses the response body using the specified compression algorithm
+/// Decompresses the response body using the specified compression algorithm
 /// and returns the decompressed data as an owned buffer.
 pub fn decompress(
     comp_body: &[u8],
     compression: Compression,
 ) -> Result<Vec<u8>, FrameBodyExtensionsParseError> {
-    match compression {
+    let (expected, input) = match compression {
         Compression::Lz4 => {
-            let (uncomp_len, comp_body) = comp_body.split_first_chunk::<4>().ok_or_else(|| {
+            let (prefix, payload) = comp_body.split_first_chunk::<4>().ok_or_else(|| {
                 FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(
                     LowLevelDeserializationError::IoError(Arc::new(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -335,15 +358,30 @@ pub fn decompress(
                     ))),
                 ))
             })?;
-            let uncomp_len = u32::from_be_bytes(*uncomp_len) as usize;
-            let uncomp_body = lz4_flex::decompress(comp_body, uncomp_len)
-                .map_err(|err| FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(err)))?;
-            Ok(uncomp_body)
+            (u32::from_be_bytes(*prefix) as usize, payload)
         }
-        Compression::Snappy => snap::raw::Decoder::new()
-            .decompress_vec(comp_body)
-            .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err))),
+        Compression::Snappy => {
+            let len = snap::raw::decompress_len(comp_body)
+                .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err)))?;
+            (len, comp_body)
+        }
+    };
+    if expected > MAX_BODY_SIZE {
+        return Err(FrameBodyExtensionsParseError::BodyTooLarge(expected));
     }
+
+    let mut body = vec![0; expected];
+    let actual = match compression {
+        Compression::Lz4 => lz4_flex::block::decompress_into(input, &mut body)
+            .map_err(|err| FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(err)))?,
+        Compression::Snappy => snap::raw::Decoder::new()
+            .decompress(input, &mut body)
+            .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err)))?,
+    };
+    if actual != expected {
+        return Err(FrameBodyExtensionsParseError::DecompressedLengthMismatch { expected, actual });
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

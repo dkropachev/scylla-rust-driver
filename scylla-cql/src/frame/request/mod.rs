@@ -95,8 +95,11 @@ pub trait SerializableRequest {
 
     /// Serializes the request into a heap-allocated `Bytes` object.
     fn to_bytes(&self) -> Result<Bytes, CqlRequestSerializationError> {
-        let mut v = Vec::with_capacity(self.serialized_size_hint().0);
+        let min_size = self.serialized_size_hint().0;
+        super::request_size(min_size)?;
+        let mut v = Vec::with_capacity(min_size);
         self.serialize(&mut v)?;
+        super::request_size(v.len())?;
         Ok(v.into())
     }
 }
