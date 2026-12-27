@@ -21,6 +21,7 @@ from allocation import verify_scan
 from orphan_progress import verify_retirement
 from poll_work import verify_work
 from retry_accounting import verify_retry
+from execution_limits import verify_limits
 from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
@@ -109,6 +110,7 @@ def save_summary(root, summary):
               f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
               f"Checked {len(layout.get('negatives', {}))} layout mutations.",
               "", "## Live control flow", "",
+              f"The [session limits](execution-limits/binding.json) result is **{summary['limits']['outcome']}**.",
               f"The [retry accounting](retry/binding.json) check returned **{summary['retry']['passed']}**.",
               f"The [per-poll work bound](poll-work/binding.json) check returned **{summary['poll_work']['passed']}**.",
               "The [poll paths](awaits.json) cover uncancelled invocations under the listed runtime premises.",
@@ -250,6 +252,9 @@ def main():
     retry["negatives"] = check_retry_rejections(driver)
     write(root / "retry/binding.json", retry)
     print("finite retry and child accounting", retry["passed"], retry["wall_seconds"], "seconds")
+    limits = verify_limits(driver, work, retry, retirement, lock, root / "execution-limits", tools)
+    write(root / "execution-limits/binding.json", limits)
+    print("session limits", limits["outcome"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
@@ -274,6 +279,7 @@ def main():
                        "assumptions": wire["assumptions"], "source_correspondence": wire["source_correspondence"],
                        "passed": wire["passed"]},
         "request_paths": requests, "reader_paths": readers, "slot_loops": loops, "slot_layout": layout,
+        "limits": {"outcome": limits["outcome"], "digest": canonical_digest(limits)},
         "retry": {"passed": retry["passed"], "digest": canonical_digest(retry)},
         "retirement": retirement,
         "allocation": scan, "poll_work": {"passed": work["passed"], "digest": canonical_digest(work)},
@@ -403,7 +409,7 @@ def main():
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
-                and retirement["passed"]
+                and retirement["passed"] and limits["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]

@@ -16,6 +16,9 @@ COUNTER = "utils::poll_budget::PollBudget"
 CHARGE = "utils::poll_budget::Charge<'_>"
 BUDGETED = {"fiber", "batch", "pages", "fetch", "retry_schema_agreement"}
 BODIES = {
+    "outer": "client::limits::ExecutionLimits::run",
+    "fetch_next": "client::pager::PagingExecutor::fetch_next_page",
+    "batch_body": "client::session::Session::execute_batch",
     **{k: SESSION + k for k in ("handle_response_side_effects", "handle_set_keyspace_response", "do_use_keyspace",
                                "handle_auto_await_schema_agreement", "await_schema_agreement_with_required_node",
                                "do_refresh_metadata", "retry_schema_agreement", "check_schema_agreement_with_required_node",
@@ -56,6 +59,9 @@ CQL = {
 
 # Reviewed fragments include opaque iterator and CQL bodies. See POLL_WORK.md.
 REVIEW = {
+    "outer": "e425a282bdbf91eab54f53aba6f8674cf51ffa9298d80625872f79c5fc128a2a",
+    "fetch_next": "0ddabc232027206cac2b8fb73fe1059d1b10eedf8732647cd91c29de92d800eb",
+    "batch_body": "662a3ae51d881c0f085d8f3535349db73a8d75f3cdefb629867e138779b3bbe7",
     "handle_response_side_effects": "0796cdd4b8dfb9f1fb412f94791fd0757b270867b0491f28ba75f0616ee26946",
     "handle_set_keyspace_response": "5d118e74b69be18fcb74103916f53997791aa50b17336b6a73cdd524fe79d58d",
     "do_use_keyspace": "23bd5743b5b9cc849650b92b917862cab92aaf371f0c245922a2815575dd1881",
@@ -77,13 +83,13 @@ REVIEW = {
     "spec": "6f03942b2e4ae96253fbf9e4f2cd76dc0a34bdeee6a03ac354178aba2271a2d8",
     "router": "64b41fe1c7f8a9f6d0a9da265fbdd5176798ac5ef7d3e8828bc9c27eddd131e7",
     "single": "ab53fab8f67eaa0b7a745bfffa331f9ee68fc90596bc23dba62861a37da8562d",
-    "batch": "f0ce4bbb5eb92555bc29b19b7fce64fc56c548db1e68f5825896b72ec23e3bf6",
-    "session_batch": "8eee128d0395237d748e8b2bccc621e2dd1c2402a7e900e527e6e2fec4ef2b87",
+    "batch": "cbd3770e3710114801e4dabf56cff68056afa0b4609be0b73fdf4e29a3dd16b9",
+    "session_batch": "7daa7bdc5f91de86aa583b6dcaf4f3cbc9f955df0fe5bd956e8bdec004b2921c",
     "prepare_batch": "a68e3e978c4e92e7b0fc389fb7b6a1a0e9710dc3caaf5a3da9b6bd2dba310b1c",
-    "pages": "e1d70f57994a95f592256204e09ef587a66a9829bf2cd89c2449e2950529675a",
+    "pages": "597326a9f74d6a63c032ec292da26585372b5b69ff5b7974687e774cfc52ec98",
     "fetch": "a7853548097920055f0506748b537d1e9f9d5c25390ef47fb917358406e751fd",
-    "session_page": "846f653dc702cb8aac37ecf06ddd5b81a5ea169f40d71d539183ffdcd428eadc",
-    "single_page": "54a415a226e856e877b34be0041067f277058414f3e15852dbee3be20a7d4f0b",
+    "session_page": "e6237306136a25183006e066637de89caa6fd618a248c63ae7e4849d2bbeef44",
+    "single_page": "bbba652e7eb734762d8569ed0d9899d15eca0477af4d65f6604ccd20dc9f35e3",
     "fill": "71e29a8c217f8b699e85a2ccb86ce76e55c55aac78a284b06ab03c3252df950d",
     "next": "576364d1de2ec18b5d9b25556dc4eba2605130eb812a724ce76d3ed8658be107",
     "response": "0a6fa07c72f3896013dfa869d3da3c215a6d8f1635af359978bfbbc3b3228c6a",
