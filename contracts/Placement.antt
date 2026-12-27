@@ -1,0 +1,287 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, bit_xor
+from native.Bool use eqb, ltb, leb
+from std.Bool use Bool, true, false, false≢true, cond, not, ◌&&◌, ◌||◌
+from std.Path use ◌≡◌, refl
+
+-- Components and host numbers use the same finite sequence type.
+pub data Items : Type 0 where
+  end : Items
+  add : ℕ → Items → Items
+
+abbrev append : Items → Items → Items
+append end ys = ys
+append (add x xs) ys = add x (append xs ys)
+
+abbrev count : Items → ℕ
+count end = zero
+count (add x xs) = suc (count xs)
+
+abbrev component : Items → Items
+component xs = add (count xs / 256) (add (count xs % 256) (append xs (add zero end)))
+
+-- Metadata is sorted by bind index. Place the value at its sequence
+-- index. Reading this cell after the other component was stored must
+-- recover the original value, regardless of bind order.
+abbrev put : (ℕ → Items) → ℕ → Items → ℕ → Items
+put cells i xs j = cond (eqb i j) xs (cells j)
+
+pub ordered : (cells : ℕ → Items) → (a b : Items) →
+  let keys = put (put cells 1 b) zero a in
+  append (component (keys zero)) (component (keys 1)) ≡ append (component a) (component b)
+ordered cells a b = refl
+
+pub offset : (consumed index : ℕ) → consumed ≤ index → consumed + (index - consumed) ≡ index
+offset consumed index h = omega
+
+pub width : (n : ℕ) → n < 65536 → (n / 256 < 256) × (n / 256 * 256 + n % 256 ≡ n)
+width n h = (omega, omega)
+
+-- Word computations are modulo 2^64. Convert to unsigned ring order
+-- only after minimum-token normalization. A short CDC key bypasses it.
+abbrev word : ℕ → ℕ
+word x = x % 18446744073709551616
+abbrev bias : ℕ → ℕ
+bias x = word (x + 9223372036854775808)
+abbrev token : ℕ → ℕ
+token x = cond (eqb x 9223372036854775808) 9223372036854775807 x
+abbrev shard : ℕ → ℕ → ℕ → ℕ
+shard x bits n = word (bias x * 2 ^ bits) * n / 18446744073709551616
+
+abbrev drop : ℕ → Items → Items
+drop zero xs = xs
+drop (suc n) end = end
+drop (suc n) (add x xs) = drop n xs
+abbrev big : ℕ → Items → ℕ
+big zero xs = zero
+big (suc n) end = zero
+big (suc n) (add x xs) = x * 256 ^ n + big n xs
+abbrev cdc : Items → ℕ
+cdc xs = cond (ltb (count xs) 8) 9223372036854775808 (token (big 8 xs))
+
+-- Cassandra's Murmur3 variant sign-extends *tail* bytes only.
+abbrev little : Bool → ℕ → Items → ℕ
+little signed zero xs = zero
+little signed (suc n) end = zero
+little signed (suc n) (add x xs) =
+  bit_xor (cond (signed && leb 128 x) (18446744073709551360 + x) x)
+    (word (little signed n xs * 256))
+
+abbrev rot : ℕ → ℕ → ℕ
+rot x n = word (x * 2 ^ n) + x / 2 ^ (64 - n)
+abbrev first : ℕ → ℕ
+first x = word (rot (word (x * 9782798678568883157)) 31 * 5545529020109919103)
+abbrev second : ℕ → ℕ
+second x = word (rot (word (x * 5545529020109919103)) 33 * 9782798678568883157)
+abbrev shiftXor : ℕ → ℕ
+shiftXor x = bit_xor x (x / 8589934592)
+abbrev mix : ℕ → ℕ
+mix x =
+  let a = word (shiftXor x * 18397679294719823053) in
+  let b = word (shiftXor a * 14181476777654086739) in
+  shiftXor b
+
+abbrev blocks : ℕ → ℕ → ℕ → ℕ → Items → ℕ
+blocks zero len h j xs =
+  let a = bit_xor len (bit_xor h (first (little true 8 xs))) in
+  let b = bit_xor len (bit_xor j (second (little true 8 (drop 8 xs)))) in
+  let k = word (a + b) in
+  token (word (mix k + mix (word (b + k))))
+blocks (suc n) len h j xs =
+  let a = bit_xor h (first (little false 8 xs)) in
+  let b = bit_xor j (second (little false 8 (drop 8 xs))) in
+  let h' = word ((rot a 27 + j) * 5 + 1390208809) in
+  let j' = word ((rot b 31 + h') * 5 + 944331445) in
+  blocks n len h' j' (drop 16 xs)
+
+abbrev murmur : Items → ℕ
+murmur xs = blocks (count xs / 16) (count xs) zero zero xs
+
+abbrev number : Items
+number = add 255 (add 255 (add 255 (add 239 end)))
+abbrev blob : Items
+blob = add 129 (add 129 (add 129 (add 129 (add 129 (add 129 (add 129 (add 129 end)))))))
+abbrev encoded : Items
+encoded =
+  let keys = put (put (λ _. end) 1 blob) zero number in
+  append (component (keys zero)) (component (keys 1))
+abbrev reversed : Items
+reversed = append (component blob) (component number)
+
+pub partition : (murmur encoded ≡ 14082666302932552969) × (cdc encoded ≡ 1407374882439168)
+partition = (refl, refl)
+pub min_token : (token 9223372036854775808 ≡ 9223372036854775807) × (cdc end ≡ 9223372036854775808)
+min_token = (refl, refl)
+pub hint : shard (murmur encoded) 1 7 ≡ 3
+hint = refl
+pub wrong_hint : shard (murmur encoded) zero 7 ≡ 1
+wrong_hint = refl
+
+-- For any finite ring the suffix and prefix make up one lap.
+pub rotation : (n start i : ℕ) → start ≤ n → i < n →
+  (i < n - start → start + i < n) ×
+  (n - start ≤ i → i - (n - start) < start)
+rotation n start i h j = ((λ k. omega), (λ k. omega))
+
+pub inverse : (n start j : ℕ) → start ≤ n → j < n →
+  (start ≤ j → (j - start < n - start) × (start + (j - start) ≡ j)) ×
+  (j < start → (n - start + j < n) × (n - start + j - (n - start) ≡ j))
+inverse n start j h k = ((λ l. (omega, omega)), (λ l. (omega, omega)))
+
+-- The host ring can have several endpoints per host. SimpleStrategy
+-- uses the host ID as its own rack. For NTS, run per DC with a repeat
+-- budget of rf - racks. No repeats are allowed below the rack count.
+abbrev member : ℕ → Items → Bool
+member x end = false
+member x (add y ys) = eqb x y || member x ys
+
+abbrev left : Bool → ℕ → ℕ
+left repeated b = cond repeated (b - 1) b
+
+mod _ (eligible : ℕ → Bool) (rack : ℕ → ℕ) where
+  abbrev take : ℕ → ℕ → Items → Items → Items → Items
+  take zero b hosts racks xs = end
+  take (suc n) b hosts racks end = end
+  take (suc n) b hosts racks (add x xs) =
+    let repeat = member (rack x) racks in
+    cond (eligible x && not (member x hosts) && (not repeat || ltb zero b))
+      (add x (take n (left repeat b) (add x hosts) (add (rack x) racks) xs))
+      (take (suc n) b hosts racks xs)
+
+  pub data Valid : ℕ → ℕ → Items → Items → Items → Type 0 where
+    empty : {n b : ℕ} → {hosts racks : Items} → Valid n b hosts racks end
+    accepted : {n b x : ℕ} → {hosts racks ys : Items} →
+      eligible x ≡ true → member x hosts ≡ false →
+      (member (rack x) racks ≡ true → zero < b) →
+      Valid n (left (member (rack x) racks) b) (add x hosts) (add (rack x) racks) ys →
+      Valid (suc n) b hosts racks (add x ys)
+
+  branch : {n b : ℕ} → {hosts racks ys zs : Items} → (yes : Bool) →
+    (yes ≡ true → Valid n b hosts racks ys) → Valid n b hosts racks zs →
+    Valid n b hosts racks (cond yes ys zs)
+  branch true k v = k refl
+  branch false k v = v
+
+  guards : (a seen repeat : Bool) → (b : ℕ) →
+    (a && not seen && (not repeat || ltb zero b)) ≡ true →
+    (a ≡ true) × (seen ≡ false) × (repeat ≡ true → zero < b)
+  guards false seen repeat b h = absurd (false≢true h)
+  guards true true repeat b h = absurd (false≢true h)
+  guards true false false b h = (refl, refl, λ p. absurd (false≢true p))
+  guards true false true zero h = absurd (false≢true h)
+  guards true false true (suc b) h = (refl, refl, λ p. omega)
+
+  pub selection : (n b : ℕ) → (hosts racks xs : Items) →
+    Valid n b hosts racks (take n b hosts racks xs)
+  selection zero b hosts racks xs = empty
+  selection (suc n) b hosts racks end = empty
+  selection (suc n) b hosts racks (add x xs) =
+    let repeat = member (rack x) racks in
+    branch (eligible x && not (member x hosts) && (not repeat || ltb zero b))
+      (λ h. let ok = guards (eligible x) (member x hosts) repeat b h in
+        accepted ok.0 ok.1 ok.2
+          (selection n (left repeat b) (add x hosts) (add (rack x) racks) xs))
+      (selection (suc n) b hosts racks xs)
+
+  pub capacity : {n b : ℕ} → {hosts racks ys : Items} →
+    Valid n b hosts racks ys → count ys ≤ n
+  capacity empty = omega
+  capacity (accepted h i j xs) = omega (capacity xs)
+
+-- Snapshot of the stable test. Endpoints are in biased signed order.
+-- The final B vnode makes a reversed composite key choose B instead of A.
+pub data Ring : Type 0 where
+  stop : Ring
+  at : ℕ → ℕ → Ring → Ring
+abbrev names : Ring → Items
+names stop = end
+names (at t x rest) = add x (names rest)
+abbrev lap : ℕ → Ring → Items → Items
+lap k stop prefix = prefix
+lap k (at t x rest) prefix = cond (ltb t k)
+  (lap k rest (append prefix (add x end))) (append (add x (names rest)) prefix)
+abbrev snapshot : Ring
+snapshot = at 4859294266077777161 1 (at (bias 1) 2 (at (bias 2) 5
+  (at (bias 3) 6 (at (bias 4) 3 (at (bias 5) 4 (at (bias 6) 7
+  (at (bias 9223372036854775807) 2 stop)))))))
+abbrev local : ℕ → Bool
+local h = leb h 3 || eqb h 7
+abbrev location : ℕ → ℕ
+location h = cond (leb 6 h) 2 1
+abbrev route : ℕ → Items
+route t = lap (bias t) snapshot end
+abbrev dc : Bool → ℕ → Items → Items
+dc eu rf xs = take (λ h. cond eu (local h) (not (local h))) location rf (rf - 2) end end xs
+abbrev unique : (ℕ → Bool) → Items → Items
+unique ok xs = take ok (λ h. h) (count xs) zero end end xs
+abbrev orderedOwners : ℕ → ℕ → Items → Items
+orderedOwners eu us xs =
+  let owners = append (dc true eu xs) (dc false us xs) in
+  unique (λ h. member h owners) xs
+
+-- Local LWT, no preferred rack, no latency penalty. The connected
+-- nodes are visited in one of the rotations of A B C G.
+abbrev plan : Bool → Items → Items → Items
+plan failover owners rotation = unique (λ h. local h || failover) (append owners rotation)
+abbrev owners : Items
+owners = orderedOwners 2 2 (route (murmur encoded))
+abbrev fallback : Items
+fallback = add 1 (add 2 (add 3 (add 7 end)))
+
+pub placement : (owners ≡ add 1 (add 5 (add 6 (add 7 end)))) ×
+  (plan false owners fallback ≡ add 1 (add 7 (add 2 (add 3 end))))
+placement = (refl, refl)
+pub reverse_order : (murmur reversed ≡ 8115108661632856378) ×
+  (plan false (orderedOwners 2 2 (route (murmur reversed))) fallback ≡
+    add 2 (add 7 (add 1 (add 3 end))))
+reverse_order = (refl, refl)
+pub bypass_locality : member 5 (plan true owners fallback) ≡ true
+bypass_locality = refl
+pub zero_factor : orderedOwners zero 2 (route (murmur encoded)) ≡ add 5 (add 6 end)
+zero_factor = refl
+pub excess_repeat : take local location 2 1 end end (route (murmur encoded)) ≡ add 1 (add 2 end)
+excess_repeat = refl
+pub no_targets : unique (λ _. false) (append owners fallback) ≡ end
+no_targets = refl
+pub wrap : lap 6 (at 1 7 (at 5 2 stop)) end ≡ add 7 (add 2 end)
+wrap = refl
+pub equal_endpoint : lap 1 (at 1 7 (at 1 2 stop)) end ≡ add 7 (add 2 end)
+equal_endpoint = refl
+
+-- An occurrence in any of the fallback buckets can be identified by
+-- its position. Rotation and latency partitioning can change positions,
+-- but are only allowed to move surviving occurrences. Known shard pairs
+-- are distinct candidates, even when they are on the same host.
+pub data Bucket : Type 0 where
+  replica node last : Bucket
+
+abbrev rule : Bucket → Bool → Bool → Bool → Bool
+rule replica enabled alive owner = enabled && alive && owner
+rule node enabled alive owner = enabled && alive
+rule last enabled alive owner = enabled
+
+abbrev legal : Bool → (ℕ → Bool) → (ℕ → Bucket) → (ℕ → Bool) → (ℕ → Bool) → (ℕ → Bool) → ℕ → Bool
+legal allow near bucket enabled alive owner i =
+  (near i || allow) && rule (bucket i) (enabled i) (alive i) (owner i)
+
+pub eligible : (allow : Bool) → (near : ℕ → Bool) → (bucket : ℕ → Bucket) →
+  (enabled alive owner : ℕ → Bool) → (candidates : Items) →
+  let ok = legal allow near bucket enabled alive owner in
+  Valid ok (λ x. x) (count candidates) zero end end (unique ok candidates)
+eligible allow near bucket enabled alive owner candidates =
+  selection (legal allow near bucket enabled alive owner) (λ x. x) (count candidates) zero end end candidates
+
+pub disabled : (b : Bucket) → (alive owner : Bool) → rule b false alive owner ≡ false
+disabled replica alive owner = refl
+disabled node alive owner = refl
+disabled last alive owner = refl
+
+pub skip_endpoint : lap 2 (at 1 7 (at 2 3 stop)) end ≡ add 3 (add 7 end)
+skip_endpoint = refl
+pub too_wide : (65536 / 256 < 256) → false ≡ true
+too_wide h = absurd omega
+pub bad_offset : (2 + (1 - 2) ≡ 1) → false ≡ true
+bad_offset h = absurd omega
+pub no_normalization : bias 9223372036854775808 ≡ zero
+no_normalization = refl
+pub unchecked : unique (λ _. true) (add 5 end) ≡ add 5 end
+unchecked = refl
