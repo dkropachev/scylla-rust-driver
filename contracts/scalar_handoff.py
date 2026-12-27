@@ -219,3 +219,4 @@ def complete(base, driver, profile, specs, results, evidence, scope):
                      ordinary=units[key]["unit_fingerprint"], compiler=source["def_hash"],
                      source=binding["freshness"]["source_fingerprint"],
                      mir_body=binding["freshness"]["ir_fingerprint"], calls=calls)
+    return units

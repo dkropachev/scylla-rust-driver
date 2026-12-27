@@ -14,7 +14,7 @@ from handoff_sources import SELECTED, SERIAL, serial_law, sources
 from operation_ledger import CAUSES, reconcile
 from public_api import ROOT, check_bindings
 from scalar_handoff import complete
-from test_handoff import controls, serial_control
+from test_handoff import controls, scalar_controls, serial_control
 
 
 def read(path):
@@ -80,8 +80,8 @@ def annotated(base, summary, profile, specs, driver):
                 evidence[key][0].update(serial_law(specs["roots"][key], binding["source_receipt"], binding["contract"]))
     require(rows.keys() == evidence.keys() and any("covers" in c[0] for c in evidence.values()),
             "missing ordinary scalar proof")
-    complete(base, driver, profile, specs, results, evidence, summary["scope"])
-    return evidence
+    units = complete(base, driver, profile, specs, results, evidence, summary["scope"])
+    return evidence, scalar_controls(profile, specs, results, evidence, units, summary["scope"])
 
 
 def dependencies(base, revision):
@@ -166,7 +166,7 @@ def verify_prepared(base, output, profile, specs, revision, validate):
     trace["controls"] = controls(profile, trace, bindings, raw, agree)
     retain(output / "source.json", trace, validate)
     reports = verify(output, modules(base, bindings), validate)
-    evidence = annotated(base, summary, profile, specs, driver)
+    evidence, scalar_negatives = annotated(base, summary, profile, specs, driver)
     laws = {}
     for project, claims in (("handoff", SAFETY), ("progress", TEMPORAL)):
         for theorem, (conclusion, premise, _, _) in claims.items():
@@ -185,7 +185,7 @@ def verify_prepared(base, output, profile, specs, revision, validate):
         evidence[key] = [dict(property=name, outcome="conditional", source=canonical_digest(trace)) for name in names]
     return evidence, dict(properties=laws, dependencies=links, source=canonical_digest(trace),
                           source_correspondence="selected normal MIR, suspension and destruction paths",
-                          full_rust_refinement="unproved", rejected=trace["controls"])
+                          full_rust_refinement="unproved", rejected=trace["controls"], rejected_scalars=scalar_negatives)
 
 
 def run(base, all_features, validate):
