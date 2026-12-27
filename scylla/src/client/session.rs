@@ -2159,7 +2159,7 @@ impl Session {
     /// Returns:
     /// - `Ok(PreparedStatement)`, if preparation succeeded on at least one connection;
     /// - `Err(PrepareError)`, if no connection is working or preparation failed on all attempted connections.
-    // TODO: There are no timeouts here. So, just one stuck node freezes the driver here, potentially indefinitely long.
+    // With no outer duration, one stuck node can keep the join pending indefinitely.
     // Also, what the driver requires to get from the cluster is the prepared statement metadata.
     // It suffices that it gets only one copy of it, just from one success response. Therefore, it's a possible
     // optimisation that the function only waits for one preparation to finish successfully, and then it returns.

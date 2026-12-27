@@ -364,9 +364,8 @@ impl PagingExecutor {
             request_kind: RequestPaging::Automatic,
         };
 
-        // Adapt the paging-aware `page_query` to the two-argument closure
-        // expected by the execution core, injecting the current paging state
-        // and normalizing error responses.
+        // Pass the page state and the shared attempt budget to the page query.
+        // Normalize error responses for the execution core.
         let run_request_once = move |connection: Arc<Connection>,
                                      consistency: Consistency,
                                      attempts: AttemptBudget| async move {

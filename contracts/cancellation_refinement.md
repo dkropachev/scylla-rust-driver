@@ -110,7 +110,7 @@ unanswered request can remain reserved for the life of its connection.
 An enabled `ConnectionConfig::orphan_lifetime` adds an independent
 monitor. Both control and regular connections forward this option. This
 claim starts with the connection configuration. Session policy selection
-belongs to the [execution limits work](https://github.com/dkropachev/cpp-contracts/issues/168).
+belongs to the [execution limits check](EXECUTION_LIMITS.md).
 
 The lifetime starts when the destructor records the cancellation under
 the tracker lock. It includes time waiting to write a queued frame.

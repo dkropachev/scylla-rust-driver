@@ -550,7 +550,8 @@ impl<'a, F> Request<'a, F> {
     /// Iterates the execution plan, picking a connection for each target and attempt,
     /// running the attempt and consulting the retry policy on failure.
     ///
-    /// Returns `None` only if the plan was empty.
+    /// Returns `None` when the fiber cannot start its first attempt,
+    /// either because the plan is empty or the shared budget is exhausted.
     async fn run_request_speculative_fiber<Target, QueryFut>(
         &self,
         request_plan: impl Iterator<Item = Target>,

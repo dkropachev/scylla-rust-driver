@@ -16,14 +16,18 @@ pub struct ExecutionLimits {
     /// separate from retrying a request. Each page gets a new budget.
     ///
     /// When a retry cannot start, the fiber returns its last error. A new
-    /// speculative fiber without credit does no work. Other admitted fibers
-    /// can still complete under the usual speculative selection rules.
+    /// speculative fiber without credit sends nothing. It can still run
+    /// history callbacks and consume a plan item before checking credit.
+    /// Other admitted fibers can still complete under the usual selection rules.
     pub max_retries: Option<u32>,
 
     /// Outer timeout for query, execute, batch, prepare, prepare_batch and
     /// use_keyspace, from the first poll before admission through result
     /// processing. For automatic paging, this covers pager construction and
     /// separately each subsequent fetch, excluding channel delivery.
+    /// For `CachingSession`, each underlying `Session` call gets a new
+    /// interval. Cache lookup is outside it, and a miss can require a
+    /// separate preparation before execution.
     ///
     /// Statement and profile timeouts still apply inside this interval. The
     /// operation gets a poll first, even for zero. A ready result wins a tie.
