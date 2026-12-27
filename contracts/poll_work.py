@@ -72,7 +72,7 @@ REVIEW = {
     "check_schema_agreement_with_required_node": "de47a0605a7ab9da40215ae75fb79fcc23182370ed5589545a26b2735d2c0e7b",
     "read_node_schema_version": "07b4abbcbaa211ff0b42101069bcf2e001d9db7246113f9fcc10984169a11b95",
     "fetch_connection_schema_version": "b7bcb09bf2f8700a78dac0eebaa3a59ecce2b730b8a08b7520ac46341e14a736",
-    "cluster_keyspace": "6bb4992fec24df3b183dd29068a585886f1051d117d9ac6da55898a4c7b749d2",
+    "cluster_keyspace": "7fabc579b6fbc3bfbf10fdee39996462353cbff98efeb52d0fe0496047ee8a8f",
     "cluster_refresh": "baf7ca1cf61bb1797d2ee0dad0adf8ec7a61336f4c1ad852421db4fe1d6b0e25",
     "pools": "ffb1f6b33a8f046585476a11d82fd63be88178bdedd82b12374d462d7428b37b",
     "internal_query": "550b0f353d0ba8c9b3f47d5277224564ad95369221e55ea30ec5eab0f5d05345",
@@ -94,11 +94,11 @@ REVIEW = {
     "next": "576364d1de2ec18b5d9b25556dc4eba2605130eb812a724ce76d3ed8658be107",
     "response": "0a6fa07c72f3896013dfa869d3da3c215a6d8f1635af359978bfbbc3b3228c6a",
     "cancel": "fc9108617353628a5ab9265e49737d8ca038bddb6e68be2d81e13ff0cc6c14ea",
-    "serialize": "511ab7c4c28f1e4c2d7367917c12c268a8bc57f7c68239dd2d97394f4a7cec67",
+    "serialize": "b8b29ccb2a0842b5c6c78a3b55fce21d01184c105a1476c6a750280de4c5460d",
     "collect": "44028b87bd6ef544fadc944a3f89da70381a96ebf69eb2ad4c00be2d11b282da",
 }
 SERIALIZATION = {
-    "make": "abe5dbb93c7b83128e23d96d94dea51a3f19797dab81cbfd4a1bd470544ca1a6",
+    "make": "b3a551fe39cb7f8596cde94d80220f9d7c5d8b6ebd20886e3f84ad6477c51ef7",
     "parameters": "d4fe5ad3d8f0f6299a4d5959686863263e8ff886aa66733a6fb6cef6fcac49f9",
     "rows": "49ee0cf4e77433666408cb71143d8f9ae75aa0583ae4f548c16f1545f9b407b4",
     "query": "472e8da4a410655991e04a215e73c7e89f5e6f5f5fe1f823dc842884481cbff1",

@@ -53,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU64;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{
     cmp::Ordering,
@@ -138,6 +138,10 @@ struct RouterHandle {
     /// already hold, so the hint needs no extra plumbing through
     /// `HostConnectionConfig` or `router()`.
     keepalive_hint: Notify,
+
+    // Empty until STARTUP selects a supported algorithm. Response waiters
+    // and the already running event reader must see the same choice.
+    compression: OnceLock<Compression>,
 }
 
 /// The part of [`HostConnectionConfig`] that the router uses.
@@ -147,7 +151,6 @@ struct RouterConfig {
     keepalive_timeout: Option<Duration>,
     orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
-    compression: Option<Compression>,
 }
 
 impl RouterConfig {
@@ -161,7 +164,6 @@ impl RouterConfig {
                 .event_sender
                 .as_ref()
                 .map(|(sender, _)| sender.clone()),
-            compression: config.compression,
         }
     }
 }
@@ -653,6 +655,7 @@ impl Connection {
             submit_channel: sender,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: OnceLock::new(),
         });
 
         let _worker_handle = Self::run_router(
@@ -845,9 +848,19 @@ impl Connection {
             });
         }
 
+        // The statement ID need not include the schema. Reusing bytes
+        // serialized before a type or marker change can silently misbind.
+        if !raw_prepared.matches_bindings(previous_prepared) {
+            return Err(RequestAttemptError::RepreparedMetadataChanged);
+        }
+
         let response = raw_prepared.into_response();
 
         if response.result_metadata.id().is_none() {
+            // Without metadata IDs the server cannot correct stale cached
+            // columns on the retry. Replace even with empty metadata so the
+            // retry requests fresh columns when PREPARE supplies none.
+            previous_prepared.update_current_result_metadata(Arc::new(response.result_metadata));
             return Ok(());
         }
 
@@ -877,6 +890,27 @@ impl Connection {
         Ok(())
     }
 
+    // While a provider is running there can be no pending wire request
+    // to observe a lost connection. Keep the router failure subscribed
+    // through the final callback, and return the receiver to the caller
+    // on success. Dropping the losing future cancels its pending work.
+    async fn authenticate_while_live(
+        &mut self,
+        authenticate: &Authenticate,
+        failure: &mut ErrorReceiver,
+    ) -> Result<(), ConnectionError> {
+        use futures::future::{Either, select};
+
+        let exchange = std::pin::pin!(self.perform_authenticate(authenticate));
+        match select(failure, exchange).await {
+            Either::Left((Ok(error), _)) => Err(error),
+            Either::Left((Err(_), _)) => Err(ConnectionError::BrokenConnection(
+                BrokenConnectionErrorKind::ChannelError.into(),
+            )),
+            Either::Right((result, _)) => result.map_err(ConnectionError::from),
+        }
+    }
+
     async fn perform_authenticate(
         &mut self,
         authenticate: &Authenticate,
@@ -892,7 +926,11 @@ impl Connection {
                 let (mut response, mut auth_session) = authenticator_provider
                     .start_authentication_session(authenticator)
                     .await
-                    .map_err(|e| err(ConnectionSetupRequestErrorKind::StartAuthSessionError(e)))?;
+                    .map_err(|_| {
+                        err(ConnectionSetupRequestErrorKind::StartAuthSessionError(
+                            "[redacted]".into(),
+                        ))
+                    })?;
 
                 loop {
                     match self.authenticate_response(response).await? {
@@ -900,10 +938,10 @@ impl Connection {
                             response = auth_session
                                 .evaluate_challenge(challenge.authenticate_message.as_deref())
                                 .await
-                                .map_err(|e| {
+                                .map_err(|_| {
                                     err(
                                         ConnectionSetupRequestErrorKind::AuthChallengeEvaluationError(
-                                            e,
+                                            "[redacted]".into(),
                                         ),
                                     )
                                 })?;
@@ -912,8 +950,10 @@ impl Connection {
                             auth_session
                                 .success(success.success_message.as_deref())
                                 .await
-                                .map_err(|e| {
-                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(e))
+                                .map_err(|_| {
+                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(
+                                        "[redacted]".into(),
+                                    ))
                                 })?;
                             break;
                         }
@@ -926,6 +966,38 @@ impl Connection {
         Ok(())
     }
 
+    // Neither the free-form reason nor additional fields of unexpected DB
+    // errors are safe to include in a diagnostic after sending credentials.
+    fn redacted_setup_error(&self, error: DbError) -> ConnectionSetupRequestErrorKind {
+        let error = match error {
+            DbError::AuthenticationError
+            | DbError::Unauthorized
+            | DbError::ServerError
+            | DbError::ProtocolError
+            | DbError::Overloaded => error,
+            _ => DbError::Other(error.code(&self.features.protocol_features)),
+        };
+        ConnectionSetupRequestErrorKind::DbError(error, "[redacted]".into())
+    }
+
+    // AUTH_RESPONSE and the subsequent REGISTER can receive echoed
+    // credentials even in warning extensions or on unexpected opcodes.
+    async fn send_sensitive_request(
+        &self,
+        request: &impl SerializableRequest,
+        compress: bool,
+    ) -> Result<QueryResponse, InternalRequestError> {
+        let request = self.serialize_request(request, compress, false)?;
+        let task_response = self.router_handle.send_request(request).await?;
+        Ok(Self::decode_response(
+            task_response,
+            self.router_handle.compression.get().copied(),
+            &self.features.protocol_features,
+            None,
+            false,
+        )?)
+    }
+
     async fn authenticate_response(
         &self,
         response: Option<Vec<u8>>,
@@ -935,7 +1007,7 @@ impl Connection {
         };
 
         let req_result = self
-            .send_request(&request::AuthResponse { response }, false, false, None)
+            .send_sensitive_request(&request::AuthResponse { response }, false)
             .await;
 
         // Extract non-error response to AUTH_RESPONSE request and tidy up errors.
@@ -947,8 +1019,8 @@ impl Connection {
                 Response::AuthChallenge(auth_challenge) => {
                     NonErrorAuthResponse::AuthChallenge(auth_challenge)
                 }
-                Response::Error(Error { error, reason }) => {
-                    return Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)));
+                Response::Error(Error { error, .. }) => {
+                    return Err(err(self.redacted_setup_error(error)));
                 }
                 _ => {
                     return Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
@@ -1259,8 +1331,11 @@ impl Connection {
                 else {
                     return Ok(query_response);
                 };
-                // Preserve the server error after one retry or when the shared budget runs out.
-                if reprepared || !args.attempts.admit() {
+                // An unrelated ID cannot authorize replay of this statement.
+                if statement_id != prepared_statement.get_id()
+                    || reprepared
+                    || !args.attempts.admit()
+                {
                     return Ok(query_response);
                 }
                 debug!(
@@ -1544,12 +1619,10 @@ impl Connection {
         };
 
         // Extract the response and tidy up the errors.
-        match self.send_request(&register_frame, true, false, None).await {
+        match self.send_sensitive_request(&register_frame, true).await {
             Ok(r) => match r.response {
                 Response::Ready => Ok(()),
-                Response::Error(Error { error, reason }) => {
-                    Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)))
-                }
+                Response::Error(Error { error, .. }) => Err(err(self.redacted_setup_error(error))),
                 _ => Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
                     r.response.to_response_kind(),
                 ))),
@@ -1591,7 +1664,7 @@ impl Connection {
         tracing: bool,
     ) -> Result<SerializedRequest, CqlRequestSerializationError> {
         let compression = if compress {
-            self.config.compression
+            self.router_handle.compression.get().copied()
         } else {
             None
         };
@@ -1605,7 +1678,7 @@ impl Connection {
     ) -> Result<QueryResponse, InternalRequestError> {
         let response = Self::parse_response(
             task_response,
-            self.config.compression,
+            self.router_handle.compression.get().copied(),
             &self.features.protocol_features,
             cached_metadata,
         )?;
@@ -1619,19 +1692,30 @@ impl Connection {
         features: &ProtocolFeatures,
         cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
     ) -> Result<QueryResponse, ResponseParseError> {
+        Self::decode_response(task_response, compression, features, cached_metadata, true)
+    }
+
+    fn decode_response(
+        task_response: TaskResponse,
+        compression: Option<Compression>,
+        features: &ProtocolFeatures,
+        cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
+        log_warnings: bool,
+    ) -> Result<QueryResponse, ResponseParseError> {
         let body_with_ext = frame::parse_response_body_extensions(
             task_response.params.flags,
             compression,
             task_response.body,
         )?;
 
-        for warn_description in &body_with_ext.warnings {
-            warn!(
-                warning = warn_description.as_str(),
-                "Response from the database contains a warning",
-            );
+        if log_warnings {
+            for warn_description in &body_with_ext.warnings {
+                warn!(
+                    warning = warn_description.as_str(),
+                    "Response from the database contains a warning",
+                );
+            }
         }
-
         let response = Response::deserialize(
             features,
             task_response.opcode,
@@ -1750,7 +1834,7 @@ impl Connection {
             BufReader::with_capacity(8192, read_half),
             streams,
             config.event_sender,
-            config.compression,
+            &guard.router_handle.compression,
         );
         let w = Self::writer(
             BufWriter::with_capacity(8192, write_half),
@@ -1784,7 +1868,7 @@ impl Connection {
         mut read_half: impl AsyncRead + Unpin,
         streams: &StreamSlots,
         event_sender: Option<mpsc::Sender<Event>>,
-        compression: Option<Compression>,
+        compression: &OnceLock<Compression>,
     ) -> Result<(), BrokenConnectionError> {
         loop {
             let (params, opcode, body) = frame::read_response_frame(&mut read_half)
@@ -1805,7 +1889,7 @@ impl Connection {
                 }
                 Ordering::Equal => {
                     if let Some(event_sender) = event_sender.as_ref() {
-                        Self::handle_event(response, compression, event_sender)
+                        Self::handle_event(response, compression.get().copied(), event_sender)
                             .await
                             .map_err(BrokenConnectionErrorKind::CqlEventHandlingError)?
                     }
@@ -2026,7 +2110,7 @@ impl Connection {
             Ok(r) => match r.response {
                 Response::Event(event) => event,
                 _ => {
-                    error!("Expected to receive Event response, got {:?}", r.response);
+                    error!("Expected to receive Event response");
                     return Err(CqlEventHandlingError::UnexpectedResponse(
                         r.response.to_response_kind(),
                     ));
@@ -2115,6 +2199,14 @@ impl Connection {
     /// consume the notification.
     pub(crate) fn trigger_keepalive(&self) {
         self.router_handle.keepalive_hint.notify_one();
+    }
+
+    /// The first error published by the router or its drop guard.
+    pub(super) fn closed_error(&self) -> Option<ConnectionError> {
+        self.router_handle
+            .streams
+            .closed_error()
+            .map(ConnectionError::BrokenConnection)
     }
 
     /// Passes the tablet info carried by the response, if any, to the tablet
@@ -2224,7 +2316,7 @@ pub(crate) async fn open_connection(
     let addr = maybe_translated_addr(endpoint, config.address_translator.as_deref()).await?;
 
     /* Setup connection on TCP level and prepare for sending/receiving CQL frames. */
-    let (mut connection, error_receiver) =
+    let (mut connection, mut error_receiver) =
         Connection::new(addr, source_port, config.clone()).await?;
 
     /* Perform OPTIONS/SUPPORTED/STARTUP handshake. */
@@ -2343,8 +2435,12 @@ pub(crate) async fn open_connection(
     if let Some(compression) = &config.compression {
         let compression_str = compression.as_str();
         if supported_compression.iter().any(|c| c == compression_str) {
-            // Compression is reported to be supported by the server,
-            // request it from the server
+            // STARTUP itself is plain but its reply may already be compressed.
+            connection
+                .router_handle
+                .compression
+                .set(*compression)
+                .expect("compression selected once per connection");
             options.insert(
                 Cow::Borrowed(options::COMPRESSION),
                 Cow::Borrowed(compression_str),
@@ -2355,7 +2451,6 @@ pub(crate) async fn open_connection(
                 "Requested compression <{}> is not supported by the cluster. Falling back to no compression",
                 compression_str
             );
-            connection.config.compression = None;
         }
     }
 
@@ -2364,7 +2459,9 @@ pub(crate) async fn open_connection(
     match startup_result {
         NonErrorStartupResponse::Ready => {}
         NonErrorStartupResponse::Authenticate(authenticate) => {
-            connection.perform_authenticate(&authenticate).await?;
+            connection
+                .authenticate_while_live(&authenticate, &mut error_receiver)
+                .await?;
         }
     }
 
@@ -2373,6 +2470,19 @@ pub(crate) async fn open_connection(
         connection.register(event_types.clone()).await?;
     }
 
+    finish_setup(connection, error_receiver)
+}
+
+// The router can publish failure during the last callback poll, after
+// select polled the receiver. Check the first failure immediately before
+// handoff. Later failures still travel through the returned receiver.
+fn finish_setup(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+) -> Result<(Connection, ErrorReceiver), ConnectionError> {
+    if let Some(error) = connection.router_handle.streams.closed_error() {
+        return Err(ConnectionError::BrokenConnection(error));
+    }
     Ok((connection, error_receiver))
 }
 
@@ -3732,4 +3842,8 @@ mod test_support {
 }
 
 #[cfg(test)]
+mod query_tests;
+#[cfg(test)]
 mod reader_tests;
+#[cfg(test)]
+mod setup_tests;

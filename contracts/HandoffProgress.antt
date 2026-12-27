@@ -1,0 +1,35 @@
+pub mod Temporal
+pub mod PageProgress
+pub mod SessionProgress
+from progress.Temporal use Leads, Choice
+from progress.PageProgress use cleanup
+from progress.SessionProgress use Remaining, release, graceful, forced
+from Prim.Native.Nat use ℕ, zero, suc
+
+-- Index execution by remaining guards. A terminal worker releases its
+-- guard before sending a result into a possibly full channel. A racing
+-- cancellation can register an orphan without waiting for a reply.
+pub drain : (closed stopping joined : ℕ → Type 0) →
+  (guard reply failed dropped abort race orphan workers jobs : ℕ → ℕ → Type 0) →
+  Leads closed (Remaining guard) →
+  ((n : ℕ) → Leads (guard (suc n)) (Choice (Choice (reply n) (failed n)) (dropped n))) →
+  ((n : ℕ) → Leads (reply n) (guard n)) →
+  ((n : ℕ) → Leads (failed n) (guard n)) →
+  ((n : ℕ) → Leads (dropped n) (Choice (abort n) (race n))) →
+  ((n : ℕ) → Leads (race n) (guard n)) →
+  ((n : ℕ) → Leads (abort n) (Choice (guard n) (orphan n))) →
+  ((n : ℕ) → Leads (orphan n) (guard n)) →
+  Leads (guard zero) stopping →
+  Leads stopping (Remaining workers) →
+  ((n : ℕ) → Leads (workers (suc n)) (workers n)) →
+  Leads (workers zero) (Remaining jobs) →
+  ((n : ℕ) → Leads (jobs (suc n)) (jobs n)) →
+  Leads (jobs zero) joined → Leads closed joined
+drain closed stopping joined guard reply failed dropped abort race orphan workers jobs
+    snapshot settle success failure schedule finish cancel unlock idle stop destroy frozen returned notify =
+  graceful closed guard stopping joined snapshot
+    (λ n. release (guard (suc n)) (reply n) (failed n) (dropped n) (guard n)
+      (settle n) (success n) (failure n)
+      (cleanup (dropped n) (abort n) (race n) (guard n) (orphan n)
+        (schedule n) (finish n) (cancel n) (unlock n))) idle
+    (forced stopping workers jobs joined stop destroy frozen returned notify)

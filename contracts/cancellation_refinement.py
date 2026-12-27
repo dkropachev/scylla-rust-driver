@@ -144,20 +144,21 @@ def _storage(units):
             yield path["events"]
 
     channel = ("call", "tokio", "tokio::sync::mpsc::channel", ("usize", 1024))
-    handle = ("construct", NET + "RouterHandle", "RouterHandle", at(result(0), 0), result(4), result(5))
+    handle = ("construct", NET + "RouterHandle", "RouterHandle", at(result(0), 0), result(4), result(5), result(6))
     spawned = False
     for events in paths("connection"):
         require(events[0] == channel and events[4] == ("call", "scylla", MODULE + "StreamSlots::new")
-                and events[8] == ("call", "alloc", "std::sync::Arc::<T>::new", handle)
-                and events[9] == ("call", "core", "std::clone::Clone::clone", ("ref", at(SELF, 2)))
-                and events[10] == ("call", "core", "std::clone::Clone::clone", ("ref", result(8)))
-                and events[11] == ("call", "scylla", EXTRA["run"], result(9), at(SELF, 0),
-                                  at(result(0), 1), at(result(2), 0), result(10), at(SELF, 1)),
+                and events[6] == ("call", "std", "std::sync::OnceLock::<T>::new")
+                and events[10] == ("call", "alloc", "std::sync::Arc::<T>::new", handle)
+                and events[11] == ("call", "core", "std::clone::Clone::clone", ("ref", at(SELF, 2)))
+                and events[12] == ("call", "core", "std::clone::Clone::clone", ("ref", result(10)))
+                and events[13] == ("call", "scylla", EXTRA["run"], result(11), at(SELF, 0),
+                                  at(result(0), 1), at(result(2), 0), result(12), at(SELF, 1)),
                 "router and connection use different storage")
         if events[-1][0] == "return" and events[-1][1][:3] == ("construct", "std::result::Result", "Ok"):
             connection = events[-1][1][3][1]
             require(connection[:3] == ("construct", NET + "Connection", "Connection")
-                    and connection[-1] == result(8), "connection lost the original Arc")
+                    and connection[-1] == result(10), "connection lost the original Arc")
             spawned = True
     require(spawned, "no successful connection construction")
     # In the ordinary profile the successful run_router path passes all

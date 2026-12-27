@@ -1,0 +1,276 @@
+-- One transcript for an attempted connection. Outcomes are values observed
+-- at the boundary of the router, decoder, TLS backend or external callback.
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.Path use ◌≡◌, refl, ap, ap₂, ◌∙◌
+
+pub data Check : Type 0 where
+  passed pending denied : Check
+
+pub data Exit : Type 0 where
+  completed rejected paused repeat : Exit
+
+pub data Checks : Type 0 where
+  end : Checks
+  gate : Check → Checks → Checks
+
+abbrev proceed : Check → Exit → Exit
+proceed denied next = rejected
+proceed pending next = paused
+proceed passed next = next
+
+abbrev run : Checks → Bool → Exit
+run end looping = cond looping repeat completed
+run (gate g rest) looping = proceed g (run rest looping)
+
+abbrev ok : Exit → Bool
+ok completed = true
+ok rejected = false
+ok paused = false
+ok repeat = false
+
+abbrev accepted : Check → Bool
+accepted passed = true
+accepted denied = false
+accepted pending = false
+
+abbrev every : Checks → Bool
+every end = true
+every (gate g rest) = accepted g && every rest
+
+pub only_passed : (xs : Checks) → ok (run xs false) ≡ every xs
+only_passed end = refl
+only_passed (gate passed xs) = only_passed xs
+only_passed (gate denied xs) = refl
+only_passed (gate pending xs) = refl
+
+-- Each normal MIR continuation ending at a connection constructor,
+-- callback backedge, suspension, residual return or handoff is checked
+-- against the same interpreter. Equivalent gate sequences are deduplicated.
+pub data Rows : Type 0 where
+  empty : Rows
+  path : Checks → Bool → Exit → Rows → Rows
+
+abbrev same : Exit → Exit → Bool
+same paused paused = true
+same rejected rejected = true
+same completed completed = true
+same repeat repeat = true
+same _ _ = false
+
+abbrev conforms : Rows → Bool
+conforms empty = true
+conforms (path xs loop result rest) = same (run xs loop) result && conforms rest
+
+-- MIR ROWS
+
+pub continuations : conforms observed ≡ true
+continuations = refl
+
+-- Challenge carries the server observation and the provider's evaluation.
+-- Only AUTH_SUCCESS selects the final callback. A READY frame in this loop
+-- is a wire error, independently of what the provider would return.
+pub data Dialogue : Type 0 where
+  challenge : Check → Dialogue → Dialogue
+  success : Check → Dialogue
+  unexpected silent : Dialogue
+
+abbrev exchange : Dialogue → Exit
+exchange (challenge evaluation rest) = proceed evaluation (exchange rest)
+exchange (success confirm) = proceed confirm completed
+exchange unexpected = rejected
+exchange silent = paused
+
+abbrev confirmed : Dialogue → Bool
+confirmed (challenge verdict xs) = accepted verdict && confirmed xs
+confirmed (success verdict) = accepted verdict
+confirmed unexpected = false
+confirmed silent = false
+
+pub all_rounds : (xs : Dialogue) → ok (exchange xs) ≡ confirmed xs
+all_rounds (challenge passed rest) = all_rounds rest
+all_rounds (challenge pending rest) = refl
+all_rounds (challenge denied rest) = refl
+all_rounds (success passed) = refl
+all_rounds (success denied) = refl
+all_rounds (success pending) = refl
+all_rounds unexpected = refl
+all_rounds silent = refl
+
+pub data Startup : Type 0 where
+  ready missing invalid : Startup
+  authenticate : Check → Dialogue → Startup
+
+abbrev startup : Startup → Exit
+startup ready = completed
+startup invalid = rejected
+startup missing = rejected
+startup (authenticate start xs) = proceed start (exchange xs)
+
+abbrev authorized : Startup → Bool
+authorized ready = true
+authorized missing = false
+authorized invalid = false
+authorized (authenticate start xs) = accepted start && confirmed xs
+
+pub auth_required : (s : Startup) → ok (startup s) ≡ authorized s
+auth_required ready = refl
+auth_required invalid = refl
+auth_required missing = refl
+auth_required (authenticate passed xs) = all_rounds xs
+auth_required (authenticate denied xs) = refl
+auth_required (authenticate pending xs) = refl
+
+-- OpenSSL checks the return of set_ip. rustls takes the translated IP in
+-- the connector call. In both cases peer validation belongs to the backend.
+pub data Transport : Type 0 where
+  plain : Transport
+  openssl : Check → Check → Check → Transport
+  rustls : Check → Transport
+
+abbrev handshake : Transport → Exit
+handshake plain = completed
+handshake (openssl setup identity connect) = proceed setup (proceed identity (proceed connect completed))
+handshake (rustls connect) = proceed connect completed
+
+abbrev verified : Transport → Bool
+verified plain = true
+verified (openssl s i c) = accepted s && (accepted i && accepted c)
+verified (rustls c) = accepted c
+
+pub tls_required : (transport : Transport) → ok (handshake transport) ≡ verified transport
+tls_required plain = refl
+tls_required (openssl denied i c) = refl
+tls_required (openssl pending i c) = refl
+tls_required (openssl passed denied c) = refl
+tls_required (openssl passed pending c) = refl
+tls_required (openssl passed passed denied) = refl
+tls_required (openssl passed passed pending) = refl
+tls_required (openssl passed passed passed) = refl
+tls_required (rustls denied) = refl
+tls_required (rustls pending) = refl
+tls_required (rustls passed) = refl
+
+abbrev bind : Exit → Exit → Exit
+bind completed next = next
+bind rejected next = rejected
+bind paused next = paused
+bind repeat next = repeat
+
+abbrev admit : Check → Check → Transport → Check → Startup → Check → Exit
+admit translation tcp tls options reply register =
+  proceed translation (proceed tcp (bind (handshake tls)
+    (proceed options (bind (startup reply) (proceed register completed)))))
+
+check_ok : (g : Check) → (e : Exit) → ok (proceed g e) ≡ (accepted g && ok e)
+check_ok passed e = refl
+check_ok denied e = refl
+check_ok pending e = refl
+
+bind_ok : (a b : Exit) → ok (bind a b) ≡ (ok a && ok b)
+bind_ok completed b = refl
+bind_ok rejected b = refl
+bind_ok paused b = refl
+bind_ok repeat b = refl
+
+registration : (r : Check) → ok (proceed r completed) ≡ accepted r
+registration passed = refl
+registration denied = refl
+registration pending = refl
+
+-- The REGISTER gate is passed by construction on non-control connections.
+-- The options gate denotes SUPPORTED, with a decoder error counted as denial.
+pub before_handoff : (a t : Check) → (tls : Transport) → (o : Check) → (s : Startup) → (r : Check) →
+  ok (admit a t tls o s r) ≡
+    (accepted a && (accepted t && (verified tls && (accepted o && (authorized s && accepted r)))))
+before_handoff a t tls o s r =
+  let reg = proceed r completed in
+  let auth = bind (startup s) reg in
+  let opt = proceed o auth in
+  let opened = bind (handshake tls) opt in
+  let dialed = proceed t opened in
+  check_ok a dialed ∙ ap (λ x. accepted a && x)
+    (check_ok t opened ∙ ap (λ x. accepted t && x)
+      (bind_ok (handshake tls) opt ∙ ap₂ (λ x y. x && y) (tls_required tls)
+        (check_ok o auth ∙ ap (λ x. accepted o && x)
+          (bind_ok (startup s) reg ∙ ap₂ (λ x y. x && y) (auth_required s) (registration r)))))
+
+-- The router may publish a failure while the final callback is running.
+-- Recheck closed_error after that callback, before returning the owner.
+abbrev handoff : Exit → Check → Exit
+handoff result live = bind result (proceed live completed)
+
+pub usable : (a t : Check) → (tls : Transport) → (o : Check) → (s : Startup) → (r live : Check) →
+  ok (handoff (admit a t tls o s r) live) ≡
+    ((accepted a && (accepted t && (verified tls && (accepted o && (authorized s && accepted r)))))
+      && accepted live)
+usable a t tls o s r live =
+  bind_ok (admit a t tls o s r) (proceed live completed) ∙
+    ap₂ (λ x y. x && y) (before_handoff a t tls o s r) (registration live)
+
+pub data Owner : Type 0 where
+  socket router callback : Owner
+
+pub data Stop : Type 0 where
+  cancel timeout eof failure : Stop
+
+-- A task abort requests cleanup. Its execution requires executor service.
+-- The owning connection is never handed off from an interrupted prefix.
+pub data Effects : Type 0 where
+  release : Stop → Effects
+  abort : Stop → Effects
+  drop_session : Effects → Effects
+  publish : Effects
+
+abbrev interrupt : Owner → Stop → Effects
+interrupt socket reason = release reason
+interrupt router reason = abort reason
+interrupt callback reason = drop_session (abort reason)
+
+abbrev observed_reason : Effects → Stop
+observed_reason (release k) = k
+observed_reason (abort k) = k
+observed_reason (drop_session rest) = observed_reason rest
+observed_reason publish = failure
+
+abbrev closes : Effects → Bool
+closes (release k) = true
+closes (abort k) = true
+closes (drop_session rest) = closes rest
+closes publish = false
+
+pub cleanup : (owner : Owner) → (reason : Stop) →
+  (closes (interrupt owner reason) ≡ true) × (observed_reason (interrupt owner reason) ≡ reason)
+cleanup socket reason = (refl, refl)
+cleanup router reason = (refl, refl)
+cleanup callback reason = (refl, refl)
+
+-- The trace retains the failure stage and error class. Neither a callback
+-- message nor a peer-supplied warning or extended field is a diagnostic.
+abbrev diagnostic : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+diagnostic stage code callback_text warning detail = (stage, code)
+
+pub redacted : (s c a b w v x y : ℕ) → diagnostic s c a w x ≡ diagnostic s c b v y
+redacted s c a b w v x y = refl
+
+pub early_ready : conforms (path (gate pending end) false completed empty) ≡ false
+early_ready = refl
+pub ignored_failure : conforms (path (gate denied end) false completed empty) ≡ false
+ignored_failure = refl
+pub skipped_challenge : ok (exchange (challenge denied (success passed))) ≡ false
+skipped_challenge = refl
+pub missing_provider : ok (startup missing) ≡ false
+missing_provider = refl
+pub rejected_peer : (ok (handshake (rustls denied)) ≡ false) ×
+  (ok (handshake (openssl passed denied passed)) ≡ false)
+rejected_peer = (refl, refl)
+pub skipped_register : ok (admit passed passed plain passed ready denied) ≡ false
+skipped_register = refl
+pub late_failure : ok (handoff (admit passed passed plain passed ready passed) denied) ≡ false
+late_failure = refl
+pub leaked : closes publish ≡ false
+leaked = refl
+abbrev echo : ℕ → ℕ
+echo detail = detail
+pub exposed : (echo 2 ≡ echo 3) → false ≡ true
+exposed h = absurd (omega (h))

@@ -50,6 +50,21 @@ done
 to operation laws, effect frames, cancellation and cleanup obligations. It
 includes the independent compiler replay, caller model and mutation checks.
 
+[Public request completion](COMPLETION.md) covers admission through return,
+including cache wrappers, first pages, response side effects and caller drop.
+
+[Session shutdown](SESSION.md) follows admission through cancellation and
+drain, forced worker teardown, public pager ownership and final drop.
+
+[Prepared statements](PREPARED.md) covers keyspace changes, concurrent
+cache misses, binding order, metadata snapshots and UNPREPARED recovery.
+
+[Query execution](QUERY.md) connects bound values and batch order to
+message fields, winning responses, local errors and lost replies.
+
+[Automatic paging](PAGING.md) follows opaque tokens, buffered pages,
+row order, fetch errors and worker cancellation through the Session pager.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
@@ -178,6 +193,12 @@ live values between separate ranges. Caller execution, serialization,
 downstream instantiations and final linkage remain outside the proof.
 See the verifier's `docs/rust-llvm.md` and `docs/rust-machine.md`
 at `contracts/verifier.rev`.
+
+## Cluster metadata
+
+[Metadata snapshots and schema agreement](METADATA.md) covers retained
+routing views, overlapping full and partial updates, refresh responses,
+observed schema versions and convergence before a deadline.
 
 ## Routing arithmetic
 
@@ -370,6 +391,9 @@ preservation and other driver paths open.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
+* [Execution profiles and observers](OBSERVERS.md) cover selection,
+  remapping, per-attempt history and metrics, tracing and conditional
+  result preservation with both metrics feature configurations.
 * [Optional session limits](EXECUTION_LIMITS.md) share retry credit across
   fibers and automatic repreparation. They cover one outer duration per
   request or page and propagate orphan age to the connection monitor.
@@ -959,9 +983,41 @@ cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
 
+## CQL transport frames
+
+[Protocol framing](FRAMING.md) covers the nine-byte header, wire and
+decoded body limits, codec negotiation, extensions, fragmentation and
+the connection state after malformed input.
+
+## Connection setup
+
+[Connection admission](CONNECTION_SETUP.md) covers the selected transport,
+TLS identity inputs, CQL startup, repeated authentication challenges, control
+connection registration and cancellation before handoff. The suite extracts
+the ordinary dev build and all three combinations of TLS features separately.
+
+## Connection pools
+
+[Membership and refill](POOL.md) describes the live checkout snapshot,
+shard preference, generation checks, stream ownership and conditional
+recovery. It includes local replay and scripted peer test commands.
+
 ## CQL values and nested frames
 
 [The CQL cell contract](CQL.md) defines the type matrix, canonical
 observations, malformed inputs and partial writes. The public CI step
 checks the built-in method matrix and normal MIR paths independently
 of the two-kernel model proof. Full Rust refinement remains unproved.
+
+## Downstream extension points
+
+[Public extension contracts](EXTENSIONS.md) lists provider obligations
+and derive attributes. Its standalone consumer exercises generic rows,
+nested UDTs, a bounded retry policy and an open callback. The public job
+checks the actual expansions and replays dispatch and mapping laws.
+
+## Cross-subsystem verification
+
+[Prepared page handoffs and coverage](HANDOFF.md) connects routing, pool
+replacement, execution, paging and shutdown. The per-operation ledgers
+retain unresolved dependencies in both compiler profiles.

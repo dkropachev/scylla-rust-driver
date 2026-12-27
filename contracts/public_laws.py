@@ -47,7 +47,7 @@ for owner in ("Session", "CachingSession"):
     prepare = ""
     if owner == "CachingSession":
         effects += CACHE
-        prepare = " Resolve text to a cached prepared statement, preparing on miss. Cache insertions or eviction may outlive this call."
+        prepare = " Resolve exact text in the active keyspace generation, preparing on miss. Cache insertions or eviction may outlive this call."
     bind(owner, "query_unpaged execute_unpaged execute_bound_unpaged",
          QUERY + prepare + " On a completed response return one unpaged QueryResult with the winning response metadata. Reject unexpected continuation." + IGNORED + SET_KEYSPACE,
          effects + " keyspace", failure=FAILURE)
@@ -73,8 +73,8 @@ bind("Session GenericSessionBuilder", "connect build",
      "dns connections workers metadata observers wire callbacks authentication keyspace timer rng wake", "Run on a Tokio runtime.",
      "Report configuration, resolution, initial cluster or requested keyspace failure. Stop partially started workers.")
 bind("Session", "prepare",
-     "Return statement ID and parameter and result metadata for this text and keyspace. Require agreeing successful IDs.",
-     REQUEST, failure="Reject shutdown, unavailable pool, no successful preparation, elapsed outer duration or mismatched IDs.")
+     "Return statement ID and parameter and result metadata for this text and keyspace. Require agreeing successful IDs, marker layouts and partition key positions.",
+     REQUEST, failure="Reject shutdown, unavailable pool, no successful preparation, elapsed outer duration or mismatched IDs or bind layouts.")
 bind("Session", "use_keyspace",
      "After admission record the requested name, then validate and select the identifier under the case flag. Return unit after the accepted USE.",
      REQUEST + " keyspace", failure="Closed admission preserves the stored name. Reject invalid identifiers locally after storing the new name. A failed switch or elapsed outer duration can leave a mix of connection keyspaces.")
@@ -102,7 +102,7 @@ bind("Session", "get_cluster_state", "Return a shared snapshot unaffected by lat
 bind("Session", "get_metrics", "Return a handle to this session's live counters.")
 bind("Session", "session_id", "Return the same UUID throughout this session's lifetime.")
 bind("Session", "get_default_execution_profile_handle", "Borrow the session's default profile indirection, preserving shared remaps.")
-bind("CachingSession", "add_prepared_statement", "Look up the text and configure a prepared handle with this query’s options and page size. On miss prepare and make room before insertion. A concurrent insertion can race eviction.", REQUEST + " cache")
+bind("CachingSession", "add_prepared_statement", "Look up the exact text in the session keyspace generation. Configure a hit with this query’s options and page size. Concurrent misses may prepare independently. Serialize publication, removing one victim only if full and inserting a new key.", REQUEST + " cache")
 bind("CachingSession", "from with_hasher", "Wrap the selected session with a fresh bounded prepared cache using the selected key hasher.", requires="Positive capacity.")
 bind("CachingSession", "get_session get_max_capacity", "Return the wrapped session or configured cache capacity respectively.")
 bind("CachingSessionBuilder", "build", "Wrap the supplied session using the accumulated cache settings.", requires="Positive capacity.")
@@ -318,18 +318,18 @@ bind("types", """
      "Append one CQL field in network order. Use u16 counts for collections, short bytes and strings, i32 lengths for bytes and long strings, -1 for absent bytes. Preserve list order and all map associations.",
      "buffer", "Destination has room. Counts must fit their field for infallible writes.",
      "Checked length overflow rejects the field. A written prefix can remain.")
-bind("frame", "compress_append", "Append the payload compressed with the negotiated algorithm and its protocol length convention.", "buffer")
-bind("frame", "decompress", "Recover the payload for the selected codec or report malformed input without returning a partial success.")
+bind("frame", "compress_append", "Append the payload compressed with the negotiated algorithm and its protocol length convention. Reject input or encoded output above 256 MiB.", "buffer")
+bind("frame", "decompress", "Recover exactly the advertised output for the selected codec, at most 256 MiB, or report an error without returning a partial success.")
 bind("frame", "parse_response_body_extensions",
      "Process negotiated compression, tracing ID, warnings and custom payload according to flags. Return the remaining response body.")
 bind("frame", "read_response_frame",
-     "Consume one complete server frame. Validate direction, version and opcode. Return parameters, opcode and exactly the declared body with its stream ID.", "transport")
-bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body.", "callbacks")
+     "Consume one complete server frame. Validate direction, version, opcode and the 256 MiB limit. Return parameters, opcode and exactly the declared body with its stream ID. Discard the connection on error.", "transport")
+bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body. Enforce a 256 MiB wire body limit and a separate local 256 MiB plain body limit, including when compression would fit.", "callbacks")
 bind("SerializedRequest", "get_data", "Borrow the entire encoded request unchanged.")
 bind("SerializedRequest", "set_stream", "Replace only bytes 2 and 3 with the supplied big-endian stream ID.", "buffer")
 bind("SerializableRequest QueryParameters SchemaChangeEvent test_utils", "serialize to_bytes",
      "Encode the selected request, parameter block, event or test metadata in CQL field order. Presence bits match the optional fields. to_bytes owns the result.", "buffer callbacks")
-bind("SerializableRequest", "serialized_size_hint", "Provide a reservation estimate for serialization. Correctness must not depend on exact size.")
+bind("SerializableRequest", "serialized_size_hint", "Provide a valid lower bound and an optional valid upper bound. Only the lower bound governs initial reservation and early size rejection.")
 bind("BatchRoutingHint", "with_routing_statement without_routing_statement",
      "Set or omit the designated statement index and retain the supplied tablet version information.")
 bind("BatchRoutingHint", "get_routing_statement_index get_tablet_version_block", "Project the requested routing hint component, preserving absence.")

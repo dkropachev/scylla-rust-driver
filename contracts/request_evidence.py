@@ -127,7 +127,7 @@ def _router(path, frame):
                      at(config, ".keepalive_interval"), at(config, ".keepalive_timeout"), at(FRAME, 4))
     read = path.call("tokio", "tokio::io::BufReader::<R>::with_capacity", ("usize", 8192), at(split, 0))
     reader = path.call("scylla", connection + "reader", read, streams, at(config, ".event_sender"),
-                       at(config, ".compression"))
+                       ("ref", at(path.core("ops::Deref::deref", handle), "*", ".compression")))
     write = path.call("tokio", "tokio::io::BufWriter::<W>::with_capacity", ("usize", 8192), at(split, 1))
     writer = path.call("scylla", connection + "writer", write, ("mut", at(FRAME, 2, ".receiver")),
                        at(config, ".write_coalescing_delay"))
