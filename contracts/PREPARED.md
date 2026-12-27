@@ -50,14 +50,14 @@ before polling the cache miss again. The delayed handle must name the old
 keyspace and a new lookup must read the new table on both coordinators.
 Assigning the generation at publication instead of lookup breaks this test.
 
-This ordering matters. We observed Cassandra 5.0.9 return inconsistent
-marker metadata when PREPARE and USE overlapped on a connection. In a
-separate run, all targets agreed on a previous binding even after a fresh
-PREPARE. A generation check cannot establish a server-side mapping.
-[Issue 283](https://github.com/dkropachev/cpp-contracts/issues/283) tracks
-the connection ordering needed to keep these operations separate.
-Keep the session keyspace fixed while preparation or recovery may be in
-flight. Cancellation alone cannot establish that the peer has finished.
+[Ordering on each connection](KEYSPACE.md) covers a different race.
+Overlapping PREPARE and USE on Cassandra 5.0.9 produced conflicting marker
+metadata in one run and a stale binding in another. A cache generation
+cannot repair a binding the peer already got wrong. On one connection a
+driver-issued USE now excludes PREPARE through the matching response,
+even if the first caller stops waiting. The peer must finish the operation
+before replying. Fanout across the session can still span keyspaces and
+the first round trip of a raw USE bypasses this ordering.
 
 Hits clone shared immutable data and the partitioner. The caller supplies
 the configuration and page size, and the cache sets the result reuse option.
