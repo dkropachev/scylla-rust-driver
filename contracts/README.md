@@ -383,8 +383,10 @@ The checks require the actual adapter results, supporting lemmas and
 both AnTT kernels. The source adapter, pinned rustc and its MIR extraction,
 AnTT elaborator, kernels and native extensions are trusted. These results
 are conditional on the listed library and environment contracts. They
-cover selected normal Rust executions and cleanup, leaving executable
-preservation and other driver paths open.
+cover selected normal Rust executions and cleanup. The separate
+[stream object check](STREAM_MACHINE.md) follows a direct submission
+through response polling and destruction in the dev build. Other async
+paths still need executable preservation checks.
 
 * Capacity, response and repoll have separate proofs. Submission includes
   the stream encoding in the ordinary `scylla-cql` build. Response and
