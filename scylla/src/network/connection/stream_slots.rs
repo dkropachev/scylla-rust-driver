@@ -125,7 +125,8 @@ impl KeyspaceOrder {
     fn register(&self, id: i16, access: OwnedSemaphorePermit) {
         let mut in_flight = self.in_flight.lock().unwrap();
         // fail_all can race a sender that already reserved channel capacity.
-        // If close already drained the map, this stream has a terminal error.
+        // If close already drained the map, the scan or allocation itself
+        // will publish the terminal error for this stream.
         if !self.permits.is_closed() {
             let previous = in_flight.insert(id, access);
             debug_assert!(previous.is_none());
@@ -386,6 +387,9 @@ impl StreamSlots {
         //   - If this locked the slot first, `allocate` sees `closed` when it
         //     locks the slot, and it fails the request itself.
         atomic::fence(atomic::Ordering::SeqCst);
+        // Wake admissions before the potentially long scan. Late
+        // submissions now see either the closed gate or this scan.
+        self.keyspace.close();
         let slots = self
             .segments
             .iter()
@@ -402,7 +406,6 @@ impl StreamSlots {
                 }
             }
         }
-        self.keyspace.close();
     }
 
     fn notify_orphan(&self) {
