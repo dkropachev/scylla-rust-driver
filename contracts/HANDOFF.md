@@ -80,14 +80,60 @@ implementations also remain open without a callable root. The counts
 include distinct instances and per-owner boundary obligations. They must
 reconcile independently to the compiler counts.
 
-The checker attaches ordinary scalar annotation results, including
-unproved translation stages. For `Consistency::is_serial`, the compiler's
-variant names and tag projection match the two tested discriminants.
-The pure terminating body has no callable dependencies, requires no extra
-domain restrictions and forbids panic. Its complete source law holds under
-the public local-execution premise. A changed LocalSerial comparison fails
-this check. Its emitted instance remains a separate obligation. Other
-annotations can prove a property without covering the full operation law.
+## Scalar operations
+
+In the default dev build, [the scalar checker](scalar_handoff.py) joins
+31 production annotations to [independent typed clauses](scalar_laws.py).
+The public laws cover both Sharder methods, DefaultRetrySession::reset
+and Consistency::is_serial. The other 27 are private helper contracts.
+A private row's specification digest covers the operation in its claim.
+Its premises include local progress and the primitive operations it uses.
+The contract lists every permitted write. These synchronous bodies have
+no suspension points or owned cleanup and the source proofs forbid panic.
+
+The three rustc invocations have different purposes. The ordinary package
+inventory supplies the original body, the proof build enables mutation
+fixtures and the workspace build supplies public roots and call sites.
+Match source span, file contents, target, cfg and compiler settings.
+Allow the mutation cfg only in the proof build. Compare the lowered body,
+contract and method projections to the ordinary build and check each
+theorem in both kernels. Keep the workspace ID, package ID, proof receipt
+and translation status separate.
+
+* Shard selection takes a signed token and requires a shift below 64.
+  The count comes from the nonzero field. The token bias uses wrapping
+  addition. Scaling takes the high product word. Port routing takes the
+  remainder. Both port callers pass the positive count. The first
+  candidate also requires an in-range shard. The verifier substitutes
+  each actual argument and discharges the callee's guards in the caller.
+  A caller needs the exact callee proof used for this expansion.
+* Reset writes just the three flags to the values observed at construction.
+  Retry, orphan tracking, value length and serial checks use compiler
+  discriminants. The launch budget consumes one available retry. The
+  atomic helpers cover a single word at one linearization point under
+  the stated Acquire or Release premise. Cross-thread ordering still
+  requires the separate [synchronization checks](README.md).
+* The cursor proof checks success and remaining length. The MIR path
+  check also follows the borrowed prefix and suffix, verifies the
+  error-only length call and checks both fields of TooFewBytesReceived.
+  The result assumes the usual slice length and split semantics.
+  The integer codecs cover individual words and masks.
+
+The controls remove each routing callee and check exactly which callers
+lose their verdict. They also change the proof, arguments, divisor,
+public result, error-only call and error payload. See
+`selected.rejected_scalars` in the handoff summary. The prepared pager
+can reach the shard and cursor routines. Its own complete law stays open.
+
+These results are conditional at source level. Provider, constant,
+panic-runtime and emitted-instance rows remain separate. A release or
+other feature selection needs its own checked receipts. To list the
+remaining [functional obligations](https://github.com/dkropachev/cpp-contracts/issues/269),
+run the following command in each handoff directory.
+
+```sh
+jq -c 'select(.blocker == "law" or .blocker == "callee")' dev.jsonl release.jsonl
+```
 
 Use `blocker` to select each unresolved operation and `issue` for the
 corresponding implementation task. A cause identifies the first known gap.
