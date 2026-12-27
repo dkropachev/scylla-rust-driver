@@ -301,6 +301,51 @@ LocalNodeInfoRow copies of TypedRowStream::poll_next and change the
 target of a FnOnce adapter. These partial checks confer no whole-driver
 or machine-code verdict.
 
+## External providers
+
+[The call checker](external_calls.py) joins each external function use
+to the imported provider, Cargo package and features, signature and
+substitution. In each profile look up the ledger's `external[].group`
+in `external-dev/groups.json` or `external-release/groups.json`. Use
+the group's `unit` and `provider` to find the exact artifact hashes in
+the compiler profile's `providers` table. A position indexes the owner's
+`boundaries.calls`. A negative position `p` means an independent
+function value at `boundaries.references[-1-p]`. Emitted copies have a
+null position. A delegated wrapper or marker retains its underlying
+calls in `external_methods`.
+
+Four source assumptions are selected in both profiles and feature
+sets. Each assumes valid, initialized inputs, no writes to the prior
+frame, no errors, panic or unwind and a normal return after finite
+work. The pin for core covers the compiler and imported metadata.
+The tracing-core 0.1.37 pin covers its registry identity, std feature
+and Rust sources. Every use also binds the actual imported artifacts.
+
+* `DefaultCallsite::new` preserves the supplied static metadata
+  reference. It initializes interest to 255, the next pointer to null
+  and registration to zero. The equation consumes the two atomic
+  constructor rules and the null pointer rule. Registration, concurrent
+  access and the metadata initializer itself remain separate.
+* `NonZeroU16::get` yields the stored positive count.
+  `u64::wrapping_add` yields the sum modulo 2^64.
+  `<[u8]>::len` yields the live byte slice's extent.
+
+Follow a claim's `site` into the matching `spec.json`. The compiler
+definition, individual operands, normal target, destination and full
+premise set identify that use. Both kernels replay its continuation
+equation under the listed assumptions. Equal equations can share a
+theorem. A boundary receives conditional credit only if every use
+has this proof. Separate function values, other substitutions, missing
+signatures and emitted implementations remain open. A caller's
+complete law and linkage still need their own evidence.
+
+The [controls](test_external_calls.py) replace the tracing provider,
+change its artifact, weaken addition progress and remove the null
+pointer premise. The profile summary's `external.rejected` lists stale
+sites and public consumers in the conservative graph. A public path
+indicates a possible dependency. It does not establish execution.
+The full coverage gate must still account for all outstanding rows.
+
 ## Replay
 
 Run the [locked contract jobs](README.md) on a clean checkout. Both run
