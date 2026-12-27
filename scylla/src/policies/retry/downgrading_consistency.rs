@@ -400,6 +400,10 @@ mod tests {
             }
 
             downgrading_consistency_policy_assert_never_retries(
+                RequestAttemptError::RepreparedMetadataChanged,
+                cl,
+            );
+            downgrading_consistency_policy_assert_never_retries(
                 RequestAttemptError::RepreparedIdMissingInBatch,
                 cl,
             );

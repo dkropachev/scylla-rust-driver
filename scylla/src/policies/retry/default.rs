@@ -442,6 +442,7 @@ mod tests {
         }
 
         default_policy_assert_never_retries(RequestAttemptError::RepreparedIdMissingInBatch);
+        default_policy_assert_never_retries(RequestAttemptError::RepreparedMetadataChanged);
         default_policy_assert_never_retries(RequestAttemptError::RepreparedIdChanged {
             statement: String::new(),
             expected_id: vec![],

@@ -481,3 +481,9 @@ mod tests {
         )
     }
 }
+
+#[test]
+fn incompatible_reprepare_is_terminal() {
+    let failure = RequestError::LastAttemptError(RequestAttemptError::RepreparedMetadataChanged);
+    assert!(!can_be_ignored::<()>(&Err(failure)));
+}

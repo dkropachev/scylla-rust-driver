@@ -430,6 +430,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod prepared;
     use crate::client::caching_session::{CachingSessionBuilder, DEFAULT_MAX_CAPACITY};
     use crate::client::session::Session;
     use crate::client::session_builder::SessionBuilder;
