@@ -44,6 +44,21 @@ only controls cache lookup. An already returned handle retains its original
 ID. If recovery prepares its text under a different default, the server must
 distinguish incompatible meanings by ID or reject the query.
 
+The late-publication regression observes a PREPARED response naming the
+old keyspace on each of the three targets. It then switches keyspaces
+before polling the cache miss again. The delayed handle must name the old
+keyspace and a new lookup must read the new table on both coordinators.
+Assigning the generation at publication instead of lookup breaks this test.
+
+This ordering matters. We observed Cassandra 5.0.9 return inconsistent
+marker metadata when PREPARE and USE overlapped on a connection. In a
+separate run, all targets agreed on a previous binding even after a fresh
+PREPARE. A generation check cannot establish a server-side mapping.
+[Issue 283](https://github.com/dkropachev/cpp-contracts/issues/283) tracks
+the connection ordering needed to keep these operations separate.
+Keep the session keyspace fixed while preparation or recovery may be in
+flight. Cancellation alone cannot establish that the peer has finished.
+
 Hits clone shared immutable data and the partitioner. The caller supplies
 the configuration and page size, and the cache sets the result reuse option.
 A hit does not repeat the preparation tracing IDs. A miss can occur on
