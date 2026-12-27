@@ -336,9 +336,10 @@ CLAIMS = (
                "Retries and ignores in ambiguous error classes require the idempotent declaration.",
                {"paths": "Normal MIR paths and error tags for the selected downgrade implementation."},
                {"paths": "forbidden"}),
-    ModelClaim("prefix", "After every retry prefix, the latest replacement wins. Serial and idempotence are "
-               "invariant and only an advance consumes the next plan entry.",
-               {"path": "The runner takes the selected decision. The closure uses its arguments."}, {}),
+    ModelClaim("prefix", "The latest replacement wins within a page. Serial and idempotence are invariant. "
+               "Only an advance consumes the next plan entry. A new page restores both starting levels.",
+               {"path": "The runner takes the selected decision. The closure uses its arguments.",
+                "page": "Each page has a fresh context with the original request parameters."}, {"page": "carried"}),
     ModelClaim("uncertainty", "No number of later successful sends ensures exactly one application in both "
                "indistinguishable histories, before and after a lost reply.",
                {"peer": "Each delivered copy executes once with no deduplication or independent status lookup."}, {}),
@@ -355,7 +356,8 @@ def verify_attempts(driver, retry, lock, output, tools):
     source.write_text((HERE / "Attempts.antt").read_text().replace("-- MIR ROWS", observed_rows(driver)))
     model = verify_safety_model(source, CLAIMS, lock, output / "model", tools,
                                 context=[Path(__file__), HERE / "Attempts.antt", HERE / "downgrade.py",
-                                         HERE / "retry_accounting.py", HERE / "scalars.py"])
+                                         HERE / "retry_accounting.py", HERE / "scalars.py",
+                                         HERE / "page_consistency.py", HERE / "execution_limits.py"])
     states = {claim["model_status"] for claim in model["claims"]}
     outcome = "tool-error" if "tool-error" in states else "conditional" if model["passed"] else "unproved"
     return dict(passed=model["passed"], binding=binding, model=canonical_digest(model), claims=model["claims"],

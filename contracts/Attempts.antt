@@ -46,10 +46,12 @@ select (set c) _ = c
 pub data History : Type 0 where
   initial : History
   retry advance : History → Change → History
+  followingPage : History → History
 
 -- Specification by the last replacement in reverse chronological order.
 abbrev latest : History → Change
 latest initial = keep
+latest (followingPage h) = keep
 latest (retry h keep) = latest h
 latest (advance h keep) = latest h
 latest (retry h (set c)) = set c
@@ -57,6 +59,7 @@ latest (advance h (set c)) = set c
 
 abbrev target : History → ℕ
 target initial = zero
+target (followingPage h) = zero
 target (retry h c) = target h
 target (advance h c) = suc (target h)
 
@@ -65,6 +68,9 @@ target (advance h c) = suc (target h)
 -- authorize a successor. This also covers custom policy replacements.
 pub data Attempt (r s : ℕ) (d : Bool) : History → ℕ → ℕ → Bool → ℕ → Type 0 where
   start : Attempt r s d initial r s d zero
+  -- The executor snapshot is read again after a successful page.
+  fresh : {h : History} → {c t : ℕ} → {b : Bool} → {n : ℕ} →
+    Attempt r s d h c t b n → Attempt r s d (followingPage h) r s d zero
   stay : {h : History} → {c t : ℕ} → {b : Bool} → {n : ℕ} →
     Attempt r s d h c t b n → (change : Change) →
     Attempt r s d (retry h change) (select change c) t b n
@@ -88,8 +94,15 @@ moving (valid i j k l) (set c) = valid refl j k (ap suc l)
 pub prefix : {r s : ℕ} → {d : Bool} → {c t n : ℕ} → {b : Bool} → {h : History} →
   Attempt r s d h c t b n → Valid r s d h c t b n
 prefix start = valid refl refl refl refl
+prefix (fresh p) = valid refl refl refl refl
 prefix (stay p x) = staying (prefix p) x
 prefix (move p x) = moving (prefix p) x
+
+-- Carrying a previous page's All-to-Two replacement into
+-- the next page would start that page below the requested level.
+pub carried :
+  select (latest (retry initial (set 2))) 5 < select (latest (followingPage (retry initial (set 2)))) 5
+carried = omega
 
 -- First request can be lost or its reply can be lost. Both leave the
 -- same information available for deciding how many more copies to send.

@@ -19,6 +19,7 @@ from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.temporal import verify_progress_model
 from allocation import verify_scan
 from attempt_consistency import verify_attempts
+from page_consistency import inspect_pages
 from orphan_progress import verify_retirement
 from poll_work import verify_work
 from retry_accounting import verify_retry
@@ -261,6 +262,7 @@ def main():
     write(root / "execution-limits/binding.json", limits)
     print("session limits", limits["outcome"])
     attempts = verify_attempts(driver, retry, lock, root / "attempts", tools)
+    attempts["binding"]["pages"] = inspect_pages(driver, limits)
     attempts["negatives"] = check_attempt_rejections(driver)
     write(root / "attempts/binding.json", attempts)
     print("attempt consistency", attempts["outcome"], len(attempts["negatives"]), "mutations")
