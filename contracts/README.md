@@ -287,6 +287,9 @@ preservation and other driver paths open.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
+* [Optional session limits](EXECUTION_LIMITS.md) share retry credit across
+  fibers and automatic repreparation. They cover one outer duration per
+  request or page and propagate orphan age to the connection monitor.
 * The timed and untimed unpaged runner proofs have different premises.
   A silent peer can coexist with a timed caller returning RequestTimeout.
   The timer and scheduling assumptions give no wall-clock bound.

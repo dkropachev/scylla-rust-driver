@@ -15,6 +15,7 @@ use tokio::time::advance;
 
 mod consistency;
 mod cooperative;
+mod execution_limits;
 mod nested;
 mod poll_budget;
 mod retry_accounting;
@@ -77,10 +78,11 @@ async fn run_with_plan(
     let span = RequestSpan::new_query(&statement.contents);
     let serial = params.serial_consistency;
     let request = Request {
+        attempts: Default::default(),
         params,
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: async |conn: Arc<Connection>, consistency| {
+        run_once: async |conn: Arc<Connection>, consistency, _| {
             conn.query_raw_with_consistency(
                 &statement,
                 consistency,

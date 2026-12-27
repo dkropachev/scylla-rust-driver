@@ -34,7 +34,7 @@ def bind(owners, methods, *args, **kwargs):
 REQUEST = "admission attempts wire observers metadata rng"
 CACHE = " cache"
 QUERY = "Use the text for query, the prepared ID for execute and prebound bytes for execute_bound. Preserve value order and effective options."
-FAILURE = "Report admission or input failure before dispatch, otherwise preserve the selected failing stage and its cause. A lost response leaves the server effect unknown."
+FAILURE = "Report admission or input failure before dispatch, otherwise preserve the selected failing stage and its cause. An exhausted attempt budget preserves the last failure. The outer duration and the inner runner timeout each apply until their own scope ends. A lost response leaves the server effect unknown."
 
 IGNORED = (" If the selected retry policy returns IgnoreWriteError, return a synthesized Void result "
            "with that attempt's coordinator, no tracing ID, no warnings and no continuation. "
@@ -66,7 +66,7 @@ for owner in ("Session", "CachingSession"):
          effects + " keyspace", failure=FAILURE)
     bind(owner, "prepare_batch",
          "Return the batch with text statements prepared in their original positions, retaining existing prepared entries and batch settings." + prepare,
-         effects, failure="Report the failed preparation. Successful prior preparations can remain installed.")
+         effects, failure="Report a failed preparation or elapsed outer duration. Successful prior preparations can remain installed.")
 
 bind("Session GenericSessionBuilder", "connect build",
      "Establish a session with the selected settings, contact points, initial metadata and pools. After validating configuration, sample a v4 session UUID. Apply configured connection deadlines and any initial keyspace before returning. Empty seeds yield EmptyKnownNodesList.",
@@ -74,10 +74,10 @@ bind("Session GenericSessionBuilder", "connect build",
      "Report configuration, resolution, initial cluster or requested keyspace failure. Stop partially started workers.")
 bind("Session", "prepare",
      "Return statement ID and parameter and result metadata for this text and keyspace. Require agreeing successful IDs.",
-     REQUEST, failure="Reject shutdown, unavailable pool, no successful preparation or mismatched IDs.")
+     REQUEST, failure="Reject shutdown, unavailable pool, no successful preparation, elapsed outer duration or mismatched IDs.")
 bind("Session", "use_keyspace",
      "After admission record the requested name, then validate and select the identifier under the case flag. Return unit after the accepted USE.",
-     REQUEST + " keyspace", failure="Closed admission preserves the stored name. Reject invalid identifiers locally after storing the new name. A failed switch can leave a mix of connection keyspaces.")
+     REQUEST + " keyspace", failure="Closed admission preserves the stored name. Reject invalid identifiers locally after storing the new name. A failed switch or elapsed outer duration can leave a mix of connection keyspaces.")
 bind("Session", "refresh_metadata",
      "Request an explicit metadata refresh and await its outcome. Successful publication replaces a coherent snapshot.",
      REQUEST + " workers", failure="Report shutdown, transport or metadata failure. Retained snapshots remain valid.")
@@ -143,6 +143,8 @@ bind("ExecutionProfileHandle", "map_to_another_profile", "Atomically replace the
 bind("ExecutionProfileHandle", "to_profile", "Load a coherent snapshot of the currently mapped profile.")
 bind("SessionConfig SelfIdentity ExecutionProfileBuilder DefaultPolicyBuilder LatencyAwarenessBuilder",
      "new", "Start with the type's default settings and no supplied endpoints or user overrides.")
+bind("GenericSessionBuilder", "execution_limits",
+     "Replace all three session ceilings. Each None disables that ceiling. Preserve all other settings.", "settings")
 bind("GenericSessionBuilder", "new", "Start with default settings and no endpoints. Client routing mode retains the supplied client routes configuration.")
 bind("CachingSessionBuilder", "new new_shared", "Start a cache builder owning or sharing the supplied session according to its type.")
 bind("SelfIdentity", "set_application_name set_application_version set_client_id set_custom_driver_name set_custom_driver_version with_application_name with_application_version with_client_id with_custom_driver_name with_custom_driver_version",

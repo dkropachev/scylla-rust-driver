@@ -44,8 +44,8 @@ for kind, name in [("query", "statement::unprepared::Statement::"),
 # extractor does not inline the profile fallback, async closures or Elapsed
 # handler. Do not accept extra code before or after a matching expression.
 REVIEWED = {
-    "wrapper": "314dcb23dd1765f7f52a047d337536cdf158d50a213546ac97c6db2b14fe01ec",
-    "fiber": "b3db73d93d5321c054de7491c2a127d23673cbc39abcf9a11a98d2e9b972745f",
+    "wrapper": "40400a0a0804e421f05b929c19d5e67223bec6afb7ded4527642bcedb30df1a3",
+    "fiber": "4da28f943a137cd24db6a85dc0b680620084f08d4cc7a4a2ea32be33dec43caf",
     "shared": "1c2e8e5e357abb2b93ce795854bed0c7493800682d2c78c40be6ae6f0b45a935",
     "select": "a91a6fd81f067feed091ebb75c4fb0d1c329cce0b09a183ff6016d9186b9674e",
     "default": "672f3c3d56a3741c5311a5a1d715e3a3a353ba968cde0fc21023da8c687504a4",
@@ -55,12 +55,12 @@ REVIEWED = {
     "map": "4e19f96f05d52e25247fa4ebc260b1c266d8e96d0ca4f52481cb366857be5baf",
     "node": "c06f3ac60ccf34109dde523d0c284b90eea7630483d2b7f278a962913ac846be",
     "lookup": "315989d21dd5de66b3fc65ab32e2bbd07df552892c40cc4af4c64ff51ac3911d",
-    "query_unpaged": "488a8ed025499d42aced37deb1cc53df50c8aa5c07fdbe2dd3716969197a6dd6",
+    "query_unpaged": "447aef81c02df29f0710818959937ffb18b46603446fbcaaf0edbaa726e7fd9a",
     "do_query_unpaged": "3b7241d853ace9d039aff3ad501d58c51cf5aa9b50cf50540f25efa8391b3524",
-    "execute_unpaged": "62a0c67bb4cde347ba21553d1f2b4cef2322995e5b25bbc0fafefa15feea15cb",
-    "query": "f0680d499df02c737811ba0f239577ccc2a1f71e79218f8fb027fdfbb1e8f823",
-    "execute": "c4767a50bdedac43d0b4d0c52360e8bbec59d51b03521d94a0682bb2477bf883",
-    "run_request": "5fd1e2324069aa2f50ceca3a7a805b99addfc29c6f1b276c368a495144a4a64f",
+    "execute_unpaged": "6bc8d8e85bb91e38406e6e73bb1694b7e7c951840525b03858f8f9ad08d730ed",
+    "query": "87ed1a67c5f113aed595644a255350412991e09e0aefdb38e5090135b324f468",
+    "execute": "74a5a7e30fbf0e984d6a90b4880a57e215806b1da8b4b3447c80490d4e8fdc40",
+    "run_request": "94d6aba7eb71d01f21031128ca14cbad22f473326577917a1eea5ff9bb401c7c",
     "get_default_execution_profile_handle": "fef65fd073b12b4de2840622cd8f8e6c0cace2bb41e9ec9a45189322f315f952",
     "send_request": "f5f9035e1c80b2b88243c8dccdf5d744e2d3dc6750b2a25f6defd007175ba8ef",
     "query_raw_with_consistency": "bf609edd724fca1f634e559ebd4c0b71ea3410900654b43c05770e949e363d9e",
@@ -68,7 +68,7 @@ REVIEWED = {
     "prepare_raw": "b771b4ce6488004165694f7dd07776627431f57e7e1a178a8daab42c5330039a",
     "reprepare": "cd8ef6af8e0f298b82d345ebaa7cb0412c1e290bddb64e575ee948f50d9ebf95",
     "update_tablets_from_response": "025b5b833825eca24a9c9c58f62d2f12a34b457cef267ef486266b5c5495e43e",
-    "execute_raw_with_consistency": "cafefef5a7821ef54d2bd7669328eef28751b0f75c02c56cac719602c82f2f59",
+    "execute_raw_with_consistency": "728a1e4af50e9ce577e12d443566972c3447e06191741117a3cdc5059fc0d9ac",
     "query_profile": "60208c74ed3f45f994036dc1fe878feaa5eb6ee3b1200f75f1b5703f61d56c15",
     "query_timeout": "99ecb00dfb9ca95a6c0ad08737acb6cfb85e2ae3be587a4cfa08f20c64237c8a",
     "execute_profile": "60208c74ed3f45f994036dc1fe878feaa5eb6ee3b1200f75f1b5703f61d56c15",
@@ -220,7 +220,17 @@ def _session(units):
     for role, child in (("query_unpaged", "do_query_unpaged"), ("do_query_unpaged", "query"),
                         ("execute_unpaged", "execute"), ("query", "run_request"),
                         ("execute", "run_request"), ("run_request", "wrapper")):
-        frame = min(units[role]["source_receipt"]["coroutines"], key=lambda f: len(f["def_path"]))
+        bodies = units[role]["source_receipt"]["coroutines"]
+        if role in ("query_unpaged", "execute_unpaged"):
+            # The public duration guard owns the admitted operation. Bind
+            # that exact child before checking the inner runner timeout.
+            outer, frame = sorted(bodies, key=lambda f: len(f["def_path"]))
+            for row in _paths(outer):
+                first = row["events"][0]
+                require(first[:3] == ("call", "scylla", "client::limits::ExecutionLimits::run")
+                        and first[4][:2] == ("coroutine", frame["def_hash"]), "outer timeout bypass")
+        else:
+            frame = min(bodies, key=lambda f: len(f["def_path"]))
         if child == "run_request":
             fallback = frame["def_path"] + ("::{closure#0}" if role == "query" else "::{closure#1}")
             route, = trace_effects(_closure(frame, fallback)["effects"])["paths"]

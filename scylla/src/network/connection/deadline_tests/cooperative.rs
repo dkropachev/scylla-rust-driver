@@ -19,6 +19,7 @@ where
     let metrics = Arc::new(Metrics::new());
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
+        attempts: Default::default(),
         params: RequestExecutionParams::new_for_session_apis(
             &statement.config,
             &profile.0,
@@ -27,7 +28,7 @@ where
         ),
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: |_, _| attempt(),
+        run_once: |_, _, _| attempt(),
     };
     let mut plan = std::iter::once(SingleConnectionTarget::new(connection));
     request

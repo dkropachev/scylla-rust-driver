@@ -109,6 +109,10 @@ impl From<SerializationError> for ExecutionError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 pub enum PrepareError {
+    /// The session's outer request duration expired while preparing.
+    #[error("Preparation exceeded a client timeout of {0:?}")]
+    RequestTimeout(std::time::Duration),
+
     /// Failed to find a node with working connection pool.
     #[error("Failed to find a node with working connection pool: {0}")]
     ConnectionPoolError(#[from] ConnectionPoolError),

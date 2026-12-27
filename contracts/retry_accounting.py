@@ -211,6 +211,13 @@ def _fiber(frame, units):
     root = state["pin"]["frame"]
     labels = _branches(frame, blocks, graph)
     advance, charge = _saved_receivers(frame, units, graph, root, labels)
+    admit, = [b for b in blocks if b.get("callee") == "client::limits::AttemptBudget::admit"]
+    test = blocks[admit["normal"]]
+    denied, = test["cases"]
+    require(test["kind"] == "switch" and denied["value"] == 0
+            and test["ownership"]["inputs"] == [["move", admit["ownership"]["term"]["dest"]]]
+            and test["successors"] == [denied["target"], test["otherwise"]], "wrong admission result")
+    labels[test["block"]] = {denied["target"]: "denied", test["otherwise"]: "admitted"}
     paths = _await_paths(frame, direct_drop=False)
     require(paths["status"] == "linked", "unlinked await")
     polls = {s["repoll"]: s["variant"] for s in paths["states"]}
@@ -253,7 +260,7 @@ def _fiber(frame, units):
                 (*failed, TAGS[2], "map", "return"), (*failed, TAGS[3], "return")}
     require(routes == {
         "entry": {("new", "into_iter", "plan")}, "plan": {("None", "map", "return"), ("Some", "debit")},
-        "debit": {("poll3",)}, "poll3": {("get_connection", "poll4")},
+        "debit": {("poll3",)}, "poll3": {("admitted", "get_connection", "poll4"), ("denied", "map", "return")},
         "poll4": {("Err", "set_boxed", "plan"), ("Ok", "attempt", "poll5"), ("Ok", "attempt", "poll6")},
         "poll5": outcomes, "poll6": outcomes,
     }, f"unaccounted fiber routes {routes}")
