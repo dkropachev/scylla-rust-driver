@@ -5,8 +5,9 @@ from copy import deepcopy
 from attempt_consistency import (
     EXECUTE, OPTION, QUERY, _Inputs, _connection, _entry, _fiber, _selection_source, _settings, _units,
 )
-from downgrade import CALLBACK, MODULE, _check, decisions, reductions
-from timeout_evidence import _selection
+from downgrade import CALLBACK, CONSISTENCY, MODULE, _check, decisions, reductions
+import page_consistency as pager
+from timeout_evidence import ROLES, _selection
 
 
 def check_attempt_rejections(driver):
@@ -97,4 +98,48 @@ def check_attempt_rejections(driver):
         _, fields = _Inputs(frame).record("scylla_cql::frame::request::" + record)
         fields[3 if kind == "batch" else 1] = {"type": "std::option::Option", "variant": "None", "fields": []}
         reject("lose-serial-frame-" + kind, _connection, frame, kind)
+    pages = pager._units(driver)
+    for role in ("query_pages", "prepared_pages"):
+        for i, name in ((1, "first"), (3, "next")):
+            broken = deepcopy(pages[role])
+            body = _Inputs(broken["coroutines"][i])
+            if role == "query_pages":
+                fields = body.call(ROLES[QUERY])["facts"]["args"]
+                serial = 3
+            else:
+                _, fields = body.record("network::connection::ExecuteArgs")
+                serial = -4
+            dest, = fields[serial]["move"]
+            assignment, = [s for b in body.blocks for s in b.get("facts", {}).get("assignments", [])
+                           if s.get("dest") == [dest]]
+            assignment["value"] = {"type": "std::option::Option", "variant": "None", "fields": []}
+            reject(role + "-lose-serial-" + name, pager._entry, {**pages, role: broken}, role)
+
+    broken = deepcopy(pages["session_page"])
+    page = _Inputs(broken["coroutines"][0])
+    _, fields = page.record("client::execution::RequestExecutionParams")
+    dest, = fields[1]["move"]
+    assignment, = [s for b in page.blocks for s in b.get("facts", {}).get("assignments", [])
+                   if s.get("dest") == [dest]]
+    assignment["value"] = {"type": CONSISTENCY, "variant": "One", "fields": []}
+    reject("page-starts-at-wrong-level", pager._per_page, {**pages, "session_page": broken})
+
+    broken = deepcopy(pages["process_next_page"])
+    state = [1, "*", ".paging_state"]
+    change = next(s for b in broken["effects"]["blocks"] for s in b["statements"] if s.get("dest") == state)
+    change["dest"][-1] = ".consistency"
+    change["value"] = {"type": CONSISTENCY, "variant": "One", "fields": []}
+    reject("page-leaks-downgrade", pager._per_page, {**pages, "process_next_page": broken})
+
+    broken = deepcopy(pages["pager"]["effects"])
+    field = next(s for b in broken["blocks"] for s in b["statements"]
+                 if s.get("value") == {"ref": [2, "*", ".retry_policy"]})
+    field["value"]["ref"][-1] = ".load_balancing_policy"
+    reject("page-ignores-policy", pager._settings, broken)
+
+    broken = deepcopy(pages["wrapper"])
+    plain = _Inputs(broken["coroutines"][1])
+    _, fields = plain.record("client::execution::ExecuteRequestContext")
+    plain.definition(plain.origin(fields[0])[0])["variant"] = "Some"
+    reject("page-reuses-policy-session", pager._per_page, {**pages, "wrapper": broken})
     return rejected
