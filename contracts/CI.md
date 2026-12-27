@@ -88,6 +88,10 @@ JSON receipts. A downloaded summary alone cannot recheck a theorem.
   flags. The verifier's `coverage-gate.json` records the missing general
   replay bundles. The scalar edit check measures helper and caller
   invalidation separately.
+* The [stream event transfer](STREAM_MACHINE.md) joins the selected dev
+  object certificate to its conditional progress proof. Follow both digests
+  in `stream.certificates` and the delivery and scheduler assumptions in
+  `stream.fairness`. Other stream IDs and release code remain open.
 * [Trust controls](test_trust.py) swap a same-version codec and suppress
   a wake. [The boundary](limits/trust.md) retains compiler, kernel,
   dependency, executor and hardware assumptions. Tests against a cluster
