@@ -256,6 +256,18 @@ def validate(job, receipt, binding):
                     or set(proof["claims"]) != {"scylla::client::driver_config::positive_timeout",
                                                 "scylla::routing::sharding::bias_token"}):
                 raise ValueError(f"missing {profile} object transfer")
+        stream = selected["stream"]
+        if (stream["profile"] != "dev" or stream["outcome"] != "conditional"
+                or stream["symbols"] != 23 or not stream["paths"] or not stream["premises"] or not stream["handoff"]
+                or set(stream["fairness"]) != {"delivery", "scheduler"}
+                or set(stream["certificates"]) != {"events", "progress"} or not all(stream["certificates"].values())):
+            raise ValueError("incomplete stream event transfer")
+        link = selected["linkage"]
+        if (link["entry"] != "_start" or not link["exchange"] or not link["premises"]
+                or link["outcome"] != "conditional" or link["session"] != "unproved"
+                or link["upstream"] != stream["certificates"]
+                or set(link["obligations"]) != {"entry", "providers", "allocation", "runtime", "request"}):
+            raise ValueError("incomplete Session linkage or exchange")
         scalar = selected["scalar"]
         counts = Counter()
         for row in scalar["cases"]:
@@ -333,7 +345,7 @@ def consolidate(scope, directory, binding):
     # transferring it across root feature sets, reachable helpers or builds.
     blockers.extend(["Complete cross-subsystem refinement and replay across all reachable bodies remain open.",
                      "Compiler, dependency, scheduler and wake guarantees remain explicit assumptions.",
-                     "The selected x86-64 object transfers leave linkage and caller execution unproved."])
+                     "The static exchange leaves dynamic Session startup, providers and request execution unproved."])
     return dict(kind="rust-driver-ci", schema_version=1, identity=binding, scope=scope, jobs=reports,
                 errors=errors, selected_passed=not errors,
                 whole_driver="tool-error" if errors else "unproved", blockers=blockers,

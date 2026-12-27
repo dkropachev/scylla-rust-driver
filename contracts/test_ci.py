@@ -38,6 +38,13 @@ def receipt(job):
                                                   "scylla::routing::sharding::bias_token": {}})
                    for p in ("dev", "release")}
         selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
+                        stream=dict(profile="dev", outcome="conditional", symbols=23, paths=347, premises=["lock"],
+                                    handoff=["service"], fairness={"delivery": 1, "scheduler": 1},
+                                    certificates={"events": "abc", "progress": "def"}),
+                        linkage=dict(entry="_start", exchange="abc", premises={"peer": "one reply"},
+                                     upstream={"events": "abc", "progress": "def"}, outcome="conditional",
+                                     session="unproved", obligations=["entry", "providers", "allocation",
+                                                                      "runtime", "request"]),
                         decoder_requests=[0, 1, 2],
                         handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
     elif job == "matrix":
@@ -75,6 +82,18 @@ class DriverGate(unittest.TestCase):
         self.assertFalse(report["selected_passed"])
         self.assertIn(reason, markdown(report))
         write(path, receipt(job))
+
+    def test_both_stream_certificates_and_fairness_are_required(self):
+        for mutation in (lambda s: s["certificates"].pop("progress"),
+                         lambda s: s["fairness"].pop("delivery"), lambda s: s.update(profile="release"),
+                         lambda s: s.update(outcome="proved")):
+            self.verify("full", lambda row: mutation(row["selection"]["stream"]), "incomplete stream event transfer")
+
+    def test_loaded_exchange_is_separate_from_session(self):
+        for mutation in (lambda s: s["upstream"].update(progress="stale"),
+                         lambda s: s.update(entry="main"), lambda s: s.update(session="proved"),
+                         lambda s: s["obligations"].remove("providers")):
+            self.verify("full", lambda row: mutation(row["selection"]["linkage"]), "incomplete Session linkage")
 
     def test_object_profiles_and_linkage(self):
         def release(row):
