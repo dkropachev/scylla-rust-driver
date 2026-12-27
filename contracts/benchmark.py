@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -45,6 +46,34 @@ def trial(output, verifier, phase, scope):
             raise RuntimeError(f"{phase} did not check {item['qualified_name']}")
 
 
+def runtime_cost(output, source, files, annotations, env, log):
+    # Preserve both binaries so that timed runs include no Cargo/build work.
+    example = source / "scylla/examples/routing_cost.rs"
+    example.parent.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "contracts/routing_cost.rs", example)
+    args = ["cargo", "+stable", "build", "--release", "--locked", "-p", "scylla",
+            "--example", "routing_cost", "--target-dir", str(output / "stable")]
+    binaries = {}
+    for annotated in (False, True):
+        for path, text in files.items():
+            path.write_text(text if annotated else annotations.sub("", text))
+        subprocess.run(args, env=env, cwd=source, stdout=log, stderr=subprocess.STDOUT, check=True)
+        binaries[annotated] = output / "stable" / ("annotated" if annotated else "stripped")
+        shutil.copy(output / "stable/release/examples/routing_cost", binaries[annotated])
+    samples = {True: [], False: []}
+    controls = set()
+    for annotated in (True, False, False, True) * 3:
+        runs, nanos, checksum = map(int, subprocess.check_output([binaries[annotated]]).split())
+        controls.add((runs, checksum))
+        samples[annotated].append(nanos / runs)
+    if len(controls) != 1 or not checksum:
+        raise ValueError("routing benchmark results differ")
+    annotated, stripped = (statistics.median(samples[key]) for key in (True, False))
+    return dict(operation="Sharder::shard_of", calls_per_sample=runs, checksum=checksum,
+                command=args, annotated_ns=samples[True], stripped_ns=samples[False],
+                median_delta_percent=round(100 * (annotated / stripped - 1), 3))
+
+
 def annotation_cost(output):
     # Hold the dependency graph, proc-macro compilation and target cache
     # constant. Force scylla itself to be checked for each observation.
@@ -75,7 +104,8 @@ def annotation_cost(output):
             start = time.monotonic()
             cargo(args)
             observations.append({"annotated": annotated, "seconds": round(time.monotonic() - start, 4)})
-    return {"annotations": len(clauses), "annotation_bytes": sum(len(c.encode()) for c in clauses),
+        runtime = runtime_cost(output, source, files, annotations, env, log)
+    return {"runtime": runtime, "annotations": len(clauses), "annotation_bytes": sum(len(c.encode()) for c in clauses),
             "observations": observations, "command": args}
 
 
@@ -83,7 +113,7 @@ def results(report):
     """Match exact inputs and evidence grades while allowing reuse metadata to differ."""
     return {
         (profile["id"], f["target_id"]): (
-            f["binding"]["unit_fingerprint"], f["outcome"], f["binding"]["external_assumptions"],
+            f["binding"]["unit_fingerprint"], f["outcome"], f["binding"]["external_assumptions"], f.get("counterevidence"),
             {name: stage["status"] for name, stage in f["evidence_stages"].items()},
         )
         for profile in report["profiles"] for f in profile["functions"]
@@ -133,8 +163,12 @@ def main():
         result = {**inc["metrics"], "hits": inc["cache"]["hits"], "misses": inc["cache"]["misses"],
                   "rechecked": changed}
         print(phase, result, flush=True)
-        if phase == "warm" and changed:
-            raise RuntimeError("identical warm run lost evidence")
+        if phase == "warm":
+            cold = json.loads((output / "cold/report.json").read_text())
+            if (changed or results(data) != results(cold)
+                    or data["inputs_fingerprint"] != cold["inputs_fingerprint"]):
+                raise RuntimeError("identical warm run lost evidence or differs from the cold run")
+            summary["warm_matches_cold"] = True
         if phase == "edit" and not {"scylla::routing::sharding::" + n for n in ("bias_token", "Sharder::shard_of")} <= set(changed):
             raise RuntimeError("edit did not invalidate both helper and caller")
         if phase == "reference":
