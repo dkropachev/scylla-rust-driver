@@ -72,7 +72,14 @@ If the client's configuration should not be disclosed to the cluster, `SessionBu
 
 ## Metadata
 
-The driver keeps an up-to-date view of the cluster topology (and client routes, if used) and of the cluster schema.
+The driver maintains a local view of the cluster topology, schema and configured client routes.
+To read topology and schema from the same publication, keep the Arc returned by `Session::get_cluster_state()`.
+That snapshot can outlive a node removal or a token move. Connections and node availability can change while you hold it.
+
+`Session::refresh_metadata()` waits for publication of a full refresh. Concurrent requests can share a publication.
+If a keyspace has inconsistent metadata, the driver can keep its last usable version or omit it until a later refresh.
+Even a successful refresh can therefore contain older schema data.
+
 Topology and client routes are refreshed in reaction to the server events announcing a change.
 Schema changes are different: the keyspaces that `SCHEMA_CHANGE` events name are accumulated and re-read by a periodic refresh, which batches the burst of events that a single DDL statement produces.
 

@@ -1507,6 +1507,72 @@ mod tests {
         assert!(Arc::ptr_eq(&state.topology, &changed.topology));
     }
 
+    #[tokio::test]
+    async fn metadata_snapshot_keeps_old_readers_and_rebuilds_the_ring_on_removal() {
+        setup_tracing();
+        let old_id = Uuid::new_v4();
+        let new_id = Uuid::new_v4();
+        let stable = make_keyspace(Strategy::SimpleStrategy {
+            replication_factor: 1,
+        });
+        let original = new_cluster_state(
+            make_metadata_with_keyspaces(
+                vec![make_peer(old_id, make_addr(1), Some("dc"), Some("rack"))],
+                HashMap::from([
+                    ("stable".into(), Ok(stable.clone())),
+                    ("dropped".into(), Ok(stable.clone())),
+                ]),
+            ),
+            None,
+        )
+        .await;
+        let states = arc_swap::ArcSwap::from_pointee(original);
+        let held = states.load_full();
+        let incomplete = || {
+            FetchedKeyspace::Present(Err(SingleKeyspaceMetadataError::IncompletePartitionKey(1)))
+        };
+        let schema = SchemaUpdate {
+            keyspaces: HashMap::from([
+                ("stable".into(), incomplete()),
+                ("missing".into(), incomplete()),
+                ("dropped".into(), FetchedKeyspace::Absent),
+            ]),
+        };
+        let next = partially_update_cluster_state(
+            &held,
+            Some(vec![make_peer(
+                new_id,
+                make_addr(2),
+                Some("dc"),
+                Some("rack"),
+            )]),
+            Some(schema),
+        )
+        .await
+        .unwrap();
+        states.store(Arc::new(next));
+        let current = states.load_full();
+
+        for (state, expected, removed) in [(&held, old_id, new_id), (&current, new_id, old_id)] {
+            let node = state.known_nodes().get(&expected).unwrap();
+            assert!(!state.known_nodes().contains_key(&removed));
+            let table = TableSpec::borrowed("stable", "t");
+            let mut replicas = state
+                .get_token_endpoints_iter(&table, Token::new(1))
+                .unwrap();
+            assert_eq!(replicas.next().unwrap().0.host_id, expected);
+            assert!(replicas.next().is_none());
+            assert!(Arc::ptr_eq(
+                &state.locator.unique_nodes_in_global_ring()[0],
+                node
+            ));
+            assert!(Arc::ptr_eq(&state.keyspaces["stable"], &stable));
+            assert!(state.get_keyspace("missing").is_none());
+        }
+        assert!(held.get_keyspace("dropped").is_some());
+        assert!(current.get_keyspace("dropped").is_none());
+    }
+
     // Tablet feedback that repeats what the state already holds must not
     // produce a new state; feedback that changes anything must.
     #[tokio::test]

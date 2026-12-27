@@ -111,7 +111,7 @@ suite requires full correspondence for all four definitions, checked
 positive theorems and checked counterexamples. A failed proof alone is
 insufficient. The safety suite leaves asynchronous progress open.
 
-### Source to MIR preservation
+### Preservation through codegen MIR
 
 Run the following commands under the same mounts in the pinned image.
 They also run after the public operation and CQL checks in source and full CI.
@@ -123,17 +123,39 @@ python3 contracts/scalar_preservation.py build/check/source-mir --verifier /work
 python3 contracts/test_scalar_preservation.py
 ```
 
-The first command checks both helpers with their production inline contracts
-in dev and release. It requires the same source definitions, the reviewed
-unsigned 64-bit laws and successful replay through both AnTT kernels.
-The reports retain independent typed source trees and drop-elaborated MIR,
-their checked execution relation and proof logs. Reversing the timeout
-branch or changing only the MIR bias must fail the preservation theorem.
+The first command uses real dev and release Cargo builds. It requires the
+same production definitions, unsigned 64-bit contracts and successful
+replay through both AnTT kernels. The reports include typed source,
+drop-elaborated MIR, the optimized `instance_mir` query, codegen partitions,
+settings and proofs. The two helpers are standalone mono items in dev.
+The release proof keeps production inlining enabled.
 
-The relation covers every input bit pattern under the pinned Rust frontend,
-typed-tree translation and core arithmetic assumptions. It ends at
-`mir_drops_elaborated_and_const_checked`. The caller conversions, async
-progress and executable semantics remain outside this claim.
+* The release token bias reaches the shift in
+  `routing::locator::with_computed_shard`. Check the actual inlined addition
+  against both its input MIR and the source for every input bit pattern.
+* Five timeout scopes in four `DriverConfigReporter` methods reach the
+  connection, control plane, request defaults and exponential reconnection
+  reports. Check each dynamic input and the edge specialized for
+  `u64::MAX`. Both paths must deliver the same local to the same join. The
+  normal continuation must carry it unchanged to the reviewed report field.
+
+The second command mutates compiler observations while retaining the
+source and contracts. It checks the original dev mutations, wrong inlined
+constants, a misfolded timeout, a missing site, a bypass redirected to
+itself and a lost consumer operand. Source and full CI both run these checks.
+
+The theorem covers transfers from the observed scalar inputs to the live
+outputs in the selected codegen scopes. It trusts rustc's type checks,
+partition and source-scope attribution, the typed adapters and core
+arithmetic. Surrounding caller conversions, its other work and progress,
+downstream instantiations, LLVM and executable behavior remain open.
+See the verifier's `docs/rust-lowering.md` at `contracts/verifier.rev`.
+
+## Cluster metadata
+
+[Metadata snapshots and schema agreement](METADATA.md) covers retained
+routing views, overlapping full and partial updates, refresh responses,
+observed schema versions and convergence before a deadline.
 
 ## Routing arithmetic
 
@@ -326,6 +348,9 @@ preservation and other driver paths open.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
+* [Execution profiles and observers](OBSERVERS.md) cover selection,
+  remapping, per-attempt history and metrics, tracing and conditional
+  result preservation with both metrics feature configurations.
 * [Optional session limits](EXECUTION_LIMITS.md) share retry credit across
   fibers and automatic repreparation. They cover one outer duration per
   request or page and propagate orphan age to the connection monitor.
@@ -927,6 +952,12 @@ the connection state after malformed input.
 TLS identity inputs, CQL startup, repeated authentication challenges, control
 connection registration and cancellation before handoff. The suite extracts
 the ordinary dev build and all three combinations of TLS features separately.
+
+## Connection pools
+
+[Membership and refill](POOL.md) describes the live checkout snapshot,
+shard preference, generation checks, stream ownership and conditional
+recovery. It includes local replay and scripted peer test commands.
 
 ## CQL values and nested frames
 
