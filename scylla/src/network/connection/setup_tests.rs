@@ -43,7 +43,7 @@ async fn reply(
     frame.extend(id.to_be_bytes());
     frame.push(opcode as u8);
     if opcode == ResponseOpcode::Error {
-        frame[1] = scylla_cql::frame::flag::WARNING;
+        frame[1] = crate::frame::flag::WARNING;
         frame.extend(
             u32::try_from(4 + MARKER.len() + body.len())
                 .unwrap()
@@ -145,7 +145,7 @@ async fn until(
     }
     reply(socket, id, ResponseOpcode::Supported, &[0, 0]).await;
     let (id, body) = request(socket, Request::Startup).await;
-    let startup = scylla_cql::frame::types::read_string_map(&mut &*body).unwrap();
+    let startup = crate::frame::types::read_string_map(&mut &*body).unwrap();
     assert_eq!(
         startup["CQL_VERSION"],
         options::DEFAULT_CQL_PROTOCOL_VERSION
