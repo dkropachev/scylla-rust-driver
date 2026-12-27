@@ -13,6 +13,7 @@ from handoff_proof import SAFETY, TEMPORAL, imported, projects, verify
 from handoff_sources import SELECTED, SERIAL, serial_law, sources
 from operation_ledger import CAUSES, reconcile
 from public_api import ROOT, check_bindings
+from scalar_handoff import complete
 from test_handoff import controls, serial_control
 
 
@@ -31,10 +32,10 @@ def head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
-def annotated(base, summary, profile, specs):
+def annotated(base, summary, profile, specs, driver):
     """Only bind ordinary production annotations. A source-stage pass can still have unproved MIR."""
     rows = {key: r for key, r in profile["definitions"].items() if r["annotation"]}
-    evidence = {}
+    evidence, results = {}, {}
     for cases in summary["suites"].values():
         for case in cases:
             if case["role"] != "production":
@@ -50,26 +51,36 @@ def annotated(base, summary, profile, specs):
                     and binding["source_revision"] == summary["source_revision"] and binding["source_dirty"] is False
                     and binding["freshness"]["contract_fingerprint"] == rows[key]["annotation"],
                     "incompatible scalar binding " + key)
+            results[key] = result
+            model = result["evidence_stages"]["source_to_model"]
+            require(binding["fingerprint"] == canonical_digest({k: v for k, v in binding.items() if k != "fingerprint"})
+                    and binding["target_id"] == result["target_id"]
+                    and binding["contract"]["contract_fingerprint"] == rows[key]["annotation"]
+                    and model["receipt"] == binding["source_receipt"] and model["closure_status"] == "extracted",
+                    "different scalar proof input " + key)
             stage = result["evidence_stages"]["source_contract"]
             kernel = result["checks"]["source_contract_kernel"]
             log = Path(kernel["log"])
-            require(kernel["status"] == "checked" and kernel["command"][1:3] == ["--kernel", "both"]
+            require(kernel["status"] == "checked" and kernel["exit_code"] == 0
+                    and kernel["command"][1:3] == ["--kernel", "both"]
+                    and kernel["command"][-3:-1] == ["--show", "obligations.source_contract"]
+                    and '"obligations.source_contract" :' in log.read_text() and "axioms: none" in log.read_text()
                     and log.parent == (base / case["receipt"]).parent
                     and file_hash(log) == stage["kernel_log_sha256"] == kernel["log_sha256"]
                     and stage["kernels"] == "checked" and stage["contract_fingerprint"] == rows[key]["annotation"]
                     and result["evidence_stages"]["source_to_model"]["status"] == "checked"
+                    and result["evidence_stages"]["ir_to_rattle_mir"]["status"] == case["mir"]
                     and not binding["external_assumptions"], "missing scalar replay " + key)
             evidence[key] = [dict(property="scalar annotation", receipt=case["receipt"],
                                   digest=canonical_digest(result), outcome=case["outcome"],
                                   source_contract=case["source_contract"], mir=case["mir"],
                                   assumptions=case["assumptions"])]
             if case["function"] == SERIAL:
-                require('"obligations.source_contract" :' in log.read_text() and "axioms: none" in log.read_text(),
-                        "missing serial theorem")
                 evidence[key][0]["negative"] = serial_control(specs["roots"][key], binding)
                 evidence[key][0].update(serial_law(specs["roots"][key], binding["source_receipt"], binding["contract"]))
     require(rows.keys() == evidence.keys() and any("covers" in c[0] for c in evidence.values()),
             "missing ordinary scalar proof")
+    complete(base, driver, profile, specs, results, evidence, summary["scope"])
     return evidence
 
 
@@ -155,7 +166,7 @@ def verify_prepared(base, output, profile, specs, revision, validate):
     trace["controls"] = controls(profile, trace, bindings, raw, agree)
     retain(output / "source.json", trace, validate)
     reports = verify(output, modules(base, bindings), validate)
-    evidence = annotated(base, summary, profile, specs)
+    evidence = annotated(base, summary, profile, specs, driver)
     laws = {}
     for project, claims in (("handoff", SAFETY), ("progress", TEMPORAL)):
         for theorem, (conclusion, premise, _, _) in claims.items():
