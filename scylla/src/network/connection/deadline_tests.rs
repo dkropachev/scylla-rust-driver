@@ -284,7 +284,8 @@ async fn setup_handoff_observes_failure_before_receiver_notification() {
     let error = BrokenConnectionErrorKind::UnexpectedStreamId(42).into();
     // This is the point in the router between fail_all and error_sender.send.
     connection.router_handle.streams.fail_all(&error);
-    let Err(ConnectionError::BrokenConnection(observed)) = finish_setup(connection, receiver) else {
+    let Err(ConnectionError::BrokenConnection(observed)) = finish_setup(connection, receiver)
+    else {
         panic!("handed off a connection after failure publication");
     };
     assert!(matches!(
