@@ -41,6 +41,7 @@ from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
 from test_poll_work import check_poll_rejections
 from test_retry_accounting import check_retry_rejections
+from test_execution_limits import check_limit_rejections
 from test_orphan_progress import check_orphan_rejections
 
 # Theorems that compose production functions live alongside the negative
@@ -253,6 +254,7 @@ def main():
     write(root / "retry/binding.json", retry)
     print("finite retry and child accounting", retry["passed"], retry["wall_seconds"], "seconds")
     limits = verify_limits(driver, work, retry, retirement, lock, root / "execution-limits", tools)
+    limits["negatives"] = check_limit_rejections(driver)
     write(root / "execution-limits/binding.json", limits)
     print("session limits", limits["outcome"])
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
