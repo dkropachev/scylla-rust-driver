@@ -18,7 +18,7 @@ enable them. Use the local commands below independently of GitHub.
 
 | Job | Selection | Inner / outer minutes |
 |---|---|---:|
-| source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM checks and handoffs | 60 / 80 |
+| source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM and x86-64 object checks and handoffs | 60 / 80 |
 | full | Scheduled and manual. Also run Rattle, clean async replay, default and all-feature clean inventory replay and paging mutations | 270 / 300 |
 | matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
 | benchmark | Scheduled and manual. Cold, warm, helper edit and fresh comparison, compilation and routing samples | 275 / 305 |
@@ -35,6 +35,9 @@ The workflow uses two Cargo jobs per runner, limits the proof container to
 four CPUs and schedules at most two contract jobs at a time. Bazel scratch
 is private to each package or benchmark phase. Use a fresh Linux x86-64
 runner with room for the compiler, proof image, Cargo targets and scratch.
+A local full run used about 9 GiB for one temporary Bazel directory
+alone. Leave additional room for the retained proofs and operation
+listings. The disk measurements start after the image and tools are ready.
 The full jobs can use the fork's optional `CPP_CONTRACTS_SCHEDULED_RUNNER`
 setting. The default is `ubuntu-24.04`. Compiler targets, temporary copies,
 Bazel workspaces and proof caches are excluded from the artifacts.
@@ -90,6 +93,12 @@ JSON receipts. A downloaded summary alone cannot recheck a theorem.
   dependency, executor and hardware assumptions. Tests against a cluster
   and Miri supply regression evidence. They grant no source or executable
   proof credit.
+* The runtime table separates passing cases from skips and libtest
+  filters. Each suite must report positive counts matching its pass list.
+  Stable and Miri must exercise concurrent stream allocation and failure.
+  Miri must also pass all three stale-response cases. The doctest suite
+  must include the unpaged query example and the cluster suite must check
+  the public query observations. CCM remains outside this selection.
 
 ## Local replay
 

@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from ci import FULL, MINUTES, OUTCOMES, consolidate, digest, markdown, measure, stages, write
+from ci import FULL, MINUTES, OUTCOMES, SENTINELS, consolidate, digest, markdown, measure, runtime_counts, stages, write
 
 
 BINDING = dict(run_id="1-2", driver="abc", verifier="xyz", lock="l")
@@ -32,7 +32,13 @@ def receipt(job):
         scalar = dict(cases=[dict(role="production", name="bias", outcome=result, passed=True),
                              dict(role="mutation", name="bad_bias", outcome="violated", passed=True)],
                       outcomes={result: 1, "violated": 1})
-        selected = dict(whole_driver="unproved", space=SPACE, scalar=scalar, progress=progress, builds=builds,
+        objects = {"source-object/" + p: dict(kind="rust-source-object", profile=p, machine="checked",
+                                              linkage="unproved", premises=["ABI"], claims={
+                                                  "scylla::client::driver_config::positive_timeout": {},
+                                                  "scylla::routing::sharding::bias_token": {}})
+                   for p in ("dev", "release")}
+        selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
+                        decoder_requests=[0, 1, 2],
                         handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
     elif job == "matrix":
         builds = [dict(profile=p, request=r, class_id=p, claims=["bias", "flags"], **claim())
@@ -40,7 +46,8 @@ def receipt(job):
         selected = dict(whole_driver="unproved", space=SPACE, equivalent_default_decoders=True, builds=builds,
                         unexamined_requests=SPACE["requests"] - 3, checked_classes={"dev": 1, "release": 1})
     elif job == "runtime":
-        selected = dict(tests=["stable", "miri", "doctests", "integration"])
+        selected = dict(tests={s: dict(passed=4, skipped=0, filtered=5, sentinel=name)
+                               for s, name in SENTINELS.items()}, ccm="unexamined")
     else:
         selected = dict(warm_matches_cold=True, edit_matches_fresh_verification=True,
                         stable=dict(runtime=dict(calls_per_sample=100, median_delta_percent=0.0)),
@@ -69,6 +76,15 @@ class DriverGate(unittest.TestCase):
         self.assertIn(reason, markdown(report))
         write(path, receipt(job))
 
+    def test_object_profiles_and_linkage(self):
+        def release(row):
+            return row["selection"]["projects"]["source-object/release"]
+        for mutation in (lambda r: release(r).update(profile="dev"),
+                         lambda r: release(r).update(linkage="checked"),
+                         lambda r: release(r)["claims"].pop("scylla::routing::sharding::bias_token"),
+                         lambda r: r["selection"]["projects"].pop("source-object/release")):
+            self.verify("full", mutation, "missing release object transfer")
+
     def test_positive_selected_never_promotes_the_workspace(self):
         result = consolidate("full", self.root, BINDING)
         self.assertTrue(result["selected_passed"], result["errors"])
@@ -84,6 +100,7 @@ class DriverGate(unittest.TestCase):
     def test_missing_job_profile_request_or_replay(self):
         self.verify("full", lambda r: r["selection"]["builds"].pop(), "missing operation inventory")
         self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "release feature certificate")
+        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "different decoder requests")
         self.verify("matrix", lambda r: r["selection"].update(equivalent_default_decoders=False), "disagree")
         self.verify("benchmark", lambda r: r["selection"].update(warm_matches_cold=False), "incremental")
         self.verify("runtime", lambda r: r["stages"].pop("integration"), "incomplete")
@@ -114,6 +131,36 @@ class DriverGate(unittest.TestCase):
         self.assertGreater(result["seconds"], 0)
         with self.assertRaises(TimeoutError):
             measure(["true"], time.monotonic() - 1, self.root / "late.log")
+
+    def test_runtime_counts_require_a_passing_sentinel_and_nonempty_suite(self):
+        empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n"
+        for suite, sentinel in SENTINELS.items():
+            with self.subTest(suite=suite):
+                if suite in ("stable", "integration"):
+                    zero = "  Summary [  0.1s] 0 tests run: 0 passed, 2 skipped\n"
+                    log = (f"  PASS [  0.02s] (  1/1) {sentinel}\n"
+                           "  Summary [  0.1s] 1 test run: 1 passed (1 slow), 2 skipped\n")
+                else:
+                    zero = empty
+                    count = 4 if suite == "miri" else 1
+                    log = (f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; "
+                           "10 filtered out; finished in 1s\n")
+                    if suite == "miri":
+                        log += f"test {sentinel} ... ok\n"
+                        log += "".join(f"test slots::stale_responses::{i} ... ok\n" for i in range(3))
+                    else:
+                        log += f"test scylla/src/client/session.rs - {sentinel} (line 100) ... ok\n" + empty
+                row = runtime_counts(suite, log)
+                self.assertEqual(row["passed"], 4 if suite == "miri" else 1)
+                self.assertEqual(row["skipped"], 2 if suite in ("stable", "integration") else 0)
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, zero)
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, log.replace(sentinel, "other_test"))
+                with self.assertRaisesRegex(ValueError, suite):
+                    runtime_counts(suite, log.replace(f"{row['passed']} passed", "999 passed"))
+                self.verify("runtime", lambda r: r["selection"]["tests"][suite].update(passed=0),
+                            "empty or incomplete " + suite)
 
 
 if __name__ == "__main__":

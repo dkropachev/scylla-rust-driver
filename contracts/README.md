@@ -170,19 +170,22 @@ constants, a misfolded timeout, a missing site, a bypass redirected to
 itself and a lost consumer operand. LLVM controls change a wrapping flag,
 a bias copy, the saturated result, a comparison, a truncation promise,
 the copy inventory and a report field offset. Machine controls change
-the dev conditional branch, an inlined XOR mask, a timeout conditional
-move and a spill address. Source and full CI both run these checks.
+the dev conditional branch, inlined XOR masks, register copies, a timeout
+conditional move, a caller store and both spill addresses. Source and
+full CI both run these checks.
 
 The machine check reads each rustc archive twice, using the same codegen
 units as the LLVM proof. It covers both standalone dev functions under
 the System V integer ABI. In release, `scalar_machine.py` names the
 function-relative byte intervals and live locations for all 12 token
 inputs and five timeout values. The iterators share machine tails. The
-gate checks both possible producers of the hoisted mask for the second
-iterator input. The token enters at the XOR after the constant load.
-Two interleaved caller stores must retain their exact offsets and values. One
-timeout is split across report construction, requiring the value in
-`rbx` and the aligned private spill at `rsp+232` to survive the gap.
+gate checks both possible producers of the hoisted mask on each chained
+`choose` path. The plain `choose` and iterator paths transfer the mask
+through a checked register copy before the token arrives at the XOR.
+Two interleaved caller stores must retain their exact offsets and values.
+One timeout is split across report construction. Its floor and saturation
+mask must survive the gap in aligned private spills at `rsp+48` and
+`rsp+256`, respectively.
 The verifier decodes every selected interval and compares its execution
 with the corresponding LLVM transfer for all admitted values. A changed
 register map, missing site or overlapping relocation fails the gate.
