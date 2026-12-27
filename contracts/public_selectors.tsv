@@ -168,6 +168,8 @@ Clone	scylla::<client::execution_profile::ExecutionProfileHandle as std::clone::
 Clone	scylla::<client::pager::NextPageError as std::clone::Clone>	clone	client::pager::NextPageError
 Clone	scylla::<client::pager::NextRowError as std::clone::Clone>	clone	client::pager::NextRowError
 Clone	scylla::<client::self_identity::SelfIdentity<'id> as std::clone::Clone>	clone	client::self_identity::SelfIdentity<'id>
+Clone	scylla::<client::limits::AttemptBudget as std::clone::Clone>	clone	client::limits::AttemptBudget
+Clone	scylla::<client::limits::ExecutionLimits as std::clone::Clone>	clone	client::limits::ExecutionLimits
 Clone	scylla::<client::session::SessionConfig as std::clone::Clone>	clone	client::session::SessionConfig
 Clone	scylla::<client::session::TlsContext as std::clone::Clone>	clone	client::session::TlsContext
 Clone	scylla::<client::session_builder::ClientRoutesMode as std::clone::Clone>	clone	client::session_builder::ClientRoutesMode
@@ -527,6 +529,7 @@ Debug	scylla::<client::pager::QueryPager as std::fmt::Debug>	fmt!	std::result::R
 Debug	scylla::<client::pager::TypedRowStream<T> as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Debug	scylla::<client::pager::slot_channel::ReceiverDropped as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Debug	scylla::<client::self_identity::SelfIdentity<'id> as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
+Debug	scylla::<client::limits::ExecutionLimits as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Debug	scylla::<client::session::AutoSchemaAwaitingError as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Debug	scylla::<client::session::SchemaNodeResult as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Debug	scylla::<client::session::Session as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
@@ -819,6 +822,8 @@ Debug	scylla_cql_core::<value::Unset as std::fmt::Debug>	fmt!	std::result::Resul
 Debug	scylla_cql_core::<value::ValueOverflow as std::fmt::Debug>	fmt!	std::result::Result<(), std::fmt::Error>
 Default	scylla::<client::execution_profile::ExecutionProfileBuilder as std::default::Default>	default	client::execution_profile::ExecutionProfileBuilder
 Default	scylla::<client::self_identity::SelfIdentity<'id> as std::default::Default>	default	client::self_identity::SelfIdentity<'id>
+Default	scylla::<client::limits::AttemptBudget as std::default::Default>	default	client::limits::AttemptBudget
+Default	scylla::<client::limits::ExecutionLimits as std::default::Default>	default	client::limits::ExecutionLimits
 Default	scylla::<client::session::SessionConfig as std::default::Default>	default	client::session::SessionConfig
 Default	scylla::<client::session_builder::GenericSessionBuilder<client::session_builder::DefaultMode> as std::default::Default>	default	client::session_builder::GenericSessionBuilder<client::session_builder::DefaultMode>
 Default	scylla::<cluster::control_connection::MetadataRequestTimeouts as std::default::Default>	default	cluster::control_connection::MetadataRequestTimeouts
@@ -1536,7 +1541,7 @@ FromStr	scylla::<cluster::metadata::ColumnKind as std::str::FromStr>	from_str!	s
 FromStr	scylla_cql::<frame::server_event_type::EventType as std::str::FromStr>	from_str!	std::result::Result<frame::server_event_type::EventType, <frame::server_event_type::EventType as std::str::FromStr>::Err>
 FromStr	scylla_cql_core::<frame::Compression as std::str::FromStr>	from_str!	std::result::Result<frame::Compression, <frame::Compression as std::str::FromStr>::Err>
 FromStr	scylla_cql_core::<value::CqlTimeuuid as std::str::FromStr>	from_str!	std::result::Result<value::CqlTimeuuid, <value::CqlTimeuuid as std::str::FromStr>::Err>
-GenericSessionBuilder	scylla::client::session_builder::GenericSessionBuilder::<K>	address_translator authenticator_provider auto_await_schema_agreement cluster_metadata_refresh_interval compression connection_timeout custom_identity default_execution_profile_handle disallow_shard_aware_port driver_config_reporting fetch_full_schema_metadata fetch_schema_metadata host_filter hostname_resolution_timeout keepalive_interval keepalive_timeout keyspaces_to_fetch known_node known_node_addr known_nodes known_nodes_addr local_ip_address metadata_request_clientside_timeout metadata_request_serverside_timeout periodic_metadata_fetch_mode pool_size prefer_datacenter prefer_datacenter_and_rack prefer_no_datacenter refresh_metadata_on_auto_schema_agreement schema_agreement_interval schema_agreement_timeout shard_aware_local_port_range tcp_keepalive_interval tcp_linger tcp_nodelay tcp_recv_buffer_size tcp_reuse_address tcp_send_buffer_size tcp_zero_linger timestamp_generator tls_context tracing_info_fetch_attempts tracing_info_fetch_consistency tracing_info_fetch_interval use_keyspace user write_coalescing write_coalescing_delay	client::session_builder::GenericSessionBuilder<K>
+GenericSessionBuilder	scylla::client::session_builder::GenericSessionBuilder::<K>	address_translator authenticator_provider auto_await_schema_agreement cluster_metadata_refresh_interval compression connection_timeout custom_identity default_execution_profile_handle disallow_shard_aware_port driver_config_reporting execution_limits fetch_full_schema_metadata fetch_schema_metadata host_filter hostname_resolution_timeout keepalive_interval keepalive_timeout keyspaces_to_fetch known_node known_node_addr known_nodes known_nodes_addr local_ip_address metadata_request_clientside_timeout metadata_request_serverside_timeout periodic_metadata_fetch_mode pool_size prefer_datacenter prefer_datacenter_and_rack prefer_no_datacenter refresh_metadata_on_auto_schema_agreement schema_agreement_interval schema_agreement_timeout shard_aware_local_port_range tcp_keepalive_interval tcp_linger tcp_nodelay tcp_recv_buffer_size tcp_reuse_address tcp_send_buffer_size tcp_zero_linger timestamp_generator tls_context tracing_info_fetch_attempts tracing_info_fetch_consistency tracing_info_fetch_interval use_keyspace user write_coalescing write_coalescing_delay	client::session_builder::GenericSessionBuilder<K>
 GenericSessionBuilder	scylla::client::session_builder::GenericSessionBuilder::<K>	build!scylla::errors::NewSessionError	async impl futures::Future<Output = std::result::Result<client::session::Session, errors::NewSessionError>>
 GenericSessionBuilder	scylla::client::session_builder::GenericSessionBuilder::<client::session_builder::ClientRoutesMode>	new	client::session_builder::GenericSessionBuilder<client::session_builder::ClientRoutesMode>
 GenericSessionBuilder	scylla::client::session_builder::GenericSessionBuilder::<client::session_builder::DefaultMode>	new	client::session_builder::GenericSessionBuilder<client::session_builder::DefaultMode>
@@ -2221,7 +2226,7 @@ constructor	scylla::errors::MetadataFetchErrorKind	InvalidColumnType NextRowErro
 constructor	scylla::errors::NewSessionError	EmptyKnownNodesList FailedToResolveAnyHostname IllegalConfig MetadataError UseKeyspaceError	-
 constructor	scylla::errors::PagerExecutionError	MetadataError NextPageError PrepareError SchemaAgreementError SerializationError SessionShutDown UseKeyspaceError	-
 constructor	scylla::errors::PeersMetadataError	EmptyPeers EmptyTokenLists	-
-constructor	scylla::errors::PrepareError	ConnectionPoolError PreparedStatementIdsMismatch SessionShutDown	-
+constructor	scylla::errors::PrepareError	ConnectionPoolError PreparedStatementIdsMismatch RequestTimeout SessionShutDown	-
 constructor	scylla::errors::RequestAttemptError	BodyExtensionsParseError BrokenConnectionError CqlErrorParseError CqlRequestSerialization CqlResultParseError DbError NonfinishedPagingState RepreparedIdMissingInBatch SerializationError UnableToAllocStreamId UnexpectedResponse	-
 constructor	scylla::errors::RequestError	ConnectionPoolError EmptyPlan LastAttemptError RequestTimeout	-
 constructor	scylla::errors::SchemaAgreementError	ConnectionPoolError PrepareError RequestError RequiredHostAbsent SessionShutDown SingleRowError Timeout TracesEventsIntoRowsResultError	-
