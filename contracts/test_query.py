@@ -91,7 +91,7 @@ def alter_claims(code, claims, output, tools):
         log = root / "antt.log"
         result = invoke([tools.antt, "check", "src"], root, log, timeout=tools.timeout,
                         environment={"ANTT_CACHE_DIR": str(cache)})
-        diag = rf"(TypeMismatch|BoundaryMismatch|NoProofFound|TacticRefused): in `{name}`:"
+        diag = rf"(TypeMismatch|BoundaryMismatch|NoProofFound|TacticRefused): (?:in `{name}`:|[^\n]*\(in `{name}`\))"
         require(result["status"] == "unproved" and result["exit_code"] and re.search(diag, log.read_text()),
                 f"expected rejection of {name}, see {log}")
         results[name] = result

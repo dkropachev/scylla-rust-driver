@@ -176,7 +176,8 @@ impl std::fmt::Debug for Session {
 }
 
 /// Dropping the session forces a shutdown, as [`Session::shutdown_forced`] does.
-/// `drop` can not wait, so the connections close a short time after it returns.
+/// `drop` requests cancellation without waiting. The runtime must keep
+/// servicing the tasks for their sockets to close.
 impl Drop for Session {
     fn drop(&mut self) {
         // Without this, a pool that user code still holds (through a Node)
@@ -2616,6 +2617,8 @@ impl Session {
     /// # Timeouts
     ///
     /// This method waits for the requests in flight without a time limit.
+    /// Continue polling those futures or drop them. A parked caller can
+    /// hold an admission even after another task forces shutdown.
     /// To set a limit, use [`shutdown_timeout`](Self::shutdown_timeout).
     /// To close the connections at once, use
     /// [`shutdown_forced`](Self::shutdown_forced).
@@ -2642,13 +2645,14 @@ impl Session {
     ///
     /// First, this method does the steps of [`shutdown`](Self::shutdown).
     /// If they do not complete within `timeout`, it continues as
-    /// [`shutdown_forced`](Self::shutdown_forced): the requests that are still
-    /// in flight fail.
+    /// [`shutdown_forced`](Self::shutdown_forced). The timeout includes
+    /// graceful teardown. It does not bound the time to stop the workers.
     ///
     /// When this method returns, all connections of the session are closed.
     ///
-    /// Returns `true` if the requests in flight completed within `timeout`.
-    /// Returns `false` if the shutdown was forced.
+    /// Returns `true` if the graceful wait finished first. Another caller
+    /// may have forced shutdown concurrently. Returns `false` if this call
+    /// had to force shutdown.
     ///
     /// # Example
     /// ```rust
@@ -2656,7 +2660,7 @@ impl Session {
     /// # use std::time::Duration;
     /// # async fn example(session: &Session) {
     /// if !session.shutdown_timeout(Duration::from_secs(10)).await {
-    ///     eprintln!("Some requests did not complete in 10 seconds");
+    ///     eprintln!("Graceful shutdown timed out");
     /// }
     /// # }
     /// ```
@@ -2673,15 +2677,18 @@ impl Session {
         false
     }
 
-    /// Shuts down the session at once, and does not wait for the requests in flight.
+    /// Stops the session without waiting for requests in flight.
     ///
     /// The session stops accepting new requests, as in step 1 of
     /// [`shutdown`](Self::shutdown). Then it stops its background tasks, and
-    /// closes all its connections. The requests in flight fail, for example
-    /// with a broken connection error.
+    /// closes all its connections. A request can still succeed if its
+    /// response is available. Other requests can fail, for example with
+    /// a broken connection error. Server effects are not rolled back.
     ///
-    /// When this method returns, all connections of the session are closed.
-    /// The failed requests can return after this method returns.
+    /// This waits for the session's workers to stop, including any running
+    /// blocking metadata calculation. When this method returns, all session
+    /// connections are closed. Callers and public pagers can observe their
+    /// results later.
     ///
     /// # Cancel safety
     ///

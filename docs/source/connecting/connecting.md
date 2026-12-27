@@ -90,36 +90,42 @@ If your cluster's events cannot be relied upon, `periodic_metadata_fetch_mode(Pe
 
 ## Shutting down a Session
 
-`Session::shutdown()` stops a session gracefully:
-1. The session rejects all new requests with a `SessionShutDown` error.
-2. The session waits until the requests in flight complete.
-3. The session stops its background tasks and closes all its connections.
+You can call `Session::shutdown()` through any `Arc<Session>`.
+All clones share the same shutdown state. The first poll closes admission.
+A request future created before that poll still needs admission when you poll it.
+Once admission closes, new requests receive a `SessionShutDown` error.
 
-The method takes `&self`, so you can call it through an `Arc<Session>`.
-It waits for the requests in flight without a time limit.
+Graceful shutdown waits for admitted requests, then stops the session workers and closes the connections.
+Keep polling the requests or drop them. A stalled refresh, a silent peer with no effective deadline,
+or an unpolled future that already holds a request guard can delay graceful shutdown indefinitely.
 
-To set a limit, use `Session::shutdown_timeout()`. If the requests in flight do not complete in time,
-it forces the shutdown: the requests that are still in flight fail, and all connections close.
-The method returns `false` when it forced the shutdown:
+`Session::shutdown_timeout()` limits the graceful phase, including worker teardown.
+It returns `false` if this call had to force shutdown. Waiting for the workers to stop can take longer than the timeout.
+
 ```rust
 # extern crate scylla;
 # use scylla::client::session::Session;
 # use std::time::Duration;
 # async fn check_only_compiles(session: &Session) {
 if !session.shutdown_timeout(Duration::from_secs(10)).await {
-    eprintln!("Some requests did not complete in 10 seconds");
+    eprintln!("Graceful shutdown timed out");
 }
 # }
 ```
 
-To close the connections at once, call `Session::shutdown_forced()`.
-It does not wait for the requests in flight. They fail, for example with a broken connection error.
+`Session::shutdown_forced()` stops workers without waiting for callers.
+It waits for worker cancellation and for blocking metadata calculations to finish.
+Requests may fail with a broken connection or shutdown error. A racing response can still succeed.
+The server can apply a write even if the client sees an error.
 
-`Session::is_shutdown()` returns `true` once one of these methods started a shutdown, also while the shutdown is in progress.
+`Session::is_shutdown()` stays true once admission closes, including after cancellation.
+Call a shutdown method again to complete an interrupted shutdown.
+Dropping the final session owner requests forced shutdown without waiting for it.
 
-A `QueryPager` counts as in flight only while it fetches a page. Thus, a pager that you do not read does not delay the shutdown.
-After the shutdown, the pager returns the rows that it fetched before. When it must fetch a new page, it returns an error.
-
+A public `QueryPager` owns its continuation task. Each fetch requires admission.
+A pending fetch can delay graceful shutdown. A buffered result waiting for you to read it holds no guard.
+You can read buffered rows after shutdown. A new fetch will fail.
+Drop the pager or stream when you no longer need it to cancel its worker.
 
 ```{eval-rst}
 .. toctree::
