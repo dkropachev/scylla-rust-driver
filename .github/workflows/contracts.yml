@@ -102,7 +102,23 @@ jobs:
           import os
           from pathlib import Path
 
-          gate = json.loads(Path("summary.json").read_text())["async_progress"]
+          summary = json.loads(Path("summary.json").read_text())
+          completion = summary["completion"]
+          assert completion == json.loads(Path("completion/binding.json").read_text())
+          assert completion["passed"] and completion["source_correspondence"] == "checked"
+          assert completion["source_revision"] == summary["source_revision"]
+          assert completion["claims"].keys() == {"outer", "inner", "cold", "direct", "agreement", "cancel"}
+          assert len(completion["claims"]["cancel"]["entries"]) == 23
+          for name, case in completion["claims"].items():
+              assert completion["rejections"]["stall-" + name]["cycle"]
+              assert case["omitted"] and all(w["cycle"] for w in case["omitted"].values())
+              project = Path(case["project"])
+              report = json.loads((project / "report.json").read_text())
+              assert report["passed"] and report["fingerprint"] == case["fingerprint"]
+              assert report["kernels"].keys() == {"new", "proved"}
+              for artifact in ("spec.json", "new.log", "proved.log"):
+                  assert (project / artifact).stat().st_size > 0
+          gate = summary["async_progress"]
           required = {"capacity", "response", "repoll", "cancellation", "speculation", "timeout"}
           assert gate["passed"] and gate["claims"].keys() == required and gate["rejections"]
           if os.environ["SUITE"] == "full":

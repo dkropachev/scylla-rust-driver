@@ -94,6 +94,8 @@ pub trait SerializableRequest {
     }
 
     /// Serializes the request into a heap-allocated `Bytes` object.
+    /// The default implementation rejects a lower bound or an actual body
+    /// above the local 256 MiB uncompressed limit.
     fn to_bytes(&self) -> Result<Bytes, CqlRequestSerializationError> {
         let min_size = self.serialized_size_hint().0;
         super::request_size(min_size)?;

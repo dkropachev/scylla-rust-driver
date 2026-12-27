@@ -74,6 +74,10 @@ pub struct SerializedRequest {
 impl SerializedRequest {
     /// Creates a new serialized request frame from a request object.
     ///
+    /// Rejects a body larger than 256 MiB on the wire or before compression.
+    /// The latter is a local resource limit, including for compressible data.
+    /// Only the lower bound of the size hint affects reservation.
+    ///
     /// # Parameters
     /// - `req`: The request object to serialize. Must implement `SerializableRequest`.
     /// - `compression`: An optional compression algorithm to use for the request body.
@@ -344,6 +348,7 @@ pub fn compress_append(
 
 /// Decompresses the response body using the specified compression algorithm
 /// and returns the decompressed data as an owned buffer.
+/// The local output limit is 256 MiB even if the compressed wire body fits.
 pub fn decompress(
     comp_body: &[u8],
     compression: Compression,

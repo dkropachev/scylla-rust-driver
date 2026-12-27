@@ -1,0 +1,394 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use refl, ap, ap₂, ◌≡◌, ◌∙◌
+from std.Bool use true, false, cond, Bool, ◌&&◌, ◌||◌
+from native.Bool use eqb, leb, ltb
+
+pub data Bytes : Type 0 where
+  end : Bytes
+  octet : ℕ → Bytes → Bytes
+
+abbrev length : Bytes → ℕ
+length end = zero
+length (octet b bs) = suc (length bs)
+
+abbrev append : Bytes → Bytes → Bytes
+append end rest = rest
+append (octet b bs) rest = octet b (append bs rest)
+
+abbrev take : ℕ → Bytes → Bytes
+take zero xs = end
+take (suc n) end = end
+take (suc n) (octet b bs) = octet b (take n bs)
+
+abbrev drop : ℕ → Bytes → Bytes
+drop zero xs = xs
+drop (suc n) end = end
+drop (suc n) (octet b bs) = drop n bs
+
+prefix : (xs ys : Bytes) → take (length xs) (append xs ys) ≡ xs
+prefix end ys = refl
+prefix (octet b bs) ys = ap (octet b) (prefix bs ys)
+
+suffix : (xs ys : Bytes) → drop (length xs) (append xs ys) ≡ ys
+suffix end ys = refl
+suffix (octet b bs) ys = suffix bs ys
+
+size : (xs ys : Bytes) → length (append xs ys) ≡ length xs + length ys
+size end ys = omega
+size (octet b bs) ys = ap suc (size bs ys) ∙ omega
+
+-- A scripted fill reads one nonempty chunk at a time. The final
+-- destination can end partway through the last available IO buffer.
+pub data Reads : Type 0 where
+  stop : Reads
+  read : ℕ → Bytes → Reads → Reads
+
+abbrev concatenate : Reads → Bytes
+concatenate stop = end
+concatenate (read b xs rs) = octet b (append xs (concatenate rs))
+
+abbrev fill : Reads → Bytes → Bytes × Bytes
+fill stop input = (end, input)
+fill (read b xs rs) input =
+  let n = suc (length xs) in
+  let later = fill rs (drop n input) in
+  (append (take n input) later.0, later.1)
+
+assoc : (xs ys zs : Bytes) → append (append xs ys) zs ≡ append xs (append ys zs)
+assoc end ys zs = refl
+assoc (octet b xs) ys zs = ap (octet b) (assoc xs ys zs)
+
+pub fragmented : (rs : Reads) → (tail : Bytes) →
+  fill rs (append (concatenate rs) tail) ≡ (concatenate rs, tail)
+fragmented stop tail = refl
+fragmented (read b xs rs) tail =
+  let rest = append (concatenate rs) tail in
+  ap (fill (read b xs rs)) (ap (octet b) (assoc xs (concatenate rs) tail)) ∙
+  ap₂ (λ a r. (append a r.0, r.1)) (prefix (octet b xs) rest)
+    (ap (fill rs) (suffix xs rest) ∙ fragmented rs tail)
+
+abbrev put32 : ℕ → Bytes → Bytes
+put32 n rest = octet (n / 16777216) (octet ((n / 65536) % 256)
+  (octet ((n / 256) % 256) (octet (n % 256) rest)))
+
+abbrev get32 : Bytes → ℕ
+get32 (octet a (octet b (octet c (octet d rest)))) = ((a * 256 + b) * 256 + c) * 256 + d
+get32 _ = 0
+
+word : (n : ℕ) → (xs : Bytes) → n ≤ 268435456 → get32 (put32 n xs) ≡ n
+word n xs h = omega
+
+-- Both bounds precede their allocations. LZ4's maximum temporary is
+-- 20 + floor(110*n/100), plus the CQL prefix, Snappy's is 32+n+n/6.
+pub resources : (n : ℕ) → n ≤ 268435456 →
+  (9 + n < 2147483648) × (24 + (n * 110) / 100 < 2147483648) × (32 + n + n / 6 < 2147483648)
+resources n h = (omega, omega, omega)
+
+pub data Codec : Type 0 where
+  plain lz snap : Codec
+
+abbrev negotiate : Codec → Bool → Codec
+negotiate requested advertised = cond advertised requested plain
+
+pub negotiation : (c : Codec) → (negotiate c true ≡ c) × (negotiate c false ≡ plain)
+negotiation c = (refl, refl)
+
+pub data Block : Type 0 where
+  invalid : Block
+  output : Bytes → Block
+
+pub record Library : Type 0 where
+  pub lz4 : Bytes → ℕ → Block
+  pub snappy_size : Bytes → ℕ
+  pub snappy : Bytes → ℕ → Block
+
+-- A malformed Snappy length fails in the library before allocating.
+-- Model its length call as returning an out-of-bounds sentinel.
+abbrev exact : ℕ → Block → Block
+exact n invalid = invalid
+exact n (output xs) = cond (eqb (length xs) n) (output xs) invalid
+
+abbrev bounded : (Bytes → ℕ → Block) → Bytes → ℕ → Block
+bounded decode xs n = cond (leb n 268435456) (exact n (decode xs n)) invalid
+
+abbrev expand : Library → Codec → Bytes → Block
+expand lib plain xs = invalid
+expand lib lz xs = cond (ltb (length xs) 4) invalid (bounded lib.lz4 (drop 4 xs) (get32 xs))
+expand lib snap xs = bounded lib.snappy xs (lib.snappy_size xs)
+
+abbrev decode : Library → Codec → ℕ → Bytes → Block
+decode lib c f xs = cond (eqb (f % 2) 1) (expand lib c xs) (output xs)
+
+pub plain_body : (lib : Library) → (c : Codec) → (f : ℕ) → (xs : Bytes) → f % 2 ≡ 0 →
+  decode lib c f xs ≡ output xs
+plain_body lib c f xs h = ap (λ b. cond (eqb b 1) (expand lib c xs) (output xs)) h
+
+pub unnegotiated : (lib : Library) → (f : ℕ) → (xs : Bytes) → f % 2 ≡ 1 →
+  decode lib plain f xs ≡ invalid
+unnegotiated lib f xs h = ap (λ b. cond (eqb b 1) invalid (output xs)) h
+
+pub oversize_output : (d : Bytes → ℕ → Block) → (xs : Bytes) → (n : ℕ) → 268435456 < n →
+  bounded d xs n ≡ invalid
+oversize_output d xs n h =
+  let no : leb n 268435456 ≡ false = grind in
+  ap (λ ok. cond ok (exact n (d xs n)) invalid) no
+
+pub mismatch : (xs : Bytes) → (n : ℕ) → eqb (length xs) n ≡ false →
+  exact n (output xs) ≡ invalid
+mismatch xs n h = ap (λ ok. cond ok (output xs) invalid) h
+
+successful : (d : Bytes → ℕ → Block) → (wire xs : Bytes) → length xs ≤ 268435456 →
+  d wire (length xs) ≡ output xs → bounded d wire (length xs) ≡ output xs
+successful d wire xs h inverse =
+  let fits : leb (length xs) 268435456 ≡ true = grind in
+  let same : eqb (length xs) (length xs) ≡ true = grind in
+  ap (λ b. cond b (exact (length xs) (d wire (length xs))) invalid) fits ∙
+  ap (exact (length xs)) inverse ∙ ap (λ b. cond b (output xs) invalid) same
+
+pub lz4_body : (lib : Library) → (wire xs : Bytes) → length xs ≤ 268435456 →
+  lib.lz4 wire (length xs) ≡ output xs →
+  expand lib lz (put32 (length xs) wire) ≡ output xs
+lz4_body lib wire xs h inverse =
+  let enough : ltb (length (put32 (length xs) wire)) 4 ≡ false = grind in
+  ap (λ b. cond b invalid (bounded lib.lz4 wire (get32 (put32 (length xs) wire)))) enough ∙
+  ap (bounded lib.lz4 wire) (word (length xs) wire h) ∙ successful lib.lz4 wire xs h inverse
+
+pub snappy_body : (lib : Library) → (wire xs : Bytes) → length xs ≤ 268435456 →
+  lib.snappy_size wire ≡ length xs → lib.snappy wire (length xs) ≡ output xs →
+  expand lib snap wire ≡ output xs
+snappy_body lib wire xs h prefix_ok inverse =
+  ap (bounded lib.snappy wire) prefix_ok ∙ successful lib.snappy wire xs h inverse
+
+-- Prefix parsers return the remaining bytes. Observe extension metadata
+-- separately through the concrete parser tests.
+pub record Parsers : Type 0 where
+  pub uuid : Bytes → Block
+  pub warnings : Bytes → Block
+  pub payload : Bytes → Block
+  pub message : ℕ → Bytes → Block
+
+abbrev run : (Bytes → Block) → Block → Block
+run parser invalid = invalid
+run parser (output xs) = parser xs
+
+abbrev field : ℕ → ℕ → (Bytes → Block) → Block → Block
+field f mask parser input = cond (eqb ((f / mask) % 2) 1) (run parser input) input
+
+abbrev extensions : Parsers → ℕ → Block → Block
+extensions p f input =
+  field f 4 p.payload (field f 8 p.warnings (field f 2 p.uuid input))
+
+abbrev parse : Parsers → ℕ → ℕ → Block → Block
+parse p f op input = run (p.message op) (extensions p f input)
+
+pub ordered : (p : Parsers) → (op : ℕ) → (a b c d : Bytes) →
+  p.uuid a ≡ output b → p.warnings b ≡ output c → p.payload c ≡ output d →
+  parse p 15 op (output a) ≡ p.message op d
+ordered p op a b c d trace warned custom =
+  ap (run (p.message op)) (ap (run p.payload) (ap (run p.warnings) trace ∙ warned) ∙ custom)
+
+pub no_extensions : (p : Parsers) → (op : ℕ) → (xs : Bytes) →
+  parse p 1 op (output xs) ≡ p.message op xs
+no_extensions p op xs = refl
+
+both : (b : Bool) → cond b invalid invalid ≡ invalid
+both true = refl
+both false = refl
+
+skip_failed : (f mask : ℕ) → (parser : Bytes → Block) → field f mask parser invalid ≡ invalid
+skip_failed f mask parser = both (eqb ((f / mask) % 2) 1)
+
+pub failed_codec : (p : Parsers) → (f op : ℕ) → parse p f op invalid ≡ invalid
+failed_codec p f op = ap (run (p.message op))
+  (ap (field f 4 p.payload) (ap (field f 8 p.warnings) (skip_failed f 2 p.uuid) ∙
+    skip_failed f 8 p.warnings) ∙ skip_failed f 4 p.payload)
+
+pub failed_prefix : (p : Parsers) → (op : ℕ) → (xs : Bytes) → p.uuid xs ≡ invalid →
+  parse p 14 op (output xs) ≡ invalid
+failed_prefix p op xs h = ap (λ z. run (p.message op) (run p.payload (run p.warnings z))) h
+
+-- Stream IDs are the unsigned bit patterns of signed i16 values.
+pub data Frame : Type 0 where
+  close : Frame
+  frame : ℕ → ℕ → ℕ → Bytes → Bytes → Frame
+
+abbrev known : ℕ → Bool
+known op = eqb op 0 || eqb op 2 || eqb op 3 || eqb op 6 ||
+           eqb op 8 || eqb op 12 || eqb op 14 || eqb op 16
+
+abbrev body : ℕ → ℕ → ℕ → ℕ → Bytes → Frame
+body f stream op n xs = cond (leb n 268435456 && leb n (length xs))
+  (frame f stream op (take n xs) (drop n xs)) close
+
+abbrev validate : ℕ → ℕ → ℕ → ℕ → ℕ → Bytes → Frame
+validate version f stream op n xs = cond (eqb version 132 && known op)
+  (body f stream op n xs) close
+
+abbrev receive : Bytes → Frame
+receive (octet v (octet f (octet a (octet b (octet op
+  (octet i (octet j (octet k (octet l xs))))))))) =
+  validate v f (a * 256 + b) op (get32 (octet i (octet j (octet k (octet l xs))))) xs
+receive _ = close
+
+abbrev write : ℕ → ℕ → ℕ → ℕ → Bytes → Bytes → Bytes
+write v f stream op xs tail =
+  octet v (octet f (octet (stream / 256) (octet (stream % 256)
+    (octet op (put32 (length xs) (append xs tail))))))
+
+pub wrong_version : (v f s op n : ℕ) → (xs : Bytes) → eqb v 132 ≡ false →
+  validate v f s op n xs ≡ close
+wrong_version v f s op n xs h = ap (λ b. cond (b && known op) (body f s op n xs) close) h
+
+pub wrong_opcode : (f s op n : ℕ) → (xs : Bytes) → known op ≡ false →
+  validate 132 f s op n xs ≡ close
+wrong_opcode f s op n xs h = ap (λ b. cond b (body f s op n xs) close) h
+
+pub opcode_table :
+  (known 0 && known 2 && known 3 && known 6 && known 8 && known 12 && known 14 && known 16) ≡ true
+opcode_table = refl
+
+pub oversize_wire : (f s op n : ℕ) → (xs : Bytes) → 268435456 < n →
+  body f s op n xs ≡ close
+oversize_wire f s op n xs h =
+  let no : (leb n 268435456 && leb n (length xs)) ≡ false = grind in
+  ap (λ b. cond b (frame f s op (take n xs) (drop n xs)) close) no
+
+pub truncated : (f s op n : ℕ) → (xs : Bytes) → length xs < n →
+  body f s op n xs ≡ close
+truncated f s op n xs h =
+  let no : (leb n 268435456 && leb n (length xs)) ≡ false = grind in
+  ap (λ b. cond b (frame f s op (take n xs) (drop n xs)) close) no
+
+pub complete : (f s op : ℕ) → (xs tail : Bytes) → length xs ≤ 268435456 →
+  body f s op (length xs) (append xs tail) ≡ frame f s op xs tail
+complete f s op xs tail h =
+  let n = length xs in
+  let rest = append xs tail in
+  let yes : (leb n 268435456 && leb n (length rest)) ≡ true =
+    ap (λ m. leb n 268435456 && leb n m) (size xs tail) ∙ grind in
+  ap (λ b. cond b (frame f s op (take n rest) (drop n rest)) close) yes ∙
+  ap₂ (frame f s op) (prefix xs tail) (suffix xs tail)
+
+pub header : (f s op : ℕ) → (xs tail : Bytes) → s < 65536 →
+  known op ≡ true → length xs ≤ 268435456 →
+  receive (write 132 f s op xs tail) ≡ frame f s op xs tail
+header f s op xs tail stream supported fits =
+  let rest = append xs tail in
+  let order : s / 256 * 256 + s % 256 ≡ s = omega in
+  ap₂ (λ i n. validate 132 f i op n rest) order (word (length xs) rest fits) ∙
+  ap (λ ok. cond ok (body f s op (length xs) rest) close) supported ∙
+  complete f s op xs tail fits
+
+pub data Outcome : Type 0 where
+  closed : Outcome
+  response : ℕ → ℕ → Block → Bytes → Outcome
+
+abbrev interpret : Library → Codec → Parsers → Frame → Outcome
+interpret lib codec p close = closed
+interpret lib codec p (frame f s op wire tail) =
+  response s op (parse p f op (decode lib codec f wire)) tail
+
+-- The continuation sees only the decoded body after its flagged prefixes.
+-- Neither a payload parser nor a decoder has access to the next frame.
+pub accepted_frame : (lib : Library) → (codec : Codec) → (p : Parsers) →
+  (f s op : ℕ) → (wire expanded payload tail : Bytes) → s < 65536 →
+  known op ≡ true → length wire ≤ 268435456 →
+  decode lib codec f wire ≡ output expanded →
+  extensions p f (output expanded) ≡ output payload →
+  interpret lib codec p (receive (write 132 f s op wire tail)) ≡
+    response s op (p.message op payload) tail
+accepted_frame lib codec p f s op wire expanded payload tail stream supported fits decoded stripped =
+  ap (interpret lib codec p) (header f s op wire tail stream supported fits) ∙
+  ap (λ z. response s op (run (p.message op) z) tail) (ap (extensions p f) decoded ∙ stripped)
+
+pub rejected_body : (lib : Library) → (codec : Codec) → (p : Parsers) →
+  (f s op : ℕ) → (wire tail : Bytes) → decode lib codec f wire ≡ invalid →
+  interpret lib codec p (frame f s op wire tail) ≡ response s op invalid tail
+rejected_body lib codec p f s op wire tail bad =
+  ap (λ z. response s op z tail) (ap (parse p f op) bad ∙ failed_codec p f op)
+
+pub data Action : Type 0 where
+  fatal ignore deliver event : Action
+
+abbrev action : ℕ → ℕ → Bool → Bool → Action
+action s op subscribed ok = cond (ltb s 32768) deliver
+  (cond (eqb s 65535 && subscribed) (cond (eqb op 12 && ok) event fatal) ignore)
+
+pub routing : (s op : ℕ) → (sub ok : Bool) → s < 32768 → action s op sub ok ≡ deliver
+routing s op sub ok h =
+  let normal : ltb s 32768 ≡ true = grind in
+  ap (λ b. cond b deliver (cond (eqb s 65535 && sub) (cond (eqb op 12 && ok) event fatal) ignore)) normal
+
+pub event_error : (action 65535 12 true false ≡ fatal) × (action 65535 8 true true ≡ fatal) ×
+  (action 65535 12 false false ≡ ignore) × (action 65535 12 true true ≡ event)
+event_error = (refl, refl, refl, refl)
+
+-- Conversely, arbitrary bounded input splits exactly at the accepted
+-- length. No encoding premise on its bytes is needed.
+recover : (n : ℕ) → (xs : Bytes) → append (take n xs) (drop n xs) ≡ xs
+recover zero xs = refl
+recover (suc n) end = refl
+recover (suc n) (octet b xs) = ap (octet b) (recover n xs)
+
+extent : (n : ℕ) → (xs : Bytes) → n ≤ length xs → length (take n xs) ≡ n
+extent zero xs h = refl
+extent (suc n) end h = absurd (omega (h))
+extent (suc n) (octet b xs) h = ap suc (extent n xs omega)
+
+pub arbitrary_body : (f s op n : ℕ) → (input : Bytes) → n ≤ 268435456 → n ≤ length input →
+  (body f s op n input ≡ frame f s op (take n input) (drop n input)) ×
+  (length (take n input) ≡ n) × (append (take n input) (drop n input) ≡ input)
+arbitrary_body f s op n input fits full =
+  let yes : (leb n 268435456 && leb n (length input)) ≡ true = grind in
+  (ap (λ b. cond b (frame f s op (take n input) (drop n input)) close) yes,
+    extent n input full, recover n input)
+
+pub short_lz : (lib : Library) → (xs : Bytes) → length xs < 4 → expand lib lz xs ≡ invalid
+short_lz lib xs h =
+  let short : ltb (length xs) 4 ≡ true = grind in
+  ap (λ b. cond b invalid (bounded lib.lz4 (drop 4 xs) (get32 xs))) short
+
+abbrev bit : Bool → ℕ
+bit true = 1
+bit false = 0
+
+abbrev request : Bool → Bool → ℕ → ℕ → Bytes → Bytes → Bytes
+request compression trace s op xs tail =
+  write 4 (bit compression + 2 * bit trace) s op xs tail
+
+pub outbound : (c t : Bool) → (s op : ℕ) → (wire tail : Bytes) →
+  s < 32768 → length wire ≤ 268435456 →
+  (take 5 (request c t s op wire tail) ≡ octet 4 (octet (bit c + 2 * bit t)
+    (octet (s / 256) (octet (s % 256) (octet op end))))) ×
+  (get32 (drop 5 (request c t s op wire tail)) ≡ length wire) ×
+  (drop (length wire) (drop 9 (request c t s op wire tail)) ≡ tail)
+outbound c t s op wire tail valid fits = (refl, word (length wire) (append wire tail) fits, suffix wire tail)
+
+-- Counterexamples to removing the peer, codec and prefix premises.
+-- A peer that counts the first byte of the next header as data loses it.
+pub lying_peer : body 0 0 8 2 (octet 7 (octet 132 end)) ≡
+  frame 0 0 8 (octet 7 (octet 132 end)) end
+lying_peer = refl
+
+abbrev different : Library
+different = record {
+  lz4 = λ xs n. output (octet 7 end);
+  snappy_size = λ xs. 1;
+  snappy = λ xs n. output (octet 8 end)
+}
+
+pub wrong_codec :
+  (decode different lz 1 (put32 1 end) ≡ output (octet 7 end)) ×
+  (decode different snap 1 (put32 1 end) ≡ output (octet 8 end))
+wrong_codec = (refl, refl)
+
+abbrev discard : Parsers
+discard = record {
+  uuid = λ xs. output end;
+  warnings = output;
+  payload = output;
+  message = λ op. output
+}
+
+pub lost_payload : parse discard 2 8 (output (octet 1 end)) ≡ output end
+lost_payload = refl
