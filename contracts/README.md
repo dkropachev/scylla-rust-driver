@@ -921,3 +921,10 @@ the connection state after malformed input.
 observations, malformed inputs and partial writes. The public CI step
 checks the built-in method matrix and normal MIR paths independently
 of the two-kernel model proof. Full Rust refinement remains unproved.
+
+## Connection setup
+
+[Connection admission](CONNECTION_SETUP.md) covers the selected transport,
+TLS identity inputs, CQL startup, repeated authentication challenges, control
+connection registration and cancellation before handoff. The suite extracts
+the ordinary dev build and all three combinations of TLS features separately.
