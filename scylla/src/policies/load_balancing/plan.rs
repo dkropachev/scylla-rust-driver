@@ -250,3 +250,57 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod mixed_shards {
+    use super::*;
+    use crate::cluster::{Node, Topology};
+    use crate::routing::locator::test::{create_locator, mock_metadata_for_token_aware_tests};
+    use crate::test_utils::setup_tracing;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct Mixed(Arc<Node>, Option<Shard>);
+
+    impl LoadBalancingPolicy for Mixed {
+        fn name(&self) -> String {
+            "Mixed".into()
+        }
+
+        fn pick<'a>(
+            &'a self,
+            _: &'a RoutingInfo,
+            _: &'a ClusterState,
+        ) -> Option<(NodeRef<'a>, Option<Shard>)> {
+            Some((&self.0, self.1))
+        }
+
+        fn fallback<'a>(&'a self, _: &'a RoutingInfo, _: &'a ClusterState) -> FallbackPlan<'a> {
+            Box::new(
+                [None, Some(0), Some(1)]
+                    .into_iter()
+                    .map(|shard| (&self.0, shard)),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn random_shard_collision_keeps_other_explicit_shards() {
+        setup_tracing();
+        let locator = create_locator(&mock_metadata_for_token_aware_tests());
+        let host = locator.unique_nodes_in_global_ring()[0].clone();
+        let state = ClusterState {
+            topology: Arc::new(Topology::new(Default::default())),
+            keyspaces: Default::default(),
+            locator,
+            cluster_name: None,
+        };
+        for first in [None, Some(0)] {
+            let policy = Mixed(host.clone(), first);
+            let shards = Plan::new(&policy, &RoutingInfo::default(), &state)
+                .map(|(_, shard)| shard)
+                .collect::<Vec<_>>();
+            assert_eq!(shards, [0, 1]);
+        }
+    }
+}

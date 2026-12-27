@@ -961,6 +961,42 @@ mod tests {
     }
 
     #[test]
+    fn partition_key_sequence_controls_bytes_and_token() {
+        use crate::routing::partitioner::PartitionerName;
+
+        setup_tracing();
+        let meta = make_meta(
+            [NativeType::Blob, NativeType::Int, NativeType::Int].map(ColumnType::Native),
+            [2, 0],
+        );
+        let mut values = SerializedValues::new();
+        values
+            .add_value(&vec![0x81_u8; 8], &ColumnType::Native(NativeType::Blob))
+            .unwrap();
+        for n in [23_i32, -17] {
+            values
+                .add_value(&n, &ColumnType::Native(NativeType::Int))
+                .unwrap();
+        }
+        let key = PartitionKey::new(&meta, &values).unwrap();
+        let mut encoded = Vec::new();
+        key.write_encoded_partition_key(&mut |chunk| encoded.extend_from_slice(chunk))
+            .unwrap();
+        assert_eq!(
+            encoded,
+            [
+                0, 4, 255, 255, 255, 239, 0, 0, 8, 129, 129, 129, 129, 129, 129, 129, 129, 0
+            ]
+        );
+        assert_eq!(
+            key.calculate_token(&PartitionerName::Murmur3)
+                .unwrap()
+                .value(),
+            -4_364_077_770_776_998_647
+        );
+    }
+
+    #[test]
     fn test_column_specs_guard_debug() {
         use crate::frame::response::result::ResultMetadata;
         use crate::statement::prepared::PreparedStatement;
