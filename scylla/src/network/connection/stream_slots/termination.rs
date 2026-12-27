@@ -207,3 +207,34 @@ async fn process_exit_truncates_request_cleanup() {
     assert_eq!(handle.streams.used[0].load(Ordering::Relaxed), 0);
     checkpoint("returned");
 }
+
+#[tokio::test]
+async fn keyspace_admission_handles_id_exhaustion_and_late_submission() {
+    use super::{KeyspaceOrder, KeyspaceRequest};
+
+    let (handle, mut guard) = fixture();
+    let streams = &handle.streams;
+    let order = &streams.keyspace;
+    let owners: Vec<_> = (0..MAX_IN_FLIGHT_REQUESTS)
+        .map(|_| streams.allocate().unwrap())
+        .collect();
+    let permit = handle.submit_channel.try_reserve().unwrap();
+    let access = order.acquire(KeyspaceRequest::Prepare).await.unwrap();
+    assert!(streams.submit_keyspace(permit, options(), access).is_none());
+    assert_eq!(order.permits.available_permits(), KeyspaceOrder::CAPACITY);
+    assert!(matches!(
+        guard.receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+
+    // Hold both permits through shutdown. Release one ID only after the
+    // shutdown scan. The new stream must see the original terminal error.
+    let permit = handle.submit_channel.try_reserve().unwrap();
+    let access = order.acquire(KeyspaceRequest::Use).await.unwrap();
+    drop(guard);
+    drop(owners);
+    let response = streams.submit_keyspace(permit, options(), access).unwrap();
+    assert!(response.await.is_err());
+    assert!(order.in_flight.lock().unwrap().is_empty());
+    assert_eq!(order.permits.available_permits(), KeyspaceOrder::CAPACITY);
+}

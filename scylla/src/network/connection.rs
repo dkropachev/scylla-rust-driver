@@ -67,6 +67,8 @@ use uuid::Uuid;
 
 #[cfg(test)]
 mod durability_tests;
+#[cfg(test)]
+mod keyspace_tests;
 mod stream_slots;
 #[cfg(test)]
 mod writer_tests;
