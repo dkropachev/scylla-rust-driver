@@ -6,6 +6,9 @@ python3 contracts/test_stream_interference.py build/check/interference --lock /w
 python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
 python3 contracts/reader_progress.py build/check/reader --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_reader_progress.py build/check/reader/target
+python3 contracts/frames.py build/check
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
 python3 contracts/writer.py build/check/writer --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public
@@ -21,3 +24,5 @@ if [[ "$1" == full ]]; then
 else
     python3 contracts/codec.py build/check
 fi
+python3 contracts/scalar_preservation.py build/check/source-mir --verifier /workspace
+python3 contracts/test_scalar_preservation.py

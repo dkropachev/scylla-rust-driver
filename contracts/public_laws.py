@@ -324,12 +324,12 @@ bind("frame", "parse_response_body_extensions",
      "Process negotiated compression, tracing ID, warnings and custom payload according to flags. Return the remaining response body.")
 bind("frame", "read_response_frame",
      "Consume one complete server frame. Validate direction, version, opcode and the 256 MiB limit. Return parameters, opcode and exactly the declared body with its stream ID. Discard the connection on error.", "transport")
-bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body. Reject a plain or encoded body above 256 MiB.", "callbacks")
+bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body. Enforce a 256 MiB wire body limit and a separate local 256 MiB plain body limit, including when compression would fit.", "callbacks")
 bind("SerializedRequest", "get_data", "Borrow the entire encoded request unchanged.")
 bind("SerializedRequest", "set_stream", "Replace only bytes 2 and 3 with the supplied big-endian stream ID.", "buffer")
 bind("SerializableRequest QueryParameters SchemaChangeEvent test_utils", "serialize to_bytes",
      "Encode the selected request, parameter block, event or test metadata in CQL field order. Presence bits match the optional fields. to_bytes owns the result.", "buffer callbacks")
-bind("SerializableRequest", "serialized_size_hint", "Provide a reservation estimate for serialization. Correctness must not depend on exact size.")
+bind("SerializableRequest", "serialized_size_hint", "Provide a valid lower bound and an optional valid upper bound. Only the lower bound governs initial reservation and early size rejection.")
 bind("BatchRoutingHint", "with_routing_statement without_routing_statement",
      "Set or omit the designated statement index and retain the supplied tablet version information.")
 bind("BatchRoutingHint", "get_routing_statement_index get_tablet_version_block", "Project the requested routing hint component, preserving absence.")
