@@ -206,7 +206,7 @@ class ProductionControls(unittest.TestCase):
                             machine=True, theorem="assembles0")
         self.check_mutation("token-bias", replace("19with_computed_shard", "80", "40", 0x2F),
                             machine=True, profile="release", theorem="assemblesInline0r")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "490f45", "490f44", 0x35C),
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "490f45", "490f44", 0x35F),
                             machine=True, profile="release", theorem="assemblesInline0r")
         self.check_mutation("token-bias", replace("10ReplicaSet6chooseNtNtC", "80", "40", 0x7A3),
                             machine=True, profile="release", rejection="inconsistent hoisted constant producers")
@@ -214,11 +214,11 @@ class ProductionControls(unittest.TestCase):
                             machine=True, profile="release", rejection="hoisted constant copy")
         self.check_mutation("token-bias", replace("10ReplicaSet6chooseNtNtNt", "4989d4", "4189d4", 0xB0),
                             machine=True, profile="release", rejection="hoisted constant copy")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "01", "02", 0x6BA),
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "01", "02", 0x676),
                             machine=True, profile="release", rejection="unexpected interleaved caller store")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "0001", "0801", 0xCD0),
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "0801", "1001", 0xC72),
                             machine=True, profile="release", rejection="inline spill")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "30", "38", 0xCD8),
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "0001", "f800", 0xC7A),
                             machine=True, profile="release", rejection="inline spill")
 
 

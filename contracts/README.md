@@ -186,8 +186,8 @@ gate checks both possible producers of the hoisted mask on each chained
 through a checked register copy before the token arrives at the XOR.
 Two interleaved caller stores must retain their exact offsets and values.
 One timeout is split across report construction. Its floor and saturation
-mask must survive the gap in aligned private spills at `rsp+48` and
-`rsp+256`, respectively.
+mask must survive the gap in aligned private spills at `rsp+256` and
+`rsp+264`, respectively.
 The verifier decodes every selected interval and compares its execution
 with the corresponding LLVM transfer for all admitted values. A changed
 register map, missing site or overlapping relocation fails the gate.
