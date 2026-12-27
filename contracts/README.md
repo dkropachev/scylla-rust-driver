@@ -51,6 +51,9 @@ and checks provider selection in a separate dynamic Session executable.
 
 ## Public operations
 
+[Executable coverage](EXECUTABLE_MATRIX.md) maps the public inventories to
+linked Session clients and checks a public predicate at its loaded entry.
+
 [Public driver contracts](PUBLIC_API.md) maps the dev and release inventories
 to operation laws, effect frames, cancellation and cleanup obligations. It
 includes the independent compiler replay, caller model and mutation checks.
