@@ -20,7 +20,7 @@ from cpp_contracts.verification.dispatch import verify_dispatch
 from cpp_contracts.verification.temporal import ModelClaim, verify_safety_model
 
 from extension_sources import (
-    HERE, OPEN, ROOT, digest, helpers, instances, inventory, projections, render, require,
+    HERE, OPEN, ROOT, digest, external_sites, helpers, instances, inventory, projections, render, require,
 )
 
 LOCK = Path(cpp_contracts.__file__).resolve().parents[1] / "environment/toolchain.lock.json"
@@ -137,7 +137,7 @@ def controls(expanded, profile, source, execution, internal):
         failures[name] = reject(lambda: projections(altered))
     failures["unchecked"] = reject(lambda: instances(profile, source, None))
     failures["weaker"] = reject(lambda: instances(profile, source, {**OPEN, "ensures": "any decision"}))
-    for name in ("missing_instance", "substitution", "origin"):
+    for name in ("missing_instance", "substitution", "origin", "callee"):
         mutant = copy.deepcopy(profile)
         dispatch, = mutant["dispatch"].values()
         symbol, = [k for k, r in dispatch.items() if "<Details<T>" in r["name"]
@@ -149,7 +149,10 @@ def controls(expanded, profile, source, execution, internal):
             mutant["definitions"][row["definition"]]["expansion"][0]["kind"] = "other"
         else:
             call = next(c for c in row["calls"] if "::DeserializeValue::" in c["name"])
-            call["substitution"] = call["substitution"].replace("std::string::String", "i32")
+            if name == "callee":
+                call["targets"][0]["name"] = call["targets"][0]["name"].replace("scylla::", "other::")
+            else:
+                call["substitution"] = call["substitution"].replace("std::string::String", "i32")
         failures[name] = reject(lambda: instances(mutant, source, OPEN))
     failures["same_target"] = reject(lambda: helpers(source, execution.replace(
         "new_cl.unwrap_or(current_consistency)", "new_cl.unwrap_or(initial_consistency)"), internal))
@@ -257,7 +260,10 @@ def run(consumer, output):
     report["dispatch"] = dispatch["fingerprint"]
     for profile in coverage["profiles"]:
         report["profiles"].append(instances(profile, source, OPEN))
+    external_sites(report["profiles"], spec["unexamined"])
     report["controls"] = controls(expanded[0], coverage["profiles"][0], source, execution, internal)
+    report["controls"]["dropped_callback"] = reject(
+        lambda: external_sites(report["profiles"], spec["unexamined"][:-1]))
     receipt = output / "source.json"
     receipt.write_text(json.dumps(report, indent=2) + "\n")
     context = [receipt, HERE / "Extensions.antt", HERE / "extension_sources.py", Path(__file__),

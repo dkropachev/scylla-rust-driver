@@ -115,17 +115,19 @@ FIELDS = {
 SHAPE = {"Record": "row", "Details": "udt", "Empty": "blank", "Flat": "flat"}
 # The explicit projections below do not interpret arbitrary Rust statements.
 # Reject any change outside those projections too, including new side effects.
-BODIES = {'Details.DeserializeValue': 'f3de200e2136ce96319ef48c433ebb1936f7c36a658b9951d038aada54f04fc4',
- 'Details.SerializeValue': '6aa5b8e92b31ddce10c1b4e66d72dc6f6419d712a6e43cd4a2e15457f3ec0c9d',
- 'Empty.DeserializeRow': 'c544d8a216144a4a7d9086b0330a7ec346a92476fdade29445cd295288d9ccd1',
- 'Empty.SerializeRow': '5d1d0ff85fae4548f3e9f8eb0eec06dd9cedb450070bc824d8e8ee697c6100a8',
- 'Flat.SerializeRow': '4c65b8f37681f8e631705466493736e363346311b76655ef43afefe1e3b2a284',
- 'Ordered.DeserializeRow': 'a71bede150e99c3afb3f10408673bca7cc8bed252b5078cc44938be8d97e4888',
- 'Ordered.SerializeRow': '1931d57668888957849cf4b13b7dd34d434cdd7a7ef84517ebaa95615123401b',
- 'Position.DeserializeValue': '363dca6073c89d361d8f7e04d29fcf33cb350918394a3e7dec30ee9a8eba5d09',
- 'Position.SerializeValue': '049459a785470d4a0c7d9b89d9b46b569bef1e186334d6af58e97a39bc675796',
- 'Record.DeserializeRow': '5b2c919b5897497517a094346c43192e504e5efd171f44bb967412047d13e7fe',
- 'Record.SerializeRow': '682080b0ea578a429ce703e7c139e4e2be10965b9337c00f87cca844cfd67dea'}
+BODIES = {
+    "Details.DeserializeValue": "f3de200e2136ce96319ef48c433ebb1936f7c36a658b9951d038aada54f04fc4",
+    "Details.SerializeValue": "6aa5b8e92b31ddce10c1b4e66d72dc6f6419d712a6e43cd4a2e15457f3ec0c9d",
+    "Empty.DeserializeRow": "c544d8a216144a4a7d9086b0330a7ec346a92476fdade29445cd295288d9ccd1",
+    "Empty.SerializeRow": "5d1d0ff85fae4548f3e9f8eb0eec06dd9cedb450070bc824d8e8ee697c6100a8",
+    "Flat.SerializeRow": "4c65b8f37681f8e631705466493736e363346311b76655ef43afefe1e3b2a284",
+    "Ordered.DeserializeRow": "a71bede150e99c3afb3f10408673bca7cc8bed252b5078cc44938be8d97e4888",
+    "Ordered.SerializeRow": "1931d57668888957849cf4b13b7dd34d434cdd7a7ef84517ebaa95615123401b",
+    "Position.DeserializeValue": "363dca6073c89d361d8f7e04d29fcf33cb350918394a3e7dec30ee9a8eba5d09",
+    "Position.SerializeValue": "049459a785470d4a0c7d9b89d9b46b569bef1e186334d6af58e97a39bc675796",
+    "Record.DeserializeRow": "5b2c919b5897497517a094346c43192e504e5efd171f44bb967412047d13e7fe",
+    "Record.SerializeRow": "682080b0ea578a429ce703e7c139e4e2be10965b9337c00f87cca844cfd67dea"
+}
 
 
 def compact(text):
@@ -316,13 +318,15 @@ def check_children(name, method, param, calls):
         elif "::DeserializeValue::" in item or "::SerializeValue::" in item:
             child = call["substitution"][1:-1].removesuffix(", '{erased}, '{erased}")
             target, = call["targets"]
+            receiver = child.replace("'{erased}, '{erased}", "'frame, 'metadata")
+            args = []
             if child.startswith("std::option::Option<"):
-                require(target["name"].startswith("<std::option::Option<T> as ") and
-                        type_args(target["args"]) == [child[len("std::option::Option<"):-1]], "Option substitution")
-            else:
-                require(target["name"].startswith("<" + child.split("<")[0] + ("<" if "<" in child else " as ")),
-                        "child target " + child)
-            require(target["name"].endswith("::" + method), "child method")
+                receiver = "std::option::Option<T>"
+                args = [child[len("std::option::Option<"):-1]]
+            trait = ("scylla::serialize::value::SerializeValue" if method == "serialize"
+                     else "scylla::deserialize::value::DeserializeValue<'frame, 'metadata>")
+            require(target["name"] == f"<{receiver} as {trait}>::{method}" and
+                    target["selection"] == "override" and type_args(target["args"]) == args, "child target " + child)
         else:
             continue
         children.append(child)
@@ -346,6 +350,7 @@ def instances(profile, source, assumption):
     for symbol, row in dispatch.items():
         definition = profile["definitions"][row["definition"]]
         qualified = row["name"]
+        require(qualified == definition["name"], "substituted definition " + qualified)
         for call in row["calls"]:
             if call["kind"] == "open":
                 require(qualified == "extension_consumer::delegated" and not call["targets"]
@@ -368,6 +373,7 @@ def instances(profile, source, assumption):
         param = params[0] if params else ""
         key = (name, param, method)
         require(key in expected and key not in methods and definition["implements"], key)
+        require(row["emitted"] or method == "is_empty", f"missing emission {key}")
         span = definition["expansion"]
         if name != "Once":
             role = "Deserialize" if method in ("type_check", "deserialize") else "Serialize"
@@ -407,18 +413,21 @@ def instances(profile, source, assumption):
             if method != "type_check":
                 require(c["targets"][0]["symbol"] == methods[("Record", typ, method)]["symbol"],
                         f"target {root} {method}")
-    return {"profile": profile["id"], "methods": list(methods.values()), "external": sites}
+    return {"profile": profile["id"], "unit": next(iter(profile["dispatch"])),
+            "methods": list(methods.values()), "external": sites}
 
 
 def helpers(source, execution, internal):
     # These adapters are called from the generated bodies and from the
     # request executor. Preserve the short-circuiting and the error target.
-    contains(compact(source), "ifpermits_retry(idempotent,self.used){self.used=true;"
-             "RetryDecision::RetrySameTarget(None)}else{RetryDecision::DontRetry}",
-             "fnreset(&mutself){self.used=false;}", "self.decide(info.is_idempotent)",
-             "Box::new(Self::default())", "policy.decide_should_retry(info)",
+    contains(compact(source), "pubfndecide(&mutself,idempotent:bool)->RetryDecision{"
+             "ifpermits_retry(idempotent,self.used){self.used=true;"
+             "RetryDecision::RetrySameTarget(None)}else{RetryDecision::DontRetry}}",
+             "fnreset(&mutself){self.used=false;}", "->RetryDecision{self.decide(info.is_idempotent)}",
+             "->Box<dynRetrySession>{Box::new(Self::default())}", "->RetryDecision{policy.decide_should_retry(info)}",
              "columns.type_check::<R>().unwrap();R::deserialize(columns).unwrap()")
-    contains(compact(execution), "RequestInfo{error:&request_error,is_idempotent:self.params.is_idempotent,"
+    contains(compact(execution), "->&mutdynRetrySession{self.retry_session.get_or_insert_with("
+             "||retry_policy.new_session()).as_mut()}", "RequestInfo{error:&request_error,is_idempotent:self.params.is_idempotent,"
              "consistency:current_consistency,}", ".retry_session(self.params.retry_policy).decide_should_retry(request_info)",
              "set_boxed(&mutlast_error,request_error.into());matchretry_decision{"
              "RetryDecision::RetrySameTarget(new_cl)=>{self.params.inc_retries_num();"
@@ -455,3 +464,13 @@ pub correspondence : (op : Operation) → (shape : Shape) → (n : Name) →
         for label, index in zip(("First", "Second"), mapping[name], strict=True):
             lines.extend([f"abbrev {prefix}{label} : ℕ", f"{prefix}{label} = {index}"])
     return (HERE / "Extensions.antt").read_text().replace("-- EXPANSION", "\n".join(lines))
+
+def external_sites(profiles, unexamined):
+    # The scalar certificate covers only the selected items. Every open
+    # edge outside that proof must be accounted for at the original site.
+    expected = []
+    for profile in profiles:
+        boundary, = profile["external"]
+        require(boundary["status"] == "conditional" and boundary["assumption"] == OPEN, "lost provider law")
+        expected.append([profile["profile"], profile["unit"], boundary["caller"], boundary["site"]["block"], "open"])
+    require(unexamined == expected, "unaccounted dispatch boundary")
