@@ -521,6 +521,10 @@ impl NodeConnectionPool {
             ),
             "Available"
         );
+        Self::choose_live(v)
+    }
+
+    fn choose_live(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
         let start = match v.len() {
             0 => return None,
             1 => 0,
@@ -980,20 +984,68 @@ impl PoolRefiller {
         }
     }
 
-    // Handles a newly opened connection and decides what to do with it.
-    fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
-        let endpoint = self.endpoint_description();
+    // Discard obsolete attempts before inspecting their result. A
+    // successful setup may still need another round trip for USE.
+    fn prepare_connection(
+        &mut self,
+        evt: OpenedConnectionEvent,
+    ) -> Option<(Connection, ErrorReceiver, Option<RequestedShard>)> {
         if !Arc::ptr_eq(&evt.sharding_generation, &self.sharding_generation) {
             // Every successfully opened connection was counted, including
             // those that subsequently failed to set their keyspace.
             if !matches!(evt.result, Err(ConnectionSetupError::Connection(_))) {
                 self.metrics.dec_total_connections();
             }
-            return;
+            return None;
         }
-        match evt.result {
-            Err(ConnectionSetupError::Connection(err)) => {
-                if evt.requested_shard.is_some() {
+        let (connection, error_receiver) = match evt.result {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.handle_setup_error(err, evt.requested_shard);
+                return None;
+            }
+        };
+        // A successful handshake or USE can race a router failure.
+        // A failed attempt must not replace the pool's sharder.
+        if let Some(err) = connection.closed_error() {
+            self.metrics.dec_total_connections();
+            self.had_error_since_last_refill = true;
+            if !self.is_filling() && self.is_empty() {
+                self.update_shared_conns(Some(err));
+            }
+            return None;
+        }
+
+        // Before the connection can be put to the pool, we need
+        // to make sure that it uses appropriate keyspace
+        if let Some(keyspace) = &self.current_keyspace
+            && evt.keyspace_name.as_ref() != Some(keyspace)
+        {
+            // Asynchronously start setting keyspace for this
+            // connection. It will be received on the ready
+            // connections channel and will travel through
+            // this logic again, to be finally put into
+            // the conns.
+            self.start_setting_keyspace_for_connection(
+                connection,
+                error_receiver,
+                evt.requested_shard,
+            );
+            return None;
+        }
+
+        Some((connection, error_receiver, evt.requested_shard))
+    }
+
+    fn handle_setup_error(
+        &mut self,
+        err: ConnectionSetupError,
+        requested_shard: Option<RequestedShard>,
+    ) {
+        let endpoint = self.endpoint_description();
+        match err {
+            ConnectionSetupError::Connection(err) => {
+                if requested_shard.is_some() {
                     // If we failed to connect to a shard-aware port,
                     // fall back to the non-shard-aware port.
                     // Don't set `had_error_since_last_refill` here;
@@ -1027,7 +1079,7 @@ impl PoolRefiller {
                     }
                 }
             }
-            Err(ConnectionSetupError::Keyspace(err)) => {
+            ConnectionSetupError::Keyspace(err) => {
                 self.metrics.dec_total_connections();
                 self.had_error_since_last_refill = true;
                 debug!(
@@ -1039,145 +1091,150 @@ impl PoolRefiller {
                     self.update_shared_conns(Some(err.into()));
                 }
             }
-            Ok((connection, error_receiver)) => {
-                // A successful handshake or USE can race a router failure.
-                // A failed attempt must not replace the pool's sharder.
-                if let Some(err) = connection.closed_error() {
-                    self.metrics.dec_total_connections();
-                    self.had_error_since_last_refill = true;
-                    if !self.is_filling() && self.is_empty() {
-                        self.update_shared_conns(Some(err));
-                    }
-                    return;
-                }
+        }
+    }
 
-                // Before the connection can be put to the pool, we need
-                // to make sure that it uses appropriate keyspace
-                if let Some(keyspace) = &self.current_keyspace
-                    && evt.keyspace_name.as_ref() != Some(keyspace)
-                {
-                    // Asynchronously start setting keyspace for this
-                    // connection. It will be received on the ready
-                    // connections channel and will travel through
-                    // this logic again, to be finally put into
-                    // the conns.
-                    self.start_setting_keyspace_for_connection(
-                        connection,
-                        error_receiver,
-                        evt.requested_shard,
-                    );
-                    return;
-                }
+    // The refiller is the only writer. Check the capacity for this
+    // completion after resharding, register its own disconnect callback
+    // and publish the new snapshot before accepting another event.
+    fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
+        let Some((connection, error_receiver, requested_shard)) = self.prepare_connection(evt)
+        else {
+            return;
+        };
+        let shard_id = self.adopt_layout(&connection, requested_shard.as_ref());
+        let active_connection_count = self.active_connection_count();
+        // `ShardInfo::new` rejects out-of-range shard IDs; without shard info
+        // we use shard 0. `maybe_reshard` has sized `self.conns` accordingly.
+        let shard_conns = &mut self.conns[shard_id];
 
-                // Do this after keyspace is set to avoid warning twice
-                // for the same connection.
-                self.verify_host_id(&connection);
+        // Decide if the connection can be accepted, according to
+        // the pool filling strategy
+        let can_be_accepted = match self.pool_config.pool_size {
+            PoolSize::PerHost(target) => active_connection_count < target.get(),
+            PoolSize::PerShard(target) => shard_conns.len() < target.get(),
+        };
 
-                // Update sharding and optionally reshard
-                let shard_info = connection.get_shard_info().as_ref();
-                let sharder = shard_info.map(|s| s.get_sharder());
-                let shard_id = shard_info.map_or(0, |s| s.shard as usize);
+        if !can_be_accepted {
+            self.handle_excess(
+                shard_id,
+                connection,
+                error_receiver,
+                requested_shard.is_some(),
+            );
+            return;
+        }
 
-                // If the connection was opened with advanced shard awareness - i.e. from a source
-                // port picked so that ScyllaDB assigns `requested_shard` to the connection - but
-                // ScyllaDB assigned another shard, then advanced shard awareness does not work
-                // towards this node, so stop attempting it for a while.
-                // The port is only meaningful for the shard count it was computed with, so a
-                // mismatch counts only if the node still uses that very sharder; otherwise the
-                // node resharded while the attempt was in flight and that alone explains it.
-                if let Some(requested) = evt.requested_shard.as_ref()
-                    && Some(&requested.sharder) == sharder.as_ref()
-                    && requested.shard != shard_id as Shard
-                {
-                    self.block_advanced_shard_awareness();
-                }
+        let conn = Arc::new(connection);
+        self.connection_errors
+            .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
+        shard_conns.push(conn);
+        self.update_shared_conns(None);
+        self.trace_addition(shard_id, active_connection_count + 1);
+    }
 
-                self.maybe_reshard(sharder);
+    fn trace_addition(&self, shard_id: usize, total: usize) {
+        trace!(
+            "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
+            self.endpoint_description(),
+            Arc::as_ptr(self.conns[shard_id].last().unwrap()),
+            shard_id,
+            self.conns[shard_id].len(),
+            total,
+        );
+    }
 
-                // Update the shard-aware port
-                if self.shard_aware_port != connection.get_shard_aware_port() {
-                    debug!(
-                        "[{}] Updating shard aware port: {:?}",
-                        endpoint,
-                        connection.get_shard_aware_port(),
-                    );
-                    self.shard_aware_port = connection.get_shard_aware_port();
-                }
+    fn adopt_layout(
+        &mut self,
+        connection: &Connection,
+        requested_shard: Option<&RequestedShard>,
+    ) -> usize {
+        // Do this after keyspace is set to avoid warning twice
+        // for the same connection.
+        self.verify_host_id(connection);
 
-                let active_connection_count = self.active_connection_count();
-                // `ShardInfo::new` rejects out-of-range shard IDs; without shard info
-                // we use shard 0. `maybe_reshard` has sized `self.conns` accordingly.
-                let shard_conns = &mut self.conns[shard_id];
+        // Update sharding and optionally reshard
+        let shard_info = connection.get_shard_info().as_ref();
+        let sharder = shard_info.map(|s| s.get_sharder());
+        let shard_id = shard_info.map_or(0, |s| s.shard as usize);
 
-                // Decide if the connection can be accepted, according to
-                // the pool filling strategy
-                let can_be_accepted = match self.pool_config.pool_size {
-                    PoolSize::PerHost(target) => active_connection_count < target.get(),
-                    PoolSize::PerShard(target) => shard_conns.len() < target.get(),
-                };
+        // If the connection was opened with advanced shard awareness - i.e. from a source
+        // port picked so that ScyllaDB assigns `requested_shard` to the connection - but
+        // ScyllaDB assigned another shard, then advanced shard awareness does not work
+        // towards this node, so stop attempting it for a while.
+        // The port is only meaningful for the shard count it was computed with, so a
+        // mismatch counts only if the node still uses that very sharder; otherwise the
+        // node resharded while the attempt was in flight and that alone explains it.
+        if let Some(requested) = requested_shard
+            && Some(&requested.sharder) == sharder.as_ref()
+            && requested.shard != shard_id as Shard
+        {
+            self.block_advanced_shard_awareness();
+        }
 
-                if can_be_accepted {
-                    // Don't complain and just put the connection to the pool.
-                    // If this was a shard-aware port connection which missed
-                    // the right shard, we still want to accept it
-                    // because it fills our pool.
-                    let conn = Arc::new(connection);
-                    trace!(
-                        "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
-                        endpoint,
-                        Arc::as_ptr(&conn),
-                        shard_id,
-                        shard_conns.len() + 1,
-                        active_connection_count + 1,
-                    );
+        self.maybe_reshard(sharder);
 
-                    self.connection_errors
-                        .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
-                    shard_conns.push(conn);
+        // Update the shard-aware port
+        if self.shard_aware_port != connection.get_shard_aware_port() {
+            debug!(
+                "[{}] Updating shard aware port: {:?}",
+                self.endpoint_description(),
+                connection.get_shard_aware_port(),
+            );
+            self.shard_aware_port = connection.get_shard_aware_port();
+        }
 
-                    self.update_shared_conns(None);
-                } else if evt.requested_shard.is_some() {
-                    // This indicates that some shard-aware connections
-                    // missed the target shard (probably due to NAT).
-                    // Because we don't know how address translation
-                    // works here, it's better to leave the task
-                    // of choosing the shard to Scylla. We will retry
-                    // immediately with a non-shard-aware port here.
-                    debug!(
-                        "[{}] Excess shard-aware port connection for shard {}; will retry with non-shard-aware port",
-                        endpoint, shard_id,
-                    );
+        shard_id
+    }
 
-                    self.metrics.dec_total_connections();
-                    self.start_opening_connection(None);
-                } else {
-                    // We got unlucky and ScyllaDB didn't distribute
-                    // shards across connections evenly.
-                    // We will retry in the next iteration,
-                    // for now put it into the excess connection
-                    // pool.
-                    let conn = Arc::new(connection);
-                    trace!(
-                        "[{}] Storing excess connection {:p} for shard {}",
-                        endpoint,
-                        Arc::as_ptr(&conn),
-                        shard_id,
-                    );
+    fn handle_excess(
+        &mut self,
+        shard_id: usize,
+        connection: Connection,
+        error_receiver: ErrorReceiver,
+        shard_aware: bool,
+    ) {
+        let endpoint = self.endpoint_description();
+        if shard_aware {
+            // This indicates that some shard-aware connections
+            // missed the target shard (probably due to NAT).
+            // Because we don't know how address translation
+            // works here, it's better to leave the task
+            // of choosing the shard to Scylla. We will retry
+            // immediately with a non-shard-aware port here.
+            debug!(
+                "[{}] Excess shard-aware port connection for shard {}; will retry with non-shard-aware port",
+                endpoint, shard_id,
+            );
 
-                    self.connection_errors
-                        .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
-                    self.excess_connections.push(conn);
+            self.metrics.dec_total_connections();
+            self.start_opening_connection(None);
+        } else {
+            // We got unlucky and ScyllaDB didn't distribute
+            // shards across connections evenly.
+            // We will retry in the next iteration,
+            // for now put it into the excess connection
+            // pool.
+            let conn = Arc::new(connection);
+            trace!(
+                "[{}] Storing excess connection {:p} for shard {}",
+                endpoint,
+                Arc::as_ptr(&conn),
+                shard_id,
+            );
 
-                    let excess_connection_limit = self.excess_connection_limit();
-                    if self.excess_connections.len() > excess_connection_limit {
-                        debug!(
-                            "[{}] Excess connection pool exceeded limit of {} connections - clearing",
-                            endpoint, excess_connection_limit,
-                        );
-                        self.decrement_total_connections(self.excess_connections.len());
-                        self.excess_connections.clear();
-                    }
-                }
+            self.connection_errors
+                .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
+            self.excess_connections.push(conn);
+
+            let excess_connection_limit = self.excess_connection_limit();
+            if self.excess_connections.len() > excess_connection_limit {
+                debug!(
+                    "[{}] Excess connection pool exceeded limit of {} connections - clearing",
+                    endpoint, excess_connection_limit,
+                );
+                self.decrement_total_connections(self.excess_connections.len());
+                self.excess_connections.clear();
             }
         }
     }
@@ -1400,6 +1457,24 @@ impl PoolRefiller {
         let _ = connectivity_notifier.send(event);
     }
 
+    // An old checkout can outlive its membership. Only the allocation
+    // named by the callback may be removed, even in the same shard.
+    fn remove_member(
+        bucket: &mut Vec<Arc<Connection>>,
+        connection: &Arc<Connection>,
+        metrics: &Metrics,
+    ) -> bool {
+        let Some(index) = bucket
+            .iter()
+            .position(|member| Arc::ptr_eq(connection, member))
+        else {
+            return false;
+        };
+        bucket.swap_remove(index);
+        metrics.dec_total_connections();
+        true
+    }
+
     // Removes given connection from the pool. It looks both into active
     // connections and excess connections.
     fn remove_connection(&mut self, connection: &Arc<Connection>, last_error: ConnectionError) {
@@ -1407,29 +1482,15 @@ impl PoolRefiller {
 
         let endpoint = self.endpoint_description();
 
-        let maybe_remove_in_vec = |v: &mut Vec<Arc<Connection>>| -> bool {
-            let maybe_idx = v
-                .iter()
-                .enumerate()
-                .find(|(_, other_conn)| Arc::ptr_eq(connection, other_conn))
-                .map(|(idx, _)| idx);
-            match maybe_idx {
-                Some(idx) => {
-                    v.swap_remove(idx);
-                    self.metrics.dec_total_connections();
-                    true
-                }
-                None => false,
-            }
-        };
-
         // First, look it up in the shard bucket
         // We might have resharded, so the bucket might not exist anymore
         let shard_id = connection
             .get_shard_info()
             .as_ref()
             .map_or(0, |s| s.shard as usize);
-        if shard_id < self.conns.len() && maybe_remove_in_vec(&mut self.conns[shard_id]) {
+        if shard_id < self.conns.len()
+            && Self::remove_member(&mut self.conns[shard_id], connection, &self.metrics)
+        {
             trace!(
                 "[{}] Connection {:p} removed from shard {} pool, now there is {} for the shard, total {}",
                 endpoint,
@@ -1450,7 +1511,7 @@ impl PoolRefiller {
         }
 
         // If we didn't find it, it might sit in the excess_connections bucket
-        if maybe_remove_in_vec(&mut self.excess_connections) {
+        if Self::remove_member(&mut self.excess_connections, connection, &self.metrics) {
             trace!(
                 "[{}] Connection {:p} removed from excess connection pool",
                 endpoint, ptr,
