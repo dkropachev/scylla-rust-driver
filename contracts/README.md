@@ -912,6 +912,12 @@ cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
 
+## CQL transport frames
+
+[Protocol framing](FRAMING.md) covers the nine-byte header, wire and
+decoded body limits, codec negotiation, extensions, fragmentation and
+the connection state after malformed input.
+
 ## CQL values and nested frames
 
 [The CQL cell contract](CQL.md) defines the type matrix, canonical
