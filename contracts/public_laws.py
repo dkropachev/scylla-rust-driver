@@ -318,18 +318,18 @@ bind("types", """
      "Append one CQL field in network order. Use u16 counts for collections, short bytes and strings, i32 lengths for bytes and long strings, -1 for absent bytes. Preserve list order and all map associations.",
      "buffer", "Destination has room. Counts must fit their field for infallible writes.",
      "Checked length overflow rejects the field. A written prefix can remain.")
-bind("frame", "compress_append", "Append the payload compressed with the negotiated algorithm and its protocol length convention.", "buffer")
-bind("frame", "decompress", "Recover the payload for the selected codec or report malformed input without returning a partial success.")
+bind("frame", "compress_append", "Append the payload compressed with the negotiated algorithm and its protocol length convention. Reject input or encoded output above 256 MiB.", "buffer")
+bind("frame", "decompress", "Recover exactly the advertised output for the selected codec, at most 256 MiB, or report an error without returning a partial success.")
 bind("frame", "parse_response_body_extensions",
      "Process negotiated compression, tracing ID, warnings and custom payload according to flags. Return the remaining response body.")
 bind("frame", "read_response_frame",
-     "Consume one complete server frame. Validate direction, version and opcode. Return parameters, opcode and exactly the declared body with its stream ID.", "transport")
-bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body.", "callbacks")
+     "Consume one complete server frame. Validate direction, version, opcode and the 256 MiB limit. Return parameters, opcode and exactly the declared body with its stream ID. Discard the connection on error.", "transport")
+bind("SerializedRequest", "make", "Construct one request frame for this opcode, tracing flag and selected compression. Length describes the encoded body. Enforce a 256 MiB wire body limit and a separate local 256 MiB plain body limit, including when compression would fit.", "callbacks")
 bind("SerializedRequest", "get_data", "Borrow the entire encoded request unchanged.")
 bind("SerializedRequest", "set_stream", "Replace only bytes 2 and 3 with the supplied big-endian stream ID.", "buffer")
 bind("SerializableRequest QueryParameters SchemaChangeEvent test_utils", "serialize to_bytes",
      "Encode the selected request, parameter block, event or test metadata in CQL field order. Presence bits match the optional fields. to_bytes owns the result.", "buffer callbacks")
-bind("SerializableRequest", "serialized_size_hint", "Provide a reservation estimate for serialization. Correctness must not depend on exact size.")
+bind("SerializableRequest", "serialized_size_hint", "Provide a valid lower bound and an optional valid upper bound. Only the lower bound governs initial reservation and early size rejection.")
 bind("BatchRoutingHint", "with_routing_statement without_routing_statement",
      "Set or omit the designated statement index and retain the supplied tablet version information.")
 bind("BatchRoutingHint", "get_routing_statement_index get_tablet_version_block", "Project the requested routing hint component, preserving absence.")

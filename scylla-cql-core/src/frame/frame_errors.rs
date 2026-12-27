@@ -196,6 +196,10 @@ pub enum StartupSerializationError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 pub enum FrameBodyExtensionsParseError {
+    /// The advertised decompressed body exceeds the 256 MiB limit.
+    #[error("Frame body too large ({0} bytes)")]
+    BodyTooLarge(usize),
+
     /// Frame is compressed, but no compression was negotiated for the connection.
     #[error("Frame is compressed, but no compression negotiated for connection.")]
     NoCompressionNegotiated,
@@ -212,6 +216,15 @@ pub enum FrameBodyExtensionsParseError {
     #[error("Malformed custom payload map: {0}")]
     CustomPayloadMapParse(LowLevelDeserializationError),
 
+    /// The decoder returned fewer bytes than the advertised size.
+    #[error("Wrong decompressed body length: expected {expected}, got {actual}")]
+    DecompressedLengthMismatch {
+        /// Uncompressed size from the compressed frame prefix.
+        expected: usize,
+        /// Number of bytes returned by the decoder.
+        actual: usize,
+    },
+
     /// Failed to decompress frame body (snap).
     #[error("Snap decompression error: {0}")]
     SnapDecompressError(Arc<dyn Error + Sync + Send>),
@@ -225,6 +238,10 @@ pub enum FrameBodyExtensionsParseError {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum FrameHeaderParseError {
+    /// The response body exceeds the 256 MiB limit.
+    #[error("Frame body too large ({0} bytes)")]
+    BodyTooLarge(usize),
+
     /// Failed to read the frame header from the socket.
     #[error("Failed to read the frame header: {0}")]
     HeaderIoError(std::io::Error),
@@ -261,6 +278,10 @@ pub enum FrameHeaderParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 pub enum CqlRequestSerializationError {
+    /// The plain or compressed request body exceeds the 256 MiB limit.
+    #[error("Frame body too large ({0} bytes)")]
+    BodyTooLarge(usize),
+
     /// Failed to serialize STARTUP request.
     #[error("Failed to serialize STARTUP request: {0}")]
     StartupSerialization(#[from] StartupSerializationError),
@@ -288,6 +309,10 @@ pub enum CqlRequestSerializationError {
     /// Failed to serialize QUERY request.
     #[error("Failed to serialize QUERY request: {0}")]
     QuerySerialization(#[from] QuerySerializationError),
+
+    /// Could not reserve the output buffer for a compressed request.
+    #[error("Could not reserve compression buffer: {0}")]
+    CompressionBuffer(#[from] std::collections::TryReserveError),
 
     /// Request body compression failed.
     #[error("Snap compression error: {0}")]

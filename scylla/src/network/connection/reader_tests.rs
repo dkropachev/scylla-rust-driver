@@ -8,6 +8,8 @@ use futures::poll;
 use std::sync::atomic::Ordering::Relaxed;
 use std::task::{Context, Waker};
 
+static NO_COMPRESSION: std::sync::OnceLock<crate::client::Compression> = std::sync::OnceLock::new();
+
 fn waiting(streams: &StreamSlots) -> (i16, ResponseFuture<'_>) {
     let (sender, mut receiver) = mpsc::channel(1);
     let request = SerializedRequest::make(&Options, None, false).unwrap();
@@ -41,7 +43,7 @@ async fn fragmented_and_coalesced_frames_resolve_only_the_wire_id() {
     let (d, cancelled) = waiting(&streams);
     drop(cancelled);
     let (mut peer, input) = tokio::io::duplex(1024);
-    let mut reader = std::pin::pin!(Connection::reader(input, &streams, None, None));
+    let mut reader = std::pin::pin!(Connection::reader(input, &streams, None, &NO_COMPRESSION));
     let frame_b = frame(b, ResponseOpcode::Result, b"chunked");
     for byte in &frame_b[..frame_b.len() - 1] {
         peer.write_all(&[*byte]).await.unwrap();
@@ -84,7 +86,12 @@ async fn full_event_queue_stalls_dispatch_until_dequeue_or_close() {
         let (id, mut waiter) = waiting(&streams);
         let (tx, mut rx) = mpsc::channel(1);
         let (mut peer, input) = tokio::io::duplex(1024);
-        let mut reader = std::pin::pin!(Connection::reader(input, &streams, Some(tx), None));
+        let mut reader = std::pin::pin!(Connection::reader(
+            input,
+            &streams,
+            Some(tx),
+            &NO_COMPRESSION
+        ));
         let mut batch = frame(-1, ResponseOpcode::Event, STATUS).repeat(2);
         batch.extend(frame(id, ResponseOpcode::Result, VOID));
         peer.write_all(&batch).await.unwrap();
@@ -146,6 +153,7 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: std::sync::OnceLock::new(),
         });
         let guard = RouterGuard {
             router_handle: handle.clone(),
@@ -158,7 +166,6 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             keepalive_timeout: None,
             orphan_lifetime: None,
             event_sender: Some(tx),
-            compression: None,
         };
         let (id, mut delivered) = waiting(&handle.streams);
         let delivered_wakes = register(&mut delivered);
@@ -247,7 +254,7 @@ async fn response_racing_shutdown_has_one_winner() {
             streams.fail_all(&BrokenConnectionErrorKind::ChannelError.into());
         });
         barrier.wait();
-        Connection::reader(wire.as_slice(), &streams, None, None)
+        Connection::reader(wire.as_slice(), &streams, None, &NO_COMPRESSION)
             .now_or_never()
             .unwrap()
             .unwrap_err()
@@ -292,7 +299,7 @@ async fn body_read_error_does_not_publish_partial_bytes() {
     let (id, mut waiter) = waiting(&streams);
     let wire = frame(id, ResponseOpcode::Result, VOID);
     let input = wire[..11].chain(Reset);
-    let error = Connection::reader(input, &streams, None, None)
+    let error = Connection::reader(input, &streams, None, &NO_COMPRESSION)
         .now_or_never()
         .unwrap()
         .unwrap_err();
@@ -303,4 +310,121 @@ async fn body_read_error_does_not_publish_partial_bytes() {
         )) if io.kind() == ErrorKind::ConnectionReset
     ));
     assert!(poll!(&mut waiter).is_pending());
+}
+
+#[tokio::test]
+async fn handshake_and_event_reader_share_the_accepted_compressor() {
+    use crate::cluster::node::ResolvedContactPoint;
+    use crate::frame::{compress_append, flag};
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    async fn request(peer: &mut TcpStream, opcode: u8, compressed: bool) -> (i16, Vec<u8>) {
+        let mut header = [0; 9];
+        peer.read_exact(&mut header).await.unwrap();
+        assert_eq!(header[0], 4);
+        assert_eq!(header[1] & flag::COMPRESSION != 0, compressed);
+        assert_eq!(header[4], opcode);
+        let mut body = vec![0; u32::from_be_bytes(header[5..].try_into().unwrap()) as usize];
+        peer.read_exact(&mut body).await.unwrap();
+        (i16::from_be_bytes([header[2], header[3]]), body)
+    }
+
+    fn encoded(id: i16, op: ResponseOpcode, body: &[u8], codec: Compression) -> Vec<u8> {
+        let mut wire = Vec::new();
+        compress_append(body, codec, &mut wire).unwrap();
+        let mut bytes = frame(id, op, &wire);
+        bytes[1] = flag::COMPRESSION;
+        bytes
+    }
+
+    crate::test_utils::setup_tracing();
+    for codec in [Compression::Lz4, Compression::Snappy] {
+        for accepted in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (tx, mut rx) = mpsc::channel(1);
+            let config = HostConnectionConfig {
+                compression: Some(codec),
+                keepalive_interval: None,
+                event_sender: Some((tx, vec![EventType::StatusChange])),
+                ..Default::default()
+            };
+            let server = async {
+                let (mut peer, _) = listener.accept().await.unwrap();
+                let (id, _) = request(&mut peer, 5, false).await;
+                let mut options = HashMap::new();
+                if accepted {
+                    options.insert("COMPRESSION".to_owned(), vec![codec.as_str().to_owned()]);
+                }
+                let mut body = Vec::new();
+                crate::frame::types::write_string_multimap(&options, &mut body).unwrap();
+                peer.write_all(&frame(id, ResponseOpcode::Supported, &body))
+                    .await
+                    .unwrap();
+                let (id, body) = request(&mut peer, 1, false).await;
+                let startup = crate::frame::types::read_string_map(&mut &body[..]).unwrap();
+                assert_eq!(
+                    startup.get("COMPRESSION").map(String::as_str),
+                    accepted.then_some(codec.as_str())
+                );
+                let ready = if accepted {
+                    encoded(id, ResponseOpcode::Ready, &[], codec)
+                } else {
+                    frame(id, ResponseOpcode::Ready, &[])
+                };
+                peer.write_all(&ready).await.unwrap();
+                let (id, _) = request(&mut peer, 11, accepted).await;
+                peer.write_all(&frame(id, ResponseOpcode::Ready, &[]))
+                    .await
+                    .unwrap();
+                peer.write_all(&encoded(-1, ResponseOpcode::Event, STATUS, codec))
+                    .await
+                    .unwrap();
+                peer
+            };
+            let client = async {
+                let endpoint = UntranslatedEndpoint::ContactPoint(ResolvedContactPoint { address });
+                let (_connection, error) = open_connection(&endpoint, None, &config).await.unwrap();
+                if accepted {
+                    assert!(rx.recv().await.is_some());
+                } else {
+                    let ConnectionError::BrokenConnection(e) = error.await.unwrap() else {
+                        panic!("expected a connection error")
+                    };
+                    assert!(matches!(e.downcast_ref::<BrokenConnectionErrorKind>(),
+                        Some(BrokenConnectionErrorKind::CqlEventHandlingError(
+                            CqlEventHandlingError::BodyExtensionParseError(
+                                crate::frame::frame_errors::FrameBodyExtensionsParseError::NoCompressionNegotiated
+                            )
+                        ))));
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(server, client)
+            })
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_payload_fails_only_the_matching_request() {
+    let streams = StreamSlots::new();
+    let (a, first) = waiting(&streams);
+    let (b, second) = waiting(&streams);
+    let mut wire = frame(a, ResponseOpcode::Result, &[0]);
+    wire.extend(frame(b, ResponseOpcode::Result, VOID));
+    let mut input = wire.as_slice();
+    let _ = Connection::reader(&mut input, &streams, None, &NO_COMPRESSION).await;
+    let parse = |task| Connection::parse_response(task, None, &Default::default(), None);
+    assert!(matches!(
+        parse(first.await.unwrap()),
+        Err(ResponseParseError::CqlResponseParseError(_))
+    ));
+    assert!(matches!(
+        parse(second.await.unwrap()).unwrap().response,
+        Response::Result(result::Result::Void)
+    ));
 }

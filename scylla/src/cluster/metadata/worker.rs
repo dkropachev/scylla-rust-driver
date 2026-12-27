@@ -1389,6 +1389,67 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn metadata_snapshot_marks_a_delayed_relocation_outdated() {
+        use super::Relocation;
+
+        let mut relocation = Relocation::InFlight {
+            attempt: Box::pin(pending()),
+            outdated: false,
+        };
+        assert!(futures::poll!(Box::pin(relocation.wait())).is_pending());
+        let mut active = PendingFetches::Full {
+            fetch: Box::pin(async { Ok(dummy_topology_update()) }),
+        };
+        assert!(matches!(
+            poll_once(&mut active),
+            Poll::Ready(FetchOutcome::Full(Ok(_)))
+        ));
+        relocation.note_fetch_completed();
+        relocation.note_topology_change();
+        assert!(matches!(
+            relocation,
+            Relocation::InFlight { outdated: true, .. }
+        ));
+    }
+
+    #[test]
+    fn metadata_snapshot_coalesces_refreshes_without_losing_waiters() {
+        use super::MetadataUpdate;
+        use crate::cluster::metadata::update::MetadataChanges;
+
+        let mut slot = None;
+        let (first, mut a) = tokio::sync::oneshot::channel();
+        let (second, mut b) = tokio::sync::oneshot::channel();
+        for (name, reply) in [("first", first), ("second", second)] {
+            let mut metadata = Metadata::new_dummy(&[]);
+            metadata.cluster_name = Some(name.to_owned());
+            MetadataUpdate::merge_metadata(&mut slot, metadata, Some(reply));
+        }
+        let Some(MetadataChanges::Full {
+            metadata,
+            refresh_responses,
+        }) = slot.unwrap().metadata_changes
+        else {
+            panic!("missing full fetch")
+        };
+        assert_eq!(metadata.cluster_name.as_deref(), Some("second"));
+        assert_eq!(refresh_responses.len(), 2);
+        assert!(matches!(
+            a.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            b.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        for reply in refresh_responses {
+            reply.send(Ok(())).unwrap();
+        }
+        a.try_recv().unwrap().unwrap();
+        b.try_recv().unwrap().unwrap();
+    }
+
     /// With nothing in flight, `PendingFetches` must pend (and not panic or
     /// spin): `work_on_cc` polls it in its `select!` unconditionally.
     #[test]

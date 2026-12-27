@@ -6,6 +6,19 @@ python3 contracts/test_stream_interference.py build/check/interference --lock /w
 python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
 python3 contracts/reader_progress.py build/check/reader --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_reader_progress.py build/check/reader/target
+python3 contracts/frames.py build/check
+CARGO_PROFILE_DEV_DEBUG=0 python3 contracts/connection_setup.py build/check/setup
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
+    --features openssl-010,rustls-023 -- network::connection::setup_tests \
+    network::connection::deadline_tests::setup_handoff
+python3 contracts/pool.py build/check
+python3 contracts/metadata.py build/check
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
+    -- metadata_snapshot agreement_tests
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
+    --features metrics -- network::connection_pool::tests::generations
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
 python3 contracts/writer.py build/check/writer --lock /workspace/environment/toolchain.lock.json
 python3 contracts/test_public_api.py
 python3 contracts/public_api.py capture build/check/public

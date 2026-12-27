@@ -1491,6 +1491,7 @@ From	scylla_cql_core::<frame::frame_errors::CqlRequestSerializationError as std:
 From	scylla_cql_core::<frame::frame_errors::CqlRequestSerializationError as std::convert::From<frame::frame_errors::QuerySerializationError>>	from	frame::frame_errors::CqlRequestSerializationError
 From	scylla_cql_core::<frame::frame_errors::CqlRequestSerializationError as std::convert::From<frame::frame_errors::RegisterSerializationError>>	from	frame::frame_errors::CqlRequestSerializationError
 From	scylla_cql_core::<frame::frame_errors::CqlRequestSerializationError as std::convert::From<frame::frame_errors::StartupSerializationError>>	from	frame::frame_errors::CqlRequestSerializationError
+From	scylla_cql_core::<frame::frame_errors::CqlRequestSerializationError as std::convert::From<std::collections::TryReserveError>>	from	frame::frame_errors::CqlRequestSerializationError
 From	scylla_cql_core::<frame::frame_errors::CqlResponseParseError as std::convert::From<frame::frame_errors::CqlAuthChallengeParseError>>	from	frame::frame_errors::CqlResponseParseError
 From	scylla_cql_core::<frame::frame_errors::CqlResponseParseError as std::convert::From<frame::frame_errors::CqlAuthSuccessParseError>>	from	frame::frame_errors::CqlResponseParseError
 From	scylla_cql_core::<frame::frame_errors::CqlResponseParseError as std::convert::From<frame::frame_errors::CqlAuthenticateParseError>>	from	frame::frame_errors::CqlResponseParseError
@@ -2303,15 +2304,15 @@ constructor	scylla_cql_core::frame::frame_errors::CqlAuthSuccessParseError	Succe
 constructor	scylla_cql_core::frame::frame_errors::CqlAuthenticateParseError	AuthNameParseError	-
 constructor	scylla_cql_core::frame::frame_errors::CqlErrorParseError	ErrorCodeParseError ReasonParseError	-
 constructor	scylla_cql_core::frame::frame_errors::CqlEventParseError	ClientRoutesChangeEventParseError EventTypeParseError SchemaChangeEventParseError StatusChangeEventParseError TopologyChangeEventParseError UnknownEventType	-
-constructor	scylla_cql_core::frame::frame_errors::CqlRequestSerializationError	AuthResponseSerialization BatchSerialization ExecuteSerialization PrepareSerialization QuerySerialization RegisterSerialization SnapCompressError StartupSerialization	-
+constructor	scylla_cql_core::frame::frame_errors::CqlRequestSerializationError	AuthResponseSerialization BatchSerialization BodyTooLarge CompressionBuffer ExecuteSerialization PrepareSerialization QuerySerialization RegisterSerialization SnapCompressError StartupSerialization	-
 constructor	scylla_cql_core::frame::frame_errors::CqlResponseParseError	CqlAuthChallengeParseError CqlAuthSuccessParseError CqlAuthenticateParseError CqlErrorParseError CqlEventParseError CqlResultParseError CqlSupportedParseError	-
 constructor	scylla_cql_core::frame::frame_errors::CqlResultParseError	PreparedParseError RawRowsParseError ResultIdParseError ResultMetadataParseError SchemaChangeParseError SetKeyspaceParseError UnknownResultId	-
 constructor	scylla_cql_core::frame::frame_errors::CqlSupportedParseError	OptionsMapDeserialization	-
 constructor	scylla_cql_core::frame::frame_errors::CqlTypeParseError	CustomTypeNameParseError CustomTypeParseError CustomTypeUnsupported TupleLengthParseError TypeIdParseError TypeNotImplemented UdtFieldNameParseError UdtFieldsCountParseError UdtKeyspaceNameParseError UdtNameParseError	-
 constructor	scylla_cql_core::frame::frame_errors::CustomTypeParseError	BadHexString IntegerParseError InvalidUtf8 UnexpectedCharacter UnexpectedEndOfInput UnexpectedTrailingCharacters UnknownComplexCustomTypeName UnknownSimpleCustomTypeName	-
 constructor	scylla_cql_core::frame::frame_errors::ExecuteSerializationError	QueryParametersSerialization ResultMetadataIdSerialization StatementIdSerialization	-
-constructor	scylla_cql_core::frame::frame_errors::FrameBodyExtensionsParseError	CustomPayloadMapParse Lz4DecompressError NoCompressionNegotiated SnapDecompressError TraceIdParse WarningsListParse	-
-constructor	scylla_cql_core::frame::frame_errors::FrameHeaderParseError	BodyChunkIoError ConnectionClosed FrameFromClient FrameFromServer HeaderIoError UnknownResponseOpcode VersionNotSupported	-
+constructor	scylla_cql_core::frame::frame_errors::FrameBodyExtensionsParseError	BodyTooLarge CustomPayloadMapParse Lz4DecompressError NoCompressionNegotiated SnapDecompressError TraceIdParse WarningsListParse	-
+constructor	scylla_cql_core::frame::frame_errors::FrameHeaderParseError	BodyChunkIoError BodyTooLarge ConnectionClosed FrameFromClient FrameFromServer HeaderIoError UnknownResponseOpcode VersionNotSupported	-
 constructor	scylla_cql_core::frame::frame_errors::LowLevelDeserializationError	InvalidInetLength InvalidValueLength IoError TryFromIntError TryFromSliceError UTF8DeserializationError UnknownConsistency	-
 constructor	scylla_cql_core::frame::frame_errors::PrepareSerializationError	StatementStringSerialization	-
 constructor	scylla_cql_core::frame::frame_errors::PreparedMetadataParseError	ColumnCountParseError ColumnSpecParseError FlagsParseError GlobalTableSpecParseError PkCountParseError PkIndexParseError	-
