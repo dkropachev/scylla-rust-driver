@@ -17,8 +17,8 @@ BUILD = ROOT / "build"
 CHECK = BUILD / "check"
 # The inner budget covers *all* stages of a job. The workflow additionally
 # bounds compiler setup, container startup and evidence upload.
-MINUTES = {"source": 60, "full": 270, "matrix": 215, "benchmark": 275, "runtime": 95}
-FULL = ("full", "matrix", "benchmark", "runtime")
+MINUTES = {"source": 60, "full": 270, "matrix": 215, "loaded": 90, "benchmark": 275, "runtime": 95}
+FULL = ("full", "matrix", "loaded", "benchmark", "runtime")
 OUTCOMES = ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")
 RACE = "network::connection::stream_slots::tests::stream_slots_fail_all_concurrent_with_allocate"
 SENTINELS = {
@@ -69,6 +69,9 @@ def stages(job):
         commands["trust-controls"] = ["python3", "/driver/contracts/test_trust.py", "-v"]
         for phase in ("empty", "primed", "partition", "features"):
             commands[phase] = ["python3", "-u", "/driver/contracts/build_matrix.py", check, phase]
+    elif job == "loaded":
+        for stage, script in (("replay", "executable_matrix"), ("controls", "test_executable_matrix")):
+            commands[stage] = ["python3", "-u", f"/driver/contracts/{script}.py", check + "/loaded"]
     elif job == "benchmark":
         commands["costs"] = ["python3", "-u", "/driver/contracts/benchmark.py", check,
                              "--scope", "full", "--verifier", "/workspace"]
@@ -144,6 +147,11 @@ def runtime_counts(suite, log):
 
 
 def selected(job, binding, logs):
+    if job == "loaded":
+        data = read(CHECK / "loaded/matrix.json")
+        if data["revision"] != binding["driver"] or not data["files"]:
+            raise ValueError("missing current loaded entry records")
+        return data
     if job == "runtime":
         tests = {name: runtime_counts(name, (logs / (name + ".log")).read_text()) for name in SENTINELS}
         return dict(tests=tests, ccm="unexamined")
@@ -284,6 +292,39 @@ def validate(job, receipt, binding):
                 raise ValueError("changed conditional claim")
         if "delivery" not in selected["progress"]["async/repoll"]["premises"]:
             raise ValueError("dropped wake delivery assumption")
+    if job == "loaded":
+        axes = selected["space"]["axes"]
+        requests = [dict(defaults=True, features=flags) for flags in ([], axes)]
+        expected = Counter((digest(r), p) for r in requests for p in ("dev", "release"))
+        actual = Counter((digest(row["request"]), row["profile"]) for pair in selected["builds"].values()
+                         for row in pair["empty"]["cells"])
+        totals = Counter()
+        for pair in selected["builds"].values():
+            for row in pair["empty"]["cells"]:
+                totals.update(row["outcomes"])
+        if (selected["requests"] != requests or actual != expected or selected["selected_cells"] != 4
+                or totals != selected["outcomes"] or not totals.keys() <= {"unproved", "conditional", "unsupported"}
+                or selected["stable_cells"] != 2 * selected["space"]["requests"]
+                or selected["missing_cells"] != selected["stable_cells"] - 4
+                or selected["outcomes"]["conditional"] != 4 or sum(selected["outcomes"].values()) != selected["roots"]
+                or selected["transferred"] != 0 or selected["complete"] is not False
+                or selected["whole_executable"] != "unproved"):
+            raise ValueError("incomplete executable matrix or promoted result")
+        for pair in selected["builds"].values():
+            cold, warm = pair["empty"]["cells"], pair["primed"]["cells"]
+            if len(cold) != 2 or len(warm) != 2:
+                raise ValueError("missing executable replay")
+            for first, second in zip(cold, warm):
+                for row, cache in ((first, "empty"), (second, "primed")):
+                    build = row["build"]
+                    if (build["revision"] != binding["driver"] or build["verifier"] != binding["verifier"]
+                            or build["cache"] != cache or not row["premises"] or not row["runtime_obligations"]
+                            or row["executable"] != "unproved" or row["outcomes"]["conditional"] != 1
+                            or row["checked"]["variants"] != list(range(11))
+                            or sum(row["outcomes"].values()) != row["roots"]
+                            or build["request"] != row["request"] or build["profile"] != row["profile"]
+                            or any(row[k] != first[k] for k in ("request", "profile", "outcomes", "checked", "premises"))):
+                        raise ValueError("stale or divergent executable replay")
     if job == "matrix":
         if not selected["equivalent_default_decoders"]:
             raise ValueError("clean and incremental decoder checks disagree")
@@ -327,7 +368,10 @@ def consolidate(scope, directory, binding):
         space = selected["space"]
         if scope == "full":
             matrix = reports["matrix"]["selection"]
-            if matrix["space"] != space:
+            loaded = reports["loaded"]["selection"]
+            blockers.append(f'{loaded["missing_cells"]} unexamined executable configurations. '
+                            'Loaded entry checks leave Session execution unproved.')
+            if matrix["space"] != space or loaded["space"] != space:
                 errors.append("driver and matrix select different Cargo inputs")
             wanted = Counter((profile, digest(request)) for profile in ("dev", "release")
                              for request in selected["decoder_requests"])

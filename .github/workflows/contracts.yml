@@ -40,9 +40,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","matrix","runtime","benchmark"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","matrix","loaded","runtime","benchmark"]') }}
     runs-on: ${{ github.event_name != 'pull_request' && matrix.suite != 'runtime' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ fromJSON('{"source":80,"full":300,"matrix":245,"runtime":115,"benchmark":305}')[matrix.suite] }}
+    timeout-minutes: ${{ fromJSON('{"source":80,"full":300,"matrix":245,"loaded":115,"runtime":115,"benchmark":305}')[matrix.suite] }}
     env:
       SUITE: ${{ matrix.suite }}
       PROOF_IMAGE: ghcr.io/dkropachev/cpp-contracts-toolchain@sha256:837b23221169fbffd84c8c29adf4ec374090e17b3dd61e51107cfe8e29ff8c9e
@@ -81,7 +81,7 @@ jobs:
           mkdir -p "$HOME/.cargo/git"
           df -h driver/build
           opts=()
-          if [[ "$SUITE" == source || "$SUITE" == matrix ]]; then opts+=(--network none); fi
+          if [[ "$SUITE" == source || "$SUITE" == matrix || "$SUITE" == loaded ]]; then opts+=(--network none); fi
           docker run --rm --init --user "$(id -u):$(id -g)" --cpus 4 "${opts[@]}" \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
             -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
