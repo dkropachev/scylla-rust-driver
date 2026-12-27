@@ -45,4 +45,6 @@ fi
 python3 contracts/scalar_preservation.py build/check/source-object --verifier /workspace
 python3 contracts/test_scalar_preservation.py
 CARGO_PROFILE_DEV_DEBUG=0 python3 contracts/stream_machine.py build/check/stream-machine --verifier /workspace
+CARGO_PROFILE_DEV_DEBUG=0 python3 contracts/linkage.py build/check/linkage --verifier /workspace \
+    --streams build/check/stream-machine
 python3 contracts/extensions.py build/check/extensions
