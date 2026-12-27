@@ -26,3 +26,21 @@ def stream_report(root, revision):
     return dict(profile="dev", outcome="conditional", symbols=len(spec["records"]), paths=len(spec["runs"]),
                 certificates=certificates, premises=safety["premises"], handoff=safety["handoff_premises"],
                 fairness=safety["fairness"])
+
+
+def linkage_report(root, stream):
+    static = root / "static"
+    proof = read(static / "report.json")
+    token = "scylla::routing::sharding::bias_token"
+    require(proof["kind"] == "rust-static-exchange" and proof["passed"] and proof["entry"] == "_start"
+            and proof["binding"]["spec"] == canonical_digest(read(static / "spec.json"))
+            and proof["linkage"] == "checked" and proof["executable"] == "conditional"
+            and "preservation.sourceToLoaded" in proof["claims"][token]["theorems"],
+            "missing static exchange transfer")
+    dynamic = read(root / "session.json")
+    require(dynamic["kind"] == "rust-dynamic-inventory" and dynamic["upstream"] == stream["certificates"]
+            and set(dynamic["placements"]) == set(NAMES) and dynamic["executable"] == "unproved",
+            "stale Session linkage inventory")
+    return dict(exchange=certificate_digest(static, proof, "preservation"), entry=proof["entry"],
+                premises=proof["runtime"], outcome=proof["executable"], session=dynamic["executable"],
+                upstream=dynamic["upstream"], obligations=dynamic["open_obligations"])
