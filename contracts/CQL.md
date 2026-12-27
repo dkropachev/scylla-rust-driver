@@ -7,8 +7,8 @@ macro-generated methods, borrowed forms, both versions of num-bigint,
 secret wrappers and read-only iterators. Default and all-feature captures
 have 176 and 213 methods per profile respectively. A new method, a missing
 tuple arity or a missing feature implementation fails the reconciliation.
-Downstream procedural derives and arbitrary user codecs need separate
-contracts under the extension point issue.
+See [extension contracts](EXTENSIONS.md) for downstream derives and
+the assumptions required of user codecs.
 
 ## Domain and observations
 

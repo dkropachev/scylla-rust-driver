@@ -1,0 +1,170 @@
+-- A generation names an Arc allocation. Layouts and connections have
+-- separate identity spaces. Reusing an endpoint or shard reuses neither.
+from Prim.Native.Nat use ℕ, zero, suc, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.Path use ◌≡◌, refl, ap
+
+-- Count the active members of one capacity domain AFTER adopting the
+-- reported layout. The domain is a node or the reported shard. Pending
+-- and excess connections never appear in the published snapshot.
+abbrev pub accept : ℕ → ℕ → Bool → Bool → Bool → ℕ → ℕ → Bool
+accept current batch setup live keyspace used target =
+  eqb current batch && setup && live && keyspace && ltb used target
+
+pub admission : (g b : ℕ) → (ok live ks : Bool) → (n limit : ℕ) →
+  accept g b ok live ks n limit ≡ true →
+  (g ≡ b) × (ok ≡ true) × (live ≡ true) × (ks ≡ true) × (suc n ≤ limit)
+admission g b ok live ks n limit h = (grind, grind, grind, grind, grind)
+
+-- Each completion sees the count left by its predecessor. Resetting
+-- the layout creates empty buckets and invalidates old attempts.
+pub data Count (limit : ℕ) : ℕ → Type 0 where
+  initial : Count limit zero
+  inserted : {n g b : ℕ} → {ok live ks : Bool} → Count limit n →
+    accept g b ok live ks n limit ≡ true → Count limit (suc n)
+  evicted : {n : ℕ} → Count limit (suc n) → Count limit n
+  reset : {n : ℕ} → Count limit n → Count limit zero
+
+pub capacity : {limit n : ℕ} → Count limit n → n ≤ limit
+capacity initial = omega
+capacity {limit} (inserted {n} {g} {b} {ok} {live} {ks} prior h) =
+  (admission g b ok live ks n limit h).4
+capacity (evicted prior) = omega (capacity prior)
+capacity (reset prior) = omega
+
+-- A late success is discarded before any change to the sharder. This
+-- also covers stale completions after a USE round trip.
+abbrev pub layout : ℕ → ℕ → ℕ → ℕ → ℕ
+layout g b old reported = cond (eqb g b) reported old
+
+pub stale_open : (g b old reported : ℕ) → eqb g b ≡ false →
+  layout g b old reported ≡ old
+stale_open g b old reported different = ap (λ x. cond x reported old) different
+
+-- Project both the active and excess buckets onto any identity.
+abbrev pub remove : ℕ → (ℕ → Bool) → ℕ → Bool
+remove lost members id = cond (eqb lost id) false (members id)
+
+pub stale_disconnect : (lost replacement : ℕ) → (members : ℕ → Bool) →
+  eqb lost replacement ≡ false →
+  remove lost members replacement ≡ members replacement
+stale_disconnect lost replacement members different =
+  ap (λ x. cond x false (members replacement)) different
+
+pub removed : (lost : ℕ) → (members : ℕ → Bool) → remove lost members lost ≡ false
+removed lost members =
+  let same : eqb lost lost ≡ true = grind in ap (λ x. cond x false (members lost)) same
+
+-- A probe records the immutable snapshot member and whether the failure
+-- cell was still unset at its probe. List the requested bucket first,
+-- then other buckets in any traversal order. A missing bucket is empty.
+pub data Probes : Type 0 where
+  end : Probes
+  visit : ℕ → Bool → Probes → Probes
+
+pub data Result : Type 0 where
+  miss : Result
+  hit : ℕ → Result
+
+abbrev pub choose : Probes → Result
+choose end = miss
+choose (visit i true rest) = hit i
+choose (visit i false rest) = choose rest
+
+pub data FirstLive : Probes → Result → Type 0 where
+  empty : FirstLive end miss
+  first : {i : ℕ} → {rest : Probes} → FirstLive (visit i true rest) (hit i)
+  skip : {i : ℕ} → {rest : Probes} → {r : Result} →
+    FirstLive rest r → FirstLive (visit i false rest) r
+
+pub checkout : (xs : Probes) → FirstLive xs (choose xs)
+checkout end = empty
+checkout (visit i true rest) = first
+checkout (visit i false rest) = skip (checkout rest)
+
+abbrev pub append : Probes → Probes → Probes
+append end ys = ys
+append (visit i live rest) ys = visit i live (append rest ys)
+
+abbrev pub prefer : Result → Result → Result
+prefer (hit i) fallback = hit i
+prefer miss fallback = fallback
+
+pub priority : (xs ys : Probes) → choose (append xs ys) ≡ prefer (choose xs) (choose ys)
+priority end ys = refl
+priority (visit i true rest) ys = refl
+priority (visit i false rest) ys = priority rest ys
+
+-- Storage for a given stream ID is per connection. A checkout retains
+-- the old table after eviction. The router can still fail its waiters.
+pub data Slot : Type 0 where
+  waiting failed released : Slot
+
+abbrev pub retire : ℕ → Bool → (ℕ → Slot) → ℕ → Slot
+retire owner true tables id = tables id
+retire owner false tables id = cond (eqb owner id) released (tables id)
+
+pub retained : (owner : ℕ) → (tables : ℕ → Slot) →
+  retire owner true tables owner ≡ tables owner
+retained owner tables = refl
+
+pub isolated : (owner replacement : ℕ) → (tables : ℕ → Slot) →
+  eqb owner replacement ≡ false →
+  (retire owner false tables owner ≡ released) ×
+  (retire owner false tables replacement ≡ tables replacement)
+isolated owner replacement tables different =
+  let same : eqb owner owner ≡ true = grind in
+  (ap (λ x. cond x released (tables owner)) same,
+   ap (λ x. cond x released (tables replacement)) different)
+
+-- Worker actions are serialized. Closing means the worker has dropped.
+pub data Phase : Type 0 where
+  backoff opening full closed : Phase
+pub data Action : Type 0 where
+  timer retry filled stop : Action
+pub data History : Type 0 where
+  done : History
+  next : Action → History → History
+
+abbrev pub step : Phase → Action → Phase
+step closed a = closed
+step backoff timer = opening
+step opening timer = opening
+step full timer = full
+step backoff retry = backoff
+step opening retry = backoff
+step full retry = backoff
+step backoff filled = full
+step opening filled = full
+step full filled = full
+step backoff stop = closed
+step opening stop = closed
+step full stop = closed
+
+abbrev pub run : Phase → History → Phase
+run state done = state
+run state (next action rest) = run (step state action) rest
+
+terminal : (xs : History) → run closed xs ≡ closed
+terminal done = refl
+terminal (next a rest) = terminal rest
+
+pub shutdown : (state : Phase) → (xs : History) → run state (next stop xs) ≡ closed
+shutdown closed xs = terminal xs
+shutdown backoff xs = terminal xs
+shutdown opening xs = terminal xs
+shutdown full xs = terminal xs
+
+pub old_layout : (layout 2 1 3 4 ≡ 3) × (layout 2 2 3 4 ≡ 4)
+old_layout = (refl, refl)
+pub premature : (accept 2 2 false true true 0 1 ≡ false) × (accept 2 2 true true true 1 1 ≡ false)
+premature = (refl, refl)
+pub wrong_owner : (remove 1 (λ i. true) 2 ≡ true) × (remove 2 (λ i. true) 2 ≡ false)
+wrong_owner = (refl, refl)
+pub closed_router : (choose (visit 1 false (visit 2 true end)) ≡ hit 2) × (choose (visit 1 false end) ≡ miss)
+closed_router = (refl, refl)
+pub reused_table : (retire 1 false (λ i. waiting) 1 ≡ released) × (retire 1 false (λ i. waiting) 2 ≡ waiting)
+reused_table = (refl, refl)
+pub rearmed : (run backoff (next timer done) ≡ opening) × (run backoff (next stop (next timer done)) ≡ closed)
+rearmed = (refl, refl)

@@ -60,6 +60,7 @@
     "ConnectionPoolError": "Failed to find a node with working connection pool.",
     "AllAttemptsFailed": "Failed to prepare statement on every connection from the pool.",
     "PreparedStatementIdsMismatch": "Prepared statement id mismatch.",
+    "PreparedMetadataMismatch": "Successful preparations disagree about bind variables or partition key positions.",
     "SessionShutDown": "The session is shut down. It does not accept new requests."
   },
   "scylla::errors::SchemaAgreementError": {
@@ -167,6 +168,7 @@
     "ClientRoutesChangeEventParseError": "Malformed client routes change."
   },
   "scylla_cql_core::frame::frame_errors::CqlRequestSerializationError": {
+    "BodyTooLarge": "The plain or compressed request body exceeds the 256 MiB limit.",
     "StartupSerialization": "Failed to serialize STARTUP request.",
     "RegisterSerialization": "Failed to serialize REGISTER request.",
     "AuthResponseSerialization": "Failed to serialize AUTH_RESPONSE request.",
@@ -174,6 +176,7 @@
     "PrepareSerialization": "Failed to serialize PREPARE request.",
     "ExecuteSerialization": "Failed to serialize EXECUTE request.",
     "QuerySerialization": "Failed to serialize QUERY request.",
+    "CompressionBuffer": "Could not reserve the output buffer for a compressed request.",
     "SnapCompressError": "Request body compression failed."
   },
   "scylla_cql_core::frame::frame_errors::CqlResponseParseError": {
@@ -198,14 +201,17 @@
     "OptionsMapDeserialization": "Malformed supported options string multimap."
   },
   "scylla_cql_core::frame::frame_errors::FrameBodyExtensionsParseError": {
+    "BodyTooLarge": "The advertised decompressed body exceeds the 256 MiB limit.",
     "NoCompressionNegotiated": "Frame is compressed, but no compression was negotiated for the connection.",
     "TraceIdParse": "Failed to deserialize frame trace id.",
     "WarningsListParse": "Failed to deserialize warnings attached to frame.",
     "CustomPayloadMapParse": "Failed to deserialize frame's custom payload.",
+    "DecompressedLengthMismatch": "Decoded size differs from the codec prefix.",
     "SnapDecompressError": "Failed to decompress frame body (snap).",
     "Lz4DecompressError": "Failed to decompress frame body (lz4)."
   },
   "scylla_cql_core::frame::frame_errors::FrameHeaderParseError": {
+    "BodyTooLarge": "The response body exceeds the 256 MiB limit.",
     "HeaderIoError": "Failed to read the frame header from the socket.",
     "FrameFromClient": "Received a frame marked as coming from a client.",
     "FrameFromServer": "Received a frame marked as coming from a server, while expecting a frame coming from a client.",

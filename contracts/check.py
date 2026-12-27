@@ -22,14 +22,20 @@ from attempt_consistency import verify_attempts
 from page_consistency import inspect_pages
 from orphan_progress import verify_retirement
 from placement import verify_placement
+from prepared import verify_prepared
 from poll_work import verify_work
 from retry_accounting import verify_retry
 from execution_limits import verify_limits
+from completion import verify_completion
+from query import verify_query
+from paging import verify_paging
 from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
 from inventory import PACKAGES, backlog
 from callbacks import verify_callback
+from observers import verify_observers
+from test_observers import check_observer_rejections
 from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
@@ -115,6 +121,7 @@ def save_summary(root, summary):
               f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
               f"Checked {len(layout.get('negatives', {}))} layout mutations.",
               "", "## Live control flow", "",
+              f"The [profiles and observer isolation](observers/binding.json) result is **{summary['observers']['outcome']}**.",
               f"The [session limits](execution-limits/binding.json) result is **{summary['limits']['outcome']}**.",
               f"The [retry accounting](retry/binding.json) check returned **{summary['retry']['passed']}**.",
               f"The [retry policy and consistency](attempts/binding.json) result is **{summary['attempts']['outcome']}**.",
@@ -124,6 +131,20 @@ def save_summary(root, summary):
     for name, result in summary["live_awaits"]["checks"].items():
         lines.append(f"- {name} — {result['status']}, {result['cycles']} premise omission cycles, "
                      f"{result['steps']} ranked or terminal paths")
+    if "completion" in summary:
+        lines += ["", "## Public request completion", "",
+                  "The [source binding](completion/binding.json) records assumptions, caller paths and witnesses.", ""]
+        for name, case in summary["completion"]["claims"].items():
+            lines.append(f"- [{name}]({case['project']}/report.json) covers {len(case['entries'])} methods "
+                         f"with {len(case['omitted'])} omission cycles.")
+    if "query" in summary:
+        lines += ["", "## Query execution", "",
+                  f"The [query binding](query/binding.json) covers {summary['query']['claims']} conditional laws.",
+                  "See the [safety model](query/model/report.json) and separate completion transfers.", ""]
+    if "paging" in summary:
+        lines += ["", "## Automatic paging", "",
+                  f"The [pager binding](paging/binding.json) covers {summary['paging']['claims']} conditional laws.",
+                  "See the [FIFO proof](paging/model/report.json) and [traversal proof](paging/progress/report.json).", ""]
     if "callback" in summary:
         callback = summary["callback"]
         lines += ["", "## Retry callback", ""]
@@ -191,9 +212,9 @@ def main():
                     target_dir=ROOT / "build/check-target",
                     driver_binary=verifier / "rust/driver/target/debug/cpp-contracts-rustc-driver")
 
-    def extract(package, inventory=False):
+    def extract(package, inventory=False, features=()):
         bundle = extract_rust_shared_input(
-            ROOT / "Cargo.toml", include_uncontracted=inventory, **options(package))
+            ROOT / "Cargo.toml", include_uncontracted=inventory, features=features, **options(package))
         if not bundle["source_revision"] or bundle["source_dirty"] is not False:
             raise ValueError("proof checks require a clean driver revision")
         return bundle
@@ -209,6 +230,7 @@ def main():
         if package == "scylla-cql":
             cql = inv
         if package == "scylla-cql-core":
+            core = inv
             readers = reader_paths(inv)
             cursor = verify_readers(ROOT, lock, root / "readers", tools)
             print("cursor arithmetic", cursor["passed"])
@@ -273,6 +295,9 @@ def main():
     attempts["negatives"] = check_attempt_rejections(driver)
     write(root / "attempts/binding.json", attempts)
     print("attempt consistency", attempts["outcome"], len(attempts["negatives"]), "mutations")
+    prepared = verify_prepared((driver, cql, core), attempts, limits, lock, root / "prepared", tools)
+    write(root / "prepared/binding.json", prepared)
+    print("prepared identity and binding", prepared["passed"], prepared["mutations"], "mutations")
     print("stream order", sum(c["status"] == "checked" for c in order["checks"]), "/", len(order["checks"]))
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
@@ -288,6 +313,7 @@ def main():
                         "checks": {k: {"status": r["status"], "cycles": len(r.get("omitted", {})),
                                        "steps": len(r.get("steps", []))}
                                    for k, r in live["checks"].items()}},
+        "prepared": prepared,
         "placement": {"passed": placement["passed"], "digest": canonical_digest(placement)},
         "range_path": ports, "port_paths": choices, "wire_paths": codecs,
         "reader_model": {"digest": canonical_digest(cursor), "passed": cursor["passed"],
@@ -313,6 +339,14 @@ def main():
                          "assumptions": safety["assumptions"], "passed": safety["passed"]},
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
+    measured = inventory_from_bundle(extract("scylla", inventory=True, features=("metrics",)))
+    observers = verify_observers(driver, measured, lock, root / "observers", tools)
+    observers["negatives"] = dict(disabled=check_observer_rejections(driver, False),
+                                  enabled=check_observer_rejections(measured, True))
+    del measured
+    write(root / "observers/binding.json", observers)
+    summary["observers"] = {"outcome": observers["outcome"], "digest": canonical_digest(observers)}
+    print("profiles and observer isolation", observers["outcome"], flush=True)
     save_summary(root, summary)
 
     def refresh():
@@ -324,6 +358,18 @@ def main():
         root, bundle, driver, cql, lock, tools, replay=args.replay_async,
         refresh=refresh if args.scope == "full" else None,
     )
+    completion = verify_completion(bundle, driver, cql, lock, root / "completion", tools,
+                                   summary["async_progress"], limits, work, retry, retirement)
+    write(root / "completion/binding.json", completion)
+    summary["completion"] = completion
+    query = verify_query((driver, cql, core), completion, prepared, attempts, lock, root / "query", tools)
+    write(root / "query/binding.json", query)
+    summary["query"] = query
+    print("query execution", query["claims"], "laws", len(query["mutations"]), "source controls", flush=True)
+    paging = verify_paging(driver, cql, attempts, query, lock, root / "paging", tools)
+    write(root / "paging/binding.json", paging)
+    summary["paging"] = paging
+    print("automatic paging", paging["claims"], "laws", len(paging["mutations"]), "source controls", flush=True)
     summary["callback"] = verify_callback(bundle, lock, root, tools, summary["async_progress"])
     print("fallthrough callback", summary["callback"]["passed"], flush=True)
     save_summary(root, summary)
@@ -424,13 +470,14 @@ def main():
         model_claims=claims, progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
-        passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
+        passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"] and observers["passed"]
                 and not over_budget and not summary["remaining_suites"]
-                and placement["passed"]
+                and placement["passed"] and prepared["passed"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
-                and retirement["passed"] and limits["passed"] and attempts["passed"]
+                and retirement["passed"] and limits["passed"] and attempts["passed"] and completion["passed"]
+                and query["passed"] and paging["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]

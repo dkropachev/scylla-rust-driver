@@ -1,0 +1,79 @@
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, now, descend, absent, compose, cases, Choice
+from Prim.Native.Nat use ℕ, zero, suc
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl
+
+-- Each guard represents one logical operation, including a background
+-- page fetch. Cancellation gives up the result. A pending caller must
+-- still be polled or dropped after the session closes its sockets.
+pub release : (active reply failed abandoned disposed : ℕ → Type 0) →
+  Leads active (Choice (Choice reply failed) abandoned) →
+  Leads reply disposed → Leads failed disposed → Leads abandoned disposed →
+  Leads active disposed
+release active reply failed abandoned disposed settle success failure destroy =
+  compose settle (cases (cases success failure) destroy)
+
+-- The public page worker belongs to its receiver. It can be suspended
+-- after releasing the guard. Closing admission bounds *new* page work.
+-- Demand past buffered results or receiver destruction is still needed.
+pub pager : (held demand dropped ended : ℕ → Type 0) →
+  Leads held (Choice demand dropped) → Leads demand ended → Leads dropped ended →
+  Leads held ended
+pager held demand dropped ended service drain cancel =
+  compose service (cases drain cancel)
+
+-- Number of outstanding blocking jobs is only fixed when the last
+-- async parent disappears. In particular, a locator job can start
+-- after stop while an aborted worker is still executing its last poll.
+pub data Remaining (jobs : ℕ → ℕ → Type 0) (t : ℕ) : Type 0 where
+  pending : (n : ℕ) → jobs n t → Remaining jobs t
+
+drain : (work : ℕ → ℕ → Type 0) →
+  ((n : ℕ) → Leads (work (suc n)) (work n)) →
+  Leads (Remaining work) (work zero)
+drain work step t (pending n h) = descend work step n t h
+
+-- Stop closes the spawn gate and takes all registered abort handles.
+-- Count workers as they release their resources. No server response
+-- or application demand appears among the premises of this theorem.
+pub forced : (stopping : ℕ → Type 0) → (workers jobs : ℕ → ℕ → Type 0) →
+  (empty : ℕ → Type 0) →
+  Leads stopping (Remaining workers) →
+  ((n : ℕ) → Leads (workers (suc n)) (workers n)) →
+  Leads (workers zero) (Remaining jobs) →
+  ((n : ℕ) → Leads (jobs (suc n)) (jobs n)) →
+  Leads (jobs zero) empty → Leads stopping empty
+forced stopping workers jobs empty abort destroy snapshot returned notify =
+  compose abort (compose (drain workers destroy)
+    (compose snapshot (compose (drain jobs returned) notify)))
+
+-- Count guards after close. Also service pre-close racers whose
+-- tentative reservations can briefly postpone the idle observation.
+pub graceful : (closed : ℕ → Type 0) → (guards : ℕ → ℕ → Type 0) →
+  (stopping empty : ℕ → Type 0) →
+  Leads closed (Remaining guards) →
+  ((n : ℕ) → Leads (guards (suc n)) (guards n)) →
+  Leads (guards zero) stopping → Leads stopping empty →
+  Leads closed empty
+graceful closed guards stopping empty snapshot dispose idle force =
+  compose snapshot (compose (drain guards dispose) (compose idle force))
+
+pub timed : (closing elapsed stopping empty : ℕ → Type 0) →
+  Leads closing (Choice empty elapsed) → Leads elapsed stopping →
+  Leads stopping empty → Leads closing empty
+timed closing elapsed stopping empty clock escalate force =
+  compose clock (cases (λ t h. now h) (compose escalate force))
+
+-- Infinite constant traces. The rank never reaches zero in each.
+abbrev blocked : ℕ → Type 0
+blocked t = suc zero ≡ suc zero
+abbrev complete : ℕ → Type 0
+complete t = 1 ≡ zero
+
+pub silent : blocked zero × (Eventually complete zero → false ≡ true)
+silent = (refl, absent (λ j p. absurd omega) zero)
+pub unread : Leads blocked blocked × (Eventually complete zero → false ≡ true)
+unread = ((λ j p. now p), absent (λ j p. absurd omega) zero)
+pub unserviced : Leads blocked complete → false ≡ true
+unserviced h = absent (λ j p. absurd omega) zero (h zero refl)

@@ -407,7 +407,7 @@ equal_endpoint = refl
 pub data Bucket : Type 0 where
   replica node last : Bucket
 
-abbrev rule : Bucket → Bool → Bool → Bool → Bool
+abbrev pub rule : Bucket → Bool → Bool → Bool → Bool
 rule replica enabled alive owner = enabled && alive && owner
 rule node enabled alive owner = enabled && alive
 rule last enabled alive owner = enabled

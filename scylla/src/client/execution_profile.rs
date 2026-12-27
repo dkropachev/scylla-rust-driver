@@ -240,8 +240,9 @@ pub struct ExecutionProfileBuilder {
 
 impl ExecutionProfileBuilder {
     /// Changes client-side timeout for executing statements.
-    /// If set to None, the driver will wait indefinitely for a response from the server.
-    /// The default is 30 seconds.
+    /// The default is 30 seconds. Passing `None` disables this timer.
+    /// A statement can still set its own timeout, and session limits apply
+    /// independently. Zero is a duration and still permits an initial poll.
     ///
     /// # Example
     /// ```
@@ -521,7 +522,10 @@ impl ExecutionProfileHandle {
     }
 
     /// Makes the handle point to a new execution profile.
-    /// All entities (statements/Session) holding this handle will reflect the change.
+    /// All clones share this mapping. The runner loads a profile while
+    /// resolving its settings. A remap changes subsequent loads and leaves
+    /// settings already selected for a request or automatic pager intact.
+    /// Manual page calls each select their own settings.
     pub fn map_to_another_profile(&mut self, profile: ExecutionProfile) {
         self.0.0.store(profile.0)
     }

@@ -34,8 +34,19 @@ impl QueryResponse {
     pub(crate) fn into_non_error_query_response(
         self,
     ) -> Result<NonErrorQueryResponse, RequestAttemptError> {
+        let response = self.response.into_non_error_response()?;
+        // PREPARED belongs to PREPARE alone. Neither a QueryResult nor a
+        // pager may report it as a successful statement with no rows.
+        if matches!(
+            response,
+            NonErrorResponse::Result(result::Result::Prepared(_))
+        ) {
+            return Err(RequestAttemptError::UnexpectedResponse(
+                response.to_response_kind(),
+            ));
+        }
         Ok(NonErrorQueryResponse {
-            response: self.response.into_non_error_response()?,
+            response,
             tracing_id: self.tracing_id,
             warnings: self.warnings,
         })

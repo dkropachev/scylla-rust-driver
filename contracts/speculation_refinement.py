@@ -175,7 +175,7 @@ def _helpers(reserve, boxed, ignored):
     # These two read-only matches are outside the effects extractor.
     # Limit this adapter to the reviewed, loop-free definitions. The
     # nested match has only literal leaves, the outer one also calls it.
-    require(ignored["source_sha256"] == "8f0056a227573f03143cf9d568c61d12f100c6e84900ad988c2ada0c6408574b",
+    require(ignored["source_sha256"] == "6fa872fa94037877d2afc6860344c19f014b80201d730f8474575b9790473b1e",
             "unrecognized can_be_ignored match")
     text = (HERE.parent / "scylla-cql-core/src/frame/response/error.rs").read_text()
     _, body = text.split("pub fn can_speculative_retry")
