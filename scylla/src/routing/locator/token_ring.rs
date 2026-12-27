@@ -32,6 +32,8 @@ impl<ElemT> TokenRing<ElemT> {
     /// The iterator traverses the whole ring in the direction of increasing tokens.
     /// After reaching the maximum token it wraps around and continues from the lowest one.
     /// The iterator visits each member once, it doesn't have infinite length.
+    /// Equal endpoints retain their order in this snapshot. A token matching
+    /// several endpoints starts at the first of them.
     pub fn ring_range_full(&self, token: Token) -> impl Iterator<Item = &(Token, ElemT)> {
         // Keep the same first owner in the global, filtered and precomputed
         // rings even when a snapshot contains coincident endpoints. The

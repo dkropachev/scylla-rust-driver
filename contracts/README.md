@@ -104,6 +104,11 @@ insufficient. The safety suite leaves asynchronous progress open.
 
 ## Routing arithmetic
 
+[Partition placement](PLACEMENT.md) follows the encoded key through
+token and shard calculation, replica selection and default plan exhaustion.
+It distinguishes arbitrary input invariants, concrete snapshot results,
+production checks and their remaining assumptions.
+
 Run the second suite with the same image and mounts.
 
 ```sh
