@@ -1,7 +1,7 @@
 //! SessionBuilder provides an easy way to create new Sessions
 
 use super::execution_profile::ExecutionProfileHandle;
-use super::session::{Session, SessionConfig};
+use super::session::{ExecutionLimits, Session, SessionConfig};
 use super::{Compression, PoolSize, SelfIdentity, WriteCoalescingDelay};
 use crate::authentication::{AuthenticatorProvider, PlainTextAuthenticator};
 use crate::client::session::TlsContext;
@@ -393,6 +393,13 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 // This block contains configuration options that make sense both for any `Session` type.
 // If an option fit only some of them, it should be put in a specialised block.
 impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
+    /// Replace all optional request and cleanup limits for the session.
+    /// See [`ExecutionLimits`] for the scope and ordering of each limit.
+    pub fn execution_limits(mut self, limits: ExecutionLimits) -> Self {
+        self.config.execution_limits = limits;
+        self
+    }
+
     /// Set username and password for plain text authentication.
     ///
     /// # Example
@@ -1399,10 +1406,11 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
         self
     }
 
-    /// If true, the driver will inject a delay controlled by [SessionBuilder::write_coalescing_delay()]
-    /// before flushing data to the socket.
-    /// This gives the driver an opportunity to collect more write requests
-    /// and write them in a single syscall, increasing the efficiency.
+    /// If enabled, the writer waits for [SessionBuilder::write_coalescing_delay()]
+    /// when a batch has fewer than 64 requests and no next request is
+    /// immediately available. It checks the queue once more after the delay
+    /// and flushes if the queue is still empty. A full batch of 64 requests
+    /// flushes without this delay.
     ///
     /// However, this optimization may worsen latency if the rate of requests
     /// issued by the application is low, but otherwise the application is

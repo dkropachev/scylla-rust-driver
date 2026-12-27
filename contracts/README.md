@@ -281,10 +281,15 @@ preservation and other driver paths open.
   the stream encoding in the ordinary `scylla-cql` build. Response and
   repoll also depend on waker registration and shutdown.
 * Cancellation checks both generation safety and eventual retirement.
-  Channel closure alone does not retire an orphan.
+  Channel closure alone does not retire an orphan. The separate
+  [lifetime check](cancellation_refinement.md#individual-orphan-lifetime)
+  covers a silent peer when a per-connection limit is enabled.
 * Speculation combines a productive selection proof with induction over
   arbitrary finite work. The frozen-clock and stuck-attempt examples
   retain the workload at the start of the stall.
+* [Optional session limits](EXECUTION_LIMITS.md) share retry credit across
+  fibers and automatic repreparation. They cover one outer duration per
+  request or page and propagate orphan age to the connection monitor.
 * The timed and untimed unpaged runner proofs have different premises.
   A silent peer can coexist with a timed caller returning RequestTimeout.
   The timer and scheduling assumptions give no wall-clock bound.
@@ -483,8 +488,9 @@ the mutable reservation call and the zero test, the original task set
 through pushes and selection, and the fused timer through reset. It
 also checks immediate return, ignored errors, setting the budget to
 zero after plan exhaustion and both final emptiness tests. Calls remain
-symbolic. The select closure, repeated poll invariants, task accounting
-and runtime premises of the temporal theorem remain open.
+symbolic. [Repeated selection](speculation_refinement.md) and
+[finite retry accounting](RETRY.md) check the closure, saved state,
+termination and task counts under explicit runtime premises.
 
 The bounded job also checks normal paths after the guarded take in
 `StreamSlots::complete`. It binds the derived Free default, checks that
@@ -594,8 +600,8 @@ copies of the ordinary compiler graphs.
 The allocation check considers every possible full prefix of the bitmap
 and every first zero in the next word. With no competing changes a non-full
 word wins that bit. A full scan returns None. With concurrent releases
-the scan can observe different words full at different times. It supplies
-no atomic snapshot or starvation guarantee. The stable exhaustion test
+the mask can exclude IDs that have already become available. It supplies
+no atomic snapshot. The stable exhaustion test
 fills all 32768 slots and checks late responses at segment boundaries.
 
 The submission check follows the allocated ID into the outgoing frame,
@@ -742,6 +748,133 @@ slot after marking it orphaned and completion holds the tracker before
 inspecting that slot. Each waits for the other. The second weakens the
 registration fence, allowing two stale reads. The kernel logs, source
 receipts, contract and normal path projections are under `stream/`.
+
+### Reader progress
+
+[Reader dispatch and failure publication](READER.md) traces partial reads,
+event service and router termination to the live waiter continuations.
+
+### Nested request progress
+
+Run this check in the pinned image after preparing the experiment lockfile.
+
+```sh
+python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
+```
+
+The adapter follows the live `Connection::send_request` future from its first
+poll. A serialization error can return locally. Otherwise the same serialized
+request moves to the selected router. The adapter checks both permit paths,
+enters their common submission continuation and propagates the router error
+or passes the response to the parser. The result concerns eventual return,
+including a local or connection error. Parsing and serialization have
+separate functional obligations.
+
+The compiler-derived capacity and response contracts supply the child
+graphs. The proof covers queue saturation and receiver closure, an immediate
+child result, reply publication racing registration, replacement of an old
+waker and progress through the parent continuation. The stream interference
+analysis supplies the wait graph. The task must stay live. All library,
+transport, scheduling, CPU and lock progress premises remain explicit in
+`report.json`. Each justice condition has an omitted-premise witness there.
+In particular, finite synchronous bitmap work is a premise at this boundary.
+A caller can otherwise lose claims indefinitely in the original allocator.
+The
+`poll3/response/finite-work` condition can be discharged for the bounded
+allocator by replaying [#162](https://github.com/dkropachev/cpp-contracts/issues/162)
+against the same source revision. Its step bound rules out the abstract
+lost-race cycle given CPU service and terminating primitives. The result
+gives no time bound or claim of successful allocation.
+
+The in-process cases in `deadline_tests::nested` run the production connection
+through a full channel. They replace the current task's waker, select a ready
+branch while dropping its waiting sibling, and join a request observing
+receiver closure. These cancellation scenarios are separate from the live
+outer-call proof.
+
+## Bounded stream allocation
+
+Both immediate and queued channel permits enter the same synchronous
+bitmap search. On a lost claim the search remembers the union of the local
+mask and the word observed by the acquiring fetch-or. A loss establishes
+that the selected bit was already set. All lower bits were set in the local
+mask. The first clear bit therefore moves strictly right, even if another
+thread releases every earlier ID.
+
+[Allocation.antt](Allocation.antt) assigns 65 units to each remaining word
+and subtracts the low occupied prefix of the current mask. A claim attempt,
+word advance or final exhaustion costs one transition. Every prefix fits
+33,280 transitions, including at most 32,768 claims. The proof applies to
+each scan separately. It assumes that enabled operations finish and the
+caller continues running. It requires no interval free of competing claims.
+The bound excludes queue waiting, lock acquisition, slot initialization,
+sending and the response wait. Those still require their own service,
+resource, publication and cleanup premises.
+
+The ordinary compiler path check binds the mask update and both inputs to
+the retry backedge. The request checks establish the first-zero selection,
+the atomic winner test, unique slot ownership through release, and both
+permit continuations. The scalar and publication checks remain required.
+The model receipts and the source binding are separate in the check output.
+
+* A free bit observed clear in every sampled mask through its claim
+  guarantees a winner unless the search already succeeded. In particular,
+  a quiescent scan must see earlier releases for this guarantee. Each
+  successful fetch-or selects a unique owner until release resets that bit.
+* Exhaustion, including losing all observed opportunities, returns
+  `UnableToAllocStreamId`. Both the permit and request drop without sending.
+  A racing release can leave an available ID at return.
+* Closure before admission follows the existing channel error path.
+  A claim racing teardown still follows the slot lock and publication
+  fences. Registration observing closure installs the stored failure.
+  Otherwise a racing scan observes the registration or a response wins.
+
+The earlier recurrence replaced the mask on a loss. Two IDs can alternate
+between free and occupied while other callers complete. Each new attempt
+then loses the other ID. The `alternating` theorem checks both losses,
+and `no_service` shows why an unscheduled caller has no completion bound.
+The integration check also restores the old recurrence in the compiler
+graph and requires rejection. The deterministic runtime test stops the old
+loop on attempt 65 and observes exactly two losses and restored channel
+capacity on the bounded implementation.
+
+Run the focused tests and local measurement from a locked checkout.
+
+```sh
+cargo +1.98.1 test --locked -p scylla --lib stream_slots
+cargo +1.98.1 test --locked --release -p scylla --lib measure_stream_allocator -- --ignored --nocapture
+```
+
+Twenty alternating runs per version on this host used the same test hook
+and 100,000 iterations per worker. Throughput includes completion and
+release. Latencies time allocation only. These are medians of the runs.
+
+| Workers | Search | Million operations/s | p50 ns | p99 ns |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Previous | 12.95 | 30 | 41 |
+| 1 | Bounded | 12.85 | 30 | 41 |
+| 4 | Previous | 12.26 | 130 | 546 |
+| 4 | Bounded | 10.72 | 130 | 551 |
+
+The four-worker median throughput was 12.6% lower with the bounded scan.
+The middle half of measurements spanned 9.78 to 14.16 million operations/s
+before the change and 10.38 to 11.18 million afterward. The measurements
+include scheduling variation on a shared host, so they cannot isolate
+the cost of the additional local OR on a loss. The test hook compiles out
+of production.
+
+## Writer queue and flush service
+
+[Writer service](WRITER.md) covers admission order, queued permits,
+partial writes, failure propagation and the frame bound before a flush.
+It includes the saturated writer comparison and proof commands.
+
+## Bounded synchronous work
+
+[Work in one request poll](POLL_WORK.md) describes the per-frame costs,
+cooperative checkpoints, source checks and external service assumptions.
+The ordinary verification job checks both the compiler graphs and the
+kernel model. This bound permits indefinitely many polls of a live task.
 
 ## CQL values and nested frames
 

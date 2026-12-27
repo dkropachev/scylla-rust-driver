@@ -1,6 +1,7 @@
 # Unpaged request deadlines
 
-The observation starts when the live caller reaches
+This is the inner timer. The optional [session limits](EXECUTION_LIMITS.md)
+cover a larger interval. The observation here starts when the live caller reaches
 `Request::run_request_no_side_effects` and ends with its returned
 `Result`. The selected paths are `Session::query_unpaged` and
 `Session::execute_unpaged` in the ordinary scylla build. Admission,
@@ -29,11 +30,12 @@ with timeouts disabled and no statement override gives a direct await.
   the caller pending forever.
 
 Both claims assume normal Rust execution and a live task. Individual polls
-must yield or return. Synchronous work, including allocation, tracing,
-history, policies, and destructor lock acquisition, must finish. An infinite
-loop of immediately ready same-target retries or continued lost bitmap
-claims inside one poll defeats the timer. The timer cannot interrupt that
-poll. A runnable task must eventually run. For the timed claim a
+return Ready or Pending. The [per-poll checks](POLL_WORK.md) bound
+immediately ready retries and lost bitmap claims under finite child
+and synchronous work costs, including tracing, history, policies and
+destructor lock acquisition. Checkpoint wakes must survive a race with
+Pending. The timer cannot interrupt a blocked callback. A runnable task
+must eventually run. For the timed claim a
 representable deadline must be reached, the timer serviced and its wake
 delivered even across registration races and budget exhaustion.
 

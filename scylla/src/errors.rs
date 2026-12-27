@@ -109,6 +109,10 @@ impl From<SerializationError> for ExecutionError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 pub enum PrepareError {
+    /// The session's outer request duration expired while preparing.
+    #[error("Preparation exceeded a client timeout of {0:?}")]
+    RequestTimeout(std::time::Duration),
+
     /// Failed to find a node with working connection pool.
     #[error("Failed to find a node with working connection pool: {0}")]
     ConnectionPoolError(#[from] ConnectionPoolError),
@@ -902,6 +906,10 @@ pub enum BrokenConnectionErrorKind {
     /// Maximum number of orphaned streams exceeded.
     #[error("Too many orphaned stream ids: {0}")]
     TooManyOrphanedStreamIds(u16),
+
+    /// A cancelled request was still awaiting a reply at the lifetime limit.
+    #[error("Orphaned stream reached its lifetime limit of {0:?}")]
+    OrphanLifetimeExceeded(std::time::Duration),
 
     /// Failed to send data via tokio channel. This implies
     /// that connection was probably already broken for some other reason.

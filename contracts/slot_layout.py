@@ -24,7 +24,9 @@ def initialization(capacity):
     yield (NONZERO, core("iter::Iterator::map", words, make), core("iter::Iterator::collect", result(1)),
            DEFAULT, local("OrphanageTracker::new"), ("call", "std", "std::sync::Mutex::<T>::new", result(4)),
            ("call", "std", "std::sync::OnceLock::<T>::new"),
-           ("return", ("construct", MODULE + "StreamSlots", "StreamSlots", result(2), result(3), result(5), result(6))))
+           ("call", "std", "std::sync::OnceLock::<T>::new"),
+           ("return", ("construct", MODULE + "StreamSlots", "StreamSlots",
+                       result(2), result(3), result(5), result(6), result(7))))
 
 
 def locate(base):
@@ -99,9 +101,9 @@ def scan_coverage(words):
             candidates.append(stream)
     require(candidates == list(range(32768)), "missing allocation choice")
     return {"full_prefixes": words + 1, "choices": len(candidates), "digest": canonical_digest(candidates),
-            "full": "Only an all-ones observation advances past each word. Iterator exhaustion returns None.",
+            "full": "A word advances when the accumulated mask is full. Iterator exhaustion returns None.",
             "quiescent": "The first non-full word selects its first zero and wins if the word stays unchanged.",
-            "concurrent": "A lost claim retries from the returned word. Different full observations need not coexist."}
+            "concurrent": "A loss unions the previous mask with the returned word. The observations need not coexist."}
 
 
 def check_layout(inventory):

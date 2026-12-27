@@ -242,9 +242,8 @@ where
                         set_boxed(&mut last_error, r);
                     }
                 } else {
-                    // The only case where None is returned is when execution plan was exhausted.
-                    // If so, there is no reason to start any more fibers.
-                    // We can't always return - there may still be fibers running.
+                    // Either the plan or the shared attempt budget ran out.
+                    // Stop launching fibers and let the existing ones finish.
                     retries_remaining = 0;
                 }
                 if async_tasks.is_empty() && retries_remaining == 0 {
@@ -257,6 +256,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod retry_accounting;
+
     #[test]
     fn launch_consumes_exactly_one_retry() {
         for initial in [0, 1, 2, 255, usize::MAX] {

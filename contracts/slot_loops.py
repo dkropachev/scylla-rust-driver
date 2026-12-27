@@ -65,8 +65,8 @@ def allocate():
         local("claim_bit", word, result(8)),
         local("won_claim", result(9), result(8)),
     )
-    # A lost race retries against the value observed by fetch_or.
-    yield claim + (("branch", result(10), False),), 6, ((result(5), result(9)),)
+    # Preserve all previously excluded bits on the loop backedge.
+    yield claim + (("branch", result(10), False),), 6, ((result(5), ("BitOr", result(5), result(9))),)
     won = claim + (
         ("branch", result(10), True), local("stream_id", at(pair, 0), result(7)),
         local("StreamSlots::slot", borrow(SELF), result(12)), lock(borrow(result(13))), unwrap(14),

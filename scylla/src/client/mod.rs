@@ -18,6 +18,7 @@
 pub mod execution_profile;
 
 mod execution;
+pub(crate) mod limits;
 #[cfg(test)]
 pub(crate) use execution::{
     Request, RequestExecutionParams, RequestPaging, SingleConnectionTarget,

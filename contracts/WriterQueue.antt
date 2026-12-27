@@ -1,0 +1,64 @@
+-- Channel credits count frames. A dequeued frame already belongs to the
+-- writer even if the write_all operation has not yet made progress.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌≤◌, ◌<◌
+from std.Path use ◌≡◌, refl, subst
+
+pub data Channel : ℕ → ℕ → ℕ → Type 0 where
+  empty : Channel 1024 zero zero
+  reserve : {f r q : ℕ} → Channel (suc f) r q → Channel f (suc r) q
+  cancel : {f r q : ℕ} → Channel f (suc r) q → Channel (suc f) r q
+  send : {f r q : ℕ} → Channel f (suc r) q → Channel f r (suc q)
+  receive : {f r q : ℕ} → Channel f r (suc q) → Channel (suc f) r q
+
+pub capacity : {f r q : ℕ} → Channel f r q → f + r + q ≡ 1024
+capacity empty = refl
+capacity (reserve p) = omega (capacity p)
+capacity (cancel p) = omega (capacity p)
+capacity (send p) = omega (capacity p)
+capacity (receive p) = omega (capacity p)
+
+-- A permit held by a pending publisher bounds the older queued frames.
+pub ahead : {f r q : ℕ} → Channel f (suc r) q → suc q ≤ 1024
+ahead p = omega (capacity p)
+
+-- A publisher retaining its permit after sending into the last slot
+-- would permit one further publication with 1024 predecessors.
+fill : (f q : ℕ) → f + q ≡ 1024 → Channel f zero q
+fill f zero h = subst (λ n. Channel n zero zero) omega empty
+fill f (suc q) h = send (reserve (fill (suc f) q omega))
+
+pub data FaultySend : ℕ → ℕ → ℕ → Type 0 where
+  retain : {f r q : ℕ} → Channel f (suc r) q → FaultySend f (suc r) (suc q)
+
+pub data Overbooked : Type 0 where
+  excess : {f r q : ℕ} → FaultySend f r q → 1024 < f + r + q →
+    0 < r → 1024 ≤ q → Overbooked
+
+pub duplicate : Overbooked
+duplicate = excess (retain (reserve (fill 1 1023 omega))) omega omega omega
+
+-- write_all advances its cursor on short writes and preserves it on Pending.
+-- This cursor measures acceptance into the buffered writer, not the network.
+pub data Bytes (size : ℕ) : ℕ → ℕ → Type 0 where
+  begin : Bytes size zero size
+  pending : {i j : ℕ} → Bytes size i j → Bytes size i j
+  write : {i j : ℕ} → (k : ℕ) → Bytes size i (suc k + j) → Bytes size (i + suc k) j
+
+pub cursor : {size i j : ℕ} → Bytes size i j → i + j ≡ size
+cursor begin = omega
+cursor (pending p) = cursor p
+cursor (write k p) = omega (cursor p)
+
+-- A four-byte partial write followed by replay of the whole frame
+-- duplicates a prefix, violating cursor conservation.
+pub data FaultyWrite (size : ℕ) : ℕ → ℕ → Type 0 where
+  restart : {i j : ℕ} → Bytes size (suc i) j → FaultyWrite size (suc i + size) zero
+
+pub data Duplicated : Type 0 where
+  tooMany : {size i j : ℕ} → FaultyWrite size i j → size < i + j → Duplicated
+
+partial : Bytes 9 4 5
+partial = write 3 begin
+
+pub replay : Duplicated
+replay = tooMany (restart partial) omega

@@ -50,11 +50,11 @@ class Path:
     def finish(self, event):
         require(self.next()[1] == event and self.index == len(self.events), "unexpected path suffix")
 
-    def poll(self, future, suspend):
+    def poll(self, future, suspend, *, poll_fn="futures::Future::poll"):
         awaited = self.core("future::IntoFuture::into_future", future)
         pin = self.core("pin::Pin::<Ptr>::new_unchecked", ("mut", awaited))
         context = self.core("future::get_context", ("arg", 2))
-        value = self.call("core", "futures::Future::poll", pin, ("mut", at(context, "*")))
+        value = self.call("core", poll_fn, pin, ("mut", at(context, "*")))
         if self.branch(value, "Ready", "Pending") == "Pending":
             self.finish(("suspend", suspend))
             return None

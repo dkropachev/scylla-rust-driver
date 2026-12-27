@@ -1,6 +1,7 @@
 #[cfg(test)]
 pub(crate) mod test_utils;
 
+pub(crate) mod poll_budget;
 pub(crate) mod safe_format;
 
 pub(crate) mod background_tasks;

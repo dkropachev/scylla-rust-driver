@@ -90,10 +90,31 @@ def check_rejections(inventory):
     if ownership_paths(data)["passed"]:
         raise AssertionError("unrelated ID used during submission passed")
 
+    # On exhaustion the unsent request must drop along with its permit.
+    data, _ = altered(inventory, "StreamSlots::submit", "StreamSlots::allocate")
+    unit, = [u for u in data["profiles"][0]["definitions"]
+             if u["qualified_name"].endswith("StreamSlots::submit")]
+    permit, = [b for b in unit["source_receipt"]["effects"]["blocks"]
+               if not b["cleanup"] and b["kind"] == "drop" and b.get("place") == [2]]
+    permit.update(kind="goto", successors=[permit["normal"]])
+    if ownership_paths(data)["passed"]:
+        raise AssertionError("missing permit release after exhaustion passed")
+
     data, winner = altered(inventory, "StreamSlots::allocate", "stream_slots::won_claim")
     winner["args"].reverse()
     if slot_loops(data)["passed"]:
         raise AssertionError("swapped winning claim inputs passed")
+
+    # Replay the old unbounded recurrence on the same extracted graph.
+    data, _ = altered(inventory, "StreamSlots::allocate", "stream_slots::won_claim")
+    unit, = [u for u in data["profiles"][0]["definitions"]
+             if u["qualified_name"].endswith("StreamSlots::allocate")]
+    update, = [s for b in unit["source_receipt"]["effects"]["blocks"]
+               for s in b.get("statements", ()) if isinstance(s.get("value"), dict)
+               and s["value"].get("operation") == "BitOr"]
+    update["value"] = update["value"]["args"][1]
+    if slot_loops(data)["passed"]:
+        raise AssertionError("forgetting earlier bitmap claims passed")
 
     data, wake = altered(inventory, "StreamSlots::fail_all", "Waker::wake")
     wake["callee"] = "std::mem::drop"

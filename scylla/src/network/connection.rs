@@ -42,6 +42,7 @@ use crate::statement::prepared::{PreparedStatement, RawPreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::statement::{Consistency, PageSize};
 use crate::utils::background_tasks::{BackgroundTasks, TaskHandle};
+use crate::utils::poll_budget::PollBudget;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -67,6 +68,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod durability_tests;
 mod stream_slots;
+#[cfg(test)]
+mod writer_tests;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
 use stream_slots::{ResponseFuture, StreamSlots};
@@ -142,6 +145,7 @@ struct RouterConfig {
     write_coalescing_delay: Option<WriteCoalescingDelay>,
     keepalive_interval: Option<Duration>,
     keepalive_timeout: Option<Duration>,
+    orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
     compression: Option<Compression>,
 }
@@ -152,6 +156,7 @@ impl RouterConfig {
             write_coalescing_delay: config.write_coalescing_delay.clone(),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: config.orphan_lifetime,
             event_sender: config
                 .event_sender
                 .as_ref()
@@ -354,6 +359,7 @@ pub(crate) struct ConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
 
     pub(crate) identity: SelfIdentity<'static>,
 
@@ -433,6 +439,7 @@ impl ConnectionConfig {
             write_coalescing_delay: self.write_coalescing_delay.clone(),
             keepalive_interval: self.keepalive_interval,
             keepalive_timeout: self.keepalive_timeout,
+            orphan_lifetime: self.orphan_lifetime,
             tablet_sender,
             identity: self.identity.clone(),
             session_id: self.session_id,
@@ -464,6 +471,7 @@ pub(crate) struct HostConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
     pub(crate) tablet_sender: Option<mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)>>,
 
     pub(crate) identity: SelfIdentity<'static>,
@@ -495,6 +503,7 @@ impl Default for HostConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             tablet_sender: None,
 
@@ -532,6 +541,7 @@ impl Default for ConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             identity: SelfIdentity::default(),
 
@@ -556,6 +566,7 @@ pub(crate) type ErrorReceiver = tokio::sync::oneshot::Receiver<ConnectionError>;
 /// they are passed by a single reference: an async fn keeps arguments taken by
 /// value twice in its state, and the caller's future keeps them too.
 pub(crate) struct ExecuteArgs<'a> {
+    pub(crate) attempts: crate::client::limits::AttemptBudget,
     pub(crate) prepared_statement: &'a PreparedStatement,
     pub(crate) values: &'a SerializedValues,
     pub(crate) consistency: Consistency,
@@ -1248,8 +1259,8 @@ impl Connection {
                 else {
                     return Ok(query_response);
                 };
-                // Still `Unprepared` after repreparing: give up, and return it.
-                if reprepared {
+                // Preserve the server error after one retry or when the shared budget runs out.
+                if reprepared || !args.attempts.admit() {
                     return Ok(query_response);
                 }
                 debug!(
@@ -1300,6 +1311,7 @@ impl Connection {
         consistency: Consistency,
         serial_consistency: Option<SerialConsistency>,
         routing_hint: batch::BatchRoutingHint,
+        attempts: crate::client::limits::AttemptBudget,
     ) -> Result<QueryResponse, RequestAttemptError> {
         // Set only if some statements had to be prepared. Boxed, as a `Cow` would
         // take a whole `Batch` in this future's state even when borrowing.
@@ -1364,7 +1376,9 @@ impl Connection {
                 BatchStatement::Query(_) => None,
             });
 
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             // Scoped, so that the response is not kept in this future's state
             // while repreparing.
             let statement_id = {
@@ -1375,7 +1389,7 @@ impl Connection {
 
                 match query_response.response {
                     Response::Error(err) => match err.error {
-                        DbError::Unprepared { statement_id } => statement_id,
+                        DbError::Unprepared { statement_id } if attempts.admit() => statement_id,
                         _ => return Err(err.into()),
                     },
                     Response::Result(_) => {
@@ -1743,7 +1757,7 @@ impl Connection {
             &mut guard.receiver,
             write_coalescing_delay,
         );
-        let o = Self::orphaner(streams);
+        let o = Self::orphaner(streams, config.orphan_lifetime);
 
         // Unlike `try_join!`, this gives each future its own waker, so a wakeup
         // polls only the futures that were woken. Reads and writes then don't
@@ -1812,25 +1826,32 @@ impl Connection {
         }
     }
 
+    // A continually replenished channel cannot serve as a batch boundary.
+    // Bound the work before a flush even when every try_recv succeeds.
+    const WRITE_BATCH_LIMIT: usize = 64;
+
     async fn writer(
         mut write_half: impl AsyncWrite + Unpin,
         request_receiver: &mut mpsc::Receiver<SerializedRequest>,
         write_coalescing_delay: Option<WriteCoalescingDelay>,
     ) -> Result<(), BrokenConnectionError> {
-        // When the Connection object is dropped, the sender half
-        // of the channel will be dropped, this task will return an error
-        // and the whole worker will be stopped
+        // On channel EOF the last batch has already been flushed.
         while let Some(mut req) = request_receiver.recv().await {
             let mut num_requests = 0;
-            let mut total_sent = 0;
+            let mut total_sent = 0usize;
             loop {
                 let req_data: &[u8] = req.get_data();
-                total_sent += req_data.len();
+                total_sent = total_sent.saturating_add(req_data.len());
                 num_requests += 1;
                 write_half
                     .write_all(req_data)
                     .await
                     .map_err(BrokenConnectionErrorKind::WriteError)?;
+                // Leave the next request (and its channel capacity) in the
+                // queue until the current batch has flushed successfully.
+                if num_requests == Self::WRITE_BATCH_LIMIT {
+                    break;
+                }
                 req = match request_receiver.try_recv() {
                     Ok(r) => r,
                     Err(_) => match write_coalescing_delay {
@@ -1860,15 +1881,35 @@ impl Connection {
                 .flush()
                 .await
                 .map_err(BrokenConnectionErrorKind::WriteError)?;
+            if num_requests == Self::WRITE_BATCH_LIMIT {
+                // Even a flush can complete immediately under load.
+                tokio::task::yield_now().await;
+            }
         }
 
         Ok(())
     }
 
+    async fn orphaner(
+        streams: &StreamSlots,
+        orphan_lifetime: Option<Duration>,
+    ) -> Result<(), BrokenConnectionError> {
+        let count = Self::count_old_orphans(streams);
+        match orphan_lifetime {
+            None => count.await,
+            Some(limit) => {
+                // Both monitors run until they fail. Either error tears down
+                // the connection, never an individual unresolved stream.
+                futures::future::try_join(count, streams.expire_orphan(limit)).await?;
+                Ok(())
+            }
+        }
+    }
+
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
-    async fn orphaner(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
+    async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
         let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
         loop {
             interval.tick().await;
@@ -3673,3 +3714,22 @@ mod tests {
 mod callback_tests;
 #[cfg(test)]
 mod deadline_tests;
+
+#[cfg(test)]
+mod test_support {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    #[derive(Default)]
+    pub(super) struct WakeCount(pub(super) AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod reader_tests;
