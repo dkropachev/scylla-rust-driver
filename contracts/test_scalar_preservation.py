@@ -208,11 +208,17 @@ class ProductionControls(unittest.TestCase):
                             machine=True, profile="release", theorem="assemblesInline0r")
         self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "490f45", "490f44", 0x35C),
                             machine=True, profile="release", theorem="assemblesInline0r")
-        self.check_mutation("token-bias", replace("18ReplicaSetIterator", "80", "40", 0xFB),
+        self.check_mutation("token-bias", replace("10ReplicaSet6chooseNtNtC", "80", "40", 0x7A3),
                             machine=True, profile="release", rejection="inconsistent hoisted constant producers")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "01", "02", 0x6BD),
+        self.check_mutation("token-bias", replace("18ReplicaSetIterator", "4989f7", "4989d7", 0x55E),
+                            machine=True, profile="release", rejection="hoisted constant copy")
+        self.check_mutation("token-bias", replace("10ReplicaSet6chooseNtNtNt", "4989d4", "4189d4", 0xB0),
+                            machine=True, profile="release", rejection="hoisted constant copy")
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "01", "02", 0x6BA),
                             machine=True, profile="release", rejection="unexpected interleaved caller store")
-        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "e8", "e0", 0xCCD),
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "0001", "0801", 0xCD0),
+                            machine=True, profile="release", rejection="inline spill")
+        self.check_mutation("timeout-floor", replace("20DriverConfigReporter6report", "30", "38", 0xCD8),
                             machine=True, profile="release", rejection="inline spill")
 
 
