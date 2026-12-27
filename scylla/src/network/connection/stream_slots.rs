@@ -10,11 +10,11 @@ use crate::frame::SerializedRequest;
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
 use std::sync::Mutex as StdMutex;
-use std::sync::OnceLock;
 use std::sync::atomic::{self, AtomicU64};
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{AcquireError, Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::Instant;
 
 /// Number of stream ids usable on one connection, i.e. the maximum number of
@@ -87,6 +87,71 @@ fn clear_bit(word: &AtomicU64, keep: u64) -> u64 {
     word.fetch_and(keep, atomic::Ordering::Release)
 }
 
+pub(super) enum KeyspaceRequest {
+    Prepare,
+    Use,
+}
+
+/// Fair shared/exclusive admission per connection. Keep ownership separate
+/// from the response waiter: a cancelled request can still reach the peer,
+/// and a completed request can sit unpolled indefinitely.
+pub(super) struct KeyspaceOrder {
+    permits: Arc<Semaphore>,
+    in_flight: StdMutex<HashMap<i16, OwnedSemaphorePermit>>,
+}
+
+impl KeyspaceOrder {
+    // Leave room to observe stream exhaustion even if every ID is preparing.
+    const CAPACITY: usize = MAX_IN_FLIGHT_REQUESTS + 1;
+
+    fn new() -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(Self::CAPACITY)),
+            in_flight: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    pub(super) async fn acquire(
+        &self,
+        kind: KeyspaceRequest,
+    ) -> Result<OwnedSemaphorePermit, AcquireError> {
+        let count = match kind {
+            KeyspaceRequest::Prepare => 1,
+            KeyspaceRequest::Use => Self::CAPACITY as u32,
+        };
+        Arc::clone(&self.permits).acquire_many_owned(count).await
+    }
+
+    fn register(&self, id: i16, access: OwnedSemaphorePermit) {
+        let mut in_flight = self.in_flight.lock().unwrap();
+        // fail_all can race a sender that already reserved channel capacity.
+        // If close already drained the map, this stream has a terminal error.
+        if !self.permits.is_closed() {
+            let previous = in_flight.insert(id, access);
+            debug_assert!(previous.is_none());
+        }
+    }
+
+    pub(super) fn received(&self, id: i16) {
+        // The writer receives the frame after registration. The same router
+        // task polls writer and reader, and a matching peer response follows
+        // that write. The permit therefore remains taken at this check unless
+        // the connection has already closed.
+        if self.permits.available_permits() == Self::CAPACITY {
+            return;
+        }
+        let access = self.in_flight.lock().unwrap().remove(&id);
+        // Releasing access can wake arbitrary code. Hold no mutex here.
+        drop(access);
+    }
+
+    fn close(&self) {
+        self.permits.close();
+        let in_flight = std::mem::take(&mut *self.in_flight.lock().unwrap());
+        drop(in_flight);
+    }
+}
+
 /// Stream ids of a connection, and the slots through which responses reach the
 /// requests waiting for them.
 ///
@@ -108,6 +173,7 @@ pub(super) struct StreamSlots {
     closed: OnceLock<BrokenConnectionError>,
     /// Initialized by the lifetime monitor before its first snapshot.
     orphan_inserted: OnceLock<Notify>,
+    pub(super) keyspace: KeyspaceOrder,
 }
 
 #[derive(Default)]
@@ -148,6 +214,7 @@ impl StreamSlots {
             orphans: StdMutex::new(OrphanageTracker::new()),
             closed: OnceLock::new(),
             orphan_inserted: OnceLock::new(),
+            keyspace: KeyspaceOrder::new(),
         }
     }
 
@@ -162,6 +229,23 @@ impl StreamSlots {
         mut request: SerializedRequest,
     ) -> Option<ResponseFuture<'a>> {
         let stream = self.allocate()?;
+        request.set_stream(stream.id);
+        permit.send(request);
+        Some(ResponseFuture {
+            stream: Some(stream),
+        })
+    }
+
+    /// Install the permit under the allocated ID before the writer can
+    /// receive the frame. No suspension separates allocation and submission.
+    pub(super) fn submit_keyspace<'a>(
+        &'a self,
+        permit: mpsc::Permit<'_, SerializedRequest>,
+        mut request: SerializedRequest,
+        access: OwnedSemaphorePermit,
+    ) -> Option<ResponseFuture<'a>> {
+        let stream = self.allocate()?;
+        self.keyspace.register(stream.id, access);
         request.set_stream(stream.id);
         permit.send(request);
         Some(ResponseFuture {
@@ -318,6 +402,7 @@ impl StreamSlots {
                 }
             }
         }
+        self.keyspace.close();
     }
 
     fn notify_orphan(&self) {

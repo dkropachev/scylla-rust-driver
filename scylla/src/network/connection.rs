@@ -72,7 +72,7 @@ mod stream_slots;
 mod writer_tests;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
-use stream_slots::{ResponseFuture, StreamSlots};
+use stream_slots::{KeyspaceRequest, ResponseFuture, StreamSlots};
 
 // FIXME: Make this constants configurable
 // The term "orphan" refers to stream ids, that were allocated for a {request, response} that no
@@ -787,13 +787,12 @@ impl Connection {
         statement: &'statement Statement,
     ) -> Result<RawPreparedStatement<'statement>, RequestAttemptError> {
         let query_response = self
-            .send_request(
+            .send_keyspace_request(
                 &request::Prepare {
                     query: &statement.contents,
                 },
-                true,
+                KeyspaceRequest::Prepare,
                 statement.config.tracing,
-                None,
             )
             .await?;
 
@@ -1565,14 +1564,26 @@ impl Connection {
         &self,
         keyspace_name: &VerifiedKeyspaceName,
     ) -> Result<(), UseKeyspaceError> {
-        // Trying to pass keyspace_name as bound value doesn't work
-        // We have to send "USE " + keyspace_name
-        let query: Statement = match keyspace_name.is_case_sensitive {
-            true => format!("USE \"{}\"", keyspace_name.as_str()).into(),
-            false => format!("USE {}", keyspace_name.as_str()).into(),
+        // Only the driver-generated USE is ordered. Raw QUERY text is opaque.
+        let contents = match keyspace_name.is_case_sensitive {
+            true => format!("USE \"{}\"", keyspace_name.as_str()),
+            false => format!("USE {}", keyspace_name.as_str()),
         };
-
-        let query_response = self.query_raw_unpaged(&query).await?;
+        let query = query::Query {
+            contents: Cow::Owned(contents),
+            parameters: query::QueryParameters {
+                consistency: INTERNAL_STATEMENT_CONSISTENCY,
+                timestamp: self
+                    .config
+                    .timestamp_generator
+                    .as_ref()
+                    .map(|g| g.next_timestamp()),
+                ..Default::default()
+            },
+        };
+        let query_response = self
+            .send_keyspace_request(&query, KeyspaceRequest::Use, false)
+            .await?;
         Self::verify_use_keyspace_result(keyspace_name, query_response)
     }
 
@@ -1643,6 +1654,44 @@ impl Connection {
                 }
             },
         }
+    }
+
+    // PREPARE, including implicit preparation and recovery, may run in
+    // parallel with other PREPAREs. A driver-issued USE needs exclusive
+    // access until the peer has finished changing this connection's default.
+    async fn send_keyspace_request(
+        &self,
+        request: &impl SerializableRequest,
+        kind: KeyspaceRequest,
+        tracing: bool,
+    ) -> Result<QueryResponse, RequestAttemptError> {
+        let request = self.serialize_request(request, true, tracing)?;
+        let router = &*self.router_handle;
+        let closed = || -> BrokenConnectionError {
+            router
+                .streams
+                .closed_error()
+                .unwrap_or_else(|| BrokenConnectionErrorKind::ChannelError.into())
+        };
+
+        // Never occupy writer capacity while waiting for a conflicting
+        // operation. Cancellation at either await drops any local permit.
+        let access = router
+            .streams
+            .keyspace
+            .acquire(kind)
+            .await
+            .map_err(|_| closed())?;
+        let permit = router
+            .submit_channel
+            .reserve()
+            .await
+            .map_err(|_| closed())?;
+        let response = router
+            .streams
+            .submit_keyspace(permit, request, access)
+            .ok_or(RequestAttemptError::UnableToAllocStreamId)?;
+        Ok(self.parse_task_response(response.await?, None)?)
     }
 
     async fn send_request(
@@ -1898,6 +1947,9 @@ impl Connection {
                 _ => {}
             }
 
+            // The complete frame ends this peer operation. Retire its permit
+            // before waking the caller or allowing reuse of the stream ID.
+            streams.keyspace.received(params.stream);
             if !streams.complete(params.stream, response) {
                 // Unsolicited frame. This should not happen and indicates
                 // a bug either in the driver, or in the database
