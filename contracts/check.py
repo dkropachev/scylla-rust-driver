@@ -29,6 +29,7 @@ from awaits import live_awaits
 from bindings import bind_claims
 from inventory import PACKAGES, backlog
 from callbacks import verify_callback
+from observers import verify_observers
 from decisions import decision_paths
 from ownership import ownership_paths
 from progress import CLAIMS
@@ -114,6 +115,7 @@ def save_summary(root, summary):
               f"Mapping **{layout['status']}** over {layout.get('checked_ids', 0)} IDs. "
               f"Checked {len(layout.get('negatives', {}))} layout mutations.",
               "", "## Live control flow", "",
+              f"The [profiles and observer isolation](observers/binding.json) result is **{summary['observers']['outcome']}**.",
               f"The [session limits](execution-limits/binding.json) result is **{summary['limits']['outcome']}**.",
               f"The [retry accounting](retry/binding.json) check returned **{summary['retry']['passed']}**.",
               f"The [retry policy and consistency](attempts/binding.json) result is **{summary['attempts']['outcome']}**.",
@@ -187,9 +189,9 @@ def main():
                     target_dir=ROOT / "build/check-target",
                     driver_binary=verifier / "rust/driver/target/debug/cpp-contracts-rustc-driver")
 
-    def extract(package, inventory=False):
+    def extract(package, inventory=False, features=()):
         bundle = extract_rust_shared_input(
-            ROOT / "Cargo.toml", include_uncontracted=inventory, **options(package))
+            ROOT / "Cargo.toml", include_uncontracted=inventory, features=features, **options(package))
         if not bundle["source_revision"] or bundle["source_dirty"] is not False:
             raise ValueError("proof checks require a clean driver revision")
         return bundle
@@ -305,6 +307,12 @@ def main():
                          "assumptions": safety["assumptions"], "passed": safety["passed"]},
         "completion_paths": completions, "suites": {}, "reports": {}, "passed": False,
     }
+    measured = inventory_from_bundle(extract("scylla", inventory=True, features=("metrics",)))
+    observers = verify_observers(driver, measured, lock, root / "observers", tools)
+    del measured
+    write(root / "observers/binding.json", observers)
+    summary["observers"] = {"outcome": observers["outcome"], "digest": canonical_digest(observers)}
+    print("profiles and observer isolation", observers["outcome"], flush=True)
     save_summary(root, summary)
 
     def refresh():
@@ -416,7 +424,7 @@ def main():
         model_claims=claims, progress_report=canonical_digest(progress),
         outcomes={k: counts[k] for k in ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")},
         wall_seconds=round(elapsed, 3), over_budget=over_budget,
-        passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"]
+        passed=(full_ok and summary["async_progress"]["passed"] and summary["callback"]["passed"] and observers["passed"]
                 and not over_budget and not summary["remaining_suites"]
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
