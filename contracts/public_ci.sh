@@ -21,3 +21,4 @@ if [[ "$1" == full ]]; then
 else
     python3 contracts/codec.py build/check
 fi
+python3 contracts/extensions.py build/check/extensions

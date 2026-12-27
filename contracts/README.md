@@ -888,3 +888,10 @@ kernel model. This bound permits indefinitely many polls of a live task.
 observations, malformed inputs and partial writes. The public CI step
 checks the built-in method matrix and normal MIR paths independently
 of the two-kernel model proof. Full Rust refinement remains unproved.
+
+## Downstream extension points
+
+[Public extension contracts](EXTENSIONS.md) lists provider obligations
+and derive attributes. Its standalone consumer exercises generic rows,
+nested UDTs, a bounded retry policy and an open callback. The public job
+checks the actual expansions and replays dispatch and mapping laws.
