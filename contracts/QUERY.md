@@ -95,7 +95,14 @@ serialization, return values and error paths against ordinary rust-dev
 inventories. [The wire checks](query_wire.py) follow all 2304 structural
 query parameter paths, including infeasible combinations from repeated
 reads of immutable fields. They check a batch loop step and the exhaustion
-and mismatch exits. The code generator takes batch tags and RESULT codes
+and mismatch exits. The prepared checks establish the EXECUTE ID, values, metadata snapshot
+and handling of UNPREPARED. The query checks separately require one
+serialization failure path with no submission and 124 paths with exactly
+one submission of that serialized buffer. Those paths end in a pending
+poll, a transport failure or one of 122 paths reaching the parser with
+that poll's reply. Substituting the sender or buffer must fail.
+
+The code generator takes batch tags and RESULT codes
 from compiler paths and request opcodes from Rust constants. The reviewed
 [body selection](query_sources.tsv) supplements the shared preparation
 and completion selections for opaque constants, closures, logging and
