@@ -3318,3 +3318,7 @@ mod shutdown_tests;
 #[cfg(test)]
 #[path = "session_agreement_tests.rs"]
 mod agreement_tests;
+
+#[cfg(test)]
+#[path = "session_paging_tests.rs"]
+mod paging_tests;
