@@ -12,6 +12,9 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/s
     --features openssl-010,rustls-023 -- network::connection::setup_tests \
     network::connection::deadline_tests::setup_handoff
 python3 contracts/pool.py build/check
+python3 contracts/metadata.py build/check
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
+    -- metadata_snapshot agreement_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
     --features metrics -- network::connection_pool::tests::generations
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests

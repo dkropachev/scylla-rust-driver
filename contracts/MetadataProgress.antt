@@ -1,0 +1,47 @@
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, compose, absent, Choice, cases, first, now
+from Prim.Native.Nat use ℕ, zero, suc
+from std.Bool use true, false
+from std.Path use ◌≡◌, refl
+
+-- n counts remaining rounds with disagreement or retryable errors.
+-- Reaching zero requires a successful complete round before timeout.
+pub converge : (checking waiting : ℕ → ℕ → Type 0) → (uniform agreed : ℕ → Type 0) →
+  ((n : ℕ) → Leads (checking (suc n)) (Choice (waiting n) uniform)) →
+  ((n : ℕ) → Leads (waiting n) (checking n)) →
+  Leads (checking zero) uniform → Leads uniform agreed →
+  (n : ℕ) → Leads (checking n) agreed
+converge c w u a round interval peers finish zero = compose peers finish
+converge c w u a round interval peers finish (suc n) =
+  compose (round n) (cases (compose (interval n)
+    (converge c w u a round interval peers finish n)) finish)
+
+-- Timeout does not imply agreement. A live poll either completes or
+-- returns control to a deadline check, including when a child stalls.
+pub settle : (active due done : ℕ → Type 0) →
+  Leads active (Choice due done) → Leads due done → Leads active done
+settle active due done clock service = compose clock (cases service (λ t p. now p))
+
+-- For a stable cluster a live explicit refresh may coalesce with others.
+-- All acknowledgments await the store of the containing snapshot.
+pub refresh : (request fetched merged published acknowledged : ℕ → Type 0) →
+  Leads request fetched → Leads fetched merged → Leads merged published →
+  Leads published acknowledged → Leads request acknowledged
+refresh request fetched merged published acknowledged peer sender worker reply =
+  compose peer (compose sender (compose worker reply))
+
+abbrev live : ℕ → Type 0
+live t = true ≡ true
+abbrev never : ℕ → Type 0
+never t = false ≡ true
+
+pub disagreement : Leads live (Choice live never) × Leads live live × (Eventually never zero → false ≡ true)
+disagreement = ((λ t p. now (first p)), (λ t p. now p), absent (λ t p. p) zero)
+pub stalled : live zero × (Eventually never zero → false ≡ true)
+stalled = (refl, absent (λ t p. p) zero)
+pub unscheduled : Leads live (Choice live never) × (Eventually never zero → false ≡ true)
+unscheduled = ((λ t p. now (first p)), absent (λ t p. p) zero)
+pub disconnected : live zero × (Eventually never zero → false ≡ true)
+disconnected = (refl, absent (λ t p. p) zero)
+pub blocked : Leads live live × Leads live live × (Eventually never zero → false ≡ true)
+blocked = ((λ t p. now p), (λ t p. now p), absent (λ t p. p) zero)

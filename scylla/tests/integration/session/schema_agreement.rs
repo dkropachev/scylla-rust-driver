@@ -516,3 +516,58 @@ async fn test_schema_await_refreshes_metadata() {
     let drop_statement = Statement::new(format!("DROP KEYSPACE {ks}"));
     session.ddl(drop_statement).await.unwrap();
 }
+
+#[tokio::test]
+async fn metadata_snapshot_disagreement_expires_then_converges() {
+    setup_tracing();
+    let res = test_with_3_node_cluster(
+        ShardAwareness::QueryNode,
+        async move |proxy_uris, translation_map, mut proxy| {
+            let timeout = Duration::from_secs(2);
+            let session = SessionBuilder::new()
+                .known_node(proxy_uris[0].as_str())
+                .address_translator(Arc::new(translation_map))
+                .pool_size(PoolSize::PerHost(1.try_into().unwrap()))
+                .fetch_schema_metadata(false)
+                .fetch_full_schema_metadata(false)
+                .schema_agreement_interval(Duration::from_millis(30))
+                .schema_agreement_timeout(timeout)
+                .build()
+                .await
+                .unwrap();
+
+            let majority = Uuid::from_u128(1);
+            let minority = Uuid::from_u128(2);
+            for (index, node) in proxy.running_nodes.iter_mut().enumerate() {
+                let version = if index == 2 { minority } else { majority };
+                node.change_request_rules(Some(vec![RequestRule(
+                    schema_version_query(),
+                    forge_schema_version(version),
+                )]));
+            }
+            assert_eq!(session.check_schema_agreement().await.unwrap(), None);
+            assert_matches!(
+                session.await_schema_agreement().await,
+                Err(SchemaAgreementError::Timeout(d)) if d == timeout
+            );
+
+            // Force another split during the next wait before all three
+            // participants report the same version in a later round.
+            proxy.running_nodes[2].change_request_rules(Some(vec![
+                RequestRule(
+                    schema_version_query().and(Condition::TrueForLimitedTimes(1)),
+                    forge_schema_version(minority),
+                ),
+                RequestRule(schema_version_query(), forge_schema_version(majority)),
+            ]));
+            assert_eq!(session.await_schema_agreement().await.unwrap(), majority);
+            proxy
+        },
+    )
+    .await;
+
+    match res {
+        Ok(()) | Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(err) => panic!("{err}"),
+    }
+}
