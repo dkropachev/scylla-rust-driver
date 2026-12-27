@@ -154,7 +154,10 @@ The machine check reads each rustc archive twice, using the same codegen
 units as the LLVM proof. It covers both standalone dev functions under
 the System V integer ABI. In release, `scalar_machine.py` names the
 function-relative byte intervals and live locations for all 12 token
-inputs and five timeout values. The iterators share machine tails. One
+inputs and five timeout values. The iterators share machine tails. The
+gate checks both possible producers of the hoisted mask for the second
+iterator input. The token enters at the XOR after the constant load.
+Two interleaved caller stores must retain their exact offsets and values. One
 timeout is split across report construction, requiring the value in
 `rbx` and the aligned private spill at `rsp+232` to survive the gap.
 The verifier decodes every selected interval and compares its execution
