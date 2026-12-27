@@ -1,6 +1,7 @@
 """Mutate selected paths after checking compiler receipts and source freshness."""
 
 from copy import deepcopy
+from functools import partial
 
 from placement_evidence import (
     CDC, ENCODE, FALLBACK, HASH, KEY, LOC, NEXT, NTS, ORDER, PART, PICK, POLICY, RING,
@@ -9,7 +10,8 @@ from placement_evidence import (
 
 
 def controls(driver):
-    _, _, bodies, graphs = source(driver)
+    sources, _, bodies, graphs = source(driver)
+    check_encoding = partial(encoding, owner=sources[ENCODE]["def_hash"])
     rejected = {}
 
     def reject(name, check, value, reason):
@@ -55,11 +57,21 @@ def controls(driver):
         call["callee"] = call["callee"].removesuffix(original) + altered
         reject(name, check, graph if key == FALLBACK else {**graphs, key: graph}, reason)
 
+    for field, label in enumerate(("owner", "index", "span")):
+        graph = deepcopy(graphs[ENCODE])
+        (call, value), = [(b, s["value"]["promoted"]) for b in calls(graph, "call_mut")
+                          for s in b["statements"] if "promoted" in (s.get("value") or {})]
+        if label == "span":
+            call["source"]["begin"]["offset"] += 1
+        else:
+            value[field] = sources[CDC]["def_hash"] if field == 0 else 1
+        reject("terminator-" + label, check_encoding, {**graphs, ENCODE: graph}, "wrong key terminator")
+
     graph = deepcopy(graphs[ENCODE])
     calls(graph, "chain")[0]["args"].reverse()
-    reject("reversed-chain", encoding, {**graphs, ENCODE: graph}, "wrong component order")
-    negative_call("length-endian", ENCODE, encoding, "to_be_bytes", "to_le_bytes", "wrong key width")
-    negative_call("cdc-endian", CDC, encoding, "from_be_bytes", "from_le_bytes", "wrong CDC word")
+    reject("reversed-chain", check_encoding, {**graphs, ENCODE: graph}, "wrong component order")
+    negative_call("length-endian", ENCODE, check_encoding, "to_be_bytes", "to_le_bytes", "wrong key width")
+    negative_call("cdc-endian", CDC, check_encoding, "from_be_bytes", "from_le_bytes", "wrong CDC word")
     negative_call("past-equal", RING, ring, "lt", "le", "lower-bound lap", 0)
     negative_call("shard-input", LOC + "with_computed_shard", ring, "shard_of", "shard_of_source_port", "wrong shard input", 0)
     negative_call("ignore-rack", NTS, replicas, "insert", "remove", "wrong rack")

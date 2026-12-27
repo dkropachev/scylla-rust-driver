@@ -881,3 +881,10 @@ It includes the saturated writer comparison and proof commands.
 cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
+
+## CQL values and nested frames
+
+[The CQL cell contract](CQL.md) defines the type matrix, canonical
+observations, malformed inputs and partial writes. The public CI step
+checks the built-in method matrix and normal MIR paths independently
+of the two-kernel model proof. Full Rust refinement remains unproved.

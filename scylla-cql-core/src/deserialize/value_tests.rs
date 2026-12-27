@@ -3451,3 +3451,170 @@ fn test_secret_010_slice_deserialization() {
 
     assert_eq!(secret.expose_secret(), &[1i32, 2, 3]);
 }
+
+#[test]
+fn codec_nested_boundaries() {
+    type Entry = (i64, Option<String>);
+    let typ = ColumnType::Collection {
+        frozen: true,
+        typ: CollectionType::List(Box::new(ColumnType::Tuple(vec![
+            ColumnType::Native(BigInt),
+            ColumnType::Native(Text),
+        ]))),
+    };
+    let values = vec![(i64::MIN, Some(String::new())), (i64::MAX, None)];
+    Vec::<Entry>::type_check(&typ).unwrap();
+    let mut frame = Vec::new();
+    values.serialize(&typ, CellWriter::new(&mut frame)).unwrap();
+    // Independent wire oracle. Two 16-byte tuple payloads, each with an
+    // i32 length. A count precedes the elements.
+    assert_eq!(
+        &frame[..16],
+        &[0, 0, 0, 44, 0, 0, 0, 2, 0, 0, 0, 16, 0, 0, 0, 8]
+    );
+    assert_eq!(&frame[16..24], &i64::MIN.to_be_bytes());
+    assert_eq!(&frame[24..28], &[0; 4]);
+    assert_eq!(&frame[36..44], &i64::MAX.to_be_bytes());
+    assert_eq!(&frame[44..], &[255; 4]);
+
+    for end in 0..frame.len() {
+        let mut input = FrameSlice::new_borrowed(&frame[..end]);
+        assert!(input.read_cql_bytes().is_err());
+        assert_eq!(input.as_slice(), &frame[..end]);
+    }
+    let suffix = [0xde, 0xad, 0xbe, 0xef];
+    frame.extend_from_slice(&suffix);
+    let mut input = FrameSlice::new_borrowed(&frame);
+    let raw = input.read_cql_bytes().unwrap();
+    assert_eq!(Vec::<Entry>::deserialize(&typ, raw).unwrap(), values);
+    assert_eq!(input.as_slice(), suffix);
+
+    // Truncated second tuple, negative count and wrong nested scalar width.
+    // The enclosing cell is complete and its consumption is committed.
+    for (offset, invalid) in [(28, 17_i32), (4, -1), (12, 7)] {
+        let mut broken = frame.clone();
+        broken[offset..offset + 4].copy_from_slice(&invalid.to_be_bytes());
+        let mut input = FrameSlice::new_borrowed(&broken);
+        let raw = input.read_cql_bytes().unwrap();
+        assert!(Vec::<Entry>::deserialize(&typ, raw).is_err());
+        assert_eq!(input.as_slice(), suffix);
+    }
+}
+
+#[test]
+fn codec_error_and_sentinel_boundaries() {
+    // A [bytes] response treats any negative length as null. A request
+    // [value] distinguishes null, unset and invalid negative lengths.
+    for tag in [i32::MIN, -3, -2, -1] {
+        let mut bytes = tag.to_be_bytes().to_vec();
+        bytes.push(23);
+        let mut input = FrameSlice::new_borrowed(&bytes);
+        assert!(input.read_cql_bytes().unwrap().is_none());
+        assert_eq!(input.as_slice(), &[23]);
+    }
+
+    let typ = ColumnType::Native(Int);
+    let mut bytes = vec![23];
+    assert!(1_i64.serialize(&typ, CellWriter::new(&mut bytes)).is_err());
+    assert_eq!(bytes, &[23]);
+    // A successful first element remains behind the unfinished builder.
+    let list = ColumnType::Collection {
+        frozen: true,
+        typ: CollectionType::List(Box::new(typ)),
+    };
+    let bad = CqlValue::List(vec![CqlValue::Int(1), CqlValue::BigInt(2)]);
+    assert!(bad.serialize(&list, CellWriter::new(&mut bytes)).is_err());
+    assert_eq!(
+        &bytes[1..],
+        &[-3_i32, 2, 4, 1].map(i32::to_be_bytes).concat()
+    );
+    assert_eq!(bytes[0], 23);
+}
+
+#[test]
+fn codec_map_failure_order_and_recovery() {
+    let typ = ColumnType::Collection {
+        frozen: false,
+        typ: CollectionType::Map(
+            Box::new(ColumnType::Native(Int)),
+            Box::new(ColumnType::Native(Int)),
+        ),
+    };
+    // A one-byte key is ill-typed. Its value has a complete header
+    // but only one of the declared four bytes. The raw error wins.
+    let raw = make_bytes(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 4, 9]);
+    let mut map = deserialize::<MapIterator<i32, i32>>(&typ, &raw).unwrap();
+    let error = map.next().unwrap().unwrap_err();
+    assert_matches!(
+        get_deser_err_inner(&error).kind,
+        BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+    );
+    assert_eq!(map.raw_iter.slice.as_slice(), &[0, 0, 0, 4, 9]);
+    assert_eq!(map.len(), 0);
+
+    // Both cells are now complete, but both have the wrong width.
+    // Check key priority and that the next pair can still be decoded.
+    let mut payload = BytesMut::new();
+    payload.put_i32(2);
+    append_bytes(&mut payload, &[8]);
+    append_bytes(&mut payload, &[9]);
+    append_bytes(&mut payload, &i32::MIN.to_be_bytes());
+    append_bytes(&mut payload, &i32::MAX.to_be_bytes());
+    let raw = make_bytes(&payload);
+    let mut map = deserialize::<MapIterator<i32, i32>>(&typ, &raw).unwrap();
+    let error = map.next().unwrap().unwrap_err();
+    assert_matches!(
+        get_deser_err_inner(&error).kind,
+        BuiltinDeserializationErrorKind::MapError(
+            MapDeserializationErrorKind::KeyDeserializationFailed(_)
+        )
+    );
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.next().unwrap().unwrap(), (i32::MIN, i32::MAX));
+    assert!(map.raw_iter.slice.is_empty());
+}
+
+#[test]
+fn codec_udt_field_order_and_absence() {
+    let typ = ColumnType::UserDefinedType {
+        frozen: true,
+        definition: Arc::new(UserDefinedType {
+            keyspace: "ks".into(),
+            name: "point".into(),
+            field_types: ["x", "y", "z"]
+                .map(|name| (name.into(), ColumnType::Native(Int)))
+                .into(),
+        }),
+    };
+    let value = CqlValue::UserDefinedType {
+        keyspace: "ks".into(),
+        name: "point".into(),
+        fields: vec![
+            ("z".into(), Some(CqlValue::Int(3))),
+            ("x".into(), Some(CqlValue::Int(1))),
+        ],
+    };
+    let bytes = serialize(&typ, &value);
+    assert_eq!(
+        &bytes[..],
+        &[20_i32, 4, 1, -1, 4, 3].map(i32::to_be_bytes).concat()
+    );
+    let decoded = deserialize::<CqlValue>(&typ, &bytes).unwrap();
+    assert_eq!(
+        decoded.as_udt().unwrap(),
+        &[
+            ("x".into(), Some(CqlValue::Int(1))),
+            ("y".into(), None),
+            ("z".into(), Some(CqlValue::Int(3))),
+        ]
+    );
+
+    let shortened = make_bytes(&bytes[4..16]);
+    let mut fields = deserialize::<super::UdtIterator>(&typ, &shortened).unwrap();
+    assert!(matches!(fields.next().unwrap().1, Ok(Some(Some(_)))));
+    assert!(matches!(fields.next().unwrap().1, Ok(Some(None))));
+    assert!(matches!(fields.next().unwrap().1, Ok(None)));
+    let truncated = make_bytes(&bytes[4..17]);
+    let mut fields = deserialize::<super::UdtIterator>(&typ, &truncated).unwrap();
+    assert!(fields.nth(2).unwrap().1.is_err());
+}
