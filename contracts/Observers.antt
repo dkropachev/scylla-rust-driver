@@ -1,0 +1,305 @@
+pub mod Temporal
+from progress.Temporal use Leads, Eventually, absent, compose, now
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from std.Path use ◌≡◌, refl, ap, ◌∙◌
+from std.Bool use Bool, true, false, ◌&&◌
+
+-- Ordinary builds reject an empty seed list before checking keepalive.
+-- Advisory warnings and failure to actually connect are separate.
+pub data Validation : Type 0 where
+  empty illegal valid : Validation
+
+abbrev validate : Bool → Bool → Validation
+validate false _ = empty
+validate true true = illegal
+validate true false = valid
+
+pub validation : (validate false true ≡ empty) × (validate false false ≡ empty) ×
+  (validate true true ≡ illegal) × (validate true false ≡ valid)
+validation = (refl, refl, refl, refl)
+
+abbrev skipped : Bool → Bool → Validation
+skipped _ _ = valid
+
+pub bypass : (skipped true true ≡ valid) × (validate true true ≡ illegal)
+bypass = (refl, refl)
+
+-- Values name settings, including policy identities. For optional fields
+-- zero denotes disabled and suc n denotes present n. Inherit is distinct.
+pub data Override : Type 0 where
+  inherit : Override
+  choose : ℕ → Override
+
+abbrev select : Override → ℕ → ℕ
+select inherit n = n
+select (choose n) _ = n
+
+pub data Field : Type 0 where
+  regular serial timer retry balancing speculation : Field
+
+abbrev Profile : Type 0
+Profile = Field → ℕ
+
+abbrev Settings : Type 0
+Settings = Field → Override
+
+abbrev build : Settings → Profile → Profile
+build b defaults f = select (b f) (defaults f)
+
+abbrev setting : Settings → Field → Override
+setting _ speculation = inherit
+setting s regular = s regular
+setting s serial = s serial
+setting s timer = s timer
+setting s retry = s retry
+setting s balancing = s balancing
+
+abbrev resolve : Settings → Profile → Profile
+resolve s loaded f = select (setting s f) (loaded f)
+
+pub precedence : (s b : Settings) → (d : Profile) → (f : Field) → (x : ℕ) →
+  (setting s f ≡ choose x → resolve s (build b d) f ≡ x) ×
+  (setting s f ≡ inherit → resolve s (build b d) f ≡ select (b f) (d f))
+precedence s b d f x =
+  (λ p. ap (λ z. select z (build b d f)) p, λ p. ap (λ z. select z (build b d f)) p)
+
+pub reversed : select (choose 1) (select (choose 2) 3) <
+  select (choose 2) (select (choose 1) 3)
+reversed = omega
+
+pub zero_timer : (select (choose 1) zero ≡ suc zero) ×
+  (select inherit (select (choose zero) 31) ≡ zero) × (select inherit 31 ≡ 31)
+zero_timer = (refl, refl, refl)
+
+pub lost_timer : select inherit zero < select (choose 1) zero
+lost_timer = omega
+
+-- A load is the linearization point. Index the request by the published
+-- version and by the independently retained execution parameters.
+pub data Live (s : Settings) (loaded : Profile) : Profile → Profile → Type 0 where
+  acquire : Live s loaded loaded (resolve s loaded)
+  remap : {p q : Profile} → Live s loaded p q → (r : Profile) → Live s loaded r q
+  dispatch : {p q : Profile} → Live s loaded p q → Live s loaded p q
+
+pub snapshot : {s : Settings} → {loaded p q : Profile} →
+  Live s loaded p q → (f : Field) → q f ≡ resolve s loaded f
+snapshot acquire f = refl
+snapshot (remap h r) f = snapshot h f
+snapshot (dispatch h) f = snapshot h f
+
+abbrev old : Profile
+old _ = 1
+abbrev replacement : Profile
+replacement _ = 2
+abbrev unset : Settings
+unset _ = inherit
+
+pub reload : Live unset old replacement (resolve unset old) ×
+  (resolve unset old timer < resolve unset replacement timer)
+reload = (dispatch (remap acquire replacement), omega)
+
+-- Next observable points along one fiber, including resumption of
+-- suspended calls. A request wrapper is observed separately from its
+-- children. Cancellation cuts a prefix and creates no completion.
+pub data Point : Type 0 where
+  enter charge admit connect connected skippedTarget shard total clock address
+    start span send elapsed succeeded failed latency success feedbackOk
+    failure feedbackErr decide error retrying stop increment finish
+    requestStart resultOk resultErr timeout requestSuccess requestError returned : Point
+
+abbrev allowed : Point → Point → Bool
+allowed enter charge = true
+allowed enter finish = true
+allowed charge admit = true
+allowed admit finish = true
+allowed admit connect = true
+allowed connect connected = true
+allowed connect skippedTarget = true
+allowed connected shard = true
+allowed skippedTarget charge = true
+allowed skippedTarget finish = true
+allowed shard total = true
+allowed total clock = true
+allowed clock address = true
+allowed address start = true
+allowed start span = true
+allowed span send = true
+allowed send elapsed = true
+allowed elapsed succeeded = true
+allowed elapsed failed = true
+allowed succeeded latency = true
+allowed latency success = true
+allowed success feedbackOk = true
+allowed feedbackOk finish = true
+allowed failed failure = true
+allowed failure feedbackErr = true
+allowed feedbackErr decide = true
+allowed decide error = true
+allowed error retrying = true
+allowed error stop = true
+allowed retrying increment = true
+allowed stop finish = true
+allowed increment charge = true
+allowed increment finish = true
+allowed requestStart resultOk = true
+allowed requestStart resultErr = true
+allowed requestStart timeout = true
+allowed resultOk requestSuccess = true
+allowed resultErr requestError = true
+allowed timeout requestError = true
+allowed requestSuccess returned = true
+allowed requestError returned = true
+allowed _ _ = false
+
+pub data Edges : Type 0 where
+  end : Edges
+  edge : Point → Point → Edges → Edges
+
+abbrev safe : Edges → Bool
+safe end = true
+safe (edge x y rest) = allowed x y && safe rest
+
+-- MIR EDGES
+
+pub events : (safe disabled ≡ true) × (safe enabled ≡ true)
+events = (refl, refl)
+
+pub duplicate : (allowed requestSuccess requestSuccess ≡ false) ×
+  (allowed requestError requestSuccess ≡ false) × (allowed success error ≡ false) ×
+  (allowed failed latency ≡ false) × (allowed skippedTarget total ≡ false)
+duplicate = (refl, refl, refl, refl, refl)
+
+-- The functional state includes the continuation and eventual result.
+-- A core step is parameterized by the same external choices in both runs.
+-- A hook can inspect that state and update its own storage. Its projected
+-- functional effect must be the identity, even if it reenters the client.
+pub data Script : Type 0 where
+  done : Script
+  work : Script → (ℕ → ℕ) → Script
+  observe : Script → (ℕ → ℕ) → Script
+
+abbrev run : Script → ℕ → ℕ
+run done n = n
+run (work s f) n = f (run s n)
+run (observe s f) n = f (run s n)
+
+abbrev erase : Script → Script
+erase done = done
+erase (work s f) = work (erase s) f
+erase (observe s f) = erase s
+
+pub data Passive : Script → Type 0 where
+  initial : Passive done
+  driver : {s : Script} → Passive s → (f : ℕ → ℕ) → Passive (work s f)
+  hook : {s : Script} → Passive s → (f : ℕ → ℕ) →
+    ((n : ℕ) → f n ≡ n) → Passive (observe s f)
+
+pub isolation : {s : Script} → Passive s → (n : ℕ) → run s n ≡ run (erase s) n
+isolation initial n = refl
+isolation (driver h f) n = ap f (isolation h n)
+isolation (hook {s} h f preserves) n = preserves (run s n) ∙ isolation h n
+
+pub active : run (erase (observe done suc)) zero < run (observe done suc) zero
+active = omega
+
+-- A listener may finish normally but cause expiry on the next pending
+-- poll. An adaptive speculative policy can likewise change the winner.
+-- With one tick left a pending child yields before or after expiry.
+pub data Race : Type 0 where
+  wait expire primary duplicateWinner : Race
+
+abbrev pendingPoll : ℕ → Race
+pendingPoll zero = wait
+pendingPoll (suc n) = expire
+
+pub delayed : (pendingPoll zero ≡ wait) × (pendingPoll (zero + 2) ≡ expire)
+delayed = (refl, refl)
+
+-- A ready reply from an extra fiber at tick one beats the original
+-- at tick two. Without that early launch the original wins.
+abbrev winner : ℕ → Race
+winner zero = duplicateWinner
+winner (suc n) = primary
+
+pub feedback : (winner 0 ≡ duplicateWinner) × (winner 3 ≡ primary)
+feedback = (refl, refl)
+
+-- A listener reusing ID zero loses correlation between two requests.
+abbrev reused : ℕ → ℕ
+reused _ = zero
+
+pub collision : (zero < 1) × (reused zero ≡ reused 1)
+collision = (omega, refl)
+
+-- A live call has a normal start hook, a serviced runner with its own
+-- progress premises and a normal final hook. The final callback lies
+-- outside the inner timeout, even on the timeout route.
+pub completion : (start running resolved delivered : ℕ → Type 0) →
+  Leads start running → Leads running resolved → Leads resolved delivered →
+  Leads start delivered
+completion started running resolved delivered begin runner last = compose begin (compose runner last)
+
+abbrev present : ℕ → Type 0
+present t = true ≡ true
+abbrev absentState : ℕ → Type 0
+absentState t = false ≡ true
+
+-- Each omission leaves both other implications true.
+pub blocked : present zero × Leads absentState absentState × Leads absentState absentState ×
+  (Eventually absentState zero → false ≡ true)
+blocked = (refl, λ t p. now p, λ t p. now p, absent (λ t p. p) zero)
+
+pub stalled : present zero × Leads present present × Leads absentState absentState ×
+  (Eventually absentState zero → false ≡ true)
+stalled = (refl, λ t p. now p, λ t p. now p, absent (λ t p. p) zero)
+
+pub panic : present zero × Leads present present × Leads present present ×
+  (Eventually absentState zero → false ≡ true)
+panic = (refl, λ t p. now p, λ t p. now p, absent (λ t p. p) zero)
+
+-- Per request ID, count starts, completions, unfinished attempt IDs and
+-- request completions. Inner timeout ends the request. Outer cancellation
+-- ends the prefix without a request completion.
+pub data Phase : Type 0 where
+  running completed timedOut dropped : Phase
+
+pub data Prefix : Phase → ℕ → ℕ → ℕ → ℕ → Type 0 where
+  started : Prefix running zero zero zero zero
+  opened : {s c o : ℕ} → Prefix running s c o zero → Prefix running (suc s) c (suc o) zero
+  closed : {s c o : ℕ} → Prefix running s c (suc o) zero → Prefix running s (suc c) o zero
+  resolveRequest : {s c o : ℕ} → Prefix running s c o zero → Prefix completed s c o 1
+  innerTimeout : {s c o : ℕ} → Prefix running s c o zero → Prefix timedOut s c o 1
+  cancel : {s c o : ℕ} → Prefix running s c o zero → Prefix dropped s c o zero
+
+abbrev completions : Phase → ℕ
+completions running = zero
+completions completed = 1
+completions timedOut = 1
+completions dropped = zero
+
+attemptCount : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → c + o ≡ s
+attemptCount started = refl
+attemptCount (opened h) = omega (attemptCount h)
+attemptCount (closed h) = omega (attemptCount h)
+attemptCount (resolveRequest h) = attemptCount h
+attemptCount (innerTimeout h) = attemptCount h
+attemptCount (cancel h) = attemptCount h
+
+requestCount : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → r ≡ completions p
+requestCount started = refl
+requestCount (opened h) = refl
+requestCount (closed h) = refl
+requestCount (resolveRequest h) = refl
+requestCount (innerTimeout h) = refl
+requestCount (cancel h) = refl
+
+pub prefix : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → (c + o ≡ s) × (r ≡ completions p)
+prefix h = (attemptCount h, requestCount h)
+
+pub unfinished : Prefix timedOut 1 zero 1 1 × Prefix dropped 1 zero 1 zero ×
+  Prefix completed 2 1 1 1
+unfinished = (innerTimeout (opened started), cancel (opened started),
+              resolveRequest (closed (opened (opened started))))
+
+pub extra : Prefix completed 1 2 zero 1 → false ≡ true
+extra h = absurd (omega (attemptCount h))

@@ -154,3 +154,19 @@ async fn cooperative_yields_preserve_an_unbounded_retry_policy() {
         ));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn zero_timeout_and_absent_timeout_have_distinct_effects() {
+    let attempts = Cell::new(0);
+    let mut never = Box::pin(run(FallthroughRetryPolicy, None, 0, &attempts));
+    assert!(poll!(&mut never).is_pending());
+    tokio::time::advance(Duration::from_secs(31)).await;
+    assert!(poll!(&mut never).is_pending());
+    assert_eq!(attempts.get(), 1);
+
+    let attempts = Cell::new(0);
+    let timed = run(FallthroughRetryPolicy, Some(Duration::ZERO), 0, &attempts).await;
+    assert!(matches!(timed, Err(RequestError::RequestTimeout(d)) if d.is_zero()));
+    // Tokio polls the child once even with an already elapsed deadline.
+    assert_eq!(attempts.get(), 1);
+}
