@@ -6,7 +6,7 @@ import re
 from cpp_contracts.verification.check import invoke
 
 from async_paths import require
-from query_paths import CONVERT, DATABASE, FILTER, MAP, OUTPUT, QUERY, builders, classify, convert, errors, map_rows
+from query_paths import CONVERT, DATABASE, EXEC, FILTER, MAP, OUTPUT, QUERY, SEND, builders, classify, convert, errors, map_rows
 from query_wire import BATCH_WRITE, batch
 
 
@@ -33,6 +33,10 @@ def controls(units):
             call["callee"] = new
         return alter
 
+    def wrong_buffer(unit):
+        send, = [b for b in calls(unit) if b.get("callee") == SEND]
+        send["facts"]["args"][1] = {"move": [1, 1, "*", ".other_request"]}
+
     def suppress(unit):
         value, = [s["value"] for b in calls(unit) for s in b.get("statements", ())
                   if isinstance(s.get("value"), dict) and s["value"].get("variant") == "Err"]
@@ -50,6 +54,9 @@ def controls(units):
     def check(name, function):
         return lambda u: function(u[name]["effects"])
 
+    reject("missing execute submission", EXEC, builders, substitute(SEND, "network::connection::omit"),
+           "expected exactly one EXECUTE submission")
+    reject("wrong execute buffer", EXEC, builders, wrong_buffer, "sent a different EXECUTE buffer")
     reject("reverse batch", BATCH_WRITE, check(BATCH_WRITE, batch),
            substitute("std::iter::Iterator::next", "std::iter::DoubleEndedIterator::next_back"),
            "unexpected arguments or call")

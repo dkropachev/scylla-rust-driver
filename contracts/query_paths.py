@@ -13,6 +13,7 @@ from prepared_evidence import (
 from query_wire import THIS, borrowed
 
 QUERY = CONNECTION + "query_raw_with_consistency"
+SEND = "network::connection::RouterHandle::send_request"
 BIND = PREP + "serialize_values"
 REQUEST = "scylla_cql::frame::request::"
 BATCH_TYPE = "statement::batch::Batch::"
@@ -174,7 +175,7 @@ def submit(units):
             routes.append("encode failure")
             continue
         handle = p.call("core", DEREF, ref(SELF, ".router_handle"))
-        future = p.call("scylla", "network::connection::RouterHandle::send_request", ref(handle, "*"), request)
+        future = p.call("scylla", SEND, ref(handle, "*"), request)
         polled = p.poll(future, wait)
         if polled is None:
             routes.append("pending")
@@ -190,13 +191,46 @@ def submit(units):
     return routes
 
 
+def execute_submission(row, encoded, wait):
+    """Follow each EXECUTE through serialization, submission and its own response."""
+    e = row["events"]
+    sends = call_indexes(e, SEND)
+    parser = CONNECTION + "parse_task_response"
+    parses = call_indexes(e, parser)
+    p = Path(row)
+    # The frame builder and prepared snapshot checker own the prefix.
+    p.index = next(k for k, (i, _) in enumerate(p.events) if i == encoded) + 1
+    request = p.propagate(result(encoded))
+    if request is None:
+        require(not sends and not parses, "submitted after serialization failure")
+        return "encode failure"
+    require(len(sends) == 1, "expected exactly one EXECUTE submission")
+    handle = p.call("core", DEREF, ref(SELF, ".router_handle"))
+    require(e[sends[0]][4:] == (request,), "sent a different EXECUTE buffer")
+    future = p.call("scylla", SEND, ref(handle, "*"), request)
+    polled = p.poll(future, wait)
+    if polled is None:
+        require(not parses, "parsed pending EXECUTE")
+        return "pending"
+    reply = p.propagate(polled)
+    if reply is None:
+        require(not parses, "parsed transport failure")
+        return "transport failure"
+    require(len(parses) == 1, "missing EXECUTE response parser")
+    p.call("scylla", parser, ref(SELF), reply, at(result(4), ".cached_metadata"))
+    return "parser"
+
+
 def builders(units):
     seen = Counter()
+    submitted = Counter()
+    frame, = units[EXEC]["coroutines"]
+    wait = yields(frame)[0]
     for name, count in ((QUERY, 3), (EXEC, 125), (BATCH, 100)):
         for row in paths(units, name, count):
             e = row["events"]
             method = CONNECTION + ("serialize_request" if name == EXEC else "send_request")
-            if not call_indexes(e, method):
+            if name == BATCH and not call_indexes(e, method):
                 continue
             i = one(e, method)
             prepared = name == BATCH and bool(call_indexes(e, CONNECTION + "prepare_batch"))
@@ -219,9 +253,7 @@ def builders(units):
                         at(FRAME, 3), at(FRAME, 4), result(t+1), result(t-1), result(t+2))
             elif name == EXEC:
                 execute_inputs(e)
-                for j in call_indexes(e, "network::connection::RouterHandle::send_request"):
-                    require(e[i+1][2:] == (TRY, result(i)) and e[i+2] == ("branch", result(i+1), "Continue")
-                            and e[j][4] == at(result(i+1), "Continue", 0), "sent a different EXECUTE")
+                submitted[execute_submission(row, i, wait)] += 1
                 require(e[2][3:] == (TABLETS, at(ARGS, ".tablet_block_hint"))
                         and e[9][3:] == (at(ARGS, ".page_size"), INTO)
                         and e[10][2:] == (CLONE, ref(ARGS, ".paging_state", "*")), "wrong execute options")
@@ -238,8 +270,10 @@ def builders(units):
                 body = ("construct", REQUEST + "Query", "Query", borrowed(ref(result(2), "*")), params)
             require(e[i][4] == ref(body), "wrong frame operands " + name)
             seen[name + ("-prepared" if prepared else "")] += 1
-    require(set(seen) == {QUERY, EXEC, BATCH, BATCH + "-prepared"}, "missing frame path")
-    return dict(seen)
+    require(seen == {QUERY: 3, EXEC: 125, BATCH: 48, BATCH + "-prepared": 48}, "missing frame path")
+    require(submitted == {"encode failure": 1, "pending": 1, "transport failure": 1, "parser": 122},
+            "changed EXECUTE submission coverage")
+    return {"builders": dict(seen), "execute_submission": dict(submitted)}
 
 
 def err(value):
