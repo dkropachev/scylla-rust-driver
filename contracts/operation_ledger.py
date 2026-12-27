@@ -14,6 +14,7 @@ import specializations
 import callback_targets
 import provider_bindings
 import external_calls
+from test_external_calls import controls as external_controls
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -265,6 +266,7 @@ def reconcile(profile, specs, claims, output, validate):
     callbacks, target_report = callback_targets.check_callbacks(profile, output, validate)
     providers, origin_report = provider_bindings.prove(profile, specs, output, validate)
     external, external_report, external_plan = external_calls.prove(profile, output, validate)
+    external_report["rejected"] = external_controls(profile, external_plan)
     listing = profile["id"] + ".jsonl"
     counts, reached, blocked, outcomes = (Counter() for _ in range(4))
     digest = sha256()
