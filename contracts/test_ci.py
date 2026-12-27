@@ -38,6 +38,9 @@ def receipt(job):
                                                   "scylla::routing::sharding::bias_token": {}})
                    for p in ("dev", "release")}
         selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
+                        stream=dict(profile="dev", outcome="conditional", symbols=23, paths=347, premises=["lock"],
+                                    handoff=["service"], fairness={"delivery": 1, "scheduler": 1},
+                                    certificates={"events": "abc", "progress": "def"}),
                         decoder_requests=[0, 1, 2],
                         handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
     elif job == "matrix":
@@ -75,6 +78,12 @@ class DriverGate(unittest.TestCase):
         self.assertFalse(report["selected_passed"])
         self.assertIn(reason, markdown(report))
         write(path, receipt(job))
+
+    def test_both_stream_certificates_and_fairness_are_required(self):
+        for mutation in (lambda s: s["certificates"].pop("progress"),
+                         lambda s: s["fairness"].pop("delivery"), lambda s: s.update(profile="release"),
+                         lambda s: s.update(outcome="proved")):
+            self.verify("full", lambda row: mutation(row["selection"]["stream"]), "incomplete stream event transfer")
 
     def test_object_profiles_and_linkage(self):
         def release(row):
