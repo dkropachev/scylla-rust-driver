@@ -60,7 +60,7 @@ tracing, metadata or schema APIs.
   stops when the pager is returned. Further pages and eventual stream
   exhaustion are separate obligations.
 * Prepare and prepare-batch use `PrepareError` for shutdown, pool failure,
-  failed preparations, inconsistent IDs or expiry. Cache insertion exposes
+  failed preparations, inconsistent IDs or bind metadata, or expiry. Cache insertion exposes
   that error and cache batch preparation wraps it in `ExecutionError`.
   Cache execution forwards the corresponding session result or preparation
   error. A finite batch join may stop at the first error.
@@ -87,8 +87,8 @@ Tokio timeout and channel semantics, tracing, join and task-tracker behavior.
 The task gets CPU time, replacement wakes survive registration races,
 and [poll work](POLL_WORK.md), synchronous callbacks, codecs, lock
 acquisitions and destructors finish. A busy callback or destructor can
-delay return past expiry. Cache interference must eventually allow access
-and eviction below positive capacity. Unprotected worker requests require
+delay return past expiry. The cache publication mutex and shard locks must receive service.
+Hashing and finite map operations must finish. Unprotected worker requests require
 channel service and an answer or closure, including any required fanout.
 
 For an unprotected wire operation, older reservations publish or release.
@@ -111,7 +111,9 @@ expressions and closures to reviewed source spans. For a finite join,
 progress of every arbitrarily selected member suffices. A tracing round
 uses two such siblings. The bounded iteration over tracing attempts,
 connection snapshots and joined replies contracts finite repetitions.
-The cache eviction loop instead requires the stated interference premise.
+On a cache miss the publication section follows successful preparation.
+It can remove at most one entry before inserting. Neither the publication
+mutex nor a shard guard spans the preparation await.
 
 [The transfers](completion.py) use an overapproximation of possible blocking
 stages. The adapter joins shared stages and contracts finite prefixes.

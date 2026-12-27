@@ -14,7 +14,7 @@ IDEMPOTENT = at(REQUEST, ".is_idempotent")
 SERIAL = "scylla_cql::frame::types::Consistency::is_serial"
 NO_RETRY = (
     "BodyExtensionsParseError CqlErrorParseError CqlRequestSerialization CqlResultParseError "
-    "NonfinishedPagingState RepreparedIdChanged RepreparedIdMissingInBatch SerializationError UnexpectedResponse"
+    "NonfinishedPagingState RepreparedMetadataChanged RepreparedIdChanged RepreparedIdMissingInBatch SerializationError UnexpectedResponse"
 )
 DB_NO_RETRY = (
     "SyntaxError Invalid AlreadyExists FunctionFailure AuthenticationError Unauthorized ConfigError "
