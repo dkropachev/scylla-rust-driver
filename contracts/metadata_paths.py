@@ -298,6 +298,7 @@ def query(graphs, paths):
 
     # Only a successful query may yield a version. Errors loop to the
     # next connection, storing at most the first of each error category.
+    metadata_errors = []
     for p in map(Path, paths[READ]):
         it = p.core(INTO, B)
         conn = p.core(ITER + "next", mut(it))
@@ -318,11 +319,14 @@ def query(graphs, paths):
         else:
             error = at(answer, "Err", 0)
             branches = [e[-1] for _, e in p.events[p.index:] if e[0] == "branch"]
+            if branches[:2] == ["RequestError", "RepreparedMetadataChanged"]:
+                metadata_errors.append(branches[-1])
             if branches[:2] == ["RequestError", "BrokenConnectionError"]:
                 error = at(error, "RequestError", 0, "BrokenConnectionError", 0)
             require(type(branches[-1]) is bool and p.path["restart"] == 1 and
                     p.path["changed"] == (((NONE, some(error)),) if branches[-1] else ()),
                     "wrong error stored by per-node retry")
+    require(sorted(metadata_errors) == [False, True], "missing metadata mismatch retry path")
 
 
 def participants(graphs, paths):
@@ -664,7 +668,7 @@ COUNTS = {
     CLUSTER + "get_state": 1, SESSION + "get_cluster_state": 1, STORE: 1, APPLY: 92,
     STATE + "get_token_endpoints_iter": 2, FULL: 2, PARTIAL: 5, LOCATOR: 2,
     PLAN + "note_topology": 2, PLAN + "note_full_needed": 1, MARK: 3, RELOCATE + "wait": 6,
-    TAKEOVER: 5, CHECK: 11, WAIT: 6, RETRY: 26, READ: 42, QUERY: 5, POOLS: 3,
+    TAKEOVER: 5, CHECK: 11, WAIT: 6, RETRY: 26, READ: 44, QUERY: 5, POOLS: 3,
 }
 CLOSURES = {
     selector(CLUSTER + "refresh_metadata", 0): 1, selector(CLUSTER + "refresh_metadata", 1): 1,
@@ -707,6 +711,9 @@ def mutations(graphs, paths):
     def rename(old, new):
         return modify(lambda e: e[0] == "call" and e[2] == old, lambda e: (*e[:2], new, *e[3:]))
 
+    reject("hide-metadata-change", READ,
+           modify(lambda e: e[0] == "branch" and e[-1] == "RepreparedMetadataChanged",
+                  lambda e: (*e[:-1], "RepreparedIdChanged")), "missing metadata mismatch retry path")
     reject("ignore-dissent", CHECK, rename("std::" + ITER + "all", "std::" + ITER + "any"),
            "unexpected arguments or call")
     reject("accept-wrong-host", selector(CHECK, 1), rename("std::cmp::PartialEq::eq", "std::cmp::PartialEq::ne"),
