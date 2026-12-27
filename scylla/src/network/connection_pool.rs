@@ -1697,6 +1697,7 @@ impl ConnectivityChangeEvent {
 
 #[cfg(test)]
 mod tests {
+    mod generations;
     use super::super::connection::{
         ConnectionConfig, HostConnectionConfig, VerifiedKeyspaceName, open_connection,
         open_connection_to_shard_aware_port,
