@@ -58,7 +58,10 @@ ASSUMPTIONS = {
     "callsite": pure(CONSTRUCTOR, TRACING, [META], SITE,
                      value(SITE, "fields", call("byte", value("u8", "255")), 0,
                            call("pointer", call("null")), call("byte", value("u8", "0"))),
+                     # The same tracing sources have distinct rustc target and type
+                     # identities in dev with debug info, CI dev without it, and release.
                      targets={"b8736307db422037-997f83f958e4064": "198645996503235780424249318643876997339",
+                              "fe5e1e84c46623e7-56b0baed5b87656a": "63834245047956353510349505394371027759",
                               "250ad35ae6bd9073-d64c616f7078ab6": "201091271623613083880399607656750544016"},
                      signature="fn(&'static tracing::Metadata<'static>) -> " + SITE, substitution="[]"),
     "get": pure(GET, CORE, [COUNT], "u16", value("u16", "positive", 0),
