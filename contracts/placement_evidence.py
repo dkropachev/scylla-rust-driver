@@ -100,7 +100,18 @@ def source(driver):
     return sources, edges, bodies, graphs
 
 
-def encoding(graphs):
+def encoding(graphs, owner):
+    # The promotion identifies the operand. Its value is established by
+    # the call span in the reviewed body, since MIR omits the initializer.
+    terminator = ("promoted", owner, 0)
+    calls = [b for b in graphs[ENCODE]["blocks"] if b.get("callee") == "std::ops::FnMut::call_mut"
+             and any((s.get("value") or {}).get("promoted") == [owner, 0] for s in b["statements"])]
+    require(len(calls) == 1, "wrong key terminator origin")
+    call, = calls
+    lo, hi = call["source"]["begin"], call["source"]["end"]
+    require(lo["file"] == hi["file"] == "scylla/src/statement/prepared.rs"
+            and (ROOT / lo["file"]).read_bytes().replace(b"\r\n", b"\n")[lo["offset"]:hi["offset"]]
+            == b"writer(&[0u8])", "wrong key terminator")
     writer = ("mut", at(B, "*"))
     value = ref(result(11), "Some", 0, "*")
 
@@ -124,7 +135,7 @@ def encoding(graphs):
             and e[17:] == (
                 ("branch", result(16), "Continue"),
                 ("call", "core", "core::num::<impl u16>::to_be_bytes", at(result(16), "Continue", 0)),
-                emit(ref(result(18)), True), emit(value), emit(ref("byte-string", "*"), True),
+                emit(ref(result(18)), True), emit(value), emit(ref(terminator, "*"), True),
             ), "wrong key width, byte order or component")
     require(sorted(len(p["events"]) for p in rows if p["returned"]) == [5, 8, 14, 20]
             and any(p["events"][6:7] == (emit(ref(result(2), "Some", 0, "*")),) for p in rows)
@@ -483,5 +494,6 @@ def inspect_placement(driver):
     words = vectors((ROOT / "scylla/src/statement/prepared.rs").read_text(), (HERE / "Placement.antt").read_text())
     return dict(source_revision=driver["source_revision"], sources=sources, edges=edges, vectors=words,
                 source_correspondence="selected MIR paths and reviewed source bodies",
-                full_refinement="unproved", constants=partition_constants(), encoding=encoding(graphs),
+                full_refinement="unproved", constants=partition_constants(),
+                encoding=encoding(graphs, sources[ENCODE]["def_hash"]),
                 ring=ring(graphs), replicas=replicas(graphs), plans=fallback(graphs[FALLBACK]))

@@ -79,11 +79,11 @@ def _frame(path, frame):
     if opcode is None:
         return "opcode"
 
-    # The frontend marks the array tail and promoted constant opaque.
-    # Check the defining Rust expressions independently in reader_paths.
+    # Check the array tail and the value of the promoted opcode against
+    # their defining Rust expressions in reader_paths.
     length = path.call("core", "core::num::<impl u32>::from_be_bytes", ("opaque", 24, "assignment", 16))
     size = ("cast", "u32 as usize", "usize", length)
-    test = path.core("cmp::PartialEq::eq", ("ref", opcode), ("ref", at(("opaque", 39, "assignment", 8), "*")))
+    test = path.core("cmp::PartialEq::eq", ("ref", opcode), ("ref", at(("promoted", frame["def_hash"], 0), "*")))
     void = ("ref", at("byte-string", "*"))
     cast = ("cast", "PointerCoercion(Unsize, Implicit)", "&[u8]")
     fixed = False

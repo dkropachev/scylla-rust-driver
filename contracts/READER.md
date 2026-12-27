@@ -42,8 +42,10 @@ cargo +stable test --locked -p scylla --lib reader_tests
   generated poll restores the same suspension on Pending. This live
   progress check leaves cancellation drop glue to the ownership checks.
   It checks header byte order, length, both body buffers, zero reads,
-  event and response arguments, error propagation and loop restarts. It checks source spans for opaque
-  operands and closures. The external decoder must use the same CQL
+  event and response arguments, error propagation and loop restarts.
+  The stream threshold and result opcode comparisons must use the
+  expected promotion in the same coroutine and the exact Rust expression.
+  Source spans also bind opaque operands and closures. The external decoder must use the same CQL
   dependency as the request encoder.
 * The adapter reuses the [request checks](request_refinement.md) for
   layout, mutex ordering, closure publication, the initialized segment

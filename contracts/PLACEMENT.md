@@ -121,7 +121,10 @@ The contracts job writes three independent results under `placement/`.
   identities and [mutation controls](test_placement.py). It checks normal
   MIR paths for key framing, CDC completion, lower-bound search, shard
   inputs, NTS rack accounting, ordered primary selection and the returned
-  fallback iterator tree. Correlating immutable reads and pure failover
+  fallback iterator tree. The final write of each composite component uses
+  the encoder's promoted constant. The checker matches its owner and index
+  in MIR and its literal zero byte at the Rust call site.
+  Correlating immutable reads and pure failover
   checks leaves 60 configurations including absent routing inputs.
   Unsupported effects, including the full Murmur3 body, early pick and
   `Plan::next`, rely on reviewed source and selected syntax checks.
