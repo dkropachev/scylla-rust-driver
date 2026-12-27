@@ -572,6 +572,9 @@ struct PoolRefiller {
     // Following fields are updated with information from OPTIONS
     shard_aware_port: Option<u16>,
     sharder: Option<Sharder>,
+    // Only openings started under this layout can replace it. Each change
+    // gets a fresh identity even if the node returns to a previous layout.
+    sharding_generation: Arc<()>,
 
     // If set, advanced shard awareness (choosing the connection's source port so that ScyllaDB
     // assigns the desired shard to it) is not attempted until this instant.
@@ -701,6 +704,7 @@ impl PoolRefiller {
 
             shard_aware_port: None,
             sharder: None,
+            sharding_generation: Arc::new(()),
             advanced_shard_awareness_blocked_until: None,
 
             shared_conns,
@@ -979,6 +983,14 @@ impl PoolRefiller {
     // Handles a newly opened connection and decides what to do with it.
     fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
         let endpoint = self.endpoint_description();
+        if !Arc::ptr_eq(&evt.sharding_generation, &self.sharding_generation) {
+            // Every successfully opened connection was counted, including
+            // those that subsequently failed to set their keyspace.
+            if !matches!(evt.result, Err(ConnectionSetupError::Connection(_))) {
+                self.metrics.dec_total_connections();
+            }
+            return;
+        }
         match evt.result {
             Err(ConnectionSetupError::Connection(err)) => {
                 if evt.requested_shard.is_some() {
@@ -1136,6 +1148,7 @@ impl PoolRefiller {
                         endpoint, shard_id,
                     );
 
+                    self.metrics.dec_total_connections();
                     self.start_opening_connection(None);
                 } else {
                     // We got unlucky and ScyllaDB didn't distribute
@@ -1220,6 +1233,7 @@ impl PoolRefiller {
             }
         };
 
+        let sharding_generation = Arc::clone(&self.sharding_generation);
         let fut = match (self.sharder.clone(), self.shard_aware_port, shard) {
             (Some(sharder), Some(port), Some(shard)) => async move {
                 let shard_aware_endpoint = {
@@ -1237,6 +1251,7 @@ impl PoolRefiller {
                 count_in_metrics(&result);
 
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result: result.map_err(ConnectionSetupError::Connection),
                     requested_shard: Some(RequestedShard { shard, sharder }),
                     keyspace_name: None,
@@ -1250,6 +1265,7 @@ impl PoolRefiller {
                 count_in_metrics(&result);
 
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result: result.map_err(ConnectionSetupError::Connection),
                     requested_shard: None,
                     keyspace_name: None,
@@ -1271,6 +1287,7 @@ impl PoolRefiller {
             new_sharder,
         );
 
+        self.sharding_generation = Arc::new(());
         self.sharder.clone_from(&new_sharder);
 
         // If the sharder has changed, we can throw away all previous connections.
@@ -1569,6 +1586,7 @@ impl PoolRefiller {
         // TODO: We could probably make USE KEYSPACE request timeout configurable in the future.
         // For now it isn't just like in `use_keyspace`.
 
+        let sharding_generation = Arc::clone(&self.sharding_generation);
         let keyspace_name = self.current_keyspace.as_ref().cloned().unwrap();
         let timeout = self.pool_config.connection_config.connect_timeout;
         self.ready_connections.push(
@@ -1580,6 +1598,7 @@ impl PoolRefiller {
                     .map(|()| (connection, error_receiver))
                     .map_err(ConnectionSetupError::Keyspace);
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result,
                     requested_shard,
                     keyspace_name: Some(keyspace_name),
@@ -1646,6 +1665,7 @@ struct RequestedShard {
 }
 
 struct OpenedConnectionEvent {
+    sharding_generation: Arc<()>,
     result: Result<(Connection, ErrorReceiver), ConnectionSetupError>,
     requested_shard: Option<RequestedShard>,
     keyspace_name: Option<VerifiedKeyspaceName>,
@@ -1781,6 +1801,7 @@ mod tests {
             let keyspace_name = refiller.current_keyspace.clone();
             metrics.inc_total_connections();
             refiller.handle_ready_connection(OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name,
@@ -1947,6 +1968,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Err(ConnectionSetupError::Keyspace(
                 UseKeyspaceError::RequestTimeout(Duration::from_secs(1)),
             )),
@@ -2049,6 +2071,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((initial_connection, initial_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2075,6 +2098,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((new_connection, new_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2108,6 +2132,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((successful_connection, successful_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2320,10 +2345,12 @@ mod tests {
 
     #[cfg(feature = "metrics")]
     async fn unrequested_connection_event(
+        refiller: &PoolRefiller,
         endpoint: &UntranslatedEndpoint,
     ) -> OpenedConnectionEvent {
         let result = open_connection(endpoint, None, &HostConnectionConfig::default()).await;
         OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok(result.unwrap()),
             requested_shard: None,
             keyspace_name: None,
@@ -2346,7 +2373,7 @@ mod tests {
         let metrics = refiller.metrics.clone();
 
         metrics.inc_total_connections();
-        refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+        refiller.handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         assert!(refiller.sharder.is_none());
 
         let new_shard_info = ShardInfo {
@@ -2380,7 +2407,7 @@ mod tests {
         ]));
 
         metrics.inc_total_connections();
-        refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+        refiller.handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
 
         assert_eq!(refiller.sharder.as_ref(), Some(&new_sharder));
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2410,7 +2437,8 @@ mod tests {
 
         for _ in 0..connection_count {
             metrics.inc_total_connections();
-            refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+            refiller
+                .handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         }
 
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2437,7 +2465,8 @@ mod tests {
 
         for _ in 0..2 {
             metrics.inc_total_connections();
-            refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+            refiller
+                .handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         }
 
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2445,7 +2474,7 @@ mod tests {
         assert_eq!(metrics.get_total_connections(), 2);
 
         metrics.inc_total_connections();
-        let event = unrequested_connection_event(&endpoint).await;
+        let event = unrequested_connection_event(&refiller, &endpoint).await;
         refiller
             .ready_connections
             .push(futures::future::ready(event).boxed());
@@ -2470,12 +2499,15 @@ mod tests {
     /// receive had the connection been opened by an advanced shard awareness attempt targeting
     /// `shard` with a source port computed using `sharder`.
     async fn shard_aware_attempt_result(
+        refiller: &PoolRefiller,
         endpoint: &UntranslatedEndpoint,
         shard: Shard,
         sharder: &Sharder,
     ) -> OpenedConnectionEvent {
         let result = open_connection(endpoint, None, &HostConnectionConfig::default()).await;
+        refiller.metrics.inc_total_connections();
         OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok(result.unwrap()),
             requested_shard: Some(RequestedShard {
                 shard,
@@ -2512,12 +2544,16 @@ mod tests {
         let mut refiller = refiller_aware_of(&sharder);
 
         // A connection that landed on the requested shard proves nothing about the network setup.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 0, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 0, &sharder).await,
+        );
         assert!(refiller.can_use_shard_aware_port());
 
         // A connection that landed elsewhere means that our source port did not reach the node
         // intact, so advanced shard awareness must be put on hold.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 1, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 1, &sharder).await,
+        );
         assert!(!refiller.can_use_shard_aware_port());
 
         // The refiller holds the connections, so drop it before the proxy stops serving them.
@@ -2548,25 +2584,26 @@ mod tests {
         // The pool still believes in the old topology, as do the attempts it started.
         let mut refiller = refiller_aware_of(&stale_sharder);
 
+        let first = shard_aware_attempt_result(&refiller, &endpoint, 1, &stale_sharder).await;
+        let second = shard_aware_attempt_result(&refiller, &endpoint, 1, &stale_sharder).await;
+
         // First attempt of the obsolete generation: the mismatch is explained by the reshard,
         // which the pool learns about from this very connection.
-        refiller.handle_ready_connection(
-            shard_aware_attempt_result(&endpoint, 1, &stale_sharder).await,
-        );
+        refiller.handle_ready_connection(first);
         assert_eq!(refiller.sharder.as_ref(), Some(&sharder));
         assert!(refiller.can_use_shard_aware_port());
 
         // Second attempt of the same generation: the pool has already adopted the new sharder,
         // but this attempt's source port still comes from the old one, so the mismatch is still
         // no evidence against advanced shard awareness.
-        refiller.handle_ready_connection(
-            shard_aware_attempt_result(&endpoint, 1, &stale_sharder).await,
-        );
+        refiller.handle_ready_connection(second);
         assert!(refiller.can_use_shard_aware_port());
 
         // An attempt whose source port was computed with the sharder the node actually uses is
         // evidence, though - and must block.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 1, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 1, &sharder).await,
+        );
         assert!(!refiller.can_use_shard_aware_port());
 
         drop(refiller);
@@ -2706,6 +2743,7 @@ mod tests {
                 .await
                 .unwrap();
             let evt = OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name: None,
@@ -2772,6 +2810,7 @@ mod tests {
         let capture = CapturedLogs::default();
         capturing_errors(&capture, || {
             refiller.handle_ready_connection(OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name: None,
