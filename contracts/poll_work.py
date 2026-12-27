@@ -72,7 +72,7 @@ REVIEW = {
     "check_schema_agreement_with_required_node": "de47a0605a7ab9da40215ae75fb79fcc23182370ed5589545a26b2735d2c0e7b",
     "read_node_schema_version": "07b4abbcbaa211ff0b42101069bcf2e001d9db7246113f9fcc10984169a11b95",
     "fetch_connection_schema_version": "b7bcb09bf2f8700a78dac0eebaa3a59ecce2b730b8a08b7520ac46341e14a736",
-    "cluster_keyspace": "6bb4992fec24df3b183dd29068a585886f1051d117d9ac6da55898a4c7b749d2",
+    "cluster_keyspace": "7fabc579b6fbc3bfbf10fdee39996462353cbff98efeb52d0fe0496047ee8a8f",
     "cluster_refresh": "baf7ca1cf61bb1797d2ee0dad0adf8ec7a61336f4c1ad852421db4fe1d6b0e25",
     "pools": "ffb1f6b33a8f046585476a11d82fd63be88178bdedd82b12374d462d7428b37b",
     "internal_query": "550b0f353d0ba8c9b3f47d5277224564ad95369221e55ea30ec5eab0f5d05345",

@@ -60,6 +60,7 @@
     "ConnectionPoolError": "Failed to find a node with working connection pool.",
     "AllAttemptsFailed": "Failed to prepare statement on every connection from the pool.",
     "PreparedStatementIdsMismatch": "Prepared statement id mismatch.",
+    "PreparedMetadataMismatch": "Successful preparations disagree about bind variables or partition key positions.",
     "SessionShutDown": "The session is shut down. It does not accept new requests."
   },
   "scylla::errors::SchemaAgreementError": {

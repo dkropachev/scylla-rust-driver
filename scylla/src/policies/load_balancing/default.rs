@@ -3649,6 +3649,7 @@ mod latency_awareness {
                 | RequestAttemptError::CqlErrorParseError(_)
                 | RequestAttemptError::BodyExtensionsParseError(_)
                 | RequestAttemptError::RepreparedIdChanged { .. }
+                | RequestAttemptError::RepreparedMetadataChanged
                 | RequestAttemptError::RepreparedIdMissingInBatch
                 | RequestAttemptError::UnexpectedResponse(_)
                 | RequestAttemptError::NonfinishedPagingState => true,

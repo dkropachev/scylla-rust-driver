@@ -168,6 +168,7 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
                     | RequestAttemptError::CqlErrorParseError(_)
                     | RequestAttemptError::UnexpectedResponse(_)
                     | RequestAttemptError::RepreparedIdChanged { .. }
+                    | RequestAttemptError::RepreparedMetadataChanged
                     | RequestAttemptError::RepreparedIdMissingInBatch
                     | RequestAttemptError::NonfinishedPagingState => false,
 
@@ -479,4 +480,10 @@ mod tests {
             now.checked_add(Duration::from_secs(10)).unwrap()
         )
     }
+}
+
+#[test]
+fn incompatible_reprepare_is_terminal() {
+    let failure = RequestError::LastAttemptError(RequestAttemptError::RepreparedMetadataChanged);
+    assert!(!can_be_ignored::<()>(&Err(failure)));
 }

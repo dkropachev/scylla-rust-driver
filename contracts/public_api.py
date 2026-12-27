@@ -28,7 +28,7 @@ PROGRESS = {
     "transport": "Required bytes or detected failure arrive. Pending writes and flushes progress or fail.",
     "attempts": "Finite plan, retry and speculation work. Reservation, allocation and queueing finish or fail. Each required attempt resolves or is cancelled.",
     "timeout": "On timed paths a representable deadline, serviced timer and cooperative polling can replace peer resolution within the timed region only.",
-    "cache": "Concurrent interference eventually permits lookup, eviction and insertion.",
+    "cache": "The publication mutex and shard locks receive service. Hash and map operations finish.",
     "pager": "Consumers and page producers receive service. Exhaustion requires a finite continuation chain.",
     "drain": "All previously admitted operations finish or drop.",
     "workers": "Signalled workers run and their cleanup finishes.",
