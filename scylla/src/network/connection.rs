@@ -2188,6 +2188,14 @@ impl Connection {
         self.router_handle.keepalive_hint.notify_one();
     }
 
+    /// The first error published by the router or its drop guard.
+    pub(super) fn closed_error(&self) -> Option<ConnectionError> {
+        self.router_handle
+            .streams
+            .closed_error()
+            .map(ConnectionError::BrokenConnection)
+    }
+
     /// Passes the tablet info carried by the response, if any, to the tablet
     /// updater, waiting for room if its channel is full.
     ///

@@ -158,6 +158,16 @@ enum PoolConnections {
     },
 }
 
+impl PoolConnections {
+    fn members(&self) -> impl Iterator<Item = &Arc<Connection>> {
+        let buckets = match self {
+            Self::NotSharded(conns) => std::slice::from_ref(conns),
+            Self::Sharded { connections, .. } => connections.as_slice(),
+        };
+        buckets.iter().flatten()
+    }
+}
+
 struct ConnectionVectorWrapper<'a>(&'a Vec<Arc<Connection>>);
 impl std::fmt::Debug for ConnectionVectorWrapper<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -285,8 +295,7 @@ impl NodeConnectionPool {
             MaybePoolConnections::Initializing => false,
             MaybePoolConnections::Broken(_) => false,
             MaybePoolConnections::Closed(_) => false,
-            // Here we use the assumption that _pool_connections is always non-empty.
-            MaybePoolConnections::Ready(_pool_connections) => true,
+            MaybePoolConnections::Ready(pool) => pool.members().any(|c| c.closed_error().is_none()),
         }
     }
 
@@ -355,9 +364,9 @@ impl NodeConnectionPool {
         shard: Shard,
     ) -> Result<Arc<Connection>, ConnectionPoolError> {
         trace!(shard = shard, "Selecting connection for shard");
-        self.with_connections(|pool_conns| match pool_conns {
+        self.with_live_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(conns) => {
-                Self::choose_random_connection_from_slice(conns).unwrap()
+                Self::choose_random_connection_from_slice(conns)
             }
             PoolConnections::Sharded {
                 connections,
@@ -378,10 +387,8 @@ impl NodeConnectionPool {
 
     pub(crate) fn random_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         trace!("Selecting random connection");
-        self.with_connections(|pool_conns| match pool_conns {
-            PoolConnections::NotSharded(conns) => {
-                Self::choose_random_connection_from_slice(conns).unwrap()
-            }
+        self.with_live_connections(|pool_conns| match pool_conns {
+            PoolConnections::NotSharded(conns) => Self::choose_random_connection_from_slice(conns),
             PoolConnections::Sharded {
                 sharder,
                 connections,
@@ -397,7 +404,7 @@ impl NodeConnectionPool {
         shard: u16,
         nr_shards: ShardCount,
         shard_conns: &[Vec<Arc<Connection>>],
-    ) -> Arc<Connection> {
+    ) -> Option<Arc<Connection>> {
         // Try getting the desired connection
         if let Some(conn) = shard_conns
             .get(shard as usize)
@@ -413,7 +420,7 @@ impl NodeConnectionPool {
             .and_then(|shard_conns| Self::choose_random_connection_from_slice(shard_conns))
         {
             trace!(shard = shard, "Found connection for the target shard");
-            return conn;
+            return Some(conn);
         }
 
         // If this fails try getting any other in random order
@@ -435,11 +442,11 @@ impl NodeConnectionPool {
                     shard = shard,
                     "Choosing connection for a different shard"
                 );
-                return conn;
+                return Some(conn);
             }
         }
 
-        unreachable!("could not find any connection in supposedly non-empty pool")
+        None
     }
 
     pub(crate) async fn use_keyspace(
@@ -478,12 +485,31 @@ impl NodeConnectionPool {
     pub(crate) fn get_working_connections(
         &self,
     ) -> Result<Vec<Arc<Connection>>, ConnectionPoolError> {
-        self.with_connections(|pool_conns| match pool_conns {
-            PoolConnections::NotSharded(conns) => conns.clone(),
-            PoolConnections::Sharded { connections, .. } => {
-                connections.iter().flatten().cloned().collect()
-            }
+        self.with_live_connections(|pool| {
+            let connections: Vec<_> = pool
+                .members()
+                .filter(|conn| conn.closed_error().is_none())
+                .cloned()
+                .collect();
+            (!connections.is_empty()).then_some(connections)
         })
+    }
+
+    // The router publishes its error before the refiller processes the disconnect.
+    // Keep the snapshot alive across selection. A selected member was open at the
+    // snapshot load, since a closed stream table never reopens. It may fail later.
+    fn with_live_connections<T>(
+        &self,
+        select: impl FnOnce(&PoolConnections) -> Option<T>,
+    ) -> Result<T, ConnectionPoolError> {
+        self.with_connections(|pool| {
+            select(pool).ok_or_else(|| ConnectionPoolError::Broken {
+                last_connection_error: pool
+                    .members()
+                    .find_map(|conn| conn.closed_error())
+                    .expect("a nonempty ready pool with no live connections has a router error"),
+            })
+        })?
     }
 
     fn choose_random_connection_from_slice(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
@@ -495,14 +521,17 @@ impl NodeConnectionPool {
             ),
             "Available"
         );
-        if v.is_empty() {
-            None
-        } else if v.len() == 1 {
-            Some(v[0].clone())
-        } else {
-            let idx = rand::rng().random_range(0..v.len());
-            Some(v[idx].clone())
-        }
+        let start = match v.len() {
+            0 => return None,
+            1 => 0,
+            n => rand::rng().random_range(0..n),
+        };
+        let (before, after) = v.split_at(start);
+        after
+            .iter()
+            .chain(before)
+            .find(|conn| conn.closed_error().is_none())
+            .cloned()
     }
 
     fn with_connections<T>(
@@ -999,6 +1028,17 @@ impl PoolRefiller {
                 }
             }
             Ok((connection, error_receiver)) => {
+                // A successful handshake or USE can race a router failure.
+                // A failed attempt must not replace the pool's sharder.
+                if let Some(err) = connection.closed_error() {
+                    self.metrics.dec_total_connections();
+                    self.had_error_since_last_refill = true;
+                    if !self.is_filling() && self.is_empty() {
+                        self.update_shared_conns(Some(err));
+                    }
+                    return;
+                }
+
                 // Before the connection can be put to the pool, we need
                 // to make sure that it uses appropriate keyspace
                 if let Some(keyspace) = &self.current_keyspace
