@@ -28,7 +28,7 @@ METHODS = {
     **{k: SESSION + k for k in (*OTHER, "enter_request", "unpaged_prepared_result", "do_query_iter",
                                 "do_query_single_page", "do_query_iter_without_values", "prepare_nongeneric",
                                 "prepare_on_all", "try_getting_tracing_info")},
-    **{"cache_" + k: CACHE + k for k in (*CACHED, "add_prepared_statement_owned")},
+    **{"cache_" + k: CACHE + k for k in (*CACHED, "add_prepared_statement_owned", "publish")},
     **{k: NAMES[k] for k in (*ENTRIES, "query_pages", "prepared_pages", "wire_batch")},
     **{k: ROLES[k] for k in ("query", "do_query_unpaged", "execute", "run_request", "wrapper", "fiber",
                              "prepare_raw", "execute_raw_with_consistency", "query_raw_with_consistency",
@@ -61,8 +61,8 @@ REVIEWED_BODIES = {
     "do_query_iter": "055650f448eaa31d6e50e5deb6e2546f746be6c8eaaf636463216c253463c7da",
     "do_query_single_page": "15b63c06651b562c25d63b15ac3d445662e572896419a87d6e78f13535b79879",
     "do_query_iter_without_values": "b6a50c00a24ae6c7ccb57cec0a646042d0bb3de96e6e6a8b237fed6e8917322c",
-    "prepare_nongeneric": "bd1a4b958692b35452a6623991cad3092757bba4f05014c0fc219e32353e14b1",
-    "prepare_on_all": "9ebe10b216daa35d925ded918d3240cde7fbac349d893b5ae2e6ca60b2fe145b",
+    "prepare_nongeneric": "f73c1d4c13697612af83e1c51fd0463114a2928d1bb5125b69295e21ce5017b9",
+    "prepare_on_all": "3c58076b5aa52475b7b7a9c2ec68c84992cb04a1f09d30876654b7e187b8fca2",
     "try_getting_tracing_info": "bc2f83e0134983f19f800cb99ad9a18870d4c22f492dc31a6a0b17617bbe0fd0",
     "cache_execute_unpaged": "5de5ca9b700b1dc12929d12107eb42e875f0146179fad9c9c59a60b9df0fed38",
     "cache_execute_iter": "a49c9f8a97885956ba5409ff5af86a3af015c5dfaad36cb3fabffbfcde28331c",
@@ -70,7 +70,8 @@ REVIEWED_BODIES = {
     "cache_batch": "ddfe3e93aae60bb67c0dd57c2a103d0f28e483168d05322b6890029b114da1e1",
     "cache_prepare_batch": "d172baf5762a566ee3cd552f70bf92b5980f43c7457e159c78ae7e44021b6467",
     "cache_add_prepared_statement": "4a77db4f2b462bc61e4073778d6c8d04c08894d7259fb851945e291ddb51e55e",
-    "cache_add_prepared_statement_owned": "f509e2f52aaf3473e186f068fd85f585f568c2fd5e31096687d26dc3c1029d7e",
+    "cache_add_prepared_statement_owned": "31c88fcb1ea768d7eb4dd24c93c15be411ad76bed606351a0840ce496873f882",
+    "cache_publish": "0d9d8b2c0cc26d011b8859220065599fe715bd82ff6a3f35c17ef927e357d7c7",
     "bind": "dc42eaf928d3ce7675fd7564cb8baa548002a2a857ba950b1580537d946603e0",
     "convert": "5b0b36391aab724f8d8c7c73026ba6b33a2772b2defafb8270b22961645768c7",
     "batch_result": "32ed8e15c31379217210c91f59fe7225d8955b3fcf9c23ee73af67348ac9a748",
@@ -135,7 +136,7 @@ FLOWS = {
     "await_schema_agreement": ("enter_request await_schema_agreement_with_required_node",),
     "check_schema_agreement": ("enter_request check_schema_agreement_with_required_node",),
     "cache_add_prepared_statement": ("cache_add_prepared_statement_owned",),
-    "cache_add_prepared_statement_owned": ("", "prepare"),
+    "cache_add_prepared_statement_owned": ("", "prepare cache_publish"),
     "cache_execute_unpaged": ("cache_add_prepared_statement_owned execute_unpaged",),
     "cache_execute_single_page": ("cache_add_prepared_statement_owned execute_single_page",),
     "cache_execute_iter": ("cache_add_prepared_statement_owned execute_iter",),
@@ -147,7 +148,6 @@ RECURS = {
     "prepare_on_all": ("std::iter::Iterator::next", "joined replies"),
     "read_node_schema_version": ("std::iter::Iterator::next", "snapshot connections"),
     "get_tracing_info": ("std::iter::Iterator::next", "trace fetch range"),
-    "cache_add_prepared_statement_owned": ("dashmap::DashMap::<K, V, S>::len", "cache interference"),
 }
 
 
@@ -414,6 +414,6 @@ def inspect_completion(bundle, inventory):
         frame = _frame(role, units[role.split(".")[0]])
         paths[role] = _paths(role, frame, units)
     synchronous = {name: _segments(_graph(units[name]["effects"]["blocks"]))
-                   for name in ("bind", "convert", "batch_result", "process")}
+                   for name in ("bind", "convert", "batch_result", "process", "cache_publish")}
     return sources, dict(results=results, outer=outer, frames=paths, synchronous=synchronous,
                          routes=_expand(paths))

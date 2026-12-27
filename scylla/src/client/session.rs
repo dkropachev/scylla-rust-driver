@@ -2133,11 +2133,13 @@ impl Session {
             let mut connections_to_nodes = cluster_state.iter_working_connections_to_nodes()?;
             let on_all_nodes_result =
                 Self::prepare_on_all(statement, &cluster_state, &mut connections_to_nodes).await;
-            if let Ok(prepared) = on_all_nodes_result {
-                // We succeeded in preparing the statement on at least one node. We're done.
-                // Other nodes could have failed to prepare the statement, but this will be handled
-                // as `DbError::Unprepared` upon execution, followed by a repreparation attempt.
-                return Ok(prepared);
+            // Fall back to every shard only if no preparation succeeded.
+            // Retrying a disagreement could hide incompatible metadata.
+            if !matches!(
+                on_all_nodes_result,
+                Err(PrepareError::AllAttemptsFailed { .. })
+            ) {
+                return on_all_nodes_result;
             }
         }
 
@@ -2187,7 +2189,7 @@ impl Session {
             .map_err(|first_attempt| PrepareError::AllAttemptsFailed { first_attempt })?
             .into_prepared_statement();
 
-        // Validate prepared ids equality.
+        // A single handle must work on every successful target.
         for another_raw_prepared in raw_prepared_statements_results_iter.flatten() {
             if prepared.get_id() != another_raw_prepared.get_id() {
                 tracing::error!(
@@ -2197,6 +2199,10 @@ impl Session {
                     another_raw_prepared.get_id()
                 );
                 return Err(PrepareError::PreparedStatementIdsMismatch);
+            }
+
+            if !another_raw_prepared.matches_bindings(&prepared) {
+                return Err(PrepareError::PreparedMetadataMismatch);
             }
 
             // Collect all tracing ids from prepare() queries in the final result
@@ -2780,6 +2786,10 @@ impl Session {
         self.keyspace_name.load_full()
     }
 
+    pub(crate) fn keyspace_epoch(&self) -> Arc<()> {
+        self.cluster.keyspace_epoch.load_full()
+    }
+
     /// Returns the identifier of this session.
     ///
     /// Every connection the session opens reports this value to the cluster
@@ -2963,6 +2973,7 @@ impl Session {
                 | RequestAttemptError::CqlRequestSerialization(_)
                 | RequestAttemptError::UnexpectedResponse(_)
                 | RequestAttemptError::RepreparedIdChanged { .. }
+                | RequestAttemptError::RepreparedMetadataChanged
                 | RequestAttemptError::RepreparedIdMissingInBatch
                 | RequestAttemptError::NonfinishedPagingState => ControlFlow::Break(()),
 
@@ -3034,6 +3045,7 @@ impl Session {
                 }
                 PrepareError::RequestTimeout(_)
                 | PrepareError::PreparedStatementIdsMismatch
+                | PrepareError::PreparedMetadataMismatch
                 | PrepareError::SessionShutDown(_) => ControlFlow::Break(()),
             },
         }

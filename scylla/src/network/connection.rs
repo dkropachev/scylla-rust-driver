@@ -848,9 +848,19 @@ impl Connection {
             });
         }
 
+        // The statement ID need not include the schema. Reusing bytes
+        // serialized before a type or marker change can silently misbind.
+        if !raw_prepared.matches_bindings(previous_prepared) {
+            return Err(RequestAttemptError::RepreparedMetadataChanged);
+        }
+
         let response = raw_prepared.into_response();
 
         if response.result_metadata.id().is_none() {
+            // Without metadata IDs the server cannot correct stale cached
+            // columns on the retry. Replace even with empty metadata so the
+            // retry requests fresh columns when PREPARE supplies none.
+            previous_prepared.update_current_result_metadata(Arc::new(response.result_metadata));
             return Ok(());
         }
 
@@ -1321,8 +1331,11 @@ impl Connection {
                 else {
                     return Ok(query_response);
                 };
-                // Preserve the server error after one retry or when the shared budget runs out.
-                if reprepared || !args.attempts.admit() {
+                // An unrelated ID cannot authorize replay of this statement.
+                if statement_id != prepared_statement.get_id()
+                    || reprepared
+                    || !args.attempts.admit()
+                {
                     return Ok(query_response);
                 }
                 debug!(

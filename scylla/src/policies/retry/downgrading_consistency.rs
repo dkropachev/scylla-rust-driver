@@ -252,6 +252,7 @@ impl RetrySession for DowngradingConsistencyRetrySession {
             | RequestAttemptError::CqlResultParseError(_)
             | RequestAttemptError::NonfinishedPagingState
             | RequestAttemptError::RepreparedIdChanged { .. }
+            | RequestAttemptError::RepreparedMetadataChanged
             | RequestAttemptError::RepreparedIdMissingInBatch
             | RequestAttemptError::SerializationError(_)
             | RequestAttemptError::UnexpectedResponse(_) => RetryDecision::DontRetry,
@@ -398,6 +399,10 @@ mod tests {
                 );
             }
 
+            downgrading_consistency_policy_assert_never_retries(
+                RequestAttemptError::RepreparedMetadataChanged,
+                cl,
+            );
             downgrading_consistency_policy_assert_never_retries(
                 RequestAttemptError::RepreparedIdMissingInBatch,
                 cl,

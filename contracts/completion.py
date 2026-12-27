@@ -27,7 +27,7 @@ SERVICE = {
     "wake": "Wake delivery survives Pending and registration races, including cooperative checkpoints.",
     "clock": "Each required deadline or sleep is representable and eventually reached.",
     "timer": "Tokio services elapsed timers and allows observation despite cooperative budget limits.",
-    "cache": "DashMap operations finish. Interference eventually permits eviction below positive capacity.",
+    "cache": "The publication mutex and shard locks receive service. Hashing and finite map operations finish normally.",
     "workers": "For an unguarded USE or refresh, the worker accepts the message and answers or closes. "
                "This includes progress of any required fanout, control queries and pool activity.",
     "reserve": "Older permit owners publish or release. The FIFO receiver gets service or closes.",
@@ -89,6 +89,8 @@ def _sequence(name, path, mode):
             stage = "admit" if "admit" not in steps else "readmit"
         elif op == "prepare_raw":
             stage = "prepare"
+        elif op == "cache_publish":
+            stage = "publish"
         elif op == "wrapper":
             stage = "runner"
         elif op == "internal_query":
@@ -115,8 +117,6 @@ def _sequence(name, path, mode):
             steps.append(stage)
     if name == "get_tracing_info":
         steps.append("trace-delay")
-    if "prepare" in steps and name.startswith("cache_"):
-        steps.insert(steps.index("prepare") + 1, "evict")
     # Guard the full operation or just that specific awaited child.
     if mode == "direct" and "runner" in steps:
         steps[steps.index("runner")] = "attempts"
@@ -124,7 +124,7 @@ def _sequence(name, path, mode):
 
 
 OWNER = {
-    "cache": "cache_add_prepared_statement_owned", "evict": "cache_add_prepared_statement_owned",
+    "cache": "cache_add_prepared_statement_owned", "publish": "cache_publish",
     "admit": "admit", "readmit": "admit", "prepare": "prepare_raw", "version": "internal_query",
     "runner": "wrapper", "attempts": "fiber", "keyspace": "cluster_keyspace", "metadata": "cluster_refresh",
     "first-page": "process", "agreement": "await_schema_agreement_with_required_node",
@@ -250,7 +250,7 @@ def compose(evidence, mode):
         if stage in ("admit", "readmit"):
             add(stage, "closed-before-token", "failed", "admit")
             add(stage, "closed-after-token", "failed", "admit")
-        elif stage in ("cache", "evict"):
+        elif stage in ("cache", "publish"):
             _wait(graph, stage, "cache", "cache-starved")
         elif stage in ("bind", "batch_result", "first-page", "conversion", "finished", "unpaged_prepared_result"):
             _wait(graph, stage, "callbacks", "blocked-" + stage)

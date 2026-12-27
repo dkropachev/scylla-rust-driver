@@ -465,3 +465,182 @@ async fn test_caching_session_statement_cache() {
         Err(err) => panic!("{}", err),
     }
 }
+
+/// Every target must observe the table selected at preparation, even when
+/// publication of an older miss races the completion of USE.
+#[tokio::test]
+async fn prepared_cache_identity_across_keyspaces_and_targets() {
+    setup_tracing();
+    let result = test_with_3_node_cluster(
+        scylla_proxy::ShardAwareness::QueryNode,
+        async move |uris, translation, mut proxy| {
+            let session = SessionBuilder::new()
+                .known_node(uris[0].as_str())
+                .address_translator(Arc::new(translation))
+                .build()
+                .await
+                .unwrap();
+            wait_until_all_shards_are_connected(&session).await;
+            check_cache_identity(session, &mut proxy).await;
+            proxy
+        },
+    )
+    .await;
+    match result {
+        Ok(()) | Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(err) => panic!("{err}"),
+    }
+}
+
+async fn check_cache_identity(
+    session: scylla::client::session::Session,
+    proxy: &mut scylla_proxy::RunningProxy,
+) {
+    use scylla::statement::Statement;
+    use scylla_proxy::{ResponseOpcode, ResponseReaction, ResponseRule};
+
+    let spaces = [unique_keyspace_name(), unique_keyspace_name()];
+    for (i, ks) in spaces.iter().enumerate() {
+        session.ddl(format!(
+            "CREATE KEYSPACE {ks} WITH REPLICATION = {{'class': 'NetworkTopologyStrategy', 'replication_factor': 1}}"
+        )).await.unwrap();
+        session
+            .ddl(format!(
+                "CREATE TABLE {ks}.tab (a int, b int, payload int, PRIMARY KEY (a,b))"
+            ))
+            .await
+            .unwrap();
+        session
+            .query_unpaged(
+                format!("INSERT INTO {ks}.tab (a,b,payload) VALUES (1,2,{i})"),
+                (),
+            )
+            .await
+            .unwrap();
+    }
+    session.use_keyspace(&spaces[0], false).await.unwrap();
+    let cache: CachingSession = CachingSession::from(session, 1);
+    let session = cache.get_session();
+    let state = session.get_cluster_state();
+    let nodes = state.get_nodes_info();
+    assert!(nodes.len() >= 2);
+    let select = "SELECT payload FROM tab WHERE b = ? AND a = ?";
+    let qualified = format!(
+        "SELECT payload FROM {}.tab WHERE b = ? AND a = ?",
+        spaces[0]
+    );
+    let read = async |query: &str, expected: i32| {
+        for node in nodes.iter().take(2) {
+            let mut statement = Statement::new(query);
+            statement.set_load_balancing_policy(Some(SingleTargetLoadBalancingPolicy::new(
+                NodeIdentifier::Node(Arc::clone(node)),
+                None,
+            )));
+            let result = cache
+                .execute_unpaged(statement, (2_i32, 1_i32))
+                .await
+                .unwrap();
+            assert_eq!(result.request_coordinator().node().host_id, node.host_id);
+            assert_eq!(
+                result
+                    .into_rows_result()
+                    .unwrap()
+                    .single_row::<(i32,)>()
+                    .unwrap(),
+                (expected,)
+            );
+        }
+    };
+
+    read(select, 0).await;
+    read(&qualified, 0).await;
+    let held = cache
+        .add_prepared_statement(&Statement::new(select))
+        .await
+        .unwrap();
+    assert!(held.clone().bind(&()).is_err());
+    assert!(held.clone().bind(&(1,)).is_err());
+    assert!(held.clone().bind(&("2", 1)).is_err());
+
+    session.use_keyspace(&spaces[1], false).await.unwrap();
+    read(select, 1).await;
+    read(&qualified, 0).await;
+
+    // Delay publication in the driver, not preparation at the server. A USE
+    // racing PREPARE on the wire can change the server's statement mapping.
+    // Observe a PREPARED result for the old space from each target before
+    // switching. The caller still cannot publish until we poll it again.
+    let mut responses = Vec::new();
+    for node in &mut proxy.running_nodes {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let prepared = Condition::ResponseOpcode(ResponseOpcode::Result)
+            .and(Condition::not(Condition::ConnectionRegisteredAnyEvent))
+            .and(Condition::BodyContainsCaseSensitive(
+                spaces[1].as_bytes().into(),
+            ));
+        node.change_response_rules(Some(vec![ResponseRule(
+            prepared,
+            ResponseReaction::noop().with_feedback_when_performed(tx),
+        )]));
+        responses.push(rx);
+    }
+    let delayed = Statement::new(format!("{select} "));
+    let mut miss = std::pin::pin!(cache.add_prepared_statement(&delayed));
+    assert!(futures::poll!(&mut miss).is_pending());
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        for mut rx in responses {
+            let (reply, _) = rx.recv().await.expect("proxy stopped before PREPARED");
+            assert!(
+                reply.body.starts_with(&4_i32.to_be_bytes()),
+                "expected PREPARED"
+            );
+        }
+    })
+    .await
+    .expect("missing PREPARED response before USE");
+    for node in &mut proxy.running_nodes {
+        node.change_response_rules(None);
+    }
+    session.use_keyspace(&spaces[0], false).await.unwrap();
+    let old = miss.await.unwrap();
+    assert_eq!(old.get_keyspace_name(), Some(spaces[1].as_str()));
+    read(&delayed.contents, 0).await;
+
+    // Two lookups start before either can publish. Keep a bound handle
+    // alive across two different insertions and use it after eviction.
+    let bound = held.bind(&(2, 1)).unwrap();
+    let (one, two) = tokio::join!(
+        cache.execute_unpaged("SELECT a FROM tab", ()),
+        cache.execute_unpaged("SELECT b FROM tab", ())
+    );
+    assert_eq!(
+        one.unwrap()
+            .into_rows_result()
+            .unwrap()
+            .single_row::<(i32,)>()
+            .unwrap(),
+        (1,)
+    );
+    assert_eq!(
+        two.unwrap()
+            .into_rows_result()
+            .unwrap()
+            .single_row::<(i32,)>()
+            .unwrap(),
+        (2,)
+    );
+    assert_eq!(
+        session
+            .execute_bound_unpaged(&bound)
+            .await
+            .unwrap()
+            .into_rows_result()
+            .unwrap()
+            .single_row::<(i32,)>()
+            .unwrap(),
+        (0,)
+    );
+    for ks in spaces {
+        session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
+    }
+}
