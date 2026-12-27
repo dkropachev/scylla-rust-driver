@@ -880,6 +880,27 @@ impl Connection {
         Ok(())
     }
 
+    // While a provider is running there can be no pending wire request
+    // to observe a lost connection. Keep the router failure subscribed
+    // through the final callback, and return the receiver to the caller
+    // on success. Dropping the losing future cancels its pending work.
+    async fn authenticate_while_live(
+        &mut self,
+        authenticate: &Authenticate,
+        failure: &mut ErrorReceiver,
+    ) -> Result<(), ConnectionError> {
+        use futures::future::{Either, select};
+
+        let exchange = std::pin::pin!(self.perform_authenticate(authenticate));
+        match select(failure, exchange).await {
+            Either::Left((Ok(error), _)) => Err(error),
+            Either::Left((Err(_), _)) => Err(ConnectionError::BrokenConnection(
+                BrokenConnectionErrorKind::ChannelError.into(),
+            )),
+            Either::Right((result, _)) => result.map_err(ConnectionError::from),
+        }
+    }
+
     async fn perform_authenticate(
         &mut self,
         authenticate: &Authenticate,
@@ -2274,7 +2295,7 @@ pub(crate) async fn open_connection(
     let addr = maybe_translated_addr(endpoint, config.address_translator.as_deref()).await?;
 
     /* Setup connection on TCP level and prepare for sending/receiving CQL frames. */
-    let (mut connection, error_receiver) =
+    let (mut connection, mut error_receiver) =
         Connection::new(addr, source_port, config.clone()).await?;
 
     /* Perform OPTIONS/SUPPORTED/STARTUP handshake. */
@@ -2417,7 +2438,9 @@ pub(crate) async fn open_connection(
     match startup_result {
         NonErrorStartupResponse::Ready => {}
         NonErrorStartupResponse::Authenticate(authenticate) => {
-            connection.perform_authenticate(&authenticate).await?;
+            connection
+                .authenticate_while_live(&authenticate, &mut error_receiver)
+                .await?;
         }
     }
 
