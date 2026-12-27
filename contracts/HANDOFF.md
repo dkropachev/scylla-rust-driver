@@ -386,6 +386,12 @@ their owner, including private owners without a public witness.
   caller panic **after** the guard is returned and before first poll.
   The captured resource must drop exactly once without polling the task.
 
+Four compiler-generated async closures retain exceptional edges without
+frame layout credit. They occur in `Request::run_request_no_side_effects`,
+`Session::query`, `resolve_contact_points` and `resolve_contact_points_inner`.
+The checker follows both repeat-poll assertion edges. Their reachability
+under the caller's polling contract remains open.
+
 Both kernels check the destruction reductions and the wake model. The
 compiler, graph interpreter and binding to the model are trusted.
 [Controls](test_exit_evidence.py) remove a peer wake, duplicate a field
