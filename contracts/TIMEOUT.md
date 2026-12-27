@@ -1,6 +1,7 @@
 # Unpaged request deadlines
 
-The observation starts when the live caller reaches
+This is the inner timer. The optional [session limits](EXECUTION_LIMITS.md)
+cover a larger interval. The observation here starts when the live caller reaches
 `Request::run_request_no_side_effects` and ends with its returned
 `Result`. The selected paths are `Session::query_unpaged` and
 `Session::execute_unpaged` in the ordinary scylla build. Admission,

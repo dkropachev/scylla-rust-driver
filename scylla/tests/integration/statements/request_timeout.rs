@@ -141,3 +141,91 @@ async fn test_request_timeout() {
         Err(err) => panic!("{}", err),
     }
 }
+
+#[tokio::test]
+async fn session_limits_cover_preparation_and_repeated_unprepared_batches() {
+    use scylla::client::session::ExecutionLimits;
+    use scylla::errors::{DbError, PrepareError, RequestAttemptError};
+
+    setup_tracing();
+    let result = test_with_3_node_cluster(
+        scylla_proxy::ShardAwareness::QueryNode,
+        async move |addresses, translation, mut proxy| {
+            let builder = || {
+                SessionBuilder::new()
+                    .known_node(addresses[0].as_str())
+                    .address_translator(Arc::new(translation.clone()))
+            };
+            let ordinary = builder().build().await.unwrap();
+            let duration = Duration::from_secs(1);
+            let limited = builder()
+                .execution_limits(ExecutionLimits {
+                    max_request_duration: Some(duration),
+                    max_retries: Some(1),
+                    orphan_lifetime: Some(Duration::from_secs(5)),
+                })
+                .build()
+                .await
+                .unwrap();
+
+            let query = "SELECT host_id FROM system.local WHERE key='local'";
+            ordinary.query_unpaged(query, &[]).await.unwrap();
+            let prepared = limited.prepare(query).await.unwrap();
+
+            // The proxy answers every BATCH before it sees a database. PREPARE
+            // still goes through to the cluster to exercise real repreparation.
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let statement_id = prepared.get_id().clone();
+            for node in &mut proxy.running_nodes {
+                node.change_request_rules(Some(vec![RequestRule(
+                    Condition::RequestOpcode(RequestOpcode::Batch),
+                    RequestReaction::forge_with_error(DbError::Unprepared {
+                        statement_id: statement_id.clone(),
+                    })
+                    .with_feedback_when_performed(tx.clone()),
+                )]));
+            }
+            let mut batch = Batch::default();
+            batch.append_statement(prepared);
+            assert_matches!(
+                limited.batch(&batch, ((),)).await,
+                Err(ExecutionError::LastAttemptError(RequestAttemptError::DbError(
+                    DbError::Unprepared { .. }, _
+                )))
+            );
+            for _ in 0..2 {
+                rx.try_recv().unwrap();
+            }
+            assert!(rx.try_recv().is_err());
+
+            // Standalone PREPARE has no execution-profile runner timeout.
+            // A longer statement timeout cannot disable the outer clock.
+            for node in &mut proxy.running_nodes {
+                node.change_request_rules(Some(vec![RequestRule(
+                    Condition::any([
+                        Condition::RequestOpcode(RequestOpcode::Prepare),
+                        Condition::RequestOpcode(RequestOpcode::Query),
+                    ])
+                    .and(Condition::not(Condition::ConnectionRegisteredAnyEvent)),
+                    RequestReaction::drop_frame(),
+                )]));
+            }
+            let mut statement = Statement::new(query);
+            statement.set_request_timeout(Some(duration * 20));
+            assert_matches!(
+                tokio::time::timeout(duration * 10, limited.prepare(statement.clone())).await.unwrap(),
+                Err(PrepareError::RequestTimeout(d)) if d == duration
+            );
+            assert_matches!(
+                tokio::time::timeout(duration * 10, limited.query_unpaged(statement, &[])).await.unwrap(),
+                Err(ExecutionError::RequestTimeout(d)) if d == duration
+            );
+            proxy
+        },
+    )
+    .await;
+    match result {
+        Ok(()) | Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(error) => panic!("{error}"),
+    }
+}
