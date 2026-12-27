@@ -8,6 +8,8 @@ use futures::poll;
 use std::sync::atomic::Ordering::Relaxed;
 use std::task::{Context, Waker};
 
+static NO_COMPRESSION: std::sync::OnceLock<crate::client::Compression> = std::sync::OnceLock::new();
+
 fn waiting(streams: &StreamSlots) -> (i16, ResponseFuture<'_>) {
     let (sender, mut receiver) = mpsc::channel(1);
     let request = SerializedRequest::make(&Options, None, false).unwrap();
@@ -41,7 +43,7 @@ async fn fragmented_and_coalesced_frames_resolve_only_the_wire_id() {
     let (d, cancelled) = waiting(&streams);
     drop(cancelled);
     let (mut peer, input) = tokio::io::duplex(1024);
-    let mut reader = std::pin::pin!(Connection::reader(input, &streams, None, None));
+    let mut reader = std::pin::pin!(Connection::reader(input, &streams, None, &NO_COMPRESSION));
     let frame_b = frame(b, ResponseOpcode::Result, b"chunked");
     for byte in &frame_b[..frame_b.len() - 1] {
         peer.write_all(&[*byte]).await.unwrap();
@@ -84,7 +86,12 @@ async fn full_event_queue_stalls_dispatch_until_dequeue_or_close() {
         let (id, mut waiter) = waiting(&streams);
         let (tx, mut rx) = mpsc::channel(1);
         let (mut peer, input) = tokio::io::duplex(1024);
-        let mut reader = std::pin::pin!(Connection::reader(input, &streams, Some(tx), None));
+        let mut reader = std::pin::pin!(Connection::reader(
+            input,
+            &streams,
+            Some(tx),
+            &NO_COMPRESSION
+        ));
         let mut batch = frame(-1, ResponseOpcode::Event, STATUS).repeat(2);
         batch.extend(frame(id, ResponseOpcode::Result, VOID));
         peer.write_all(&batch).await.unwrap();
@@ -146,6 +153,7 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: std::sync::OnceLock::new(),
         });
         let guard = RouterGuard {
             router_handle: handle.clone(),
@@ -158,7 +166,6 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             keepalive_timeout: None,
             orphan_lifetime: None,
             event_sender: Some(tx),
-            compression: None,
         };
         let (id, mut delivered) = waiting(&handle.streams);
         let delivered_wakes = register(&mut delivered);
@@ -247,7 +254,7 @@ async fn response_racing_shutdown_has_one_winner() {
             streams.fail_all(&BrokenConnectionErrorKind::ChannelError.into());
         });
         barrier.wait();
-        Connection::reader(wire.as_slice(), &streams, None, None)
+        Connection::reader(wire.as_slice(), &streams, None, &NO_COMPRESSION)
             .now_or_never()
             .unwrap()
             .unwrap_err()
@@ -292,7 +299,7 @@ async fn body_read_error_does_not_publish_partial_bytes() {
     let (id, mut waiter) = waiting(&streams);
     let wire = frame(id, ResponseOpcode::Result, VOID);
     let input = wire[..11].chain(Reset);
-    let error = Connection::reader(input, &streams, None, None)
+    let error = Connection::reader(input, &streams, None, &NO_COMPRESSION)
         .now_or_never()
         .unwrap()
         .unwrap_err();

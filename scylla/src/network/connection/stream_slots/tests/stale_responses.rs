@@ -10,6 +10,8 @@ use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
+static NO_COMPRESSION: std::sync::OnceLock<crate::client::Compression> = std::sync::OnceLock::new();
+
 // v4 SUPPORTED, stream 0, one CQL_VERSION entry with one string value.
 const SUPPORTED: &[u8] = b"\x84\0\0\0\x06\0\0\0\x18\0\x01\0\x0bCQL_VERSION\0\x01\0\x053.0.0";
 
@@ -23,7 +25,7 @@ impl<'a> Peer<'a> {
         let (wire, rx) = tokio::io::duplex(SUPPORTED.len());
         Self {
             wire,
-            reader: Box::pin(Connection::reader(rx, streams, None, None)),
+            reader: Box::pin(Connection::reader(rx, streams, None, &NO_COMPRESSION)),
         }
     }
 
