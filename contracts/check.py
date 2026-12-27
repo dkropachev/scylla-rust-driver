@@ -90,7 +90,8 @@ def save_summary(root, summary):
         f"Verifier `{summary['verifier_revision']}`  ",
         f"Scope `{summary['scope']}`  ",
         summary["guarantee"], "",
-        f"Overall result **{'passed' if summary['passed'] else 'incomplete or failed'}**",
+        f"Selected checks **{'passed' if summary['passed'] else 'incomplete or failed'}**. "
+        "Whole-driver verification remains **unproved**.",
         f"Elapsed time {summary.get('wall_seconds', 'pending')} seconds. "
         f"Budget {summary.get('budget_seconds') or 'unset'}. Over budget {summary.get('over_budget', 'pending')}.",
         "", "## Safety cases", "",
@@ -302,7 +303,7 @@ def main():
     coverage = backlog(root / "inventory")
     write(root / "inventory/backlog.json", coverage)
     summary = {
-        "scope": args.scope, "source_revision": coverage["source_revision"],
+        "scope": args.scope, "source_revision": coverage["source_revision"], "whole_driver": "unproved",
         "verifier_revision": revision,
         "budget_seconds": args.budget_seconds, "remaining_suites": list(SUITES),
         "guarantee": ("Selected source contracts and Rattle correspondence. Live control flow is conditional on runtime premises."
