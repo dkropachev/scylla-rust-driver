@@ -288,3 +288,39 @@ A same-target retry uses another connection and the same value and token.
 The test observes a new pool member, checks that the next page resets
 consistency, then holds a request while shutdown starts. It tests both
 dropping the stream and forcing transport failure through the live stream.
+
+## Timeout and retry callbacks
+
+For [#265](https://github.com/dkropachev/cpp-contracts/issues/265), inspect
+`profiles[].callbacks` in the summary and `callback` in each selected
+ledger row. [The adapter](callback_targets.py) preserves individual calls
+behind a shared boundary ID, including receiver and substitutions.
+Closure rows keep capture order, ownership, observed borrows and direct
+writes. Missing provenance and unknown providers remain open.
+
+Both kernels replay [four conditional laws](CallbackTargets.antt) per
+profile. The general transfer rule requires membership of the actual
+target and proofs for every candidate and external implementation. Each
+observation records these outstanding premises. No list of local overrides
+establishes a closed receiver set.
+
+* At `ExecutionLimits::run`, check the registered argument against all
+  observed callers. Follow it through the timer frame into the expiry
+  closure alongside the selected duration. On invocation the closure
+  calls the pointer once. It wraps a normal result in `Err`, propagates
+  an unwind and cannot return from a stalled call. The five reviewed
+  targets preserve the duration in the expected nested error. This uses
+  initialized captures, valid shared borrows, the specified behavior of
+  `unwrap_or_else` and ordinary compiler coercions and closure shims.
+  Timer service, cancellation and the whole coroutine remain separate.
+* In the speculative fiber, dispatch to the checked fallthrough override
+  on a valid exclusive receiver returns `DontRetry` without changing
+  policy state. [Other providers](EXTENSIONS.md) still owe independent
+  implementation laws. The scripted disconnect exercises a custom retry
+  policy. Its runtime behavior supplies no general proof.
+
+Each law has a rejected mutation. [Source controls](test_callback_targets.py)
+also add a registration, substitute an unchecked pointer, change a captured
+field, select another override and change the retry decision. Run the
+handoff and stable paging commands above to reproduce the checks. Any
+remaining gap keeps the operation open.
