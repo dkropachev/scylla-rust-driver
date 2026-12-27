@@ -1,8 +1,10 @@
 # Stream ownership and wake delivery in the dev object
 
 The stream checker follows one successful submission on the first candidate,
-stream zero. A caller with an immediate permit either keeps the reservation
-in a suspended response future or consumes it exactly once. Cancellation
+stream zero. The first relaxed sample is zero. The winning operation
+observes a clear low bit, with arbitrary other bits. A caller with an
+immediate permit either keeps the reservation in a suspended response
+future or consumes it exactly once. Cancellation
 racing publication must preserve the reservation until reuse is safe. A
 resolved live registration must still make progress if the machine and the
 executor meet their service obligations.
@@ -48,7 +50,9 @@ panics. Cleanup must terminate without a second panic. The guarantee
 concerns invocation count. It gives no resource recovery guarantee for
 a panicking destructor.
 
-The winning bitmap operation executes a locked compare-exchange retry
+The checker follows the slice bounds and iterator moves to the first
+bitmap word. Both allocation and release use the same aligned representative
+base address. The winning operation executes a locked compare-exchange retry
 loop. The checker follows both exits of an attempt, including the new
 comparison value after failure. Each failed attempt spends an intervening
 word change. A finite number of changes per operation and worker CPU

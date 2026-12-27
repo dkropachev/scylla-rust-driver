@@ -9,7 +9,7 @@ import unittest
 from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification import events, trace, transfer
 from scalar_preservation import ROOT, TOOLS
-from stream_machine import ERROR, NAMES, PENDING, Stream, WAITING
+from stream_machine import ERROR, FREE, NAMES, PENDING, Stream, WAITING
 
 
 class ProductionStream(unittest.TestCase):
@@ -60,6 +60,12 @@ class ProductionStream(unittest.TestCase):
         facts = deepcopy(self.spec["facts"])
         facts["orders"].append(dict(first_fence="left", left_observes=False, right_observes=False, first_lock=None))
         self.reject(facts, "permitted6")
+
+    def test_wrong_bitmap_slice(self):
+        # Read the slice length from the segment array instead.
+        s = self.stream("allocate", "488b38488b7008", "488b38488b7010")
+        with self.assertRaisesRegex(ValueError, "different bitmap slice"):
+            s.slot("allocate", FREE)
 
     def test_bypassed_barrier(self):
         records = deepcopy(self.spec["records"])
