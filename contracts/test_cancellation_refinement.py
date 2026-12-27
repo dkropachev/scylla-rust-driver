@@ -66,7 +66,13 @@ def _mutations(inventory, units):
         block, = [b for b in outer["drop_blocks"] if b.get("variant") == 4 and b["kind"] == "drop"]
         block["ownership"]["term"]["drop"][1] = 3
 
-    for role, change in (("drop", skip_insert), ("drop", drop_clear), ("resolve", release_twice),
+    def leak_access(receipt):
+        frame, = receipt["coroutines"]
+        drop, = [b for b in frame["drop_blocks"] if b["kind"] == "drop" and not b["cleanup"]
+                 and b["drop_type"] == "tokio::sync::OwnedSemaphorePermit"]
+        drop["drop_type"] = "other"
+
+    for role, change in (("ordered_send", leak_access), ("drop", skip_insert), ("drop", drop_clear), ("resolve", release_twice),
                          ("resolve", wrong_id), ("insert", wrong_key), ("remove", wrong_time),
                          ("send", wrong_drop)):
         _reject(inventory, units, role, change)

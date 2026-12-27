@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌≤◌, ◌<◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌≤◌, ◌<◌
 from native.Bool use eqb
 from std.Bool use Bool, true, false, cond, ◌&&◌, ◌||◌, false≢true
 from std.Path use ◌≡◌, refl, subst, ap, ap₂, sym, ◌∙◌
@@ -321,3 +321,49 @@ member missing (prepared id xs) = pick id missing (lookup missing xs) (member mi
 pub wrong_member : (lookup 2 (prepared 1 (text (prepared 2 end))) ≡ saved 2 zero) ×
   (lookup 3 (prepared 1 (text (prepared 2 end))) ≡ vacant)
 wrong_member = (refl,refl)
+
+-- One open connection. The indices count free capacity, admitted local
+-- prepares, submitted prepares without a reply, and granted USE operations.
+-- Keep each USE from admission through reply or a pre-submission drop.
+-- A submitted caller disappearing does not retire a stream. Closing the
+-- connection terminates this history. Replacement starts a fresh one.
+pub data Keyspace : ℕ → ℕ → ℕ → ℕ → Type 0 where
+  opened : Keyspace 32769 zero zero zero
+  preparing : {f a p u : ℕ} → Keyspace (suc f) a p u → Keyspace f (suc a) p u
+  unsent : {f a p u : ℕ} → Keyspace f (suc a) p u → Keyspace (suc f) a p u
+  submitted : {f a p u : ℕ} → Keyspace f (suc a) p u → Keyspace f a (suc p) u
+  abandoned : {f a p u : ℕ} → Keyspace f a (suc p) u → Keyspace f a (suc p) u
+  answered : {f a p u : ℕ} → Keyspace f a (suc p) u → Keyspace (suc f) a p u
+  switching : {f a p u : ℕ} → Keyspace (f + 32769) a p u → Keyspace f a p (suc u)
+  finished : {f a p u : ℕ} → Keyspace f a p (suc u) → Keyspace (f + 32769) a p u
+
+balance : {f a p u : ℕ} → Keyspace f a p u → f + a + p + u * 32769 ≡ 32769
+balance opened = refl
+balance (preparing h) = omega (balance h)
+balance (unsent h) = omega (balance h)
+balance (submitted h) = omega (balance h)
+balance (abandoned h) = balance h
+balance (answered h) = omega (balance h)
+balance (switching h) = omega (balance h)
+balance (finished h) = omega (balance h)
+
+pub exclusive : {f a p u : ℕ} → Keyspace f a p (suc u) → (p ≡ zero) × (a + u ≡ zero)
+exclusive h = (omega (balance h), omega (balance h))
+
+-- One PREPARE can still be running with enough room for a wrongly shared
+-- USE. A falsely reported reply would even allow an exclusive USE.
+pending : Keyspace 32768 zero 1 zero
+pending = abandoned (submitted (preparing opened))
+
+pub data Shared : ℕ → ℕ → ℕ → Type 0 where
+  takeOne : {f p : ℕ} → Keyspace (suc f) zero p zero → Shared f p 1
+
+pub shared_use : Shared 32767 1 1
+shared_use = takeOne pending
+
+pub data Early : ℕ → ℕ → ℕ → Type 0 where
+  refund : {f p : ℕ} → Keyspace f zero (suc p) zero → Early (suc f) (suc p) zero
+  takeAll : {f p : ℕ} → Early (f + 32769) p zero → Early f p 1
+
+pub early_release : Early zero 1 1
+early_release = takeAll (refund pending)

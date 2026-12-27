@@ -9,6 +9,9 @@ from cpp_contracts.verification.temporal import (
 )
 
 from async_paths import require
+from cancellation_refinement import _inspect as inspect_cancellation
+from request_evidence import wire_binding
+from keyspace_evidence import ORDERED
 from prepared_evidence import (
     BATCH, EXEC, HERE, MATCH, PARAMS, PUBLISH, binding, cache, comparison, decoding,
     dispatch, members, metadata, prepare, publication, recovery, select,
@@ -30,6 +33,11 @@ ORDER = ("Pair each resolved value with the corresponding marker, including dupl
 TYPES = ("Reject wrong arity, missing markers and incompatible cells.", "ignored_type")
 RETRY = ("Match the reported ID, require credit and compare the returned ID and complete bind layout.", "refusals")
 CLAIMS = (
+    safety("exclusive", "A granted driver USE excludes every live PREPARE and other USE on one connection.",
+           admission=("A fair semaphore grants one of 32769 permits per PREPARE and all permits per USE. "
+                      "Unsent cancellation returns only locally held access.", "shared_use"),
+           retirement=("A submitted request owns access until its generation receives a matching reply or "
+                       "the connection retires. Replies follow completed peer operations.", "early_release")),
     safety("valid", "Every live entry in an arbitrary publication and eviction history has its key's descriptor.",
            query=QUERY, target=TARGET),
     safety("agreement", "A hit retained past eviction agrees with preparation for the selected target.",
@@ -80,7 +88,14 @@ def verify_prepared(inventories, attempts, limits, lock, output, tools):
                 all(evidence["binding"]["sources"][role] == canonical_digest(units[method])
                     for role, method in zip(roles, (EXEC, BATCH), strict=True)), "different retry evidence")
         dependencies[name] = canonical_digest(evidence)
-    source = dict(revision=revision, dependencies=dependencies,
+    # Join the exact ordered send to the slot, reader and drop checks. This
+    # projection assumes the semaphore and matching-frame contracts. It does
+    # not establish which binding a peer chose or when a caller publishes it.
+    _, stream_units, _, _, ordering = inspect_cancellation(inventories[0])
+    for role, name in ORDERED.items():
+        require(stream_units[role]["source_receipt"] == units[name], "different ordered request source")
+    _, header = wire_binding(inventories[0], inventories[1], stream_units["ordered_slots"])
+    source = dict(revision=revision, dependencies=dependencies, ordering=dict(ordering, header=header),
                   bodies={k: canonical_digest(v) for k, v in units.items()},
                   cache=cache(units), publication=publication(units[PUBLISH]["effects"]),
                   preparation=prepare(units), rows=binding(units), matches=comparison(units[MATCH]["effects"]),
@@ -91,7 +106,9 @@ def verify_prepared(inventories, attempts, limits, lock, output, tools):
     receipt = output / "source.json"
     receipt.write_text(json.dumps(source, indent=2, sort_keys=True) + "\n")
     context = [receipt, *(HERE / p for p in ("prepared.py", "prepared_evidence.py", "test_prepared.py",
-                                              "prepared_sources.tsv", "async_paths.py"))]
+                                              "prepared_sources.tsv", "async_paths.py", "keyspace_evidence.py",
+                                              "cancellation_refinement.py", "request_evidence.py", "ownership.py",
+                                              "slot_layout.py", "slot_loops.py", "synchronization.py"))]
     reports = {}
     for package, model, claims, verify in (("safety", "Prepared", CLAIMS, verify_safety_model),
                                            ("progress", "Reprepare", PROGRESS, verify_progress_model)):
