@@ -66,6 +66,8 @@ drain, forced worker teardown, public pager ownership and final drop.
 
 [Prepared statements](PREPARED.md) covers keyspace changes, concurrent
 cache misses, binding order, metadata snapshots and UNPREPARED recovery.
+[Connection ordering](KEYSPACE.md) covers PREPARE and driver-issued USE
+through response, cancellation or teardown.
 
 [Query execution](QUERY.md) connects bound values and batch order to
 message fields, winning responses, local errors and lost replies.

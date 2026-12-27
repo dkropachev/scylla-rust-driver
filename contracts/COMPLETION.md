@@ -92,6 +92,10 @@ Hashing and finite map operations must finish. Unprotected worker requests requi
 channel service and an answer or closure, including any required fanout.
 
 For an unprotected wire operation, older reservations publish or release.
+For [ordered requests](KEYSPACE.md), earlier semaphore waiters must also
+be polled or dropped. A granted caller can stall before publishing its
+frame. A submitted conflict needs a matching reply or retirement even
+if its own caller has already timed out.
 The [writer](WRITER.md) gets service, including coalescing, writes and
 flushes. The [reader](READER.md) receives positive chunks and a matching
 generation after finitely many unrelated frames, or the connection breaks

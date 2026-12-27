@@ -77,7 +77,10 @@ interpreter and the mapping from observed calls to effects. The same
 generation, disjoint valid storage, stable pin, serialized poll and drop,
 and correct segment lookup are premises. The checker uses library contracts
 for the submit call, iterator, OnceLock, futex routines, mutex acquisition
-helper, tracker, waker and supporting operations. These must preserve
+helper, tracker, waker and supporting operations. The shutdown path
+checks the address and position of the [keyspace admission](KEYSPACE.md)
+closure call. It assumes the call terminates and preserves slot storage.
+The internals of that call remain outside this machine check. These must preserve
 identity and return without reentry or poisoning. Contenders must acquire
 the lock eventually. The Rust personality must take the recorded cleanup
 edges. Other panics, double panic, stale responses, capacity queue service,
