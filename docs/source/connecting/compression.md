@@ -32,3 +32,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 ```
+
+## Frame size limits
+
+The driver limits each CQL v4 frame body to 256 MiB on the wire. It also
+enforces a separate 256 MiB limit on the uncompressed body of each request
+and response. Even if compression makes the frame small enough to send,
+the driver rejects a larger uncompressed body. Use smaller result pages
+or split large batches to stay within both limits.
