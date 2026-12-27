@@ -49,6 +49,11 @@ SUITES = {
         ("read-eligibility", "scylla::policies::retry::default::retry_read", "missing_reply", [2, 2, False]),
         ("write-eligibility", "scylla::policies::retry::default::retry_write", "missing_idempotency", [False, True]),
     ),
+    "downgrade": (
+        ("insufficient", "scylla::policies::retry::downgrading_consistency::insufficient", "enough_is_short", [2, 2]),
+        ("acknowledged", "scylla::policies::retry::downgrading_consistency::acknowledged", "ignore_zero", [0]),
+        ("reduction", "scylla::policies::retry::downgrading_consistency::reduction", "forget_each_quorum", [0, True]),
+    ),
     "stream-ids": (
         ("stream-id", "scylla::network::connection::stream_slots::stream_id", "overlapping_blocks", [1, 0]),
         ("stream-mask", "scylla::network::connection::stream_slots::stream_mask", "wrong_stream_mask", [0]),
@@ -93,7 +98,7 @@ def plan(bundle, suite):
         crate = production.split("::", 1)[0]
         if area in ("reset", "retry-limit"):
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
-        elif suite in ("roundtrip", "consistency") or area in ("orphan", "value-length", "port-method", "token-shift", "word-round-trip"):
+        elif suite in ("roundtrip", "consistency", "downgrade") or area in ("orphan", "value-length", "port-method", "token-shift", "word-round-trip"):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"

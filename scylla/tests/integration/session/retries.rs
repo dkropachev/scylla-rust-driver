@@ -183,6 +183,8 @@ async fn retries_occur() {
 /// Feedback channels verify exactly which requests were sent and with what CLs.
 #[tokio::test]
 async fn downgrading_consistency_policy_downgrades_on_unavailable() {
+    use scylla::statement::SerialConsistency;
+
     setup_tracing();
     let features = fetch_negotiated_features(None).await;
 
@@ -192,6 +194,7 @@ async fn downgrading_consistency_policy_downgrades_on_unavailable() {
             let profile = ExecutionProfile::builder()
                 .retry_policy(Arc::new(DowngradingConsistencyRetryPolicy::new()))
                 .consistency(Consistency::All)
+                .serial_consistency(Some(SerialConsistency::Serial))
                 .build();
             let session: Session = SessionBuilder::new()
                 .known_node(proxy_uris[0].as_str())
@@ -255,6 +258,8 @@ async fn downgrading_consistency_policy_downgrades_on_unavailable() {
                     async move {
                         let mut stmt = Statement::from("INSERT INTO t (a) VALUES (?)");
                         stmt.set_is_idempotent(is_idempotent);
+                        let serial = is_idempotent.then_some(SerialConsistency::LocalSerial);
+                        stmt.set_serial_consistency(serial);
                         session.query_unpaged(stmt, (value,)).await.unwrap();
 
                         // Verify: exactly 1 request rejected (CL=ALL), exactly 1 retry passed (CL=TWO).
@@ -285,6 +290,10 @@ async fn downgrading_consistency_policy_downgrades_on_unavailable() {
                                 .unwrap(),
                             Consistency::Two
                         );
+                        for frame in [rejected_frame, passed_frame] {
+                            let request = frame.deserialize(&features).unwrap();
+                            assert_eq!(request.get_serial_consistency().unwrap(), serial);
+                        }
                     }
                 };
 
