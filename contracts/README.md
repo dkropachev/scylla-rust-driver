@@ -922,6 +922,12 @@ TLS identity inputs, CQL startup, repeated authentication challenges, control
 connection registration and cancellation before handoff. The suite extracts
 the ordinary dev build and all three combinations of TLS features separately.
 
+## Connection pools
+
+[Membership and refill](POOL.md) describes the live checkout snapshot,
+shard preference, generation checks, stream ownership and conditional
+recovery. It includes local replay and scripted peer test commands.
+
 ## CQL values and nested frames
 
 [The CQL cell contract](CQL.md) defines the type matrix, canonical
