@@ -28,6 +28,11 @@ CLAIMS = (
                   {"sites": "Normal Rust control flow, valid resumes and one invocation at each visited site.",
                    "ids": "Listener returns fresh IDs and records calls under their supplied identities."},
                   {"sites": "duplicate", "ids": "collision"}),
+    ProgressClaim("prefix", "Closed and unfinished attempt IDs account for all starts. A dropped runner "
+                  "does not complete its request. A normal result and an inner timeout each complete it once.",
+                  {"pairing": "Each history callback closes a distinct open ID of this request.",
+                   "drops": "Expiry, loser drop and cancellation can leave attempt IDs unfinished."},
+                  {"pairing": "extra", "drops": "unfinished"}),
     ProgressClaim("isolation", "Erasing passive hooks leaves the same projected functional state on every prefix.",
                   {"frame": "Each callback returns normally, changing only unobserved private state.",
                    "races": "Match the schedule, peer, timer and cancellation choices and external inputs.",
@@ -59,12 +64,17 @@ def _table(name, edges):
     return f"abbrev {name} : Edges\n{name} = {value}\n"
 
 
+def match_edges(off, on):
+    """Equality of projected edge sets. Histories and schedules can differ."""
+    require(off == on, "metrics changed projected observer edges")
+
+
 def verify_observers(driver, measured, lock, output, tools):
     require(driver["source_revision"] == measured["source_revision"], "unmatched metrics source")
     binding = dict(source_revision=driver["source_revision"], disabled=inspect_observers(driver, False),
                    enabled=inspect_observers(measured, True))
     off, on = [binding[mode]["events"]["edges"] for mode in ("disabled", "enabled")]
-    require(off == on, "metrics changed observer order")
+    match_edges(off, on)
     output.mkdir(parents=True)
     source = output / "Observers.antt"
     template = (HERE / "Observers.antt").read_text()

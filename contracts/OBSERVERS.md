@@ -141,7 +141,15 @@ poll contract remain trusted. The selection proof concerns the normal
 compiled paths, with body review for opaque expressions, macros and
 async captures. It excludes executable preservation and arbitrary user
 implementations. [Source mutations](test_observers.py) run after selection,
-including reversed timeout precedence and a second request completion.
+including reversed timeout precedence, a second request completion and
+a missing attempt-success event in the metrics-enabled projection alone.
+
+The prefix theorem counts distinct IDs per listener and request, assuming
+each completion consumes the corresponding live ID. The sum of closed
+and unfinished attempts equals all starts. Kernel witnesses retain an
+unfinished attempt after inner timeout, after caller drop and after a
+different speculative attempt wins. The count abstraction does not
+establish uniqueness for an arbitrary listener.
 
 Run these commands in a clean checkout with the locked dependencies,
 using the configured integration cluster for integration tests and the

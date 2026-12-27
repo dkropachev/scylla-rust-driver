@@ -256,3 +256,50 @@ stalled = (refl, λ t p. now p, λ t p. now p, absent (λ t p. p) zero)
 pub panic : present zero × Leads present present × Leads present present ×
   (Eventually absentState zero → false ≡ true)
 panic = (refl, λ t p. now p, λ t p. now p, absent (λ t p. p) zero)
+
+-- Per request ID, count starts, completions, unfinished attempt IDs and
+-- request completions. Inner timeout ends the request. Outer cancellation
+-- ends the prefix without a request completion.
+pub data Phase : Type 0 where
+  running completed timedOut dropped : Phase
+
+pub data Prefix : Phase → ℕ → ℕ → ℕ → ℕ → Type 0 where
+  started : Prefix running zero zero zero zero
+  opened : {s c o : ℕ} → Prefix running s c o zero → Prefix running (suc s) c (suc o) zero
+  closed : {s c o : ℕ} → Prefix running s c (suc o) zero → Prefix running s (suc c) o zero
+  resolveRequest : {s c o : ℕ} → Prefix running s c o zero → Prefix completed s c o 1
+  innerTimeout : {s c o : ℕ} → Prefix running s c o zero → Prefix timedOut s c o 1
+  cancel : {s c o : ℕ} → Prefix running s c o zero → Prefix dropped s c o zero
+
+abbrev completions : Phase → ℕ
+completions running = zero
+completions completed = 1
+completions timedOut = 1
+completions dropped = zero
+
+attemptCount : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → c + o ≡ s
+attemptCount started = refl
+attemptCount (opened h) = omega (attemptCount h)
+attemptCount (closed h) = omega (attemptCount h)
+attemptCount (resolveRequest h) = attemptCount h
+attemptCount (innerTimeout h) = attemptCount h
+attemptCount (cancel h) = attemptCount h
+
+requestCount : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → r ≡ completions p
+requestCount started = refl
+requestCount (opened h) = refl
+requestCount (closed h) = refl
+requestCount (resolveRequest h) = refl
+requestCount (innerTimeout h) = refl
+requestCount (cancel h) = refl
+
+pub prefix : {p : Phase} → {s c o r : ℕ} → Prefix p s c o r → (c + o ≡ s) × (r ≡ completions p)
+prefix h = (attemptCount h, requestCount h)
+
+pub unfinished : Prefix timedOut 1 zero 1 1 × Prefix dropped 1 zero 1 zero ×
+  Prefix completed 2 1 1 1
+unfinished = (innerTimeout (opened started), cancel (opened started),
+              resolveRequest (closed (opened (opened started))))
+
+pub extra : Prefix completed 1 2 zero 1 → false ≡ true
+extra h = absurd (omega (attemptCount h))
