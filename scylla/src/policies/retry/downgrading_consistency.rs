@@ -65,10 +65,12 @@ impl Default for DowngradingConsistencyRetrySession {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(result == (received < required)))]
 fn insufficient(received: i32, required: i32) -> bool {
     received < required
 }
 
+#[cpp_contracts_macros::contract(ensures(result == (received > 0)))]
 fn acknowledged(received: i32) -> bool {
     received > 0
 }
@@ -81,6 +83,11 @@ enum Reduction {
     Three = 3,
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(result == if known_ok >= 3 { 3 } else {
+        if known_ok == 2 { 2 } else { if known_ok == 1 || each_quorum { 1 } else { 0 } }
+    })
+)]
 fn reduction(known_ok: i32, each_quorum: bool) -> Reduction {
     if known_ok >= 3 {
         Reduction::Three
@@ -253,6 +260,42 @@ impl RetrySession for DowngradingConsistencyRetrySession {
 
     fn reset(&mut self) {
         *self = DowngradingConsistencyRetrySession::new();
+    }
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (received < required)))]
+fn enough_is_short(received: i32, required: i32) -> bool {
+    received <= required
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(ensures(result == (received > 0)))]
+fn ignore_zero(received: i32) -> bool {
+    received >= 0
+}
+
+#[cfg(scylla_contract_mutations)]
+#[allow(dead_code)]
+#[cpp_contracts_macros::contract(
+    ensures(result == if known_ok >= 3 { 3 } else {
+        if known_ok == 2 { 2 } else { if known_ok == 1 || each_quorum { 1 } else { 0 } }
+    })
+)]
+fn forget_each_quorum(known_ok: i32, each_quorum: bool) -> Reduction {
+    let _ = each_quorum;
+    if known_ok >= 3 {
+        Reduction::Three
+    } else if known_ok == 2 {
+        Reduction::Two
+    } else if known_ok == 1 {
+        // JAVA-1005: EACH_QUORUM does not report a global number of alive replicas.
+        // A node in another datacenter might still be up.
+        Reduction::One
+    } else {
+        Reduction::Stop
     }
 }
 
