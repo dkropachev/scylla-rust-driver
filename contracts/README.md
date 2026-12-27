@@ -107,6 +107,11 @@ insufficient. The safety suite leaves asynchronous progress open.
 
 ## Routing arithmetic
 
+[Partition placement](PLACEMENT.md) follows the encoded key through
+token and shard calculation, replica selection and default plan exhaustion.
+It distinguishes arbitrary input invariants, concrete snapshot results,
+production checks and their remaining assumptions.
+
 Run the second suite with the same image and mounts.
 
 ```sh
@@ -192,8 +197,9 @@ ordinary consistency and both idempotency settings. It checks decisions,
 all flags and an independent session after each error, including after
 reset. The contract on `DefaultRetrySession::reset` itself checks all
 three final fields for every initial state. The mutation preserves a used
-write-timeout flag. Translation from full error payloads to candidates
-and from the chosen target to `RetryDecision` remains covered by tests.
+write-timeout flag. The [policy and consistency checks](CONSISTENCY.md)
+trace full error payloads into candidates, policy state and subsequent
+attempts for queries, prepared statements, batches and automatic pages.
 
 ## Stable annotation dependency
 
@@ -878,3 +884,10 @@ It includes the saturated writer comparison and proof commands.
 cooperative checkpoints, source checks and external service assumptions.
 The ordinary verification job checks both the compiler graphs and the
 kernel model. This bound permits indefinitely many polls of a live task.
+
+## CQL values and nested frames
+
+[The CQL cell contract](CQL.md) defines the type matrix, canonical
+observations, malformed inputs and partial writes. The public CI step
+checks the built-in method matrix and normal MIR paths independently
+of the two-kernel model proof. Full Rust refinement remains unproved.

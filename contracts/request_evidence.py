@@ -172,7 +172,7 @@ def _reader(path, frame, *, event=None, invalid=None):
     compare, = [b for b in frame["blocks"] if b.get("callee") == "std::cmp::Ord::cmp"]
     require(_text(compare["source"]) == "params.stream.cmp(&-1)", "wrong stream threshold")
     stream = at(triple, 0, ".stream")
-    rhs = ("ref", at(("opaque", compare["block"], "assignment", 9), "*"))
+    rhs = ("ref", at(("promoted", frame["def_hash"], 4), "*"))
     cmp = path.core("cmp::Ord::cmp", ("ref", stream), rhs)
     order = path.branch(cmp, "Greater", "Less", "Equal")
     response = ("construct", CONNECTION + "TaskResponse", "TaskResponse", *(at(triple, i) for i in range(3)))
