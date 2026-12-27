@@ -67,6 +67,16 @@ Therefore, `Session::use_keyspace` is the preferred method for setting keyspaces
 
 ## Caveats
 
+Keep the session keyspace fixed while the driver prepares statements or
+recovers them after a server restart. A keyspace change can overlap with
+preparation on a connection even if the original caller has stopped
+waiting. The driver checks for disagreement between nodes, but matching
+responses alone cannot establish which table the server selected.
+
+For applications that work in several keyspaces concurrently, prefer
+fully qualified table names with a fixed session keyspace or use a
+separate session per keyspace.
+
 When preparing statements, the driver receives an ID for the prepared statement.
 Rust Driver (and every other driver for that matter) assumes that this ID is immutable: if
 it changed during a reprepare, an error will be returned.
