@@ -41,3 +41,4 @@ else
 fi
 python3 contracts/scalar_preservation.py build/check/source-llvm --verifier /workspace
 python3 contracts/test_scalar_preservation.py
+python3 contracts/extensions.py build/check/extensions
