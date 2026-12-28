@@ -87,6 +87,7 @@ def controls(driver, cql):
             require(not report["passed"] and "unexpected arguments or call" in report["reason"]
                     and suffix in report["reason"], f"accepted unrelated promotion in {role}")
     for role, suffix, argument, index in (
+        ("reader", "::received", 1, 0),        # Retire a different request.
         ("reader", "::complete", 1, 0),        # Dispatch an unrelated stream.
         ("reader", "::handle_event", 2, 0),    # Forward to an unrelated queue.
         ("event", "::send", None, 0),          # Ignore backpressure.

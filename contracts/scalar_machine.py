@@ -44,15 +44,15 @@ def release_sites(helpers):
             _bias("26ReplicasOrderedNTSIterator", "%_55", "rbx", 0x768),
         ],
         helpers["timeout-floor"]: [
-            _floor("%_24.i", [(0x351, 0x36E)], "r10", "rdx", ["rax", "rdx"]),
+            _floor("%_24.i", [(0x354, 0x371)], "r10", "rdx", ["rax", "rdx"]),
             # The final OR is delayed past unrelated report construction.
             # The floor and saturation mask must survive in separate spills.
-            _floor("%_14.i", [(0x53B, 0x564), (0xCCC, 0xCD9)], "rcx", "r15",
-                   ["rax", "rdx", "rsi", "r15"], private=[48, 256]),
-            _floor("%_33.i40", [(0x6AD, 0x6D5)], "r8", "rax", ["rax", "r8", "r9", "rdx"], frame=[(264, 1)]),
-            _floor("%_27.i.i", [(0x12D, 0x153)], "rdi", "rsi", ["rax", "rcx", "rdi", "rdx", "rsi"], frame=[(40, 0)]),
+            _floor("%_14.i", [(0x533, 0x55F), (0xC6E, 0xC7E)], "rcx", "r15",
+                   ["rax", "rdx", "rsi", "r15"], private=[256, 264]),
+            _floor("%_33.i40", [(0x669, 0x68E)], "r10", "rax", ["rax", "r10", "r15", "rdx"], frame=[(40, 1)]),
+            _floor("%_27.i.i", [(0x12B, 0x151)], "rdi", "rsi", ["rax", "rcx", "rdi", "rdx", "rsi"], frame=[(32, 0)]),
             # Both reconnection limits use the same one constant in rcx.
-            _floor("%_34.i.i", [(0x174, 0x18C)], "rdi", "rdx", ["rcx", "rax", "rdi", "rdx"],
-                   constants=[(0x133, 0x138)]),
+            _floor("%_34.i.i", [(0x172, 0x18A)], "rdi", "rdx", ["rcx", "rax", "rdi", "rdx"],
+                   constants=[(0x131, 0x136)]),
         ],
     }

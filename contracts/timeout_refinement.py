@@ -24,6 +24,8 @@ COMMON = {
 LIBRARY = {
     "rust": "Option::or prefers Some. Result, ArcSwap snapshots, Pin, Box, tracing and poll_fn preserve "
             "their arguments or results. Structural drop consumes owned fields once.",
+    "semaphore": "Tokio acquisition is fair and cancellation-safe. Dropping a local permit returns it. "
+                 "Submission transfers it to the stream until matching response or connection failure.",
     "children": "Dropping FuturesUnordered cancels all remaining children. Dropping a pending reserve "
                 "cancels the waiter. No detached future retains the dropped caller's child.",
 }
@@ -35,6 +37,8 @@ TIMED = {
 UNTIMED = {
     "plan": "The load-balancing iterator is finite and retry policy grants only finitely many same-target "
             "retries per target. Policy and connection-choice callbacks terminate.",
+    "keyspace": "Earlier semaphore waiters are polled or dropped. Granted access is submitted or released, "
+                "and each conflicting operation receives a matching frame or the connection closes.",
     "capacity": "For each live reserve, writer capacity becomes available in queue order or the channel closes.",
     "network": "Each outstanding generation gets its matching frame or detected connection failure or teardown. "
                "No stale or unsolicited frames. Frame decoding, router scheduling and lock acquisition progress.",
@@ -160,6 +164,10 @@ def _relation(sources, evidence, tools, drops, timed):
         add("poll", "retry", "retrying", "fiber")
         delay("retrying", "plan", "unbounded-retries")
         add("retrying", "finite-plan", "settled", "fiber")
+        add("poll", "wait-for-access", "ordering", "send_keyspace_request")
+        delay("ordering", "keyspace", "earlier-owner-stalled")
+        add("ordering", "granted", "queued", "keyspace_acquire")
+        add("ordering", "closed", "resolved", "keyspace_acquire")
         add("poll", "wait-for-permit", "queued", "fiber")
         delay("queued", "capacity", "writer-stalled")
         add("queued", "admitted", "outstanding", "send_request")

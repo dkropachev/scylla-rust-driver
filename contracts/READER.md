@@ -68,6 +68,10 @@ trusted. This check covers the ordinary dev profile.
 * Stream -1 uses the event path when a sender exists. A malformed or
   unexpected event or a closed sender fails the reader. Without a sender
   it ignores the frame. It also ignores IDs below -1.
+* For nonnegative IDs the reader first [retires any keyspace permit](KEYSPACE.md)
+  on the same stream. The ordinary reply path can also take the table lock
+  when another operation holds access. The lookup, lock and any wake
+  callback must finish.
 * A dropped waiter is outside the live claim. A late frame can reclaim
   its orphaned slot without waking it. A free, absent or already Ready
   slot gives an unsolicited-frame error. After reuse the protocol has

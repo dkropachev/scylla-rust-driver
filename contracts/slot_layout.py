@@ -25,8 +25,9 @@ def initialization(capacity):
            DEFAULT, local("OrphanageTracker::new"), ("call", "std", "std::sync::Mutex::<T>::new", result(4)),
            ("call", "std", "std::sync::OnceLock::<T>::new"),
            ("call", "std", "std::sync::OnceLock::<T>::new"),
+           local("KeyspaceOrder::new"),
            ("return", ("construct", MODULE + "StreamSlots", "StreamSlots",
-                       result(2), result(3), result(5), result(6), result(7))))
+                       result(2), result(3), result(5), result(6), result(7), result(8))))
 
 
 def locate(base):

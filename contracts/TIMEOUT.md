@@ -82,7 +82,12 @@ sources of indefinite delay. The load-balancing iterator is finite, and
 the retry policy grants finitely many same-target retries per target.
 Each trip through the fiber loop either consumes a target, consumes one
 of those grants, or returns. Each unpaged attempt has finitely many wire
-operations, including at most one reprepare per execute. Each live reserve
+operations, including at most one reprepare per execute. The untimed
+transfer includes a separate wait for [keyspace admission](KEYSPACE.md).
+Earlier waiters need polling or cancellation. Holders must submit or
+release, and submitted conflicts must receive a matching reply or lose
+their connection. The expiry proof requires none of that progress.
+Each live reserve
 needs capacity or closure. Each outstanding generation needs a matching
 response or detected failure, with lock acquisition, wake delivery and
 scheduling as in the request proofs. Tablet-update sends must resolve.

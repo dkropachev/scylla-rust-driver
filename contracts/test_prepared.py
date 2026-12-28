@@ -2,8 +2,9 @@
 
 from copy import deepcopy
 
+from keyspace_evidence import ORDERED, inspect_order
 from prepared_evidence import (
-    ADMIT, BATCH, COLUMN, EXEC, LOOKUP, MAP, MATCH, PARAMS, PREP,
+    ADMIT, BATCH, COLUMN, CONNECTION, EXEC, LOOKUP, MAP, MATCH, PARAMS, PREP,
     PUBLISH, RAW, RECOVER, ROTATE, ROW, SESSION, binding, cache, comparison, decoding, dispatch,
     members, metadata, prepare, publication, recovery,
 )
@@ -42,6 +43,9 @@ def controls(units):
                         change(value)
         return change
 
+    def order(u):
+        inspect_order({role: u[name] for role, name in ORDERED.items()})
+
     def publish(u):
         return publication(u[PUBLISH]["effects"])
 
@@ -68,6 +72,15 @@ def controls(units):
            change_field(".col_specs", ".other"))
     reject("ignore-specs", matches, MATCH, change_field(".col_specs", ".other"))
     reject("ignore-pk-order", matches, MATCH, change_field(".sequence", ".index"))
+    switch("wrong-semaphore", order, ORDERED["keyspace_acquire"], "tokio::sync::Semaphore::acquire_many_owned",
+           "acquire_one")
+    switch("unordered-use", order, ORDERED["ordered_use"], ORDERED["ordered_send"], CONNECTION + "send_request")
+    switch("skip-transfer", order, ORDERED["ordered_send"], ORDERED["ordered_slots"], "submit")
+    switch("drop-access", order, ORDERED["keyspace_register"], "std::collections::HashMap::<K, V, S, A>::insert", "skip")
+    switch("retain-access", order, ORDERED["keyspace_received"], "std::collections::HashMap::<K, V, S, A>::remove", "skip")
+    switch("open-after-shutdown", order, ORDERED["keyspace_close"], "tokio::sync::Semaphore::close", "skip")
+    switch("unordered-prepare", prepare, CONNECTION + "prepare_raw", CONNECTION + "send_keyspace_request",
+           CONNECTION + "send_request")
     switch("different-target-layout", prepare, SESSION + "prepare_on_all", MATCH, "ignore")
     switch("skip-id-check", recovery, RECOVER, RAW + "get_id", "skip")
     switch("reuse-old-markers", recovery, RECOVER, MATCH, "ignore")

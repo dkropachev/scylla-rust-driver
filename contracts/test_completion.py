@@ -74,7 +74,7 @@ def check_completion_rejections(driver, evidence):
                           strict=True):
         spec = make_obligations(**compose(evidence, mode), sources={}, tools={})
         if mode in ("outer", "inner", "agreement", "cancel"):
-            require(not {"write", "reply", "reserve", "dispatch", "detect"} & spec["premises"].keys(),
+            require(not {"write", "reply", "reserve", "dispatch", "detect", "ordering"} & spec["premises"].keys(),
                     "guarded operation assumed peer service")
         if mode == "outer":
             require("workers" not in spec["premises"], "expiry assumed postprocessing progress")

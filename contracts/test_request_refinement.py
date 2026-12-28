@@ -46,6 +46,18 @@ def check_rejections(inventory):
     mutate("send", "from_residual", lambda b: b.update(callee="std::mem::drop"), frame=1)
     mutate("submit", "StreamSlots::submit", lambda b: b["args"].reverse())
     mutate("slots", "set_stream", lambda b: b["args"].__setitem__(1, {"copy": [1, "*", ".different_id"]}))
+    mutate("ordered_slots", "register", lambda b: b["args"].__setitem__(1, {"i16": 0}))
+    mutate("ordered_slots", "set_stream", lambda b: b["args"].__setitem__(1, {"i16": 0}))
+    mutate("ordered_send", "submit_keyspace", wrong_permit, frame=0)
+    mutate("ordered_use", "send_keyspace_request", wrong_permit, frame=0)
+    mutate("keyspace_acquire", "acquire_many_owned", lambda b: b["facts"]["args"].__setitem__(1, {"u32": 1}),
+           frame=0)
+    mutate("keyspace_register", "::insert", lambda b: b["args"].__setitem__(1, {"i16": 0}))
+    mutate("keyspace_received", "::remove", lambda b: b["args"].__setitem__(1, {"i16": 0}))
+    mutate("keyspace_received", "available_permits", lambda b: b.update(callee="full"))
+    mutate("keyspace_close", "::close", lambda b: b.update(callee="skip"))
+    mutate("shutdown", "KeyspaceOrder::close", lambda b: b.update(callee="skip"))
+    mutate("reader", "KeyspaceOrder::received", lambda b: b["facts"]["args"].reverse(), frame=0)
     mutate("reader", "StreamSlots::complete", lambda b: b["facts"]["args"].reverse(), frame=0)
     for role in ("resolve", "shutdown"):
         mutate(role, "Waker::wake", lambda b: b.update(callee="std::mem::drop"))

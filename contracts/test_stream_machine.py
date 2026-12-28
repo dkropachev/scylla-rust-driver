@@ -74,6 +74,11 @@ class ProductionStream(unittest.TestCase):
         with self.assertRaises(ValueError):
             Stream(records, self.spec["frame"]).slot("shutdown", WAITING, waiting=True)
 
+    def test_wrong_admission_gate(self):
+        s = self.stream("shutdown", "4883c710e8", "4883c750e8")
+        with self.assertRaisesRegex(ValueError, "wrong keyspace shutdown"):
+            s.slot("shutdown", WAITING, waiting=True)
+
     def test_wrong_saved_tag(self):
         # Emit capacity state 3 instead of the response state 4.
         s = self.stream("poll", "c6412004", "c6412003")

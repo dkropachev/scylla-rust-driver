@@ -67,7 +67,7 @@ def check_rejections(bundle):
         require(("network" in spec["premises"]) != timed, "wrong network premise")
         require(("RequestTimeout" in spec["concrete"]["terminal"]) == timed, "wrong result domain")
         required = {"clock", "timer", "scheduler", "cooperative"} if timed else {
-            "plan", "capacity", "network", "clock", "scheduler", "wake", "cooperative", "auxiliary"}
+            "plan", "keyspace", "capacity", "network", "clock", "scheduler", "wake", "cooperative", "auxiliary"}
         require(missing.keys() == required, "missing omission")
         if timed:
             # A broken adapter that silently rearms the timer forever must

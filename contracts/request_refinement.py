@@ -268,6 +268,8 @@ def _derive(inventory, claim, tools, cql):
     sources = {role: rust_source(inventory, unit) for role, unit in units.items()}
     if claim == "response":
         codec, facts["header"] = wire_binding(inventory, cql, units["slots"])
+        _, ordered_header = wire_binding(inventory, cql, units["ordered_slots"])
+        require(ordered_header == facts["header"], "different ordered stream encoder")
         sources["set_stream"] = rust_source(cql, codec)
     for role, frame in frames.items():
         lemma = derive_frame(inventory, units["send"], frame, tools=tools)
@@ -281,7 +283,7 @@ def _derive(inventory, claim, tools, cql):
         tools = waker["tools"]
         graph = _repoll(waker) if claim == "repoll" else _response(facts, waker)
     adapter = {name: file_hash(Path(__file__).with_name(name)) for name in (
-        "request_evidence.py", "request_refinement.py", "async_paths.py", "ownership.py",
+        "keyspace_evidence.py", "request_evidence.py", "request_refinement.py", "async_paths.py", "ownership.py",
         "synchronization.py", "slot_loops.py", "slot_layout.py")}
     return dict(graph, sources=sources, tools={**tools, **adapter}), facts
 
