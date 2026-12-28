@@ -10,6 +10,7 @@ from cpp_contracts.shared.schema import canonical_digest
 from async_paths import require
 from structured_values import remaining
 import loan_evidence
+import specializations
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -257,6 +258,7 @@ def operations(profile, specs, claims):
 
 def reconcile(profile, specs, claims, output, validate):
     """Compare contents, including identities and edges, before counts or digests."""
+    plan, adapters = specializations.prove(profile, output, validate)
     listing = profile["id"] + ".jsonl"
     counts, reached, blocked, outcomes = (Counter() for _ in range(4))
     digest = sha256()
@@ -264,6 +266,7 @@ def reconcile(profile, specs, claims, output, validate):
     seen = set()
     with (output / listing).open("rb" if validate else "xb") as stream:
         for row in operations(profile, specs, claims):
+            specializations.attach(row, plan, adapters)
             key = row["id"]
             require(key not in seen, f"duplicate obligation {key}")
             seen.add(key)
@@ -303,4 +306,4 @@ def reconcile(profile, specs, claims, output, validate):
                 instances=counts["instance"], reachable_instances=reached["instance"],
                 boundaries=counts["boundary"], reachable_boundaries=reached["boundary"],
                 indirect=indirect, unsafe_impls=counts["impl"], outcomes=outcomes, blockers=blocked,
-                listing=listing, sha256=digest.hexdigest())
+                specializations=adapters, listing=listing, sha256=digest.hexdigest())

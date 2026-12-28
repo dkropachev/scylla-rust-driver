@@ -227,6 +227,41 @@ in-bounds field offsets and remove an unsafe implementation.
   infers provider behavior from an artifact hash nor extends a prefix
   across an arbitrary call, cleanup or raw pointer operation.
 
+## Generic definitions, emitted copies and call shims
+
+[Specialization checks](specializations.py) run for each profile and
+feature selection. In the handoff directory, open
+`specializations-dev/spec.json` or `specializations-release/spec.json`.
+Each ledger row selected by the command below links to a section and key
+in that plan. An external shim boundary uses the key of its owning adapter.
+The summary counts each emitted adapter once.
+
+```sh
+jq -c 'select(.blocker == "generic" or .blocker == "instance" or .blocker == "shim")' dev.jsonl release.jsonl
+```
+
+* `generics` lists the parameters, inherited bounds and emitted copies.
+  A generic root with no emitted copy still needs a parametric law.
+* `copies` records each emitting unit, substitution, instantiated bounds,
+  signature and incoming edges. Rustc checks the predicates and compares
+  declaration types with the ordered MIR arguments and result. Both
+  kernels check a single transfer rule quantified over substitutions,
+  signatures and inputs. The operation law for every allowed substitution
+  remains a premise. This leaves specialized body behavior open.
+* `shims` records forwarding targets, argument order, result and cleanup,
+  or an open reason. Both kernels check the argument equations for every
+  observed layout and the result or unwind paths with and without receiver
+  destruction. Target behavior, valid arguments and destructor contracts
+  remain premises. Indirect targets, aggregate Clone adapters and coroutine
+  construction require further checks.
+
+The certificate binds the full compiler profile. A changed callee also
+invalidates caller evidence. [Production controls](test_specializations.py)
+remove the DeserializeOwnedRow bound, exchange the NodeInfoRow and
+LocalNodeInfoRow copies of TypedRowStream::poll_next and change the
+target of a FnOnce adapter. These partial checks confer no whole-driver
+or machine-code verdict.
+
 ## Replay
 
 Run the [locked contract jobs](README.md) on a clean checkout. Both run
