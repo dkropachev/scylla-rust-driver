@@ -22,7 +22,7 @@ from session_paths import (
     REQUESTS, ROUTES, SEND, SESSION, TASKS, TRACK, TRACKER, WORKERS, admission, guard_paths,
     last_drop, pager, registrations, response_errors, shared_tracker, shutdown, tracker,
 )
-from setup_paths import SPAWN, inspect
+from setup_paths import LOCK_REGISTRY, SPAWN, inspect
 from test_query import alter_claims
 from test_session import controls, witnesses
 
@@ -49,7 +49,7 @@ COUNTERS = {
     CLUSTER: [CONNECT],
     SESSION + "execute_batch": [SESSION + "batch"],
 }
-TARGETS = {*ROUTES, *REQUESTS, *WORKERS, PUSH, CLONED, PAGES, SEND, PAGER + "new",
+TARGETS = {*ROUTES, *REQUESTS, *WORKERS, LOCK_REGISTRY, PUSH, CLONED, PAGES, SEND, PAGER + "new",
            GATE + "is_closed", SESSION + "is_shutdown", SESSION + "get_in_flight_requests",
            POOL_DROP, WORK + "run", METHODS["cluster_refresh"], METHODS["cluster_keyspace"],
            *(owner for owners in COUNTERS.values() for owner in owners)}

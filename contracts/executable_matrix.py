@@ -16,7 +16,7 @@ from cpp_contracts.verification.check import file_hash
 
 from async_paths import require
 from build_matrix import LOCK, MANIFEST, ROOT, TOOLS, domain
-from exit_evidence import CHANNEL
+from exit_evidence import CLEANUP_OBSERVERS
 from handoff import head
 from handoff_sources import SERIAL, serial_law
 from operation_ledger import reconcile
@@ -130,7 +130,7 @@ def replay(base, space, request, prime, revision, tools):
         captures[p] = link(base / p, profile, target)
 
     inventory = matrix.capture(MANIFEST, space, request, prime=prime, predicate=SERIAL, link=consume,
-                               cleanup_observers=CHANNEL.values())
+                               cleanup_observers=CLEANUP_OBSERVERS)
     require(inventory["source_revision"] == revision, "different driver checkout")
     specs = specification(inventory)
     check_bindings(specs, inventory)

@@ -80,8 +80,11 @@ can resume waiting. All callers share the same terminal state.
 
 * `BackgroundTasks::spawn` tests the stopped flag and registers under the
   mutex used by stop. A stopped registry drops the unspawned future.
-  Compaction discards only finished handles. Stop takes the vector under
-  that lock, aborts each handle outside it and closes the worker tracker.
+  The [local guard](HANDOFF.md) requests abort if insertion unwinds.
+  Shutdown recovers the mutex guard after a panic so it can still
+  reach earlier tasks. Compaction discards only finished handles.
+  Stop takes the vector under that lock, aborts each handle outside it
+  and closes the worker tracker.
   A racing stop may take an empty vector and still has to wait for zero.
   The tracker accounts for task destruction. It does not collect task
   return values. A dropped individual owner requests abort as well.

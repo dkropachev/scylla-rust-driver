@@ -378,13 +378,28 @@ their owner, including private owners without a public witness.
   registered until close and the opposite order where close wins.
   Normal locking, cloning and invocation are premises. Wake delivery,
   repoll, worker service and destructor termination are separate.
-* `registration` records the path from tracked spawn through registry
-  insertion to guard construction. If insertion unwinds, the cleanup
-  graph includes a bare JoinHandle drop. Proving insertion cannot unwind
-  or accounting for the task in that interval remains open. The
-  [runtime test](../scylla/src/utils/background_tasks.rs) injects a
-  caller panic **after** the guard is returned and before first poll.
-  The captured resource must drop exactly once without polling the task.
+* `registration` follows the task from the tracker through the local
+  abort guard to the caller. The [registration checks](task_registration.py)
+  join each call and drop in the compiler's cleanup graph to its operands.
+  Both kernels check the [ownership transitions](Registration.antt) on
+  return and on unwind from registry access, abort handle lookup or
+  insertion. All three unwind paths drop the local guard before the lock.
+  The registry keeps earlier tasks available to shutdown even if a panic
+  poisoned the mutex.
+* The proof starts after the tracker returns a join handle. It assumes
+  infallible guard construction, correct Tokio abort behavior, terminating
+  destructors and preservation of prior live handles during compaction
+  or allocation failure. Abort requests can race with execution. They
+  give no deadline for termination. Process abort and failures inside
+  the spawn operation remain outside the claim.
+* The [registration test](test_task_registration.py) compiles a temporary
+  copy with a panic before the second insertion. A single-thread runtime
+  waits until after unwind to poll the tasks. The new task must drop its
+  sender without running. Shutdown must stop the first task and reject
+  another spawn. Moving guard construction past insertion lets the
+  second task run and must fail this test. A separate [runtime
+  test](../scylla/src/utils/background_tasks.rs) panics in the caller
+  after receiving its guard.
 
 Four compiler-generated async closures retain exceptional edges without
 frame layout credit. They occur in `Request::run_request_no_side_effects`,
@@ -392,11 +407,13 @@ frame layout credit. They occur in `Request::run_request_no_side_effects`,
 The checker follows both repeat-poll assertion edges. Their reachability
 under the caller's polling contract remains open.
 
-Both kernels check the destruction reductions and the wake model. The
+Both kernels check destruction, task ownership and the wake model. The
 compiler, graph interpreter and binding to the model are trusted.
 [Controls](test_exit_evidence.py) remove a peer wake, duplicate a field
 drop, omit the blocked sender's destructor and alter the setup panic
-edge. The setup check requires both the TCP and transport waits.
+edge. They also bypass the abort guard at each registration unwind,
+drop the wrong guard and copy the guard during handoff. The setup check
+requires both the TCP and transport waits.
 [Executable preservation](https://github.com/dkropachev/cpp-contracts/issues/205)
 still needs the same states, flags, loan and pin locations, registration
 and cleanup edges in generated code. These selected results leave full

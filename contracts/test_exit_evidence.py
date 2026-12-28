@@ -8,7 +8,8 @@ from async_paths import require
 
 
 def controls(profile, units, selected):
-    from exit_evidence import CHANNEL, DIAL, check_channel
+    from exit_evidence import CHANNEL, DIAL, check_channel, registration_methods
+    from task_registration import TRACK, registration
 
     failures = {}
 
@@ -43,4 +44,32 @@ def controls(profile, units, selected):
     assertion = next(b for b in poll if b["kind"] == "assert")
     assertion["unwind"] = assertion["normal"]
     reject("unaccounted panic", lambda: _routes(poll), "unaccounted panic edge")
+
+    methods = registration_methods(profile)
+    trace = registration(methods)
+    for action, (guard, unlock) in trace["cleanup"].items():
+        # Redirect both projections to unlock first. Agreement of projections
+        # alone must not be enough to establish the abort obligation.
+        changed = deepcopy(methods)
+        _, spawn = changed[TRACK]
+        pc = trace["path"][action]
+        block = spawn["cleanup_effects"]["blocks"][pc]
+        edge = spawn["boundaries"]["exit_flow"][0][pc]
+        block["successors"] = edge["successors"] = [edge["normal"], unlock]
+        edge["unwind"] = unlock
+        reject("skipped guard on " + action, lambda: registration(changed), "wrong registration drop")
+
+    changed = deepcopy(methods)
+    _, spawn = changed[TRACK]
+    guard, _ = trace["cleanup"]["insert"]
+    spawn["cleanup_effects"]["blocks"][guard]["local"] += 1
+    reject("wrong guard", lambda: registration(changed), "wrong registration drop")
+
+    changed = deepcopy(methods)
+    _, spawn = changed[TRACK]
+    handoff = spawn["cleanup_effects"]["blocks"][trace["handoff"]]
+    transfer = next(s for s in handoff["statements"] if s.get("dest") == [0])
+    field, = transfer["value"]["fields"]
+    field["copy"] = field.pop("move")
+    reject("copied abort guard", lambda: registration(changed), "guard was not moved")
     return failures

@@ -1,0 +1,65 @@
+-- A trace starts when TaskTracker::spawn returns the join handle.
+-- Each step records a completed operation. A failing call contributes
+-- only its cleanup steps. The registry copy may or may not be present.
+from Prim.Native.Nat use ℕ
+from std.Path use ◌≡◌, refl
+
+pub data Trace : Type 0 where
+  joined : ℕ → Trace
+  wrap access borrow insert transfer destroy unlock : Trace → Trace
+
+pub data Owner : Type 0 where
+  bare guarded entered borrowed registered returning cancelling caller aborted : ℕ → Owner
+  invalid : Owner
+
+abbrev guard : Owner → Owner
+guard (bare task) = guarded task
+guard _ = invalid
+
+abbrev enter : Owner → Owner
+enter (guarded task) = entered task
+enter _ = invalid
+
+abbrev handle : Owner → Owner
+handle (entered task) = borrowed task
+handle _ = invalid
+
+abbrev publish : Owner → Owner
+publish (borrowed task) = registered task
+publish _ = invalid
+
+abbrev handoff : Owner → Owner
+handoff (registered task) = returning task
+handoff _ = invalid
+
+abbrev cancel : Owner → Owner
+cancel (guarded task) = cancelling task
+cancel (entered task) = cancelling task
+cancel (borrowed task) = cancelling task
+cancel _ = invalid
+
+abbrev release : Owner → Owner
+release (returning task) = caller task
+release (cancelling task) = aborted task
+release _ = invalid
+
+abbrev step : Trace → Owner
+step (joined task) = bare task
+step (wrap prior) = guard (step prior)
+step (access prior) = enter (step prior)
+step (borrow prior) = handle (step prior)
+step (insert prior) = publish (step prior)
+step (transfer prior) = handoff (step prior)
+step (destroy prior) = cancel (step prior)
+step (unlock prior) = release (step prior)
+
+-- MIR TRANSACTIONS
+
+pub normal : (task : ℕ) → step (success task) ≡ caller task
+normal task = refl
+
+pub unwind : (task : ℕ) →
+  (step (accessFailure task) ≡ aborted task) ×
+  (step (borrowFailure task) ≡ aborted task) ×
+  (step (insertFailure task) ≡ aborted task)
+unwind task = (refl, refl, refl)

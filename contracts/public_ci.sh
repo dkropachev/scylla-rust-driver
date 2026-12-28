@@ -18,6 +18,7 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/s
     -- metadata_snapshot agreement_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib \
     --features metrics -- network::connection_pool::tests::generations shutdown_tests background_tasks
+CARGO_PROFILE_DEV_DEBUG=0 python3 contracts/test_task_registration.py build/check/stable
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib query_tests
