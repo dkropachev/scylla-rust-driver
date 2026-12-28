@@ -1,0 +1,35 @@
+-- Project just the waiting peer's registration under the shared mutex.
+-- Serialize a Pending poll before or after peer closure. Waker invocation
+-- after unlock is an observable event, delivery is a runtime premise.
+from Prim.Native.Nat use ℕ
+from std.Path use ◌≡◌, refl
+
+pub data Slot : Type 0 where
+  vacant closed : Slot
+  waiting : ℕ → Slot
+
+pub data Event : Type 0 where
+  silent : Event
+  wake : ℕ → Event
+
+abbrev register : Slot → ℕ → Slot
+register closed task = closed
+register vacant task = waiting task
+register (waiting previous) task = waiting task
+
+abbrev close : Slot → Slot × Event
+close closed = (closed, silent)
+close vacant = (closed, silent)
+close (waiting task) = (closed, wake task)
+
+pub replacement : (old current : ℕ) →
+  close (register (register vacant old) current) ≡ (closed, wake current)
+replacement old current = refl
+
+pub prior_close : (task : ℕ) → register closed task ≡ closed
+prior_close task = refl
+
+pub taken : (task : ℕ) →
+  close (register vacant task) ≡ (closed, wake task) ×
+  close closed ≡ (closed, silent)
+taken task = (refl, refl)

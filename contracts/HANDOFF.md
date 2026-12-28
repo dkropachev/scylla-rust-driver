@@ -346,6 +346,62 @@ sites and public consumers in the conservative graph. A public path
 indicates a possible dependency. It does not establish execution.
 The full coverage gate must still account for all outstanding rows.
 
+## Coroutines, destructor calls and panics
+
+[Exit evidence](exit_evidence.py) adds an `exits` section to each profile.
+The `cleanup` entry on each async, drop and panic row points into
+`cleanup-dev/spec.json` or `cleanup-release/spec.json`. Use the same
+profile and feature selection throughout. Each source site records the
+zero-based body and block in `boundaries.exit_flow`. Boundary rows keep
+their owner, including private owners without a public witness.
+
+* `sources` checks that a failing assertion or unwinding drop follows
+  the compiler cleanup edges to resume or process termination. A rank
+  decreases on each branch. Open loops need a separate termination proof.
+  Assertion truth and the effects of each destructor stay open.
+* `frames` links each async constructor to the lowered compiler child.
+  Check the discriminant, every drop arm and both branches of each flag
+  before using any stronger ownership evidence. A supported poll graph
+  also records the reachable saved owners, loans, flags and child origin.
+  Dropping before first poll or from any supported suspension consumes
+  each live owner once, including when one destructor unwinds. Dropping
+  after Ready or poison cannot repeat destruction. A second panic may abort.
+  A frame with only dispatch evidence still needs the ownership argument.
+* `glue` uses the emitted drop shim for each instance. For direct structs
+  check the ordered field drops on both normal and exceptional paths.
+  The pager receiver releases its channel endpoint before its task
+  handle. The task handle drops its optional abort guard. The effect of
+  Tokio's abort guard is a library premise.
+* `channel` checks registration and replacement in the pager slot, on
+  both sides. The closer takes the peer waker, unlocks and invokes it
+  on the Some arm. [Theorems](ExitWake.antt) cover a waiter that remains
+  registered until close and the opposite order where close wins.
+  Normal locking, cloning and invocation are premises. Wake delivery,
+  repoll, worker service and destructor termination are separate.
+* `registration` records the path from tracked spawn through registry
+  insertion to guard construction. If insertion unwinds, the cleanup
+  graph includes a bare JoinHandle drop. Proving insertion cannot unwind
+  or accounting for the task in that interval remains open. The
+  [runtime test](../scylla/src/utils/background_tasks.rs) injects a
+  caller panic **after** the guard is returned and before first poll.
+  The captured resource must drop exactly once without polling the task.
+
+Four compiler-generated async closures retain exceptional edges without
+frame layout credit. They occur in `Request::run_request_no_side_effects`,
+`Session::query`, `resolve_contact_points` and `resolve_contact_points_inner`.
+The checker follows both repeat-poll assertion edges. Their reachability
+under the caller's polling contract remains open.
+
+Both kernels check the destruction reductions and the wake model. The
+compiler, graph interpreter and binding to the model are trusted.
+[Controls](test_exit_evidence.py) remove a peer wake, duplicate a field
+drop, omit the blocked sender's destructor and alter the setup panic
+edge. The setup check requires both the TCP and transport waits.
+[Executable preservation](https://github.com/dkropachev/cpp-contracts/issues/205)
+still needs the same states, flags, loan and pin locations, registration
+and cleanup edges in generated code. These selected results leave full
+verification blocked.
+
 ## Replay
 
 Run the [locked contract jobs](README.md) on a clean checkout. Both run

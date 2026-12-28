@@ -14,6 +14,7 @@ import specializations
 import callback_targets
 import provider_bindings
 import external_calls
+import exit_evidence
 from test_external_calls import controls as external_controls
 
 
@@ -267,6 +268,7 @@ def reconcile(profile, specs, claims, output, validate):
     providers, origin_report = provider_bindings.prove(profile, specs, output, validate)
     external, external_report, external_plan = external_calls.prove(profile, output, validate)
     external_report["rejected"] = external_controls(profile, external_plan)
+    exits, exit_report = exit_evidence.prove(profile, output, validate)
     listing = profile["id"] + ".jsonl"
     counts, reached, blocked, outcomes = (Counter() for _ in range(4))
     digest = sha256()
@@ -281,6 +283,7 @@ def reconcile(profile, specs, claims, output, validate):
             callback_targets.attach(row, callbacks, target_report)
             provider_bindings.attach(row, providers)
             external_calls.attach(row, external)
+            exit_evidence.attach(row, profile, exits, exit_report)
             counts[row["category"]] += 1
             outcomes[row["outcome"]] += 1
             public += row["public"]
@@ -304,6 +307,8 @@ def reconcile(profile, specs, claims, output, validate):
             digest.update(encoded)
         if validate:
             require(not stream.read(1), "extra obligation in " + listing)
+    require(all(exit_report["obligations"][cause] == blocked[cause] for cause in ("async", "drop", "panic")),
+            "unmatched cleanup obligations")
     require(not external[0], "unmatched external call or instance")
     require(not callbacks, "unmatched compiler callback obligations")
     totals = sum((Counter(unit) for unit in profile["counts"].values()), Counter())
@@ -320,4 +325,4 @@ def reconcile(profile, specs, claims, output, validate):
                 boundaries=counts["boundary"], reachable_boundaries=reached["boundary"],
                 indirect=indirect, unsafe_impls=counts["impl"], outcomes=outcomes, blockers=blocked,
                 specializations=adapters, origins=origin_report, external=external_report,
-                callbacks=target_report, listing=listing, sha256=digest.hexdigest())
+                callbacks=target_report, exits=exit_report, listing=listing, sha256=digest.hexdigest())

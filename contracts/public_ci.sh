@@ -21,7 +21,7 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/s
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib reader_tests
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --test frame_transport
 CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib query_tests
-CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib paging_tests
+CARGO_PROFILE_DEV_DEBUG=0 cargo +stable test --locked --target-dir build/check/stable -p scylla --lib -- paging_tests slot_channel
 if [[ "$1" == full ]]; then
     CARGO_TARGET_DIR=/driver/build/check/stable python3 contracts/paging_mutations.py build/check/paging/controls
 fi

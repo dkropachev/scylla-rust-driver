@@ -470,9 +470,12 @@ def prove(output):
 
 
 def capture(features, defaults):
+    from exit_evidence import CHANNEL
+
     packages = sorted(p.replace("_", "-") for p in PACKAGES)
     inventory = inventory_workspace(ROOT / "Cargo.toml", packages=packages,
-                                    features=features, no_default_features=not defaults)
+                                    features=features, no_default_features=not defaults,
+                                    cleanup_observers=CHANNEL.values())
     if inventory["source_dirty"] is not False or not inventory["source_revision"]:
         raise ValueError("capture needs a clean driver commit")
     return inventory
