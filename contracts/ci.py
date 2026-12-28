@@ -12,6 +12,8 @@ import subprocess
 import time
 import traceback
 
+from selected_contracts import OUTCOMES, validate_handoff, validate_progress, validate_projects, validate_scalars
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 CHECK = BUILD / "check"
@@ -19,7 +21,6 @@ CHECK = BUILD / "check"
 # bounds compiler setup, container startup and evidence upload.
 MINUTES = {"source": 60, "full": 270, "matrix": 215, "loaded": 90, "benchmark": 275, "runtime": 95}
 FULL = ("full", "matrix", "loaded", "benchmark", "runtime")
-OUTCOMES = ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")
 RACE = "network::connection::stream_slots::tests::stream_slots_fail_all_concurrent_with_allocate"
 SENTINELS = {
     "stable": "scylla " + RACE,
@@ -30,7 +31,12 @@ SENTINELS = {
 
 
 def read(path):
-    return json.loads(path.read_text())
+    def unique(pairs):
+        data = dict(pairs)
+        if len(data) != len(pairs):
+            raise ValueError("duplicate JSON key in " + path.name)
+        return data
+    return json.loads(path.read_text(), object_pairs_hook=unique)
 
 
 def digest(data):
@@ -248,7 +254,7 @@ def validate(job, receipt, binding):
         expected = [(f, p) for f in (["default", "including unstable"] if job == "full" else ["default"])
                     for p in ("dev", "release")]
         if ([(r["features"], r["id"]) for r in selected["builds"]] != expected
-                or selected["async_clean_replay"] != (job == "full")):
+                or selected["async_clean_replay"] is not (job == "full")):
             raise ValueError("missing operation inventory or replay")
         for row in selected["builds"]:
             population = sum(row[k] for k in ("definitions", "instances", "aliases", "boundaries", "unsafe_impls"))
@@ -276,22 +282,10 @@ def validate(job, receipt, binding):
                 or link["upstream"] != stream["certificates"]
                 or set(link["obligations"]) != {"entry", "providers", "allocation", "runtime", "request"}):
             raise ValueError("incomplete Session linkage or exchange")
-        scalar = selected["scalar"]
-        counts = Counter()
-        for row in scalar["cases"]:
-            expected = "violated" if row["role"] == "mutation" else "proved" if job == "full" else "unproved"
-            if row["outcome"] != expected or not row["passed"]:
-                raise ValueError(f"unexpected {row['outcome']} for {row['name']}")
-            counts[expected] += 1
-        if not counts or counts != Counter(scalar["outcomes"]):
-            raise ValueError("incomplete scalar outcomes")
-        if len(selected["progress"]) != 12 or not selected["handoff"]["properties"]:
-            raise ValueError("incomplete progress or handoff selection")
-        for row in (*selected["progress"].values(), *selected["handoff"]["properties"].values()):
-            if row["outcome"] != "conditional" or not row["premises"]:
-                raise ValueError("changed conditional claim")
-        if "delivery" not in selected["progress"]["async/repoll"]["premises"]:
-            raise ValueError("dropped wake delivery assumption")
+        validate_projects(selected["projects"], job == "full")
+        validate_scalars(selected["scalar"], job == "full")
+        validate_progress(selected["progress"], selected["progress_controls"])
+        validate_handoff(selected["handoff"])
     if job == "loaded":
         axes = selected["space"]["axes"]
         requests = [dict(defaults=True, features=flags) for flags in ([], axes)]

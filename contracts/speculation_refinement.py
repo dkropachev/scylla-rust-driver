@@ -16,6 +16,7 @@ from cpp_contracts.verification.temporal import ProgressClaim, verify_progress_m
 
 from async_paths import FRAME, SPEC, ZERO, require, speculation_paths
 from awaits import retry_rank
+from progress_plan import speculation_premises
 
 
 HERE = Path(__file__).resolve().parent
@@ -26,32 +27,11 @@ ACTIONS = {
     "exhausted-continue": "exhausted", "return-result": "early",
     "ignored-done": "lastIgnored", "exhausted-done": "lastExhausted",
 }
-LIBRARIES = {
-    "tasks": "FuturesUnordered starts empty. Push adds one. SelectNextSome Ready removes one "
-             "and returns its value. Pending preserves membership. Empty and termination tests "
-             "are sound. Drop cancels all remaining members.",
-    "timer": "A new fused Sleep is armed. A Ready poll spends it until Pin::set installs "
-             "a fresh fuse. is_terminated skips spent timers. Pending preserves the fuse.",
-    "poll": "Pin and Instrument forward polling and context. PollFn calls its closure. Poll::map "
-            "preserves Pending and maps Ready. Shuffle permutes the array. Iteration visits "
-            "each element once. Box and Option preserve payloads.",
-}
-ENVIRONMENT = {
-    "calls": "Policy returns a finite usize and a valid interval. Generator, instrumentation, "
-             "allocation, library calls, individual polls and destructors return normally.",
-    "clock": "A continuously armed Sleep reaches its deadline and stays ready.",
-    "attempt": "A continuously active set eventually has an attempt ready for delivery.",
-    "wake": "Pending registers or replaces the current waker without losing racing readiness. "
-            "A live timer or stream with a deliverable result invokes its waker.",
-    "delivery": "A wake makes the live selecting task runnable, possibly by coalescing notifications.",
-    "executor": "The live runnable future is eventually polled with its current context.",
-}
 
 
 def _relation(sources, tools, routes):
     """Project a single poll cycle, retaining the Ready branch on each backedge."""
-    premises = {k: dict(owner=owner, statement=v) for owner, group in (
-        ("library", LIBRARIES), ("environment", ENVIRONMENT)) for k, v in group.items()}
+    premises = speculation_premises()
     operations = {k: dict(owner=p["owner"], binding=k) for k, p in premises.items()}
     operations["execute"] = dict(owner="driver", binding="execute")
     transitions = {}
@@ -495,7 +475,7 @@ def _derive(bundle, tools):
     routes, evidence = _correspondence(frame)
     evidence["actions"] = ACTIONS
     binding = {**ownership["tools"], "db-error-match": db, "selection-evidence": canonical_digest(evidence)}
-    for path in (Path(__file__), HERE / "async_paths.py", HERE / "awaits.py", RANK):
+    for path in (Path(__file__), HERE / "async_paths.py", HERE / "awaits.py", HERE / "progress_plan.py", RANK):
         binding[path.name] = file_hash(path)
     return _relation(sources, binding, routes), evidence
 
@@ -550,7 +530,7 @@ def verify_speculation(bundle, lock, output, proof_tools, tools):
                               {k: p["statement"] for k, p in spec["premises"].items()},
                               {"clock": "frozen_clock", "attempt": "stuck_attempt"})
         rank = verify_progress_model(source, [claim], lock, root / "rank", proof_tools,
-                                     context=[RANK, RULES, Path(__file__)])
+                                     context=[RANK, RULES, Path(__file__), HERE / "progress_plan.py"])
         report["rank"] = rank
         require(rank["passed"], "unbounded descent failed")
         require(source.read_text() == _rank_source(spec, theorem)

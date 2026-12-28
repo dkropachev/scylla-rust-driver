@@ -9,47 +9,12 @@ from cpp_contracts.verification.transfer import verify_transfer
 from async_evidence import bindings, transfer
 from async_paths import require
 from completion_evidence import ENTRIES, PUBLIC, inspect_completion
+from progress_plan import MODES, RUNTIME, SERVICE, environment
 from reader_evidence import reader_paths
 from request_evidence import selected
-from request_refinement import Relation, environment, library
+from request_refinement import Relation
 from timeout_refinement import omissions
 from writer import correspondence, writer_frame
-
-
-# A service obligation applies only to invocations of the indicated operation.
-# In particular an outer expiry needs no transport or background worker service.
-SERVICE = {
-    "callbacks": "Synchronous work finishes normally on finite inputs, including codecs, plan steps, "
-                 "conversion, history, user policies, tracing, allocation and library locks.",
-    "poll": "Individual child polls return or yield under the segment and checkpoint costs in POLL_WORK.md.",
-    "cleanup": "Local drops and final callbacks complete, including acquiring slot and tracker locks.",
-    "schedule": "The live task receives CPU service on every runnable segment.",
-    "wake": "Wake delivery survives Pending and registration races, including cooperative checkpoints.",
-    "clock": "Each required deadline or sleep is representable and eventually reached.",
-    "timer": "Tokio services elapsed timers and allows observation despite cooperative budget limits.",
-    "cache": "The publication mutex and shard locks receive service. Hashing and finite map operations finish normally.",
-    "workers": "For an unguarded USE or refresh, the worker accepts the message and answers or closes. "
-               "This includes progress of any required fanout, control queries and pool activity.",
-    "ordering": "Earlier PREPARE and USE waiters get polled or dropped. Granted requests submit or release. "
-                "Earlier conflicting streams receive a reply or the connection closes.",
-    "reserve": "Older permit owners publish or release. The FIFO receiver gets service or closes.",
-    "write": "Pending writes, coalescing and flushes get service or the transport fails.",
-    "reply": "While live, reads supply positive chunks and the matching response follows a finite prefix "
-             "of other frames, or the connection breaks.",
-    "detect": "A broken transport is detected or its router guard is dropped.",
-    "dispatch": "The router is polled, event sends settle and frame handling and the failure scan get lock service.",
-    "plan": "Plan advances and same-target grants are finite across fibers, or a finite attempt limit applies.",
-    "resend": "Each BATCH eventually stops receiving recoverable UNPREPARED, or debits run out.",
-    "auxiliary": "Connection selection and tablet update sends resolve or fail.",
-    "selection": "Scheduled speculative children, the finite collection and productive timers get fair service.",
-}
-RUNTIME = library(
-    "Normal Rust and valid coroutine states. No panic, abort or reentrant poll. The reviewed contracts for "
-    "Result propagation, TaskTracker, Arc, structural drop, finite iterators, joins, tracing and polling hold. "
-    "Timeout polls its child first and retains one Sleep. Tokio channels and stream slots preserve identity, "
-    "FIFO permits and notifications. Fair semaphore wait cancellation and release preserve capacity. "
-    "No unsolicited or stale generation is mistaken for this one.")
-MODES = ("outer", "inner", "cold", "direct", "agreement", "cancel")
 
 
 def partition(routes, mode):

@@ -336,6 +336,6 @@ def verify_retry(driver, lock, output, tools):
     model = verify_progress_model(source, CLAIMS, lock, output / "model", tools,
                                   context=[Path(__file__), RANK, HERE / "Retry.antt", HERE / "poll_work.py",
                                            HERE / "speculation_refinement.py", HERE / "decisions.py",
-                                           HERE / "timeout_evidence.py"])
+                                           HERE / "timeout_evidence.py", HERE / "progress_plan.py"])
     return dict(passed=model["passed"], model=canonical_digest(model), claims=model["claims"], binding=binding,
                 source_correspondence="checked", wall_seconds=round(time.monotonic() - started, 3))

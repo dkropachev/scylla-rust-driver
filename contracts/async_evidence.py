@@ -12,20 +12,13 @@ from cpp_contracts.verification.check import VerificationError, file_hash
 from cpp_contracts.verification.trace import check_concrete_progress
 
 from cancellation_refinement import derive_cancellation, verify_cancellation
+from progress_plan import SUPPORT
 from request_refinement import derive_request, verify_requests
 from speculation_refinement import derive_speculation, verify_speculation
 from timeout_refinement import derive_timeout, verify_timeout
 
 HERE = Path(__file__).resolve().parent
 REQUESTS = ("capacity", "response", "repoll")
-SUPPORT = {
-    "capacity": {"frame", "boxed"},
-    "response": {"frame", "boxed", "waker"},
-    "repoll": {"frame", "boxed", "waker"},
-    "cancellation": {"outer", "boxed"},
-    "speculation": {"frame", "rank"},
-    "timeout": {"wrapper", "runner", "generator", "untimed"},
-}
 OUTCOMES = ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")
 
 
