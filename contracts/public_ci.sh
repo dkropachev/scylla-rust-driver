@@ -39,5 +39,5 @@ if [[ "$1" == full ]]; then
 else
     python3 contracts/codec.py build/check
 fi
-python3 contracts/scalar_preservation.py build/check/source-mir --verifier /workspace
+python3 contracts/scalar_preservation.py build/check/source-llvm --verifier /workspace
 python3 contracts/test_scalar_preservation.py
