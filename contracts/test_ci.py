@@ -78,7 +78,8 @@ def handoff_selection():
                 source_correspondence="selected normal MIR, suspension and destruction paths",
                 dependencies={k: digest(k) for k in handoff.DEPENDENCIES},
                 rejected={k: "rejected" for k in handoff.REJECTIONS},
-                rejected_scalars={k: "rejected" for k in handoff.SCALAR_REJECTIONS})
+                rejected_scalars={k: ["operation"] if k.startswith("without_") else "rejected"
+                                  for k in handoff.SCALAR_REJECTIONS})
 
 
 def receipt(job):
@@ -204,6 +205,16 @@ class DriverGate(unittest.TestCase):
         ):
             self.reject_selection(change, "scalar")
 
+    def test_duplicate_claim_key_cannot_hide_behind_a_valid_digest(self):
+        path = self.root / "full.json"
+        name = '"async/repoll":'
+        # Ordinary json.loads keeps the final value, restoring the exact
+        # original selection even though two results were supplied.
+        path.write_text(path.read_text().replace(name, name + " {}, " + name, 1))
+        report = consolidate("full", self.root, BINDING)
+        self.assertFalse(report["selected_passed"])
+        self.assertIn("duplicate JSON key", markdown(report))
+
     def test_each_progress_claim_requires_its_own_theorem_and_premises(self):
         for change in (
             lambda p: p.update(other=p.pop("completion/outer")),
@@ -228,6 +239,7 @@ class DriverGate(unittest.TestCase):
             lambda s: s["progress_controls"]["completion"]["stall-direct"].update(cycle=[]),
             lambda s: s["progress_controls"]["async"].pop(),
             lambda s: s["progress_controls"]["async"].append("changed verifier"),
+            lambda s: s["progress_controls"].update({"async": dict.fromkeys(progress.ASYNC_REJECTIONS, False)}),
             lambda s: s["progress_controls"]["untimed"]["omitted"].pop("network"),
             lambda s: s["progress_controls"]["untimed"]["premises"].pop("repoll.scheduler"),
         ):
@@ -242,6 +254,7 @@ class DriverGate(unittest.TestCase):
             lambda h: h["dependencies"].pop("completion"),
             lambda h: h["rejected"].pop("private_helper"),
             lambda h: h["rejected_scalars"].pop("without_token-bias"),
+            lambda h: h["rejected_scalars"].update({"without_token-bias": True}),
             lambda h: h.update(full_rust_refinement="proved"),
         ):
             self.reject_selection(lambda s: change(s["handoff"]), "handoff")
