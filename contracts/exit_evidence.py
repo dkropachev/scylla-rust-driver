@@ -14,6 +14,7 @@ from connection_setup import HERE, LOCK, TOOLS
 from handoff_proof import verify
 from paging_evidence import _channel, _events
 from setup_paths import inspect as setup_paths
+import task_registration as tasks
 
 
 CHANNEL = {
@@ -22,7 +23,7 @@ CHANNEL = {
     if key in {"slot", "register", "send", "recv", "close", "finish", "abort", "own"}
 }
 DIAL = "scylla::network::connection::Connection::new"
-SPAWN = "scylla::utils::background_tasks::BackgroundTasks::spawn"
+CLEANUP_OBSERVERS = (*CHANNEL.values(), *("scylla::" + name for name in tasks.METHODS))
 WAKE = {
     "replacement": ("Closing a blocked slot invokes the most recent peer waker.",
                     "Exclusive lock, live waiter, faithful clone and replacement, no intervening takeover.",
@@ -67,40 +68,8 @@ def check_channel(units):
     return cases
 
 
-def registration(profile):
-    # The ordinary caller owns an abort guard only *after* spawn returns.
-    # A panic in Registry::push has a different obligation from caller drop.
-    key, row = _find(profile, SPAWN)
-    sites = [c for c in row["boundaries"]["calls"] if c["body"] == 1]
-    calls = {c["name"]: c["block"] for c in sites}
-    track = calls["tokio_util::task::TaskTracker::spawn"]
-    push = calls["scylla::utils::background_tasks::Registry::push"]
-    guard = calls["tokio_util::task::AbortOnDropHandle::<T>::new"]
-    require(all(sum(c["name"] == name for c in sites) == 1 for name, block in calls.items()
-                if block in {track, push, guard}), "ambiguous registration")
-    graph = row["boundaries"]["exit_flow"][0]
-    path = [track]
-    while path[-1] != guard:
-        current = graph[path[-1]]
-        require(current["kind"] == "call" and current["normal"] not in path, "changed registration path")
-        path.append(current["normal"])
-    require(push in path, "registration no longer precedes abort guard")
-    unwind = graph[push]["unwind"]
-    require(type(unwind) is int and graph[unwind]["cleanup"], "missing registration unwind")
-    cleanup = set()
-    todo = [unwind]
-    while todo:
-        pc = todo.pop()
-        if pc in cleanup:
-            continue
-        require(graph[pc]["cleanup"], "registration unwind leaves cleanup")
-        cleanup.add(pc)
-        todo.extend(graph[pc]["successors"])
-    handles = [pc for pc in sorted(cleanup) if graph[pc].get("type") == "tokio::task::JoinHandle<()>"]
-    require(handles, "changed registration cleanup")
-    return dict(id=key, definition=canonical_digest(row), path=path, registration=push, unwind=unwind,
-                cleanup=sorted(cleanup), join_handle_drops=handles,
-                open="Prove that registry insertion cannot unwind or account for the task before guard construction.")
+def registration_methods(profile):
+    return {name: _find(profile, "scylla::" + name) for name in tasks.METHODS}
 
 
 def _selected(profile, plan):
@@ -146,7 +115,15 @@ def prove(profile, output, validate, *, tools=TOOLS):
     setup, _ = setup_paths(DIAL.removeprefix("scylla::"), dial,
                            profile["invocations"][constructor["unit"]]["features"])
     wake = "wake" + profile["id"]
-    receipt = verify(output, {wake: ({"Lib": (HERE / "ExitWake.antt").read_text()}, WAKE)}, validate)[wake]
+    tracked = "registration" + profile["id"]
+    registration = tasks.registration(registration_methods(profile))
+    receipts = verify(output, {
+        wake: ({"Lib": (HERE / "ExitWake.antt").read_text()}, WAKE),
+        tracked: ({"Lib": tasks.materialize(registration)}, tasks.LAWS),
+    }, validate)
+    registration.update(project=tracked, receipt=receipts[tracked],
+                        properties={name: dict(conclusion=law, premises=premises, outcome="conditional")
+                                    for name, (law, premises, _, _) in tasks.LAWS.items()})
     dispatch = [f["dispatch"] for f in plan["frames"].values() if "dispatch" in f]
     require(len(dispatch) == len(plan["frames"]), "unexamined generated drop dispatch")
     summary = dict(profile=profile["id"], plan=root.name + "/spec.json", receipt=root.name + "/report.json",
@@ -157,8 +134,8 @@ def prove(profile, output, validate, *, tools=TOOLS):
                    suspensions=sum(len(f["claim"]["awaits"]) for f in plan["frames"].values() if "claim" in f),
                    glue=len(plan["glue"]), checked_glue=sum("claim" in g for g in plan["glue"].values()),
                    unsupported=plan["unsupported"], selected=selected, setup=setup,
-                   registration=registration(profile),
-                   channel=dict(project=wake, receipt=receipt, cases=cases, compiler=compiler,
+                   registration=registration,
+                   channel=dict(project=wake, receipt=receipts[wake], cases=cases, compiler=compiler,
                                 properties={name: dict(conclusion=law, premises=premises)
                                             for name, (law, premises, _, _) in WAKE.items()}),
                    rejected=controls(profile, units, selected), full_rust_refinement="unproved",
