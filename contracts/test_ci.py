@@ -9,7 +9,7 @@ from ci import FULL, MINUTES, OUTCOMES, SENTINELS, consolidate, digest, markdown
 
 
 BINDING = dict(run_id="1-2", driver="abc", verifier="xyz", lock="l")
-SPACE = {"requests": 1 << 32}
+SPACE = {"requests": 1 << 32, "axes": ["metrics"]}
 
 
 def claim():
@@ -52,6 +52,19 @@ def receipt(job):
                   for p in ("dev", "release") for r in range(3)]
         selected = dict(whole_driver="unproved", space=SPACE, equivalent_default_decoders=True, builds=builds,
                         unexamined_requests=SPACE["requests"] - 3, checked_classes={"dev": 1, "release": 1})
+    elif job == "loaded":
+        requests = [dict(defaults=True, features=flags) for flags in ([], SPACE["axes"])]
+        def pair(request, cache):
+            return dict(cells=[dict(profile=p, request=request, checked={"variants": list(range(11))},
+                                    roots=1, premises=["loader"],
+                                    outcomes={"conditional": 1}, executable="unproved",
+                                    runtime_obligations=["providers"], build=dict(request=request, profile=p,
+                                    revision="abc", verifier="xyz", cache=cache))
+                               for p in ("dev", "release")])
+        builds = {digest(r): {c: pair(r, c) for c in ("empty", "primed")} for r in requests}
+        selected = dict(space=SPACE, requests=requests, builds=builds, selected_cells=4, stable_cells=2**33,
+                        missing_cells=2**33 - 4, roots=4, outcomes={"conditional": 4},
+                        transferred=0, complete=False, whole_executable="unproved")
     elif job == "runtime":
         selected = dict(tests={s: dict(passed=4, skipped=0, filtered=5, sentinel=name)
                                for s, name in SENTINELS.items()}, ccm="unexamined")
@@ -94,6 +107,14 @@ class DriverGate(unittest.TestCase):
                          lambda s: s.update(entry="main"), lambda s: s.update(session="proved"),
                          lambda s: s["obligations"].remove("providers")):
             self.verify("full", lambda row: mutation(row["selection"]["linkage"]), "incomplete Session linkage")
+
+    def test_loaded_matrix_requires_replay_and_keeps_omissions(self):
+        self.verify("loaded", lambda r: r["selection"].update(missing_cells=0), "incomplete executable matrix")
+        self.verify("loaded", lambda r: r["selection"].update(complete=True), "promoted result")
+        def cold(row):
+            return next(iter(row["selection"]["builds"].values()))["empty"]["cells"]
+        self.verify("loaded", lambda r: cold(r)[0]["checked"]["variants"].pop(), "divergent executable")
+        self.verify("loaded", lambda r: cold(r)[0].update(premises=[]), "divergent executable")
 
     def test_object_profiles_and_linkage(self):
         def release(row):

@@ -21,6 +21,7 @@ enable them. Use the local commands below independently of GitHub.
 | source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM and x86-64 object checks and handoffs | 60 / 80 |
 | full | Scheduled and manual. Also run Rattle, clean async replay, default and all-feature clean inventory replay and paging mutations | 270 / 300 |
 | matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
+| loaded | Scheduled and manual. Replay [loaded client entries](EXECUTABLE_MATRIX.md) in default and all-stable dev and release builds. Keep each unexamined configuration visible. | 90 / 115 |
 | benchmark | Scheduled and manual. Cold, warm, helper edit and fresh comparison, compilation and routing samples | 275 / 305 |
 | runtime | Scheduled and manual. Stable all-feature nextest suite, targeted Miri, doctests and three-node integration, excluding CCM | 95 / 115 |
 
@@ -142,7 +143,7 @@ prepare_driver() {
 proof_job() (
   prepare_driver "$1"
   opts=()
-  if [[ "$1" == source || "$1" == matrix ]]; then opts+=(--network none); fi
+  if [[ "$1" == source || "$1" == matrix || "$1" == loaded ]]; then opts+=(--network none); fi
   docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" "${opts[@]}" \
     -v "$verifier:/workspace:ro" -w /workspace -v "$PWD:/driver:ro" -v "$PWD/build:/driver/build" \
     -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo/bin:/host-cargo/bin:ro" \
@@ -170,6 +171,7 @@ Compose project and avoid running other tests on the same cluster ports.
 ```bash
 proof_job full
 proof_job matrix
+proof_job loaded
 proof_job benchmark
 (
   prepare_driver runtime
@@ -179,7 +181,7 @@ proof_job benchmark
 )
 (
   cd "$runs/full"
-  cp "$runs"/{matrix,benchmark,runtime}/build/receipts/*.json build/receipts/
+  cp "$runs"/{matrix,loaded,benchmark,runtime}/build/receipts/*.json build/receipts/
   python3 contracts/ci.py gate full --run-id "$id"
   # The strict check exits nonzero while coverage gaps remain.
   python3 contracts/ci.py gate full --run-id "$id" --require-whole
