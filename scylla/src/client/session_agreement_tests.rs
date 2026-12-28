@@ -62,3 +62,19 @@ async fn agreement_after_a_ready_burst_resumes_at_the_next_check() {
     assert_eq!((checks.get(), pauses.get()), (QUANTUM + 1, QUANTUM));
     assert!(matches!(last, Some(Ok(()))));
 }
+
+#[test]
+fn incompatible_preparations_end_schema_retries() {
+    for error in [
+        SchemaAgreementError::PrepareError(PrepareError::PreparedMetadataMismatch),
+        SchemaAgreementError::RequestError(RequestAttemptError::RepreparedMetadataChanged),
+        SchemaAgreementError::PrepareError(PrepareError::AllAttemptsFailed {
+            first_attempt: RequestAttemptError::RepreparedMetadataChanged,
+        }),
+    ] {
+        assert!(Session::classify_schema_check_error(&error).is_break());
+    }
+
+    let transient = SchemaAgreementError::RequestError(RequestAttemptError::UnableToAllocStreamId);
+    assert!(Session::classify_schema_check_error(&transient).is_continue());
+}

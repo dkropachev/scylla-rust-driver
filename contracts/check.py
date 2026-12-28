@@ -27,6 +27,7 @@ from poll_work import verify_work
 from retry_accounting import verify_retry
 from execution_limits import verify_limits
 from completion import verify_completion
+from query import verify_query
 from async_evidence import markdown, verify_async
 from awaits import live_awaits
 from bindings import bind_claims
@@ -135,6 +136,10 @@ def save_summary(root, summary):
         for name, case in summary["completion"]["claims"].items():
             lines.append(f"- [{name}]({case['project']}/report.json) covers {len(case['entries'])} methods "
                          f"with {len(case['omitted'])} omission cycles.")
+    if "query" in summary:
+        lines += ["", "## Query execution", "",
+                  f"The [query binding](query/binding.json) covers {summary['query']['claims']} conditional laws.",
+                  "See the [safety model](query/model/report.json) and separate completion transfers.", ""]
     if "callback" in summary:
         callback = summary["callback"]
         lines += ["", "## Retry callback", ""]
@@ -352,6 +357,10 @@ def main():
                                    summary["async_progress"], limits, work, retry, retirement)
     write(root / "completion/binding.json", completion)
     summary["completion"] = completion
+    query = verify_query((driver, cql, core), completion, prepared, attempts, lock, root / "query", tools)
+    write(root / "query/binding.json", query)
+    summary["query"] = query
+    print("query execution", query["claims"], "laws", len(query["mutations"]), "source controls", flush=True)
     summary["callback"] = verify_callback(bundle, lock, root, tools, summary["async_progress"])
     print("fallthrough callback", summary["callback"]["passed"], flush=True)
     save_summary(root, summary)
@@ -458,7 +467,7 @@ def main():
                 and ports["passed"] and choices["passed"] and arithmetic["passed"] and codecs["passed"] and wire["passed"]
                 and safety["passed"] and scan["passed"] and work["passed"] and retry["passed"]
                 and live["passed"] and requests["passed"] and loops["passed"] and transfers["passed"] and decisions["passed"]
-                and retirement["passed"] and limits["passed"] and attempts["passed"] and completion["passed"]
+                and retirement["passed"] and limits["passed"] and attempts["passed"] and completion["passed"] and query["passed"]
                 and order["passed"] and visibility["passed"] and launches["passed"] and completions["passed"]
                 and summary["reader_paths"]["passed"] and cursor["passed"] and bool(rows)
                 and all(r["passed"] for r in rows) and progress["passed"] and not coverage["gaps"]

@@ -56,6 +56,9 @@ including cache wrappers, first pages, response side effects and caller drop.
 [Prepared statements](PREPARED.md) covers keyspace changes, concurrent
 cache misses, binding order, metadata snapshots and UNPREPARED recovery.
 
+[Query execution](QUERY.md) connects bound values and batch order to
+message fields, winning responses, local errors and lost replies.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.

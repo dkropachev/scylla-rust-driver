@@ -1066,3 +1066,62 @@ async fn counter_batch_rejects_non_counter_increments(session: &Session, ks: &st
         ExecutionError::LastAttemptError(RequestAttemptError::DbError(DbError::Invalid, _))
     );
 }
+
+#[tokio::test]
+async fn mixed_batch_query_and_execute_observe_the_same_values() {
+    setup_tracing();
+    let session = create_new_session_builder().build().await.unwrap();
+    let ks = unique_keyspace_name();
+    session.ddl(format!("CREATE KEYSPACE {ks} WITH REPLICATION = {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}")).await.unwrap();
+    session
+        .ddl(format!(
+            "CREATE TABLE {ks}.events (p int, k int, v int, PRIMARY KEY (p, k))"
+        ))
+        .await
+        .unwrap();
+
+    let insert = session
+        .prepare(format!("INSERT INTO {ks}.events (p,k,v) VALUES (1,?,?)"))
+        .await
+        .unwrap();
+    let mut batch = Batch::new(BatchType::Unlogged);
+    let timestamp = 1_750_000_000_000_321_i64;
+    batch.set_timestamp(Some(timestamp));
+    batch.set_tracing(true);
+    batch.append_statement(insert);
+    batch.append_statement(Statement::new(format!(
+        "INSERT INTO {ks}.events (p,k,v) VALUES (1,2,22)"
+    )));
+    batch.append_statement(Statement::new(format!(
+        "INSERT INTO {ks}.events (p,v,k) VALUES (1,?,?)"
+    )));
+    let ack = session.batch(&batch, ((1, 11), (), (33, 3))).await.unwrap();
+    ack.result_not_rows().unwrap();
+    assert!(ack.tracing_id().is_some());
+
+    let select = format!("SELECT k, v, writetime(v) FROM {ks}.events WHERE p = ?");
+    let prepared = session.prepare(select.clone()).await.unwrap();
+    let bound = prepared.clone().bind(&(1,)).unwrap();
+    for result in [
+        session.query_unpaged(select, (1,)).await.unwrap(),
+        session.execute_unpaged(&prepared, (1,)).await.unwrap(),
+        session.execute_bound_unpaged(&bound).await.unwrap(),
+    ] {
+        let result = result.into_rows_result().unwrap();
+        let rows = result
+            .rows::<(i32, i32, i64)>()
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [(1, 11, timestamp), (2, 22, timestamp), (3, 33, timestamp)]
+        );
+    }
+
+    let bad = session
+        .query_unpaged(format!("SELECT missing FROM {ks}.events"), ())
+        .await;
+    assert_matches!(bad, Err(ExecutionError::LastAttemptError(RequestAttemptError::DbError(DbError::Invalid, reason))) if !reason.is_empty());
+    session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
+}
