@@ -30,3 +30,10 @@ mode = "release"
 cargo_profile = "release"
 target_triple = "x86_64-unknown-linux-gnu"
 features = []
+
+[budgets]
+max_cold_elapsed_ms = 600000
+max_warm_elapsed_ms = 60000
+min_warm_cache_hit_rate = 0.85
+max_incremental_reverified_ratio = 0.25
+max_peak_memory_kib = 4194304
