@@ -36,22 +36,29 @@ pub struct SpeculativeId(pub usize);
 /// The listener has to generate unique IDs for new requests, attempts and speculative fibers.
 /// These ids are then used by the caller to identify them.
 ///
-/// It's important to note that even after a request is finished there still might come events related to it.
-/// These events come from speculative futures that didn't notice the request is done already.
+/// Each request runner, including each automatic page fetch, has its own ID.
+/// Admission or serialization can fail before the runner starts. Cancellation
+/// can leave a request or attempt without a completion. A successful runner
+/// can still be followed by an error while processing the response.
+///
+/// The driver calls these methods synchronously. They must return promptly.
+/// A panic propagates out of the current poll. Blocking, waiting for the
+/// same request or reentering with a lock held can delay progress or
+/// deadlock. Listener work can affect timing and which attempt wins.
 pub trait HistoryListener: Debug + Send + Sync {
-    /// Log that a request has started on request start - right after the call to Session::{query,execute}_*/batch.
+    /// Start a request after selecting its settings and before arming its statement or profile timer.
     fn log_request_start(&self) -> RequestId;
 
-    /// Log that request was successful - called right before returning the result from Session::query_*, execute_*, etc.
+    /// The runner succeeded, including a write error ignored by the retry policy.
     fn log_request_success(&self, request_id: RequestId);
 
-    /// Log that request ended with an error - called right before returning the error from Session::query_*, execute_*, etc.
+    /// The runner returned an error, including expiry of its statement or profile timeout.
     fn log_request_error(&self, request_id: RequestId, error: &RequestError);
 
     /// Log that a new speculative fiber has started.
     fn log_new_speculative_fiber(&self, request_id: RequestId) -> SpeculativeId;
 
-    /// Log that an attempt has started - request has been sent on some Connection, now awaiting for an answer.
+    /// An attempt has a connection and is about to run. It may still fail before sending any bytes.
     fn log_attempt_start(
         &self,
         request_id: RequestId,
