@@ -431,7 +431,12 @@ The final four measurements alternate stable `cargo check` runs with the
 attributes present, removed, removed and present. All use the same warmed
 dependencies and force a rebuild of the driver crate. The proc macro stays
 in the dependency graph. These observations measure the marginal compilation
-cost of applying the annotations. They do not measure application latency.
+cost of applying the annotations. The separate [routing benchmark](routing_cost.rs)
+builds two release examples in that disposable clone and checks identical
+checksums across twelve alternating samples of twenty million calls to
+`Sharder::shard_of`. The signed median delta compares the annotated binary
+with the stripped copy. The samples measure a local arithmetic loop.
+They do not bound request latency or predict cluster performance.
 
 ## Borrowed byte cursor
 
@@ -448,42 +453,20 @@ The existing boundary test also checks pointer identity and error fields.
 
 ## Bounded and scheduled verification
 
-The fork-only `.github/workflows/contracts.yml` gives the source job on
-pull requests to `experiments/cpp-contracts` up to 80 minutes. The initial
-source check has a 25-minute limit. The job also builds the consumer,
-checks public contracts and replays the extension proofs. Manual and
-weekly runs give each full safety check and Rattle benchmark 150 minutes,
-including 135 minutes for the main command. The exit code, selected budget and timeout status
-are retained. The jobs keep reports, assumptions, inventory gaps, generated
-obligations, kernel logs and retained verdicts for 14 days. The workflow
-needs the exact verifier commit in `contracts/verifier.rev` to be available
-from `dkropachev/cpp-contracts`. Until it is published, use that revision
-from a local checkout. GitHub schedules run from the fork's default branch
-once the workflow is present there. For larger runs select a runner with
-sufficient scratch space through `CPP_CONTRACTS_SCHEDULED_RUNNER`.
-Each package and each serial full benchmark phase uses a fresh Bazel workspace. Individual cases use distinct
-fingerprinted targets and share the library build for that run. The old
-isolated workspace per definition used up to 8.3 GiB of scratch per case.
+The [fork workflow](../.github/workflows/contracts.yml) accepts a bounded
+source selection on pull requests to `experiments/cpp-contracts`. The
+[driver coverage gate](CI.md) describes the scheduled and manual selections,
+budgets, report fields, current coverage gaps and exact local replay commands.
+A successful CI job covers its stated selection. Complete driver verification
+remains blocked on missing proofs, unexamined configurations and independent
+replay across all reachable operations.
 
-For a clean experimental checkout without Cargo.lock, reproduce the tested
-dependency set before mounting the source read-only.
-
-```sh
-cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
-cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-```
-
-In the pinned image run the bounded job with a fresh output path.
+To run only the selected scalar and progress checks in the prepared proof
+image, use a fresh output directory under `/driver/build`.
 
 ```sh
 PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
-```
-
-For full correspondence run the scheduled command with a different output.
-
-```sh
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full --budget-seconds 8100
+PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full
 ```
 
 The job writes `summary.md` and `summary.json` before checking the suites

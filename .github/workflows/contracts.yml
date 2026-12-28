@@ -2,8 +2,7 @@ name: Experimental driver contracts
 
 on:
   pull_request:
-    # Check each dependent PR before its base lands on the experiment branch.
-    branches: [experiments/cpp-contracts, "async-136/**"]
+    branches: [experiments/cpp-contracts]
   schedule:
     - cron: "35 3 * * 0"
   workflow_dispatch:
@@ -11,16 +10,39 @@ on:
 permissions:
   contents: read
 
+env:
+  ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
 jobs:
+  revision:
+    if: >-
+      github.repository == 'dkropachev/scylla-rust-driver' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/experiments/cpp-contracts')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      # Resolve the scheduled branch once, even when queued jobs start hours apart.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && 'experiments/cpp-contracts' || github.sha }}
+      - id: pin
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   contracts:
-    if: github.repository == 'dkropachev/scylla-rust-driver'
+    needs: revision
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","benchmark"]') }}
-    runs-on: ${{ github.event_name != 'pull_request' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 80 || 150 }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","matrix","runtime","benchmark"]') }}
+    runs-on: ${{ github.event_name != 'pull_request' && matrix.suite != 'runtime' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ fromJSON('{"source":80,"full":300,"matrix":245,"runtime":115,"benchmark":305}')[matrix.suite] }}
     env:
       SUITE: ${{ matrix.suite }}
       PROOF_IMAGE: ghcr.io/dkropachev/cpp-contracts-toolchain@sha256:837b23221169fbffd84c8c29adf4ec374090e17b3dd61e51107cfe8e29ff8c9e
@@ -29,117 +51,121 @@ jobs:
         with:
           persist-credentials: false
           path: driver
-          ref: ${{ github.event_name == 'schedule' && 'experiments/cpp-contracts' || github.sha }}
+          ref: ${{ needs.revision.outputs.sha }}
       - id: verifier
-        name: Select the reviewed verifier revision
+        name: Prepare the experiment lock and select the verifier revision
+        working-directory: driver
         run: |
-          rev=$(cat driver/contracts/verifier.rev)
+          rev=$(cat contracts/verifier.rev)
           [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          cp contracts/baseline.lock Cargo.lock
+          git apply contracts/experiment.patch
+          mkdir build
+          rustup toolchain install stable --profile minimal
+          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.suite != 'runtime'
         with:
           repository: dkropachev/cpp-contracts
           ref: ${{ steps.verifier.outputs.rev }}
           path: verifier
           persist-credentials: false
-      - name: Prepare locked dependencies and compiler
+      - name: Run proof checks with one deadline including public operations
+        if: matrix.suite != 'runtime'
         run: |
-          rustup toolchain install stable --profile minimal
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
           cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
-          cd driver
-          cp contracts/baseline.lock Cargo.lock
-          git apply contracts/experiment.patch
-          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-          mkdir -p build
-      - name: Check the selected obligations
-        run: |
           docker pull "$PROOF_IMAGE"
           test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = 'sha256:7702c5d1fda92a5c02e6f19d70c5f1f631a4b0a5e52f6f3b3fbdd5c6d4d0b04d'
-          case "$SUITE" in
-            source) budget=1500; task=(check.py /driver/build/check --budget-seconds "$budget") ;;
-            full) budget=8100; task=(check.py /driver/build/check --scope full --budget-seconds "$budget") ;;
-            benchmark) budget=8100; task=(benchmark.py /driver/build/check --scope full) ;;
-            *) exit 2 ;;
-          esac
-          rc=0
-          docker run --rm --init --user "$(id -u):$(id -g)" --cpus 4 \
+          mkdir -p "$HOME/.cargo/git"
+          df -h driver/build
+          opts=()
+          if [[ "$SUITE" == source || "$SUITE" == matrix ]]; then opts+=(--network none); fi
+          docker run --rm --init --user "$(id -u):$(id -g)" --cpus 4 "${opts[@]}" \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
             -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
-            -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo:/host-cargo:ro" \
+            -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo/bin:/host-cargo/bin:ro" \
+            -v "$HOME/.cargo/registry:/host-cargo/registry:ro" -v "$HOME/.cargo/git:/host-cargo/git:ro" \
             -e RUSTUP_HOME=/host-rustup -e CARGO_HOME=/host-cargo -e CARGO_NET_OFFLINE=true \
-            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS=2 \
-            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/workspace \
-            "$PROOF_IMAGE" timeout --kill-after=30s "${budget}s" python3 -u "/driver/contracts/${task[0]}" "${task[@]:1}" --verifier /workspace || rc=$?
-          mkdir -p driver/build/check
-          echo "Exit code $rc, budget ${budget}s" > driver/build/check/job-status.txt
-          if [[ $rc == 124 ]]; then
-            echo "Verification exceeded the time budget" | tee -a driver/build/check/job-status.txt
-          fi
-          if [[ -f driver/build/check/summary.md ]]; then
-            cat driver/build/check/summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-          cat driver/build/check/job-status.txt >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
-      - name: Bind public operation contracts and check caller outcomes
-        if: matrix.suite != 'benchmark'
-        run: |
-          docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 3 \
-            -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" -w /workspace \
-            -v "$GITHUB_WORKSPACE/driver:/driver:ro" -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
-            -v "$HOME/.rustup:/host-rustup:ro" -v "$HOME/.cargo:/host-cargo:ro" \
-            -e RUSTUP_HOME=/host-rustup -e CARGO_HOME=/host-cargo -e CARGO_NET_OFFLINE=true \
-            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS=3 \
+            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS \
+            -e CARGO_PROFILE_DEV_DEBUG -e CARGO_PROFILE_RELEASE_DEBUG -e GIT_OPTIONAL_LOCKS=0 \
             -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
             -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/workspace \
-            "$PROOF_IMAGE" bash /driver/contracts/public_ci.sh "$SUITE"
-      - name: Require replayable Rust async evidence
-        if: matrix.suite != 'benchmark'
-        working-directory: driver/build/check
+            "$PROOF_IMAGE" python3 -u /driver/contracts/ci.py run "$SUITE" --run-id "$ATTEMPT"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: matrix.suite == 'runtime'
+        with:
+          tool: nextest
+      - name: Run stable and Miri regressions, then doctests and integration against Scylla
+        if: matrix.suite == 'runtime'
+        working-directory: driver
         run: |
-          python3 - <<'PYTHON'
-          import json
-          import os
-          from pathlib import Path
-
-          summary = json.loads(Path("summary.json").read_text())
-          completion = summary["completion"]
-          assert completion == json.loads(Path("completion/binding.json").read_text())
-          assert completion["passed"] and completion["source_correspondence"] == "checked"
-          assert completion["source_revision"] == summary["source_revision"]
-          assert completion["claims"].keys() == {"outer", "inner", "cold", "direct", "agreement", "cancel"}
-          assert len(completion["claims"]["cancel"]["entries"]) == 23
-          for name, case in completion["claims"].items():
-              assert completion["rejections"]["stall-" + name]["cycle"]
-              assert case["omitted"] and all(w["cycle"] for w in case["omitted"].values())
-              project = Path(case["project"])
-              report = json.loads((project / "report.json").read_text())
-              assert report["passed"] and report["fingerprint"] == case["fingerprint"]
-              assert report["kernels"].keys() == {"new", "proved"}
-              for artifact in ("spec.json", "new.log", "proved.log"):
-                  assert (project / artifact).stat().st_size > 0
-          gate = summary["async_progress"]
-          required = {"capacity", "response", "repoll", "cancellation", "speculation", "timeout"}
-          assert gate["passed"] and gate["claims"].keys() == required and gate["rejections"]
-          if os.environ["SUITE"] == "full":
-              assert gate["matched_clean_replay"]
-          for claim in gate["claims"].values():
-              assert claim["outcome"] == "conditional" and not claim["open_obligations"]
-              project = Path(claim["project"])
-              for artifact in ("spec.json", "report.json", "new.log", "proved.log"):
-                  assert (project / artifact).stat().st_size > 0
-          PYTHON
-      - name: Retain selected reports, obligations, verdicts and logs
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component miri --component rust-src
+          sudo sh -c 'echo 2097152 > /proc/sys/fs/aio-max-nr'
+          python3 -u contracts/ci.py run runtime --run-id "$ATTEMPT"
+      - name: Remove the disposable cluster
+        if: always() && matrix.suite == 'runtime'
+        working-directory: driver
+        run: make down
+      - name: Retain proof inputs, selected reports, controls and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: contracts-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: contracts-${{ matrix.suite }}-${{ env.ATTEMPT }}
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
           path: |
+            driver/build/logs
             driver/build/check
             !driver/build/check/**/bazel-*/**
             !driver/build/check/**/proof-cache/**
+            !driver/build/check/**/negative/cache/**
             !driver/build/check/source/**
             !driver/build/check/**/target/**
             !driver/build/check/stable/**
+      - name: Publish measured selection and job identity
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: receipt-${{ matrix.suite }}-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: error
+          path: driver/build/receipts
+
+  coverage:
+    name: Driver contract coverage
+    needs: [revision, contracts]
+    if: always() && needs.revision.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.revision.outputs.sha }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: receipt-*-${{ env.ATTEMPT }}
+          merge-multiple: true
+          path: build/receipts
+      - name: Check the exact job set and publish whole-driver blockers
+        if: always()
+        env:
+          SCOPE: ${{ github.event_name == 'pull_request' && 'source' || 'full' }}
+          RESULT: ${{ needs.contracts.result }}
+        run: |
+          cp contracts/baseline.lock Cargo.lock
+          git apply contracts/experiment.patch
+          rc=0
+          python3 contracts/ci.py gate "$SCOPE" --run-id "$ATTEMPT" || rc=$?
+          cat build/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          test "$RESULT" = success
+          exit "$rc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: error
+          path: build/coverage.*
