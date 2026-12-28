@@ -13,6 +13,8 @@ import loan_evidence
 import specializations
 import callback_targets
 import provider_bindings
+import external_calls
+from test_external_calls import controls as external_controls
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -263,6 +265,8 @@ def reconcile(profile, specs, claims, output, validate):
     plan, adapters = specializations.prove(profile, output, validate)
     callbacks, target_report = callback_targets.check_callbacks(profile, output, validate)
     providers, origin_report = provider_bindings.prove(profile, specs, output, validate)
+    external, external_report, external_plan = external_calls.prove(profile, output, validate)
+    external_report["rejected"] = external_controls(profile, external_plan)
     listing = profile["id"] + ".jsonl"
     counts, reached, blocked, outcomes = (Counter() for _ in range(4))
     digest = sha256()
@@ -276,6 +280,7 @@ def reconcile(profile, specs, claims, output, validate):
             seen.add(key)
             callback_targets.attach(row, callbacks, target_report)
             provider_bindings.attach(row, providers)
+            external_calls.attach(row, external)
             counts[row["category"]] += 1
             outcomes[row["outcome"]] += 1
             public += row["public"]
@@ -299,6 +304,7 @@ def reconcile(profile, specs, claims, output, validate):
             digest.update(encoded)
         if validate:
             require(not stream.read(1), "extra obligation in " + listing)
+    require(not external[0], "unmatched external call or instance")
     require(not callbacks, "unmatched compiler callback obligations")
     totals = sum((Counter(unit) for unit in profile["counts"].values()), Counter())
     require(public == len(profile["roots"]) == totals["public"] + counts["alias"]
@@ -313,5 +319,5 @@ def reconcile(profile, specs, claims, output, validate):
                 instances=counts["instance"], reachable_instances=reached["instance"],
                 boundaries=counts["boundary"], reachable_boundaries=reached["boundary"],
                 indirect=indirect, unsafe_impls=counts["impl"], outcomes=outcomes, blockers=blocked,
-                specializations=adapters, origins=origin_report,
+                specializations=adapters, origins=origin_report, external=external_report,
                 callbacks=target_report, listing=listing, sha256=digest.hexdigest())
