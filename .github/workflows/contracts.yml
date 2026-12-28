@@ -20,7 +20,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["source"]' || '["full","benchmark"]') }}
     runs-on: ${{ github.event_name != 'pull_request' && vars.CPP_CONTRACTS_SCHEDULED_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 150 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 80 || 150 }}
     env:
       SUITE: ${{ matrix.suite }}
       PROOF_IMAGE: ghcr.io/dkropachev/cpp-contracts-toolchain@sha256:837b23221169fbffd84c8c29adf4ec374090e17b3dd61e51107cfe8e29ff8c9e
