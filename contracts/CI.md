@@ -92,6 +92,9 @@ JSON receipts. A downloaded summary alone cannot recheck a theorem.
   object certificate to its conditional progress proof. Follow both digests
   in `stream.certificates` and the delivery and scheduler assumptions in
   `stream.fairness`. Other stream IDs and release code remain open.
+* The [static exchange](LINKAGE.md) proves the selected loaded entry under
+  its runtime and peer assumptions. The dynamic Session inventory must refer
+  to both stream certificates and keep all five runtime obligations open.
 * [Trust controls](test_trust.py) swap a same-version codec and suppress
   a wake. [The boundary](limits/trust.md) retains compiler, kernel,
   dependency, executor and hardware assumptions. Tests against a cluster

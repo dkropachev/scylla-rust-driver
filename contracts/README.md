@@ -44,6 +44,11 @@ for i in 3 2 1; do
 done
 ```
 
+## Executable linkage
+
+[Loaded request evidence](LINKAGE.md) covers one static CQL token exchange
+and checks provider selection in a separate dynamic Session executable.
+
 ## Public operations
 
 [Public driver contracts](PUBLIC_API.md) maps the dev and release inventories
