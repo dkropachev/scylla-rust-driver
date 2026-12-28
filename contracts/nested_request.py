@@ -1,7 +1,9 @@
 """Compose the live Connection::send_request future from its compiler-selected router awaits."""
 
 import argparse
+import fcntl
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -10,6 +12,7 @@ from cpp_contracts.rust_frontend.effects import at
 from cpp_contracts.rust_frontend.interference import analyze_interference, async_constructor
 from cpp_contracts.rust_frontend.inventory import inventory_rust
 from cpp_contracts.rust_frontend.nested import AwaitContract, from_state, nested, sequence, service
+from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification import ProofTools
 from cpp_contracts.verification.nested import diagnose, verify_nested
 
@@ -92,19 +95,33 @@ def _extract(manifest, target):
 def replay_request(manifest):
     # Generated build-script files must be outside the workspace. Their
     # absolute paths occur in the profile, so reuse the name on both passes.
-    target = Path(tempfile.gettempdir()) / "scylla-request-replay"
-    target.mkdir(mode=0o700)
+    name = f"scylla-request-{os.getuid()}-{canonical_digest(str(manifest))}"
+    scratch = Path(tempfile.gettempdir()) / name
+    scratch.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(scratch, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        return _extract(manifest, target)
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("expected a private request compiler directory")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        target = scratch / "target"
+        if target.exists():  # A previous compiler run was interrupted.
+            shutil.rmtree(target)
+        target.mkdir()
+        try:
+            return _extract(manifest, target)
+        finally:
+            shutil.rmtree(target)
     finally:
-        shutil.rmtree(target)
+        os.close(fd)
 
 
-PROGRESS = {CASE: (replay_request, [ROOT / "contracts" / name for name in (
+CONTEXT = [ROOT / "contracts" / name for name in (
     "stream_interference.py", "request_replay.py", "request_refinement.py", "request_evidence.py",
     "keyspace_evidence.py", "async_paths.py", "ownership.py", "synchronization.py", "slot_loops.py",
     "slot_layout.py",
-)])}
+)]
+PROGRESS = {CASE: (replay_request, CONTEXT)}
 
 
 def request_summary(root, comparisons):
@@ -116,10 +133,11 @@ def request_summary(root, comparisons):
         spec = json.loads((root / path).with_name("spec.json").read_text())
         if (spec["sources"]["caller"]["def_path"] != CONNECTION + "Connection::send_request::{closure#0}"
                 or spec["concrete"]["fairness"].keys() != JUSTICE
-                or spec["premises"] != row["premises"] or report["diagnostics"] != diagnose(spec)):
+                or spec["premises"] != row["premises"]
+                or canonical_digest(report["diagnostics"]) != canonical_digest(diagnose(spec))):
             raise ValueError("different request caller, premises or progress diagnostics")
-        summary = dict(row, sources=len(spec["sources"]), justice=len(JUSTICE), receipts=RECEIPTS,
-                       certificate=evidence["nodes"][f"progress/{CASE}/certificate"]["digest"])
+        summary = dict(row, sources=len(spec["sources"]), justice=len(spec["concrete"]["fairness"]),
+                       receipts=RECEIPTS, certificate=evidence["nodes"][f"progress/{CASE}/certificate"]["digest"])
         digests[stage] = progress_digest(summary)
     summary["digests"] = digests
     validate_request_replay(summary)
@@ -138,8 +156,7 @@ def main():
 
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
-    result = verify_nested(derive, args.lock, args.output, tools,
-                           context=[ROOT / "contracts/stream_interference.py"])
+    result = verify_nested(derive, args.lock, args.output, tools, context=CONTEXT)
     require(result["passed"], result.get("reason", result["status"]))
     witnesses = result["diagnostics"]["omitted"]
     check_witnesses(witnesses)

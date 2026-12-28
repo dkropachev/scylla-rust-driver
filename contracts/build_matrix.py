@@ -1,4 +1,4 @@
-"""Rebuild the driver feature partition and replay two selected decoder laws."""
+"""Rebuild the driver feature partition and replay decoder laws and live request progress."""
 
 from collections import Counter
 import json
@@ -65,7 +65,7 @@ def run(root, stage):
             environment=["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_RELEASE_DEBUG"],
         )
         print(stage, result.get("outcomes"), result.get("reason"), result["cost"])
-        if not result["passed"] or result["equivalent"] is False:
+        if not result["passed"] or result["status"] != "conditional" or result["equivalent"] is False:
             raise ValueError("default decoder or request replay failed")
     elif stage == "partition":
         for name in ("partition", "partition-replay"):

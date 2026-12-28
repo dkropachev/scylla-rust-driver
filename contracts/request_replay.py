@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 
 
 CASE = "send_request"
@@ -29,7 +30,8 @@ def validate_request_replay(row):
     if (row["status"] != "conditional" or row["profiles"] != ["dev"]
             or row["source_correspondence"] != "adapter-replayed" or row["model_validity"] != "checked"
             or row["receipts"] != RECEIPTS or row["justice"] != len(JUSTICE)
-            or row["sources"] <= 0 or not row["certificate"]):
+            or type(row["sources"]) is not int or row["sources"] <= 0
+            or not re.fullmatch("[0-9a-f]{64}", row["certificate"])):
         raise ValueError("incomplete dev request replay")
     check_witnesses(row["omitted"])
     premises = row["premises"]
