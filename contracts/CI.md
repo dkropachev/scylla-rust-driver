@@ -97,10 +97,11 @@ that omitted the progress controls must be regenerated.
   domain of four crates. Each profile currently has 4,294,967,296 raw
   requests and 1,205,184 candidate root feature sets. The partition
   resolves all 1,024 dependency selections and local probes twice.
-  Only **three** requests receive clean decoder proofs. Each spells the
-  default selection differently. No verdict transfers from a matching
-  Cargo graph alone. The other 4,294,967,293 requests per profile lack
-  even these two certificates.
+  [Eight requests](DECODER_MATRIX.md) receive clean decoder proofs in
+  each profile. They cover three spellings of the default build, each
+  TLS provider separately, metrics, chrono and all stable flags together.
+  Only the three default spellings share a class. Each has its own proof.
+  The other 4,294,967,288 requests per profile lack these certificates.
 * `empty/` and `primed/` compare unchanged default builds with the same
   incremental compiler flags. They must agree on the graph, coverage,
   laws, premises and kernel conclusions. The separately rebuilt clean

@@ -7,6 +7,9 @@ import tempfile
 import time
 import unittest
 
+from decoder_requests import requests as decoder_requests
+from test_decoder_requests import DecoderRequests, SPACE, matrix
+
 import handoff_plan as handoff
 import progress_plan as progress
 from scalars import SUITES, case_role, targets
@@ -15,7 +18,6 @@ from ci import FULL, MINUTES, OUTCOMES, SENTINELS, consolidate, digest, markdown
 
 
 BINDING = dict(run_id="1-2", driver="abc", verifier="xyz", lock="l")
-SPACE = {"requests": 1 << 32, "axes": ["metrics"]}
 
 
 def claim():
@@ -110,13 +112,10 @@ def receipt(job):
                                      upstream={"events": "abc", "progress": "def"}, outcome="conditional",
                                      session="unproved", obligations=["entry", "providers", "allocation",
                                                                       "runtime", "request"]),
-                        decoder_requests=[0, 1, 2],
+                        decoder_requests=decoder_requests(SPACE),
                         handoff=handoff_selection(), async_clean_replay=full)
     elif job == "matrix":
-        builds = [dict(profile=p, request=r, class_id=p, claims=["bias", "flags"], **claim())
-                  for p in ("dev", "release") for r in range(3)]
-        selected = dict(whole_driver="unproved", space=SPACE, equivalent_default_decoders=True, builds=builds,
-                        unexamined_requests=SPACE["requests"] - 3, checked_classes={"dev": 1, "release": 1})
+        selected = matrix()
     elif job == "loaded":
         requests = [dict(defaults=True, features=flags) for flags in ([], SPACE["axes"])]
         def pair(request, cache):
@@ -292,7 +291,7 @@ class DriverGate(unittest.TestCase):
         result = consolidate("full", self.root, BINDING)
         self.assertTrue(result["selected_passed"], result["errors"])
         self.assertEqual(result["whole_driver"], "unproved")
-        self.assertIn("3 of 4294967296", markdown(result))
+        self.assertIn("8 of 4294967296", markdown(result))
         self.assertFalse(result["progress_discharged_by_safety"])
         write(self.root / "source.json", receipt("source"))
         partial = consolidate("source", self.root, BINDING)
@@ -300,10 +299,20 @@ class DriverGate(unittest.TestCase):
         self.assertEqual(set(partial["jobs"]), {"source"})
         self.assertIn("PR selection omits", markdown(partial))
 
+    def test_no_substitution_or_shrinking_of_the_feature_selection(self):
+        self.verify("full", lambda r: r["selection"]["decoder_requests"].pop(), "decoder requests")
+        source = receipt("source")
+        source["selection"]["decoder_requests"][3]["features"] = ["scylla/serde"]
+        source["selection_sha256"] = digest(source["selection"])
+        write(self.root / "source.json", source)
+        report = consolidate("source", self.root, BINDING)
+        self.assertFalse(report["selected_passed"])
+        self.assertIn("decoder requests", markdown(report))
+
     def test_missing_job_profile_request_or_replay(self):
         self.verify("full", lambda r: r["selection"]["builds"].pop(), "missing operation inventory")
-        self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "release feature certificate")
-        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "different decoder requests")
+        self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "feature certificate")
+        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "decoder requests")
         self.verify("matrix", lambda r: r["selection"].update(equivalent_default_decoders=False), "disagree")
         self.verify("benchmark", lambda r: r["selection"].update(warm_matches_cold=False), "incremental")
         self.verify("runtime", lambda r: r["stages"].pop("integration"), "incomplete")

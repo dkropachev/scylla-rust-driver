@@ -12,6 +12,7 @@ import subprocess
 import time
 import traceback
 
+from decoder_requests import requests as decoder_requests, validate_matrix
 from selected_contracts import OUTCOMES, validate_handoff, validate_progress, validate_projects, validate_scalars
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -249,8 +250,8 @@ def validate(job, receipt, binding):
     if job in ("source", "full", "matrix") and selected["whole_driver"] != "unproved":
         raise ValueError("a selected result cannot assert whole-driver success")
     if job in ("source", "full"):
-        if not selected["decoder_requests"]:
-            raise ValueError("missing default decoder requests")
+        if selected["decoder_requests"] != decoder_requests(selected["space"]):
+            raise ValueError("missing or changed decoder requests")
         expected = [(f, p) for f in (["default", "including unstable"] if job == "full" else ["default"])
                     for p in ("dev", "release")]
         if ([(r["features"], r["id"]) for r in selected["builds"]] != expected
@@ -320,15 +321,7 @@ def validate(job, receipt, binding):
                             or any(row[k] != first[k] for k in ("request", "profile", "outcomes", "checked", "premises"))):
                         raise ValueError("stale or divergent executable replay")
     if job == "matrix":
-        if not selected["equivalent_default_decoders"]:
-            raise ValueError("clean and incremental decoder checks disagree")
-        expected = selected["space"]["requests"] - selected["unexamined_requests"]
-        for profile in ("dev", "release"):
-            rows = [r for r in selected["builds"] if r["profile"] == profile]
-            if (not rows or len({digest(r["request"]) for r in rows}) != len(rows) or len(rows) != expected
-                    or len({r["class_id"] for r in rows}) != selected["checked_classes"][profile]
-                    or any(r["outcome"] != "conditional" or not r["premises"] or len(r["claims"]) != 2 for r in rows)):
-                raise ValueError(f"missing or changed {profile} feature certificate")
+        validate_matrix(selected)
     if job == "runtime":
         tests = selected["tests"]
         if tests.keys() != SENTINELS.keys() or selected["ccm"] != "unexamined":
