@@ -61,6 +61,7 @@ async fn test_pager_basic() {
 
     test_pager_single_page(&ks, &session).await;
     test_pager_multi_page(&ks, &session).await;
+    test_independent_pagers(&ks, &session).await;
 
     session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
 }
@@ -142,6 +143,48 @@ async fn test_pager_multi_page(ks: &str, session: &Session) {
     assert_eq!(
         cks, expected,
         "Expected exactly {n} rows in clustering order with no duplicates"
+    );
+}
+
+// Two executions of one prepared statement have different bound values.
+// Interleave them across page boundaries, then abandon one while the
+// other drains. The two partitions have disjoint clustering keys.
+async fn test_independent_pagers(ks: &str, session: &Session) {
+    for pk in [2, 3] {
+        for ck in 0..7 {
+            session
+                .query_unpaged(
+                    format!("INSERT INTO {ks}.t (pk, ck) VALUES (?, ?)"),
+                    (pk, 100 * pk + ck),
+                )
+                .await
+                .unwrap();
+        }
+    }
+    let mut select = session
+        .prepare(format!(
+            "SELECT ck FROM {ks}.t WHERE pk = ? ORDER BY ck DESC"
+        ))
+        .await
+        .unwrap();
+    select.set_page_size(2);
+    let open = async |pk: i32| {
+        session
+            .execute_iter(select.clone(), (pk,))
+            .await
+            .unwrap()
+            .rows_stream::<(i32,)>()
+            .unwrap()
+    };
+    let (mut a, mut b) = tokio::join!(open(2), open(3));
+    for ck in (4..7).rev() {
+        assert_eq!(a.next().await.unwrap().unwrap(), (200 + ck,));
+        assert_eq!(b.next().await.unwrap().unwrap(), (300 + ck,));
+    }
+    drop(a);
+    assert_eq!(
+        b.try_collect::<Vec<_>>().await.unwrap(),
+        [(303,), (302,), (301,), (300,)]
     );
 }
 

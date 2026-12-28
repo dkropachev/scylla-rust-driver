@@ -59,6 +59,9 @@ cache misses, binding order, metadata snapshots and UNPREPARED recovery.
 [Query execution](QUERY.md) connects bound values and batch order to
 message fields, winning responses, local errors and lost replies.
 
+[Automatic paging](PAGING.md) follows opaque tokens, buffered pages,
+row order, fetch errors and worker cancellation through the Session pager.
+
 ## Compiler inventory
 
 Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.

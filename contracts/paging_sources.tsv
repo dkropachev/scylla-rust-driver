@@ -1,0 +1,18 @@
+typed	772ede05a6e679739e6f861ce5b72534e1e4ecea607722e1be5ed44b1a470aaa	<client::pager::TypedRowStream<RowT> as futures::Stream>::poll_next
+close	3c41adf39ec266c8eb886189c399b4a2ffa6ed8cd03e6002cf79add6be5730ab	<client::pager::slot_channel::SlotReceiver<T> as std::ops::Drop>::drop
+finish	b6b5cb7fd0751a1cb8a465c3bdca447a8a36d0e72f6e32768f644b06456e0b48	<client::pager::slot_channel::SlotSender<T> as std::ops::Drop>::drop
+own	79c8899560f9619d2671a56ec14a2b78cde21f7c747bf319cd582ae5d3c4d3bd	client::pager::PageReceiver::new
+exhausted	35406b4609cc4b84d3c640202bba7c5b43eade4f0f9179398672263ad30ab508	client::pager::QueryPager::is_current_page_exhausted
+initial	82a8c04459c6797948098aba7cfaeb79ce6ee8b2f45d0ce4f9f327145e13259b	client::pager::QueryPager::new_from_first_page
+row	c6224436479dc4d770b3c80e820994689a30decbd950109cc511233335335fe7	client::pager::QueryPager::next
+stream	12b19b570d77de2d2eec92358023ee5e2cd15269afedc3707804dc75660aaa15	client::pager::QueryPager::rows_stream
+check	d634929d2b16951661a2e7dafd639501f5f8e1ca228279feb434062333f3c296	client::pager::TypedRowStream::<RowT>::new
+recv	52b434e25a5c627b17ced6054c3f1c933268c416710f0fd225197b92477a8d92	client::pager::slot_channel::SlotReceiver::<T>::poll_recv
+send	e0c9d0c65bad8444934131c008ca0b716a76091a5b1fdce8cdb902d8cb24a81a	client::pager::slot_channel::SlotSender::<T>::send
+register	a6ee16956c11ebfb5cab1e7248a4467788551570c6e30356ced7f022d350cb90	client::pager::slot_channel::register
+slot	011c14edf07ad33ddf50d003f7f19ba8ee24fdd6da2ed76cd9ba231b57fb88d2	client::pager::slot_channel::slot_channel
+abort	22d5dc324108cbf8bcbac771fee5dbd5921e06d7190e2ac741e2fc688d5f1d7b	utils::background_tasks::TaskHandle::untracked
+new	5f7a01fd669dd08e662ed4126e587f1421cce15f2f5372aeefd503df23d3ec39	deserialize::result::RawRowLendingIterator::new
+step	45f30e30de70a5c98a569ffee6438ec34b1af6ed36509e75f6114389d24f1e79	deserialize::result::RawRowLendingIterator::next
+remaining	338182e07b85d25561303a048a3b8fb6d4ba14f7b44890b2123f7f0f2c6dc306	deserialize::result::RawRowLendingIterator::rows_remaining
+unpack	f9966720fc3b325f8853a64dce8185d56bc48773cc10c032881e00be1e80afca	frame::response::result::DeserializedMetadataAndRawRows::into_inner
