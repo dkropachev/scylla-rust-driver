@@ -249,6 +249,13 @@ def validate(job, receipt, binding):
                     or sum(row["outcomes"].values()) != population or not row["outcomes"].keys() <= set(OUTCOMES)
                     or not 0 < row["reachable_definitions"] <= row["definitions"]):
                 raise ValueError("unaccounted compiler operations")
+        for profile in ("dev", "release"):
+            proof = selected["projects"].get("source-object/" + profile, {})
+            if (proof.get("kind") != "rust-source-object" or proof["profile"] != profile
+                    or proof["machine"] != "checked" or proof["linkage"] != "unproved" or not proof["premises"]
+                    or set(proof["claims"]) != {"scylla::client::driver_config::positive_timeout",
+                                                "scylla::routing::sharding::bias_token"}):
+                raise ValueError(f"missing {profile} object transfer")
         scalar = selected["scalar"]
         counts = Counter()
         for row in scalar["cases"]:
@@ -326,7 +333,7 @@ def consolidate(scope, directory, binding):
     # transferring it across root feature sets, reachable helpers or builds.
     blockers.extend(["Complete cross-subsystem refinement and replay across all reachable bodies remain open.",
                      "Compiler, dependency, scheduler and wake guarantees remain explicit assumptions.",
-                     "Executable preservation beyond the checked IR stages is unsupported."])
+                     "The selected x86-64 object transfers leave linkage and caller execution unproved."])
     return dict(kind="rust-driver-ci", schema_version=1, identity=binding, scope=scope, jobs=reports,
                 errors=errors, selected_passed=not errors,
                 whole_driver="tool-error" if errors else "unproved", blockers=blockers,

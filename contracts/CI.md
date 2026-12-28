@@ -18,7 +18,7 @@ enable them. Use the local commands below independently of GitHub.
 
 | Job | Selection | Inner / outer minutes |
 |---|---|---:|
-| source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM checks and handoffs | 60 / 80 |
+| source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM and x86-64 object checks and handoffs | 60 / 80 |
 | full | Scheduled and manual. Also run Rattle, clean async replay, default and all-feature clean inventory replay and paging mutations | 270 / 300 |
 | matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
 | benchmark | Scheduled and manual. Cold, warm, helper edit and fresh comparison, compilation and routing samples | 275 / 305 |

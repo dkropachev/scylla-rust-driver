@@ -21,7 +21,7 @@ PROJECTS = """
     paging/progress placement/progress placement/safety poll-work pool/progress pool/safety ports
     prepared/progress prepared/safety progress public/model query/model reader/ReadChunks reader/ReadDispatch
     reader/turn/transfer readers retirement/age retirement/lifetime retry/model setup/safety setup/temporal
-    session/model session/progress source-llvm/dev source-llvm/release writer/progress writer/safety
+    session/model session/progress source-object/dev source-object/release writer/progress writer/safety
 """.split()
 
 
@@ -135,6 +135,14 @@ def summarize(root, scope, revision, verifier):
             premises = read(root / name / "spec.json")["premises"]
         projects[name] = dict(kind=proof["kind"], claims=claims, premises=premises,
                               receipt=name + "/report.json", fingerprint=proof["fingerprint"])
+        if name.startswith("source-object/"):
+            profile = name.split("/")[1]
+            require(proof["profile"]["profile_name"] == profile and proof["kind"] == "rust-source-object"
+                    and proof["machine"] == "checked" and proof["linkage"] == "unproved"
+                    and proof["executable"] == "not-claimed"
+                    and proof["binding"]["spec"] == canonical_digest(read(root / name / "spec.json")),
+                    f"wrong object transfer for {profile}")
+            projects[name].update(profile=profile, machine=proof["machine"], linkage=proof["linkage"])
     space = domain()
     builds = []
     handoff = {}
