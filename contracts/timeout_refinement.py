@@ -11,44 +11,8 @@ from cpp_contracts.verification.trace import check_concrete_progress
 from cpp_contracts.verification.transfer import verify_transfer
 
 from async_paths import require
+from progress_plan import timeout_premises
 from timeout_evidence import inspect_timeout
-
-COMMON = {
-    "live": "The caller reaches the runner and remains live. No abort, panic, poisoning or external cancellation.",
-    "cooperative": "The finite segment, child-poll cost and service premises in POLL_WORK.md hold. "
-                   "The executor retains checkpoint wakes across replacement and Pending races. "
-                   "All synchronous callbacks and destructors finish, including history, tracing, metrics, "
-                   "and acquisition of slot and orphan tracker locks during cancellation.",
-    "scheduler": "A live runnable caller eventually runs with its current context.",
-}
-LIBRARY = {
-    "rust": "Option::or prefers Some. Result, ArcSwap snapshots, Pin, Box, tracing and poll_fn preserve "
-            "their arguments or results. Structural drop consumes owned fields once.",
-    "semaphore": "Tokio acquisition is fair and cancellation-safe. Dropping a local permit returns it. "
-                 "Submission transfers it to the stream until matching response or connection failure.",
-    "children": "Dropping FuturesUnordered cancels all remaining children. Dropping a pending reserve "
-                "cancels the waiter. No detached future retains the dropped caller's child.",
-}
-TIMED = {
-    "clock": "Time is enabled. The selected deadline is representable and eventually reached.",
-    "timer": "The time driver services expirations, wakes the current waiter even on registration races "
-             "and eventually lets the elapsed Sleep be observed despite cooperative budget limits.",
-}
-UNTIMED = {
-    "plan": "The load-balancing iterator is finite and retry policy grants only finitely many same-target "
-            "retries per target. Policy and connection-choice callbacks terminate.",
-    "keyspace": "Earlier semaphore waiters are polled or dropped. Granted access is submitted or released, "
-                "and each conflicting operation receives a matching frame or the connection closes.",
-    "capacity": "For each live reserve, writer capacity becomes available in queue order or the channel closes.",
-    "network": "Each outstanding generation gets its matching frame or detected connection failure or teardown. "
-               "No stale or unsolicited frames. Frame decoding, router scheduling and lock acquisition progress.",
-    "wake": "Registered wake delivery and replacement work, including racing readiness and speculative selection.",
-    "clock": "If a speculative timer is needed, its valid interval elapses and its Sleep is serviced.",
-    "speculation": "The speculative policy returns a finite usize and a valid interval. Tokio and futures "
-                   "provide the timer, polling, wake delivery and collection contracts of the selection proof.",
-    "auxiliary": "Library I/O and channel operations outside router submission, including tablet-update sends, "
-                 "resolve or fail. Library locks are eventually granted.",
-}
 
 
 def _support(bundle, tools, reports, cql):
@@ -107,13 +71,7 @@ def _support(bundle, tools, reports, cql):
 def _relation(sources, evidence, tools, drops, timed):
     """One arbitrary losing attempt suffices, since structural drop visits each member."""
     claim = "timeout" if timed else "untimed"
-    env = {**COMMON, **(TIMED if timed else UNTIMED)}
-    lib = dict(LIBRARY)
-    if timed:
-        lib["tokio"] = ("Timeout owns the supplied future and one Sleep. Each poll checks the inner result "
-                        "first. If Pending it checks the timer, returning Elapsed on expiry. Drop drops both.")
-    premises = {key: dict(owner=owner, statement=value) for owner, group in (
-        ("library", lib), ("environment", env)) for key, value in group.items()}
+    premises = timeout_premises(timed)
     transitions, operations, alpha, waits = {}, {}, {}, {}
 
     def add(start, label, end, role):

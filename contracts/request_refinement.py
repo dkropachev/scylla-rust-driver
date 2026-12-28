@@ -14,38 +14,11 @@ from cpp_contracts.verification.transfer import verify_transfer
 
 from async_paths import require
 from ownership import complete, poll_response
+from progress_plan import CAPACITY, LOCK, REPOLL, RESPONSE, RUST, WAKER, environment, library
 from request_evidence import inspect_request, selected, wire_binding
 from slot_loops import fail_all
 
 CLAIMS = ("capacity", "response", "repoll")
-
-
-def library(statement):
-    return dict(owner="library", statement=statement)
-
-
-def environment(statement):
-    return dict(owner="environment", statement=statement)
-
-
-LIVE = environment("One live, uncancelled call from its first poll. Workers running finite sections get CPU time. "
-                   "No panic, abort, poisoned mutex or allocation trap interrupts the execution.")
-RUST = library("Pin and Box preserve identity. Try and Result propagate the selected payload or residual. "
-               "Option combinators call only the selected closure. Library calls, tracing, conversions and "
-               "destructors terminate normally except for explicit waits.")
-CHANNEL = library("Tokio try_reserve returns a permit, Full or Closed. A queued reserve keeps its FIFO place, "
-                  "registers the current task and stays ready after a grant or closure. Permit::send transfers "
-                  "the supplied request once. Dropping an unused permit returns capacity.")
-QUEUE = environment("Enough receiver service reaches this waiter in FIFO order or the receiver closes.")
-MEMORY = library("Atomic u64 RMWs read the immediate predecessor in modification order. Release/Acquire pairs "
-                 "publish the reset. Mutex handoff, OnceLock publication and the common SC fence order obey "
-                 "the Rust memory rules. Iterators visit the selected finite slices in order and checked_ilog2 "
-                 "and trailing_ones return the specified bit indices.")
-NETWORK = environment("For a live connection a matching decoded frame for this submitted generation eventually "
-                      "reaches read_response_frame's Ready branch.")
-DETECTION = environment("For a broken connection the router eventually observes a subtask error from "
-                        "try_collect or the runtime drops its RouterGuard.")
-LOCK = environment("Each attempted mutex lock, including earlier slots in the finite shutdown scan, eventually succeeds.")
 
 
 def _waker(inventory, units, frame, tools):
@@ -58,8 +31,10 @@ def _waker(inventory, units, frame, tools):
                    if event[:3] == ("call", "std", "std::sync::Mutex::<T>::lock")
                    and not any(e[:3] == event[:3] for e in events[:i])}
         binding["prefixes"][role], binding["receivers"][role] = prefix
-    return derive_waker(inventory, unit=units["send"], frame=frame, tools=tools, binding=binding,
-                        **{k: units[k] for k in ("poll", "register", "resolve", "shutdown", "default")})
+    waker = derive_waker(inventory, unit=units["send"], frame=frame, tools=tools, binding=binding,
+                         **{k: units[k] for k in ("poll", "register", "resolve", "shutdown", "default")})
+    require(waker["premises"] == WAKER, "changed verifier waker contract")
+    return waker
 
 
 class Relation:
@@ -110,9 +85,7 @@ class Relation:
 
 
 def _capacity(facts):
-    graph = Relation(dict(live=LIVE, rust=RUST, channel=CHANNEL, queue=QUEUE,
-                          delivery=environment("Tokio delivers the reservation or closure wake to this waiter."),
-                          scheduler=environment("The executor polls a runnable live reservation.")))
+    graph = Relation(dict(CAPACITY))
     add = graph.add
     add("start", None, "try_reserve", "send")
     add("try_reserve", "direct", "permit", "channel")
@@ -200,21 +173,14 @@ def _handoff(graph, waker, source=None):
 
 
 def _repoll(waker):
-    graph = Relation(dict(waker["premises"], live=LIVE, memory=MEMORY, acquisition=LOCK))
+    graph = Relation(dict(waker["premises"], **REPOLL))
     graph.add("start", "poll", "poll", "poll")
     triggers = _handoff(graph, waker)
     return graph.finish("repoll", triggers, ["ready"], ["ready"])
 
 
 def _response(facts, waker):
-    premises = dict(waker["premises"], live=LIVE, rust=RUST, channel=CHANNEL, memory=MEMORY,
-                    network=NETWORK, detection=DETECTION, acquisition=LOCK,
-                    transport=environment("The frame and guard belong to this connection. No stale generation "
-                                          "reuses an outstanding ID. A live or broken connection can race shutdown."),
-                    bytes=library("On a valid request header, Rust i16::to_be_bytes returns the high then "
-                                  "low byte. Slice copying writes precisely the indexed range."),
-                    futures=library("try_collect exposes the first subtask error."))
-    graph = Relation(premises)
+    graph = Relation(dict(waker["premises"], **RESPONSE))
     _submission(graph, facts)
     add = graph.add
     add("submitted.failed", "already-closed", "direct.shutdown", "allocate")
