@@ -6,6 +6,7 @@ from cpp_contracts.rust_frontend.interference import async_constructor
 from cpp_contracts.verification.finite import check_invariant, check_leads_to
 
 from async_paths import require
+from setup_paths import ABORT_GUARD, LOCK_REGISTRY
 from session_paths import (
     ADMIT, CLUSTER, DROP, ENTER, FETCH, GATE, GUARD, PUSH, SESSION, TASKS, TRACK, TRACKER,
     admission, guard_paths, last_drop, pager, registrations, shutdown, tracker,
@@ -65,6 +66,8 @@ def controls(receipts):
         (TASKS + "stop_all_no_wait", "tokio::task::AbortHandle::abort", "leave-running"),
         (TASKS + "spawn_blocking", TRACKER + "spawn_blocking", "untracked-locator"),
         (TRACK, TRACKER + "spawn", "untracked-worker"),
+        (TRACK, ABORT_GUARD + "new", "unguarded-worker"),
+        (LOCK_REGISTRY, "std::result::Result::<T, E>::unwrap_or_else", "lost-poison-recovery"),
         (DROP, TASKS + "stop_all_no_wait", "drop-without-stop"),
     ):
         bad = change(name)

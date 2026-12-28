@@ -5,7 +5,7 @@ from cpp_contracts.rust_frontend.suspension import _await_paths, link_states, tr
 from cpp_contracts.shared.schema import canonical_digest
 
 from async_paths import require, yields
-from setup_paths import CLONE, CONN, DEREF, MAP, NET, NONE, Path, mut, ref
+from setup_paths import CLONE, CONN, DEREF, LOCK_REGISTRY, MAP, NET, NONE, Path, mut, ref
 
 POOL = "network::connection_pool::"
 NODE = POOL + "NodeConnectionPool::"
@@ -399,9 +399,7 @@ def constructor(receipt):
 
 def stop_all(graph):
     for p in paths(graph, 2):
-        registry = p.core(DEREF, ref(OWNER, ".registry"))
-        lock = p.call("std", "std::sync::Mutex::<T>::lock", ref(registry, "*"))
-        guard = p.core("result::Result::<T, E>::unwrap", lock)
+        guard = p.call("scylla", LOCK_REGISTRY, ref(OWNER))
         current = p.core("ops::DerefMut::deref_mut", mut(guard))
         require(p.next()[1] == ("write", at(current, "*", ".stopped"), True), "spawn still enabled")
         current = p.core("ops::DerefMut::deref_mut", mut(guard))

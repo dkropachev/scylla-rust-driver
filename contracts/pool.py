@@ -19,7 +19,7 @@ from connection_setup import HERE, LOCK, ROOT, TOOLS
 from frame_sources import span
 from pool_controls import mutations, omissions
 from pool_paths import CHECKS, NODE, POOL, WORK, captures, completion, constructor, worker
-from setup_paths import NET, TRACK, inspect
+from setup_paths import LOCK_REGISTRY, NET, TRACK, inspect
 
 GATES = "Single writer, current layout identity, successful setup and required USE, no observed router failure."
 SIZE = "Positive representable capacity, exact bucket counts, successful allocation and validated shard metadata."
@@ -59,7 +59,7 @@ PROGRESS = (
 OPEN = WORK + "start_opening_connection"
 USE = WORK + "start_setting_keyspace_for_connection"
 ERROR = POOL + "wait_for_error"
-SETUP = (NET + "open_connection", NET + "finish_setup", TRACK)
+SETUP = (NET + "open_connection", NET + "finish_setup", TRACK, LOCK_REGISTRY)
 
 
 def source(inv, revision):

@@ -3,7 +3,9 @@ from copy import deepcopy
 
 from cpp_contracts.rust_frontend.suspension import trace_poll_paths
 from async_paths import Path, require
-from setup_paths import CONN, HOST, NET, SSL, SPAWN, TRACK, callback, cleanup, handlers, inspect, opening
+from setup_paths import (
+    CONN, HOST, LOCK_REGISTRY, NET, SSL, SPAWN, TRACK, callback, cleanup, handlers, inspect, opening,
+)
 
 AUTH = CONN + "perform_authenticate"
 OPEN = NET + "open_connection"
@@ -57,6 +59,7 @@ def mutation_checks(graphs, features):
     for name, label, method in (
         (HOST, "lost-tls-provider", "::and_then"),
         (TRACK, "detached-router", "TaskTracker::spawn"),
+        (LOCK_REGISTRY, "lost-registry-lock", "::unwrap_or_else"),
     ):
         graph = deepcopy(graphs[name])
         call(graph, method)["args"].reverse()

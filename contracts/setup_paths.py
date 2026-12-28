@@ -557,7 +557,7 @@ def inspect(name, graph, features):
         if async_fn:
             route = check(p, graph, features) if check == transport else check(p, graph)
         else:
-            if name not in (TRACK, NET + "finish_setup"):
+            if name not in (TRACK, LOCK_REGISTRY, NET + "finish_setup"):
                 p.events = [(i, e) for i, e in p.events if e[0] != "drop"]
             route = check(p)
         routes[route] += 1
@@ -603,6 +603,8 @@ def handlers(name, frame):
 HOST = NET + "ConnectionConfig::to_host_connection_config"
 TASKS = "utils::background_tasks::"
 TRACK = TASKS + "BackgroundTasks::spawn"
+LOCK_REGISTRY = TASKS + "BackgroundTasks::lock_registry"
+ABORT_GUARD = "tokio_util::task::AbortOnDropHandle::<T>::"
 
 
 def host_config(p):
@@ -623,20 +625,27 @@ def host_config(p):
     return "configured"
 
 
-def track(p):
+def lock_registry(p):
     registry = p.core(DEREF, ref(FRAME, "*", ".registry"))
     lock = p.call("std", "std::sync::Mutex::<T>::lock", ref(registry, "*"))
-    guard = p.core("result::Result::<T, E>::unwrap", lock)
+    recover = ("function", "std::sync::PoisonError::<T>::into_inner")
+    guard = p.core("result::Result::<T, E>::unwrap_or_else", lock, recover)
+    p.finish(("return", guard))
+    return "locked"
+
+
+def track(p):
+    guard = p.call("scylla", LOCK_REGISTRY, ref(FRAME, "*"))
     stopped = p.branch(at(p.core(DEREF, ref(guard)), "*", ".stopped"), True, False)
     if stopped:
         require(p.next()[1] == ("drop", guard) and p.next()[1] == ("drop", ARG), "lost unspawned router")
         handle = NONE
     else:
         task = p.call("tokio_util", "tokio_util::task::TaskTracker::spawn", ref(FRAME, "*", ".tracker"), ARG)
+        wrapped = p.call("tokio_util", ABORT_GUARD + "new", task)
         owner = p.core("ops::DerefMut::deref_mut", mut(guard))
-        abort = p.call("tokio", "tokio::task::JoinHandle::<T>::abort_handle", ref(task))
+        abort = p.call("tokio_util", ABORT_GUARD + "abort_handle", ref(wrapped))
         p.call("scylla", TASKS + "Registry::push", mut(owner, "*"), abort)
-        wrapped = p.call("tokio_util", "tokio_util::task::AbortOnDropHandle::<T>::new", task)
         require(p.next()[1] == ("drop", guard), "retained registry lock")
         handle = ("construct", "std::option::Option", "Some", wrapped)
     p.finish(("return", ("construct", TASKS + "TaskHandle", "TaskHandle", handle)))
@@ -679,6 +688,7 @@ SYNC = {
     TLS + "TlsConfig::new_tls": (tls_config, None),
     NET + "finish_setup": (handoff, 2),
     HOST: (host_config, 1),
+    LOCK_REGISTRY: (lock_registry, 1),
     TRACK: (track, 2),
     TLS + "TlsProvider::make_tls_config": (configure, 1),
 }

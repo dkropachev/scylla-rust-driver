@@ -9,7 +9,7 @@ from async_paths import FRAME, require, yields
 from completion_evidence import ENTRIES, METHODS, OTHER, SESSION, _admission
 from poll_work import _graph
 from pool_paths import B, OWNER, TASKS, UNIT, VEC, paths, stop_all
-from setup_paths import CLONE, DEREF, Path, TRACK, inspect, mut, ref
+from setup_paths import CLONE, DEREF, LOCK_REGISTRY, Path, TRACK, inspect, mut, ref
 
 GATE = "client::in_flight::InFlightRequests::"
 GUARD = "client::in_flight::InFlightGuard"
@@ -117,7 +117,9 @@ def guard_paths(frame):
 
 
 def tracker(receipts):
+    inspect(LOCK_REGISTRY, receipts[LOCK_REGISTRY]["effects"], ())
     inspect(TRACK, receipts[TRACK]["effects"], ())
+    registry_push(receipts[PUSH]["effects"])
     stop_all(receipts[TASKS + "stop_all_no_wait"]["effects"])
     p, = paths(receipts[TASKS + "spawn_blocking"]["effects"], 1)
     job = p.call("tokio_util", TRACKER + "spawn_blocking", ref(OWNER, ".tracker"), B)
@@ -126,9 +128,12 @@ def tracker(receipts):
     fields = [p.core(CLONE, ref(OWNER, field)) for field in (".registry", ".tracker")]
     p.finish(("return", ("construct", TASKS[:-2], "BackgroundTasks", *fields)))
 
+
+def registry_push(push):
     # Compaction may discard only finished abort handles.
-    push = receipts[PUSH]["effects"]
-    predicate, = paths(push["closures"][0]["effects"], 1)
+    closure, = push["closures"]
+    require(closure["def_path"] == PUSH + "::{closure#0}", "wrong compaction predicate")
+    predicate, = paths(closure["effects"], 1)
     done = predicate.call("tokio", "tokio::task::AbortHandle::is_finished", ref(B, "*"))
     predicate.finish(("return", ("Not", done)))
     handles = ref(OWNER, ".handles")
