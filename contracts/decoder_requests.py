@@ -17,6 +17,14 @@ EXTENSIONS = ["scylla-cql/unstable-python-rs", "scylla-cql-core/unstable-python-
 DEFAULTS = ((False, ("scylla/default",)), (True, ()), (True, ("scylla/default",)))
 SINGLE = ("scylla/openssl-010", "scylla/rustls-023", "scylla/metrics", "scylla/chrono-04")
 PROFILES = ("dev", "release")
+# The standalone gate cannot import the pinned verifier's exits module.
+# Keep its library assumptions and theorem assignments explicit here.
+EXIT_PREMISES = [
+    "Pinned rustc and typed MIR lowering, including panic and overflow configuration.",
+    "Pinned core arithmetic, Option, Result, panic and drop semantics.",
+    "Global allocator reports failure or returns valid storage. Box failure terminates.",
+    "Byte containers have exclusive ownership and non-panicking deallocation.",
+]
 WITNESSES = {
     "scylla_cql_core::frame::types::vint_flags": [8],
     "scylla_cql_core::frame::types::zig_zag_decode": [2**63],
@@ -72,10 +80,11 @@ def validate_matrix(matrix):
                 or row["claims"].keys() != WITNESSES.keys()):
             raise ValueError(f"missing or changed {profile} feature certificate")
         manifests.add(row["manifest"])
-        for name, witness in WITNESSES.items():
+        for index, (name, witness) in enumerate(WITNESSES.items()):
             proof = row["claims"][name]
             replay = matrix["default"][profile][name]
-            if (proof["mode"] != "safe" or proof["witness"] != witness or not proof["theorem"]
+            if (proof["mode"] != "safe" or proof["witness"] != witness
+                    or proof["theorem"] != f"exits.allExits{index}" or row["premises"] != EXIT_PREMISES
                     or replay["status"] != "checked" or replay["source_correspondence"] != "replayed"
                     or replay["model_validity"] != "checked" or replay["premises"] != row["premises"]
                     or any(replay[k] != proof[k] for k in ("mode", "witness", "theorem"))):

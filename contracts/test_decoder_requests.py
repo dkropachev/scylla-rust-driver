@@ -3,7 +3,7 @@
 from copy import deepcopy
 import unittest
 
-from decoder_requests import DEFAULTS, PROFILES, WITNESSES, request_key, requests, validate_matrix
+from decoder_requests import DEFAULTS, EXIT_PREMISES, PROFILES, WITNESSES, request_key, requests, validate_matrix
 
 
 # Spell out the reviewed axes independently of the runtime Cargo reader.
@@ -16,18 +16,18 @@ SPACE = dict(requests=2**32, axes=sorted(_AXES + ["scylla/default", "scylla/metr
 
 def matrix():
     builds, default = [], {}
-    claims = {name: dict(mode="safe", witness=witness, theorem=f"decoder{i}")
+    claims = {name: dict(mode="safe", witness=witness, theorem=f"exits.allExits{i}")
               for i, (name, witness) in enumerate(WITNESSES.items())}
     for profile in PROFILES:
         default[profile] = {name: dict(**deepcopy(result), source_correspondence="replayed", status="checked",
-                                      model_validity="checked", premises=["typed MIR"])
+                                      model_validity="checked", premises=EXIT_PREMISES.copy())
                             for name, result in claims.items()}
         for i, request in enumerate(requests(SPACE)):
             group = "default" if i < len(DEFAULTS) else str(i)
             builds.append(dict(profile=profile, request=request, outcome="conditional",
                                receipt=f"features/{request_key(request)}/{profile}/report.json",
                                class_id=f"{profile}-{group}", manifest=f"{profile}-{i}",
-                               claims=deepcopy(claims), premises=["typed MIR"]))
+                               claims=deepcopy(claims), premises=EXIT_PREMISES.copy()))
     return dict(space=deepcopy(SPACE), whole_driver="unproved", equivalent_default_decoders=True,
                 checked_classes={"dev": 6, "release": 6}, unexamined_requests=2**32 - 8,
                 builds=builds, default=default)
@@ -103,6 +103,21 @@ class DecoderRequests(unittest.TestCase):
             data = matrix()
             data["builds"][-1]["claims"][next(iter(WITNESSES))].update(substitution)
             with self.assertRaisesRegex(ValueError, "decoder law"):
+                validate_matrix(data)
+
+    def test_consistent_changes_to_all_claims_are_detected(self):
+        name = next(iter(WITNESSES))
+        for field in ("theorem", "premises"):
+            data = matrix()
+            for row in data["builds"]:
+                default = data["default"][row["profile"]][name]
+                if field == "theorem":
+                    row["claims"][name]["theorem"] = default["theorem"] = "another"
+                else:
+                    row["premises"] = ["weaker"]
+                    for claim in data["default"][row["profile"]].values():
+                        claim["premises"] = row["premises"]
+            with self.assertRaisesRegex(ValueError, "decoder law or premises"):
                 validate_matrix(data)
 
     def test_default_replay_and_conditional_premises(self):
