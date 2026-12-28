@@ -1,5 +1,7 @@
 # Speculative execution progress
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 The claim concerns a live, uncancelled invocation of
 `policies::speculative_execution::execute` from its first poll to its
 `Ready` return. A panic, abort or cancellation ends the normal execution
@@ -90,7 +92,7 @@ In the pinned proof environment with the verifier on `PYTHONPATH`, run
 the following against a fresh ordinary scylla inventory or full bundle.
 
 ```sh
-python3 contracts/test_speculation_refinement.py inventory.json \
+python3 "$ADAPTERS/test_speculation_refinement.py" inventory.json \
     --lock /workspace/environment/toolchain.lock.json --kernels /tmp/speculation
 cargo test --locked -p scylla --lib policies::speculative_execution::tests
 ```

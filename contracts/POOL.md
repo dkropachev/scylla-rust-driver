@@ -1,5 +1,7 @@
 # Connection pool membership and refill
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 A connection can fail while the disconnect callback waits in the refiller's
 queue. A second race occurs when an opening reports an older shard layout
 after another opening has changed the pool. The pool checks the router's
@@ -85,11 +87,11 @@ pool. There is no elapsed-time guarantee.
 ## Evidence and limits
 
 Run in a fresh locked proof checkout after the ordinary inventory step
-of [check.py](check.py). The second command runs on stable with real
+of [check.py](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/check.py). The second command runs on stable with real
 loopback sockets and scripted CQL peers.
 
 ```sh
-python3 contracts/pool.py build/check
+python3 "$ADAPTERS/pool.py" build/check
 cargo +stable test --locked -p scylla --lib --features metrics connection_pool::tests::
 ```
 

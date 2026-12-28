@@ -116,9 +116,9 @@ The contracts job writes three independent results under `placement/`.
   first for the local LWT. Reversing the key selects B first. A separate
   nine-component vector checks every tail length after five or six full
   blocks. These concrete results supplement the general invariants.
-* `binding.json` records the [rust-dev adapter](placement_evidence.py),
+* `binding.json` records the [rust-dev adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/placement_evidence.py),
   [reviewed definition fingerprints](placement_sources.tsv), dependency
-  identities and [mutation controls](test_placement.py). It checks normal
+  identities and [mutation controls](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_placement.py). It checks normal
   MIR paths for key framing, CDC completion, lower-bound search, shard
   inputs, NTS rack accounting, ordered primary selection and the returned
   fallback iterator tree. The final write of each composite component uses

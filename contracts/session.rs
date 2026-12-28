@@ -1,4 +1,4 @@
-//! Loopback peer for the Session executable. Run with contracts/linkage.py.
+//! Loopback peer for the Session executable. Run with the verifier’s linkage adapter.
 use scylla::client::session_builder::SessionBuilder;
 use scylla::errors::{DbError, ExecutionError, RequestAttemptError};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

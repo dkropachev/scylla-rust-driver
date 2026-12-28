@@ -1,5 +1,7 @@
 # Unpaged request deadlines
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 For admission, public return and cancellation see [public request completion](COMPLETION.md).
 This is the inner timer. The optional [session limits](EXECUTION_LIMITS.md)
 cover a larger interval. The observation here starts when the live caller reaches
@@ -106,7 +108,7 @@ untimed reports each contain `omitted` traces with a reachable prefix
 and a repeating cycle for every omitted fairness premise.
 
 With the selected verifier on `PYTHONPATH`, run
-`python3 contracts/test_timeout_refinement.py path/to/scylla-bundle.json`
+`python3 "$ADAPTERS/test_timeout_refinement.py" path/to/scylla-bundle.json`
 to replay the compiler mutations and stall witnesses. Run
 `cargo test -p scylla --lib deadline_tests` for deterministic paused-time
 tests using the actual runner, one-slot submission queue, response

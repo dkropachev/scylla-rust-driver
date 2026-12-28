@@ -1,5 +1,7 @@
 # Writer service
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 ## What the bound counts
 
 Admission is publication through `Permit::send`. The FIFO order is
@@ -62,7 +64,7 @@ An error can follow partial transmission and does not roll back bytes.
 Run from the clean driver in the pinned proof image with a fresh output path.
 
 ```sh
-python3 contracts/writer.py build/check/writer --lock /workspace/environment/toolchain.lock.json
+python3 "$ADAPTERS/writer.py" build/check/writer --lock /workspace/environment/toolchain.lock.json
 ```
 
 The source check follows the ordinary driver build from channel

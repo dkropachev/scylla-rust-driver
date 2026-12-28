@@ -1,5 +1,33 @@
 # Rust driver contract experiment
 
+## Run the contracts
+
+Use [the CI replay instructions](CI.md#local-replay) for the complete
+worker commands. The stable Rust CLI in the pinned verifier reads
+[`contracts.toml`](../contracts.toml) and checks the
+[boundary registry](boundaries.toml). Use `contracts scylla run` for
+collection and `contracts scylla gate` to join the receipts.
+The gate and runtime job need no Python. Source, executable and
+incremental proof generation still use the verifier's Python engines.
+
+### Individual proof adapters
+
+The narrower commands below exercise individual proof engines for
+development. Run them from the driver root. Use the pinned image when a
+command needs proof tools. Set `VERIFIER` to the verifier checkout
+(`/workspace` inside the image), then set the adapter environment once.
+
+```sh
+export SCYLLA_DRIVER="$PWD"
+export PYTHONPATH="$VERIFIER"
+export CONTRACTS_SCYLLA="$VERIFIER/rust/target/release/contracts"
+export ADAPTERS="$VERIFIER/cpp_contracts/scylla"
+```
+
+The CLI sets these paths for CI jobs. The fork contains the Rust test
+fixtures, declarations and AnTT inputs. The verifier revision selects
+the commands and their proof adapters together.
+
 ## Unmodified baseline
 
 The fork's previous main was `44b5159fa61dba0912cfc2f60cecf78b0d75bd28`.
@@ -77,18 +105,25 @@ row order, fetch errors and worker cancellation through the Session pager.
 
 ## Compiler inventory
 
-Build `rust/cargo-contracts` from the verifier checkout with stable Cargo.
+Build `contracts-cli` and the separate compiler helper as described in [CI.md](CI.md).
 Install its pinned nightly and compiler components as described in
 `docs/rust-extractor.md`. Set `VERIFIER` to the absolute verifier checkout path.
 Run from the experiment root with a fresh output path.
 
 ```sh
-python3 contracts/inventory.py build/inventory --cargo-contracts "$VERIFIER/rust/cargo-contracts/target/debug/cargo-contracts"
+mkdir -p build
+"$CONTRACTS_SCYLLA" scylla collect build/inventory --rustc-wrapper "$VERIFIER/rust/driver/target/debug/cpp-contracts-rustc-driver"
 ```
+
+The Rust collector keeps the source receipts, dependency graph and
+coroutine dispatch mappings used in request replay. Each extraction has
+a fresh nonce. Compare the profile fingerprints and units across runs.
+The raw extraction digest includes the nonce. Collection alone leaves
+scalar translation and contract type checking unexamined.
 
 The initial default-feature dev inventories were generated twice with
 nightly-2026-08-20 on the unmodified baseline. Both runs matched byte for
-byte per package. The 31 production targets in `inventory.py` each resolved
+byte per package. The 31 production targets in the [Rust inventory](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/rust/crates/contracts-scylla/src/inventory.rs) each resolved
 to one definition. The report records their identities and blockers in
 `backlog.json`. Each package's `inventory.json` retains all rows and compiler
 arguments. Release and other feature combinations remain unexamined.
@@ -117,7 +152,7 @@ at `/workspace`. Supply the pinned Rust sysroot and Cargo dependencies as
 for the downstream Rust example. Use a new output directory for each run.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/scalars --verifier /workspace
+python3 "$ADAPTERS/scalars.py" /driver/build/scalars --verifier /workspace
 ```
 
 The script enables `scylla_contract_mutations` only for proof extraction.
@@ -135,8 +170,8 @@ They also run after the public operation and CQL checks in source and full CI.
 ```sh
 cd /driver
 export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
-python3 contracts/scalar_preservation.py build/check/source-object --verifier /workspace
-python3 contracts/test_scalar_preservation.py
+python3 "$ADAPTERS/scalar_preservation.py" build/check/source-object --verifier /workspace
+python3 "$ADAPTERS/test_scalar_preservation.py"
 ```
 
 The first command uses real dev and release Cargo builds. It requires the
@@ -223,7 +258,7 @@ production checks and their remaining assumptions.
 Run the second suite with the same image and mounts.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/routing --verifier /workspace --suite routing
+python3 "$ADAPTERS/scalars.py" /driver/build/routing --verifier /workspace --suite routing
 ```
 
 For every positive shard count, `route_port` must return the port remainder,
@@ -241,7 +276,7 @@ the shifted value. The port contract checks the remainder and shard bound.
 The suite also checks the least candidate port and the inclusive upper bound.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/ranges --verifier /workspace --suite ranges
+python3 "$ADAPTERS/scalars.py" /driver/build/ranges --verifier /workspace --suite ranges
 ```
 
 The token calculation requires `msb_ignore < 64`. The constructor and
@@ -260,7 +295,7 @@ before narrowing. The random draw and iterator remain outside these proofs.
 ## CQL zig-zag conversion
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/zigzag --verifier /workspace --suite zigzag
+python3 "$ADAPTERS/scalars.py" /driver/build/zigzag --verifier /workspace --suite zigzag
 ```
 
 The contracts on the two production functions specify their mathematical
@@ -276,7 +311,7 @@ Each mutation corrupts the intermediate sign bit and uses zero as a witness.
 The verifier must check both production leaves again in the same run.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/roundtrip --verifier /workspace --suite roundtrip
+python3 "$ADAPTERS/scalars.py" /driver/build/roundtrip --verifier /workspace --suite roundtrip
 ```
 
 Run `cargo +stable test -p scylla-cql-core --lib frame::types` for boundary
@@ -287,7 +322,7 @@ formal properties of VInt encoding or raw value consumption.
 ## Retry limits and timeout eligibility
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/retry --verifier /workspace --suite retry
+python3 "$ADAPTERS/scalars.py" /driver/build/retry --verifier /workspace --suite retry
 ```
 
 Every error is classified before `DefaultRetrySession::take_retry` chooses
@@ -331,7 +366,7 @@ git -C "$VERIFIER" show "${rev}:LICENSE" | sed '${/^$/d;}' | cmp - "$vendor/LICE
 ## Stream bitmap
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/streams --verifier /workspace --suite streams
+python3 "$ADAPTERS/scalars.py" /driver/build/streams --verifier /workspace --suite streams
 ```
 
 The claim and release contracts specify the observed word and the update at
@@ -348,7 +383,7 @@ delivery, cancellation and shutdown. The race test can also run under Miri.
 ## Conditional progress models
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/progress.py /driver/build/progress --verifier /workspace
+python3 "$ADAPTERS/progress.py" /driver/build/progress --verifier /workspace
 ```
 
 The six statements in `Progress.antt` quantify over traces indexed by
@@ -432,7 +467,7 @@ To check a retained artifact, mount its `async/` directory read-only at
 clean revisions with the same dependency artifacts.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/recheck --verifier /workspace --replay-async /prior/async
+python3 "$ADAPTERS/check.py" /driver/build/recheck --verifier /workspace --replay-async /prior/async
 ```
 
 The job regenerates every proof in a new directory and compares retained
@@ -448,7 +483,7 @@ separately. Async verdicts always require fresh evidence.
 Run in the pinned image with stable Rust available and the same Cargo lockfile.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/benchmark.py /driver/build/measure --verifier /workspace
+"$CONTRACTS_SCYLLA" scylla run benchmark --verifier "$VERIFIER" --run-id measurement-1
 ```
 
 Each phase runs in a fresh process. The benchmark clones the local revision
@@ -459,8 +494,7 @@ edit. A reference pass runs again on the edited tree with an empty store.
 It must agree on every input, selected verdict, evidence stage and assumption.
 The report lists every additional recheck, including source span changes.
 The peak is the largest single-process RSS measured for the phase. It does
-not sum simultaneous child processes. The default checks both source kernels.
-Pass `--scope full` for the more expensive Rattle path.
+not sum simultaneous child processes. The benchmark always checks both source kernels and the Rattle path.
 
 The final four measurements alternate stable `cargo check` runs with the
 attributes present, removed, removed and present. All use the same warmed
@@ -476,7 +510,7 @@ They do not bound request latency or predict cluster performance.
 ## Borrowed byte cursor
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/scalars.py /driver/build/cursor --verifier /workspace --suite cursor
+python3 "$ADAPTERS/scalars.py" /driver/build/cursor --verifier /workspace --suite cursor
 ```
 
 The production `read_raw_bytes` contract checks success exactly when the
@@ -500,8 +534,8 @@ To run only the selected scalar and progress checks in the prepared proof
 image, use a fresh output directory under `/driver/build`.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/full --verifier /workspace --scope full
+python3 "$ADAPTERS/check.py" /driver/build/check --verifier /workspace
+python3 "$ADAPTERS/check.py" /driver/build/full --verifier /workspace --scope full
 ```
 
 The job writes `summary.md` and `summary.json` before checking the suites
@@ -818,7 +852,7 @@ Run in a clean fork checkout using the verifier with
 proof image mounts described above. Give the script a fresh directory.
 
 ```sh
-PYTHONPATH=/workspace python3 /driver/contracts/test_stream_interference.py \
+python3 "$ADAPTERS/test_stream_interference.py" \
     /driver/build/interference --lock /workspace/environment/toolchain.lock.json
 cargo +1.98.1 test --locked -p scylla --lib network::connection::stream_slots
 ```
@@ -865,7 +899,7 @@ event service and router termination to the live waiter continuations.
 Run this check in the pinned image after preparing the experiment lockfile.
 
 ```sh
-python3 contracts/nested_request.py build/check/nested --lock /workspace/environment/toolchain.lock.json
+python3 "$ADAPTERS/nested_request.py" build/check/nested --lock /workspace/environment/toolchain.lock.json
 ```
 
 The adapter follows the live `Connection::send_request` future from its first
@@ -905,10 +939,10 @@ builds. To check just this comparison in the pinned image, use a fresh
 output directory and the same checkout and build environment for both stages.
 
 ```sh
-out=/driver/build/request-check
-python3 /driver/contracts/build_matrix.py "$out" empty
-python3 /driver/contracts/build_matrix.py "$out" primed
-python3 /driver/contracts/test_request_replay.py "$out"
+out=/driver/build/check
+python3 "$ADAPTERS/build_matrix.py" "$out" empty
+python3 "$ADAPTERS/build_matrix.py" "$out" primed
+"$CONTRACTS_SCYLLA" scylla replay-controls
 ```
 
 Each stage independently rebuilds the caller and router for the default

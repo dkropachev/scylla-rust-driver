@@ -1,5 +1,7 @@
 # Live request progress
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 `verify_requests` checks one uncancelled invocation of
 `RouterHandle::send_request` in the ordinary scylla build. Each row has its
 own temporal theorem, source identities, transfer certificate, two AnTT
@@ -83,8 +85,8 @@ second also checks both kernels in a fresh output directory.
 
 ```sh
 export PYTHONPATH="$VERIFIER"
-python3 contracts/test_request_refinement.py "$INVENTORY" --cql "$CQL_INVENTORY"
-python3 contracts/test_request_refinement.py "$INVENTORY" --cql "$CQL_INVENTORY" \
+python3 "$ADAPTERS/test_request_refinement.py" "$INVENTORY" --cql "$CQL_INVENTORY"
+python3 "$ADAPTERS/test_request_refinement.py" "$INVENTORY" --cql "$CQL_INVENTORY" \
   --lock "$VERIFIER/environment/toolchain.lock.json" --kernels build/request-proof
 ```
 

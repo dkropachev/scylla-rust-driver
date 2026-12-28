@@ -1,5 +1,7 @@
 # Executable coverage of driver entry points
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 Run from the experiment root with a clean checkout of the verifier at
 `contracts/verifier.rev`. Use the pinned proof tools and Rust components
 from [the experiment](README.md), both Git directories, the locked Cargo
@@ -11,15 +13,22 @@ cluster is needed. Choose a new directory under `build/` on each run.
 export PYTHONPATH="$VERIFIER" CARGO_BUILD_JOBS=2
 export CPP_CONTRACTS_DRIVER_TARGET_DIR="$PWD/build/proof-driver"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
-python3 contracts/executable_matrix.py build/matrix
-python3 contracts/test_executable_matrix.py build/matrix
+"$CONTRACTS_SCYLLA" scylla loaded build/matrix --verifier "$VERIFIER"
+python3 "$ADAPTERS/test_executable_matrix.py" build/matrix
 ```
 
-The first command requires successful replay of the selected predicates.
+The Rust CLI selects the requests and checks each retained file and
+the agreement between fresh and primed builds. Its compiler adapter
+builds each client and checks the selected predicate in both kernels.
 Pass `--require-whole` to also require a complete verdict. This must fail
 while any cell, source law, emitted copy, dependency or runtime step is open.
 The second command checks the retained results and rejects substitutions.
 A report alone cannot replace a new compiler and dual-kernel replay.
+
+The default receipt lists 852 files. The gate checks the complete list
+for each request, build and profile, including supporting kernel logs and
+negative controls. It rejects a missing or unexpected path even if someone
+recomputes the summary checksum. The worker checks the actual files.
 
 ## Scope and results
 
@@ -28,7 +37,7 @@ One requests no extra flags. The other requests all stable flags across
 the four production packages. Pass `--requests FILE` to add selections,
 for example a file containing
 `[{"defaults": false, "features": ["scylla/metrics"]}]`.
-Use sorted, distinct, qualified axes from `build_matrix.domain()`.
+Use sorted, distinct, qualified flags from `space.axes` in the default report.
 A request excludes unstable features and targets other than Linux x86-64.
 The default switch and 31 stable axes give 2³² requests in **each** profile.
 No decoder, dependency graph or spelling equivalence transfers a loaded

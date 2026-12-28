@@ -1,5 +1,7 @@
 # CQL v4 transport framing
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 The connection consumes a nine-byte big-endian header and exactly the
 declared number of body bytes. A buffered socket may fetch more, but the
 next logical read starts at the following header. See the
@@ -126,7 +128,7 @@ cargo +stable test --locked -p scylla --test frame_transport
 ```
 
 Inside the pinned image, after the source job has populated
-`build/check/inventory`, run `python3 contracts/frames.py build/check`.
+`build/check/inventory`, run `python3 "$ADAPTERS/frames.py" build/check`.
 The job requires a clean matching revision and a fresh `build/check/frames`
 directory. It retains `source.json`, the two-kernel report under
 `positive`, each rejected module and diagnostic under `negative`, and

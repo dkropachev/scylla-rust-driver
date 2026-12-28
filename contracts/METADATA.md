@@ -1,5 +1,7 @@
 # Metadata snapshots and schema agreement
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 ## What a reader observes
 
 `Session::get_cluster_state` loads one Arc from the session's ArcSwap.
@@ -120,7 +122,7 @@ a fresh metadata output directory. The stable integration case uses the
 three-node fixture.
 
 ```sh
-python3 contracts/metadata.py build/check
+python3 "$ADAPTERS/metadata.py" build/check
 cargo +stable test --locked -p scylla --lib -- agreement_tests cluster::metadata:: cluster::state::
 cargo +stable test --locked -p scylla --test integration metadata_snapshot
 ```

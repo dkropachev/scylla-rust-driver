@@ -1,5 +1,7 @@
 # Loaded driver request evidence
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 Run from a clean checkout under the same locked Cargo and proof image mounts
 as [the object checks](README.md). Use a new output directory. Loopback
 must be available. No external service is required.
@@ -8,9 +10,9 @@ must be available. No external service is required.
 cd /driver
 export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver PYTHONPATH=/workspace
 export CARGO_PROFILE_DEV_DEBUG=0
-python3 contracts/stream_machine.py build/check/stream-machine --verifier /workspace
-python3 contracts/linkage.py build/check/linkage --verifier /workspace --streams build/check/stream-machine
-python3 contracts/test_linkage.py
+python3 "$ADAPTERS/stream_machine.py" build/check/stream-machine --verifier /workspace
+python3 "$ADAPTERS/linkage.py" build/check/linkage --verifier /workspace --streams build/check/stream-machine
+python3 "$ADAPTERS/test_linkage.py"
 ```
 
 Source and full CI run the sequence and retain both executables and

@@ -1,5 +1,7 @@
 # Stream ownership and wake delivery in the dev object
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 The stream checker follows one successful submission on the first candidate,
 stream zero. The first relaxed sample is zero. The winning operation
 observes a clear low bit, with arbitrary other bits. A caller with an
@@ -18,11 +20,11 @@ build under `build/stream-target`. This is the ordinary dev profile for
 
 ```sh
 export PYTHONPATH=/workspace CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
-python3 contracts/stream_machine.py build/check/stream-machine --verifier /workspace
-python3 contracts/test_stream_machine.py
+python3 "$ADAPTERS/stream_machine.py" build/check/stream-machine --verifier /workspace
+python3 "$ADAPTERS/test_stream_machine.py"
 ```
 
-[The adapter](stream_machine.py) asks rustc for the selected lowered MIR,
+[The adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/stream_machine.py) asks rustc for the selected lowered MIR,
 frame layouts and emitted instances. It follows instructions, relocations,
 dispatch tables and unwind edges from the same compilation's rlib. The
 output directory contains the input observations, paths and premises in
@@ -87,7 +89,7 @@ edges. Other panics, double panic, stale responses, capacity queue service,
 other stream IDs, release builds and link-time transformations are outside
 this result.
 
-[Production controls](test_stream_machine.py) replay the saved paths and
+[Production controls](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_stream_machine.py) replay the saved paths and
 check that both kernel receipts are fresh. They admit a joint miss, bypass
 a barrier, redirect a resume, corrupt the saved state, skip a required drop
 on cancellation or unwind, corrupt one saved waker word and omit the wake.

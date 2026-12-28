@@ -27,7 +27,7 @@ distinguish the two effects. Waiting for more information can last forever
 in the first execution. A local error can end the wait without deciding
 the effect.
 
-The untimed [runner model](../timeout_refinement.py) reaches
+The untimed [runner model](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/timeout_refinement.py) reaches
 `outstanding` via `submitted`. With the `network` premise removed,
 `silent-peer` can repeat forever. Each delayed execution takes finitely
 many such steps followed by `response-or-failure` and a successful return.

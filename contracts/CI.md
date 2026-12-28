@@ -46,9 +46,9 @@ Bazel workspaces and proof caches are excluded from the artifacts.
 ## Reading the results
 
 The **Driver contract coverage** job publishes `coverage.json` and
-`coverage.md`. Each `jobs` entry retains its command lines, exit codes,
+`coverage.md`. Each `jobs` entry retains its stage descriptions, exit codes,
 wall time, largest single process RSS in KiB per command and minimum free
-bytes sampled once a second on the build filesystem. RSS does not sum
+bytes sampled four times per second on the build filesystem. RSS does not sum
 concurrent processes. Times and memory include both profiles where the
 verifier checks a pair. They exclude runner preparation and upload.
 The benchmark lists cache hits and misses, compiler observations and
@@ -62,7 +62,7 @@ trusts the current workflow's artifact transfer and reads only its small
 JSON receipts. A downloaded summary alone cannot recheck a theorem.
 
 The worker and the final gate both compare the receipts with the
-[required contracts](selected_contracts.py) in the checked-out revision.
+[required contracts](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/rust/crates/contracts-scylla/src/selection.rs) in the checked-out revision.
 The checksum detects changes to the selection data. Recomputing it cannot
 replace a missing law, control or assumption. Receipts from older workers
 that omitted the progress controls must be regenerated.
@@ -78,10 +78,10 @@ that omitted the progress controls must be regenerated.
   The six outcomes are `proved`, `conditional`, `violated`, `unsupported`,
   `unproved` and `tool-error`. `projects` records the proof kind, claims and
   receipts. `progress` and `handoff` keep each transfer's assumptions.
-  The [scalar plan](scalars.py) selects 31 production functions, three
+  The [scalar plan](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/scalars.py) selects 31 production functions, three
   composition theorems and 39 mutations. Each case must identify its
   function, role, witness and expected proof stages exactly once.
-* The [progress plan](progress_plan.py) specifies six async and six
+* The [progress plan](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/progress_plan.py) specifies six async and six
   completion claims. The gate compares each project, theorem, entry set
   or supporting lemma list, and every premise's owner and statement.
   For each service in `progress.<claim>.omitted`, the worker replays the
@@ -89,11 +89,11 @@ that omitted the progress controls must be regenerated.
   remaining services. The `progress_controls` section retains the async
   rejections, completion mutations and stall cycles, and the separate
   premises and cycles for an untimed await.
-* The [handoff plan](handoff_plan.py) binds all four conditional laws to
+* The [handoff plan](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/handoff_plan.py) binds all four conditional laws to
   their conclusions and assumptions. Missing dependencies or negative
   checks also fail the selection. A safety proof cannot discharge a
   liveness premise.
-* For `matrix`, [build_matrix.py](build_matrix.py) enumerates the stable
+* For `matrix`, [build_matrix.py](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/build_matrix.py) enumerates the stable
   domain of four crates. Each profile currently has 4,294,967,296 raw
   requests and 1,205,184 candidate root feature sets. The partition
   resolves all 1,024 dependency selections and local probes twice.
@@ -123,7 +123,7 @@ that omitted the progress controls must be regenerated.
 * The [static exchange](LINKAGE.md) proves the selected loaded entry under
   its runtime and peer assumptions. The dynamic Session inventory must refer
   to both stream certificates and keep all five runtime obligations open.
-* [Trust controls](test_trust.py) swap a same-version codec and suppress
+* [Trust controls](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_trust.py) swap a same-version codec and suppress
   a wake. [The boundary](limits/trust.md) retains compiler, kernel,
   dependency, executor and hardware assumptions. Tests against a cluster
   and Miri supply regression evidence. They grant no source or executable
@@ -153,6 +153,9 @@ export CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=
 rustup toolchain install stable --profile minimal
 rustup toolchain install nightly-2026-08-20 --profile minimal \
   --component rustc-dev --component llvm-tools-preview --component rust-src --component miri
+cargo +stable build --locked --release --manifest-path "$verifier/rust/Cargo.toml" -p contracts-cli
+runner="$verifier/rust/target/release/contracts"
+"$runner" boundaries validate
 cargo +nightly-2026-08-20 build --locked --manifest-path "$verifier/rust/driver/Cargo.toml"
 image=$(awk '/PROOF_IMAGE:/{print $2}' .github/workflows/contracts.yml)
 docker pull "$image"
@@ -179,8 +182,9 @@ proof_job() (
     -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS \
     -e CARGO_PROFILE_DEV_DEBUG -e CARGO_PROFILE_RELEASE_DEBUG -e GIT_OPTIONAL_LOCKS=0 \
     -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
-    -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/workspace \
-    "$image" python3 -u /driver/contracts/ci.py run "$1" --run-id "$id"
+    -e CPP_CONTRACTS_ROOT=/workspace -e CPP_CONTRACTS_PROOF_IMAGE="$image" \
+    "$image" /workspace/rust/target/release/contracts scylla run "$1" \
+      --root /driver --verifier /workspace --run-id "$id"
 )
 ```
 
@@ -188,7 +192,7 @@ For the bounded PR selection run these commands in the same shell.
 
 ```bash
 proof_job source
-(cd "$runs/source" && python3 contracts/ci.py gate source --run-id "$id")
+(cd "$runs/source" && "$runner" scylla gate source --verifier "$verifier" --run-id "$id")
 ```
 
 Replay the scheduled checks on a disposable host. The runtime commands
@@ -204,17 +208,22 @@ proof_job benchmark
   prepare_driver runtime
   export COMPOSE_PROJECT_NAME="driver-ci-$RANDOM"
   trap 'make down' EXIT
-  python3 contracts/ci.py run runtime --run-id "$id"
+  "$runner" scylla run runtime --verifier "$verifier" --run-id "$id"
 )
 (
   cd "$runs/full"
   cp "$runs"/{matrix,loaded,benchmark,runtime}/build/receipts/*.json build/receipts/
-  python3 contracts/ci.py gate full --run-id "$id"
+  "$runner" scylla gate full --verifier "$verifier" --run-id "$id"
   # The strict check exits nonzero while coverage gaps remain.
-  python3 contracts/ci.py gate full --run-id "$id" --require-whole
+  "$runner" scylla gate full --verifier "$verifier" --run-id "$id" --require-whole
 )
 ```
 
-For just the gate regressions, run `python3 contracts/test_ci.py -v`
-in the driver and `python3 -m unittest -v tests.test_complete_coverage_gate`
-in the verifier. The latter includes a complete positive Rust fixture.
+For just the Rust gate regressions, run the workspace tests.
+
+```sh
+cargo +stable test --locked --manifest-path "$verifier/rust/Cargo.toml" -p contracts-scylla
+```
+
+The [proof engine](README.md#individual-proof-adapters) separately runs
+the complete coverage evaluator controls in the verifier checkout.
