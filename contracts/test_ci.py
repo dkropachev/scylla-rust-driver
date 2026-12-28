@@ -1,19 +1,88 @@
 """Cross-job controls in addition to the verifier's complete dev/release fixture."""
 
+from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import time
 import unittest
 
+from decoder_requests import requests as decoder_requests
+from test_decoder_requests import DecoderRequests, SPACE, matrix
+from test_request_replay import request_receipt
+
+import handoff_plan as handoff
+import progress_plan as progress
+from scalars import SUITES, case_role, targets
+from selected_contracts import projects
 from ci import FULL, MINUTES, OUTCOMES, SENTINELS, consolidate, digest, markdown, measure, runtime_counts, stages, write
 
 
 BINDING = dict(run_id="1-2", driver="abc", verifier="xyz", lock="l")
-SPACE = {"requests": 1 << 32, "axes": ["metrics"]}
 
 
 def claim():
     return dict(outcome="conditional", premises={"delivery": "wakes eventually reach the task"})
+
+
+def scalar_selection(full):
+    cases = []
+    for suite in SUITES:
+        for _, name, function, example in targets(suite):
+            role = case_role(function, example)
+            package = function.split("::")[0].replace("_", "-")
+            directory = package + ("/verification" if full else "")
+            binding = digest(name)
+            cases.append(dict(name=name, function=function, target_id="rustc:" + digest(function),
+                              binding=binding, receipt=f"{directory}/{binding}/result.json",
+                              outcome="violated" if example is not None else "proved" if full else "unproved",
+                              passed=True, role=role, assumptions=[], witness=deepcopy(example),
+                              source_contract="unproved" if example is not None else "checked",
+                              mir="checked" if full else "unproved",
+                              ordinary_build_match=True if role == "production" else None))
+    counts = Counter(c["outcome"] for c in cases)
+    return dict(cases=cases, outcomes={k: counts[k] for k in OUTCOMES},
+                trusted={"scylla": ["compiler"], "scylla-cql-core": ["compiler"]})
+
+
+def cycle(justice):
+    return dict(status="violated", justice=sorted(justice), cycle=[["waiting", "poll", "waiting"]])
+
+
+def omissions(services):
+    return {name: cycle(services - {name}) for name in services}
+
+
+def progress_selection():
+    claims = {}
+    for name, premises in progress.async_premises().items():
+        claims["async/" + name] = dict(project=progress.ASYNC_PROJECTS[name], theorem="transfer.conclusion0",
+                                       outcome="conditional", premises=premises, lemmas=sorted(progress.SUPPORT[name]),
+                                       omitted=omissions(progress.ASYNC_FAIRNESS[name]))
+    rejected = {name: "rejected" for name in progress.COMPLETION_REJECTIONS}
+    for mode in progress.MODES:
+        key = "completion/" + mode
+        claims[key] = dict(project=key, theorem="transfer.conclusion0", outcome="conditional",
+                           premises=progress.completion_premises(mode), entries=sorted(progress.COMPLETION_ENTRIES[mode]),
+                           omitted=omissions(progress.COMPLETION_FAIRNESS[mode]))
+        rejected["stall-" + mode] = cycle(progress.COMPLETION_FAIRNESS[mode])
+    controls = {"async": sorted(progress.ASYNC_REJECTIONS), "completion": rejected,
+                "untimed": dict(premises=progress.untimed_premises(), omitted=omissions(progress.UNTIMED_FAIRNESS))}
+    return deepcopy(claims), deepcopy(controls)
+
+
+def handoff_selection():
+    properties = {}
+    for project, laws in (("handoff", handoff.SAFETY), ("progress", handoff.TEMPORAL)):
+        for name, (conclusion, premises, _, _) in laws.items():
+            properties[name] = dict(outcome="conditional", premises=premises, conclusion=conclusion,
+                                    project=project, receipt=digest(project))
+    return dict(properties=properties, source=digest("driver"), full_rust_refinement="unproved",
+                source_correspondence="selected normal MIR, suspension and destruction paths",
+                dependencies={k: digest(k) for k in handoff.DEPENDENCIES},
+                rejected={k: "rejected" for k in handoff.REJECTIONS},
+                rejected_scalars={k: ["operation"] if k.startswith("without_") else "rejected"
+                                  for k in handoff.SCALAR_REJECTIONS})
 
 
 def receipt(job):
@@ -27,17 +96,16 @@ def receipt(job):
                        operations="handoff/" + p + ".jsonl", sha256="xyz")
                   for f in (["default", "including unstable"] if job == "full" else ["default"])
                   for p in ("dev", "release")]
-        result = "proved" if job == "full" else "unproved"
-        progress = {"async/repoll": claim(), **{str(i): claim() for i in range(11)}}
-        scalar = dict(cases=[dict(role="production", name="bias", outcome=result, passed=True),
-                             dict(role="mutation", name="bad_bias", outcome="violated", passed=True)],
-                      outcomes={result: 1, "violated": 1})
-        objects = {"source-object/" + p: dict(kind="rust-source-object", profile=p, machine="checked",
-                                              linkage="unproved", premises=["ABI"], claims={
-                                                  "scylla::client::driver_config::positive_timeout": {},
-                                                  "scylla::routing::sharding::bias_token": {}})
-                   for p in ("dev", "release")}
-        selected = dict(whole_driver="unproved", projects=objects, space=SPACE, scalar=scalar, progress=progress, builds=builds,
+        full = job == "full"
+        transfers, controls = progress_selection()
+        proofs = {name: dict(kind=kind, receipt=name + "/report.json", fingerprint=digest(name), claims=["law"])
+                  for name, kind in projects(full).items()}
+        for profile in ("dev", "release"):
+            proofs["source-object/" + profile].update(
+                profile=profile, machine="checked", linkage="unproved", premises=["ABI"],
+                claims={"scylla::client::driver_config::positive_timeout": {}, "scylla::routing::sharding::bias_token": {}})
+        selected = dict(whole_driver="unproved", projects=proofs, space=SPACE, builds=builds,
+                        scalar=scalar_selection(full), progress=transfers, progress_controls=controls,
                         stream=dict(profile="dev", outcome="conditional", symbols=23, paths=347, premises=["lock"],
                                     handoff=["service"], fairness={"delivery": 1, "scheduler": 1},
                                     certificates={"events": "abc", "progress": "def"}),
@@ -45,13 +113,11 @@ def receipt(job):
                                      upstream={"events": "abc", "progress": "def"}, outcome="conditional",
                                      session="unproved", obligations=["entry", "providers", "allocation",
                                                                       "runtime", "request"]),
-                        decoder_requests=[0, 1, 2],
-                        handoff=dict(properties={"teardown": claim()}), async_clean_replay=job == "full")
+                        decoder_requests=decoder_requests(SPACE),
+                        handoff=handoff_selection(), async_clean_replay=full)
     elif job == "matrix":
-        builds = [dict(profile=p, request=r, class_id=p, claims=["bias", "flags"], **claim())
-                  for p in ("dev", "release") for r in range(3)]
-        selected = dict(whole_driver="unproved", space=SPACE, equivalent_default_decoders=True, builds=builds,
-                        unexamined_requests=SPACE["requests"] - 3, checked_classes={"dev": 1, "release": 1})
+        selected = matrix()
+        selected["request_replay"] = request_receipt()
     elif job == "loaded":
         requests = [dict(defaults=True, features=flags) for flags in ([], SPACE["axes"])]
         def pair(request, cache):
@@ -91,10 +157,108 @@ class DriverGate(unittest.TestCase):
             row["selection_sha256"] = digest(row["selection"])
         path = self.root / (job + ".json")
         write(path, row)
-        report = consolidate("full", self.root, BINDING)
+        report = consolidate("source" if job == "source" else "full", self.root, BINDING)
         self.assertFalse(report["selected_passed"])
+        self.assertEqual(report["whole_driver"], "tool-error")
         self.assertIn(reason, markdown(report))
         write(path, receipt(job))
+
+    def reject_selection(self, mutate, reason):
+        # Keep the outer digest current. Only the source plan can expose a
+        # self-consistent but incomplete or relabelled set of observations.
+        for job in ("source", "full"):
+            with self.subTest(job=job, reason=reason):
+                self.verify(job, lambda r: mutate(r["selection"]), reason)
+
+    def test_scalar_population_is_independent_of_counts(self):
+        def remove(selection, role):
+            scalar = selection["scalar"]
+            case = next(c for c in scalar["cases"] if c["role"] == role)
+            scalar["cases"].remove(case)
+            scalar["outcomes"][case["outcome"]] -= 1
+
+        for role in ("production", "composition", "mutation"):
+            self.reject_selection(lambda s: remove(s, role), "missing scalar")
+
+        def duplicate(selection):
+            cases = selection["scalar"]["cases"]
+            cases[2] = cases[0].copy()
+        self.reject_selection(duplicate, "duplicate scalar")
+
+    def test_scalar_target_witness_role_and_proof_stages(self):
+        def case(s, name):
+            return next(c for c in s["scalar"]["cases"] if c["name"] == name)
+
+        for change in (
+            lambda s: case(s, "token-bias").update(role="helper"),
+            lambda s: case(s, "word-round-trip").update(role="production", ordinary_build_match=True),
+            lambda s: case(s, "token-bias").update(ordinary_build_match=False),
+            lambda s: case(s, "token-bias").update(source_contract="unproved"),
+            lambda s: case(s, "token-bias").update(mir="unsupported"),
+            lambda s: case(s, "wrong_bias").update(name="unchecked"),
+            lambda s: case(s, "wrong_bias").update(function=case(s, "wrong_port")["function"]),
+            lambda s: case(s, "wrong_bias").update(target_id=case(s, "wrong_port")["target_id"]),
+            lambda s: case(s, "wrong_bias").update(receipt=case(s, "wrong_port")["receipt"]),
+            lambda s: case(s, "wrong_bias").update(witness=[False]),
+            lambda s: case(s, "narrow_product").update(witness=None),
+            lambda s: case(s, "raw-bytes").update(assumptions=["caller checks length"]),
+            lambda s: s["scalar"]["outcomes"].pop("unsupported"),
+        ):
+            self.reject_selection(change, "scalar")
+
+    def test_duplicate_claim_key_cannot_hide_behind_a_valid_digest(self):
+        path = self.root / "full.json"
+        name = '"async/repoll":'
+        # Ordinary json.loads keeps the final value, restoring the exact
+        # original selection even though two results were supplied.
+        path.write_text(path.read_text().replace(name, name + " {}, " + name, 1))
+        report = consolidate("full", self.root, BINDING)
+        self.assertFalse(report["selected_passed"])
+        self.assertIn("duplicate JSON key", markdown(report))
+
+    def test_each_progress_claim_requires_its_own_theorem_and_premises(self):
+        for change in (
+            lambda p: p.update(other=p.pop("completion/outer")),
+            lambda p: p.update({"async/response": p["async/repoll"]}),
+            lambda p: p["async/timeout"].update(theorem="transfer.conclusion1"),
+            lambda p: p["async/timeout"]["premises"].pop("reservation.protocol"),
+            lambda p: p["async/repoll"]["premises"]["delivery"].update(owner="driver"),
+            lambda p: p["completion/direct"]["premises"]["reply"].update(statement="Maybe eventually"),
+            lambda p: p["completion/cold"]["premises"].pop("dispatch"),
+            lambda p: p["completion/inner"].update(outcome="proved"),
+            lambda p: p["completion/cancel"]["entries"].pop(),
+            lambda p: p["async/response"]["lemmas"].remove("waker"),
+        ):
+            self.reject_selection(lambda s: change(s["progress"]), "conditional")
+
+    def test_all_progress_controls_are_required(self):
+        for change in (
+            lambda s: s["progress"]["async/response"]["omitted"].pop("network"),
+            lambda s: s["progress"]["completion/outer"]["omitted"]["clock"].update(status="proved"),
+            lambda s: s["progress"]["completion/inner"]["omitted"]["clock"]["justice"].pop(),
+            lambda s: s["progress_controls"]["completion"].pop("skip-token"),
+            lambda s: s["progress_controls"]["completion"]["stall-direct"].update(cycle=[]),
+            lambda s: s["progress_controls"]["async"].pop(),
+            lambda s: s["progress_controls"]["async"].append("changed verifier"),
+            lambda s: s["progress_controls"].update({"async": dict.fromkeys(progress.ASYNC_REJECTIONS, False)}),
+            lambda s: s["progress_controls"]["untimed"]["omitted"].pop("network"),
+            lambda s: s["progress_controls"]["untimed"]["premises"].pop("repoll.scheduler"),
+        ):
+            self.reject_selection(change, "control")
+
+    def test_handoff_and_subsystem_project_selection(self):
+        self.reject_selection(lambda s: s["projects"].pop("writer/progress"), "project")
+        for change in (
+            lambda h: h["properties"].pop("resume"),
+            lambda h: h["properties"]["drain"].update(premises="some service"),
+            lambda h: h["properties"]["drain"].update(project="handoff"),
+            lambda h: h["dependencies"].pop("completion"),
+            lambda h: h["rejected"].pop("private_helper"),
+            lambda h: h["rejected_scalars"].pop("without_token-bias"),
+            lambda h: h["rejected_scalars"].update({"without_token-bias": True}),
+            lambda h: h.update(full_rust_refinement="proved"),
+        ):
+            self.reject_selection(lambda s: change(s["handoff"]), "handoff")
 
     def test_both_stream_certificates_and_fairness_are_required(self):
         for mutation in (lambda s: s["certificates"].pop("progress"),
@@ -129,7 +293,7 @@ class DriverGate(unittest.TestCase):
         result = consolidate("full", self.root, BINDING)
         self.assertTrue(result["selected_passed"], result["errors"])
         self.assertEqual(result["whole_driver"], "unproved")
-        self.assertIn("3 of 4294967296", markdown(result))
+        self.assertIn("8 of 4294967296", markdown(result))
         self.assertFalse(result["progress_discharged_by_safety"])
         write(self.root / "source.json", receipt("source"))
         partial = consolidate("source", self.root, BINDING)
@@ -137,10 +301,28 @@ class DriverGate(unittest.TestCase):
         self.assertEqual(set(partial["jobs"]), {"source"})
         self.assertIn("PR selection omits", markdown(partial))
 
+    def test_live_request_replay_is_required_in_both_runs(self):
+        self.verify("matrix", lambda r: r["selection"].pop("request_replay"), "request_replay")
+        self.verify("matrix", lambda r: r["selection"]["request_replay"].update(profiles=["release"]),
+                    "incomplete dev request")
+        self.verify("matrix", lambda r: r["selection"]["request_replay"]["digests"].pop("primed"),
+                    "changed request replay")
+        self.verify("matrix", lambda r: r["stages"].pop("request-controls"), "incomplete")
+
+    def test_no_substitution_or_shrinking_of_the_feature_selection(self):
+        self.verify("full", lambda r: r["selection"]["decoder_requests"].pop(), "decoder requests")
+        source = receipt("source")
+        source["selection"]["decoder_requests"][3]["features"] = ["scylla/serde"]
+        source["selection_sha256"] = digest(source["selection"])
+        write(self.root / "source.json", source)
+        report = consolidate("source", self.root, BINDING)
+        self.assertFalse(report["selected_passed"])
+        self.assertIn("decoder requests", markdown(report))
+
     def test_missing_job_profile_request_or_replay(self):
         self.verify("full", lambda r: r["selection"]["builds"].pop(), "missing operation inventory")
-        self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "release feature certificate")
-        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "different decoder requests")
+        self.verify("matrix", lambda r: r["selection"]["builds"].pop(), "feature certificate")
+        self.verify("matrix", lambda r: r["selection"]["builds"][0].update(request=3), "decoder requests")
         self.verify("matrix", lambda r: r["selection"].update(equivalent_default_decoders=False), "disagree")
         self.verify("benchmark", lambda r: r["selection"].update(warm_matches_cold=False), "incremental")
         self.verify("runtime", lambda r: r["stages"].pop("integration"), "incomplete")

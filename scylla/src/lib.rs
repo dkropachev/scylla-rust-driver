@@ -229,7 +229,7 @@ pub mod serialize {
 }
 
 pub mod deserialize {
-    #![doc = include_str!("deserialize/README.md")]
+    #![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/deserialize/README.md"))]
 
     pub use scylla_cql_core::deserialize::{DeserializationError, FrameSlice, TypeCheckError};
 

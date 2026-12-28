@@ -4,11 +4,6 @@ import argparse
 import os
 from pathlib import Path
 
-from cpp_contracts.rust_frontend import extract_rust_shared_input
-from cpp_contracts.suites import Case, Suite
-from cpp_contracts.suites.rust import run_rust_suite
-from cpp_contracts.verification import ProofTools
-
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = {
     "scalars": (
@@ -89,12 +84,22 @@ EXTRA_MUTATIONS = {
 }
 
 
-def plan(bundle, suite):
-    targets = SUITES[suite]
-    profile = bundle["profiles"][0]
-    cases = []
-    witnesses = {}
-    for area, production, mutation, witness in targets:
+# Composition theorems live alongside the negative fixtures and have no
+# counterpart in an ordinary driver build.
+COMPOSITION = {"scylla_cql_core::frame::types::" + name for name in
+               ("zig_zag_reverse", "zig_zag_round_trip", "vint_word_round_trip")}
+
+
+def case_role(function, witness):
+    if witness is not None:
+        return "mutation"
+    return "composition" if function in COMPOSITION else "production"
+
+
+def targets(suite):
+    """Yield the source plan before looking up compiler-generated identities."""
+    for area, production, mutation, witness in SUITES[suite]:
+        yield area, area, production, None
         crate = production.split("::", 1)[0]
         if area in ("reset", "retry-limit"):
             mutation_module = "scylla::policies::retry::default::DefaultRetrySession"
@@ -102,19 +107,36 @@ def plan(bundle, suite):
             mutation_module = production.rsplit("::", 1)[0]
         else:
             mutation_module = crate + "::contract_mutations"
-        positive, = [u for u in profile["units"] if u["qualified_name"] == production]
-        cases.append(Case(area, positive["target_id"], profile["id"], (area,), "proved"))
         for name, example in ((mutation, witness), *EXTRA_MUTATIONS.get(area, ())):
-            negative, = [u for u in profile["units"] if u["qualified_name"] == mutation_module + "::" + name]
-            if positive["contract"]["contract_fingerprint"] != negative["contract"]["contract_fingerprint"]:
+            yield area, name, mutation_module + "::" + name, example
+
+
+def plan(bundle, suite):
+    from cpp_contracts.suites import Case, Suite
+
+    profile = bundle["profiles"][0]
+    cases = []
+    witnesses = {}
+    contracts = {}
+    for area, name, function, example in targets(suite):
+        unit, = [u for u in profile["units"] if u["qualified_name"] == function]
+        fingerprint = unit["contract"]["contract_fingerprint"]
+        if example is None:
+            contracts[area] = fingerprint
+        else:
+            if contracts[area] != fingerprint:
                 raise ValueError(f"{name} must exercise the production contract")
-            cases.append(Case(name, negative["target_id"], profile["id"], (area,), "violated"))
-            witnesses[negative["target_id"]] = example
-    return Suite("driver-" + suite, tuple(c[0] for c in targets), tuple(cases),
-                 require_negative_per_area=True), witnesses
+            witnesses[unit["target_id"]] = example
+        expected = "proved" if example is None else "violated"
+        cases.append(Case(name, unit["target_id"], profile["id"], (area,), expected))
+    return Suite("driver-" + suite, tuple(contracts), tuple(cases), require_negative_per_area=True), witnesses
 
 
 def main():
+    from cpp_contracts.rust_frontend import extract_rust_shared_input
+    from cpp_contracts.suites.rust import run_rust_suite
+    from cpp_contracts.verification import ProofTools
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="fresh directory under the driver build/ directory")
     parser.add_argument("--verifier", type=Path, required=True)

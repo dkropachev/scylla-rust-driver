@@ -20,7 +20,7 @@ enable them. Use the local commands below independently of GitHub.
 |---|---|---:|
 | source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM and x86-64 object checks and handoffs | 60 / 80 |
 | full | Scheduled and manual. Also run Rattle, clean async replay, default and all-feature clean inventory replay and paging mutations | 270 / 300 |
-| matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
+| matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates and dev request progress, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
 | loaded | Scheduled and manual. Replay [loaded client entries](EXECUTABLE_MATRIX.md) in default and all-stable dev and release builds. Keep each unexamined configuration visible. | 90 / 115 |
 | benchmark | Scheduled and manual. Cold, warm, helper edit and fresh comparison, compilation and routing samples | 275 / 305 |
 | runtime | Scheduled and manual. Stable all-feature nextest suite, targeted Miri, doctests and three-node integration, excluding CCM | 95 / 115 |
@@ -61,6 +61,12 @@ check fresh inputs and both AnTT kernels in each worker. The final join
 trusts the current workflow's artifact transfer and reads only its small
 JSON receipts. A downloaded summary alone cannot recheck a theorem.
 
+The worker and the final gate both compare the receipts with the
+[required contracts](selected_contracts.py) in the checked-out revision.
+The checksum detects changes to the selection data. Recomputing it cannot
+replace a missing law, control or assumption. Receipts from older workers
+that omitted the progress controls must be regenerated.
+
 * For `source` or `full`, follow each build's `operations` path to the
   [operation ledger](HANDOFF.md). It covers definitions, emitted instances,
   public reexports, unsafe impls and boundary obligations. Follow the
@@ -72,15 +78,30 @@ JSON receipts. A downloaded summary alone cannot recheck a theorem.
   The six outcomes are `proved`, `conditional`, `violated`, `unsupported`,
   `unproved` and `tool-error`. `projects` records the proof kind, claims and
   receipts. `progress` and `handoff` keep each transfer's assumptions.
-  A safety proof cannot discharge a liveness premise.
+  The [scalar plan](scalars.py) selects 31 production functions, three
+  composition theorems and 39 mutations. Each case must identify its
+  function, role, witness and expected proof stages exactly once.
+* The [progress plan](progress_plan.py) specifies six async and six
+  completion claims. The gate compares each project, theorem, entry set
+  or supporting lemma list, and every premise's owner and statement.
+  For each service in `progress.<claim>.omitted`, the worker replays the
+  counterexample without that service. The gate checks the cycle and
+  remaining services. The `progress_controls` section retains the async
+  rejections, completion mutations and stall cycles, and the separate
+  premises and cycles for an untimed await.
+* The [handoff plan](handoff_plan.py) binds all four conditional laws to
+  their conclusions and assumptions. Missing dependencies or negative
+  checks also fail the selection. A safety proof cannot discharge a
+  liveness premise.
 * For `matrix`, [build_matrix.py](build_matrix.py) enumerates the stable
   domain of four crates. Each profile currently has 4,294,967,296 raw
   requests and 1,205,184 candidate root feature sets. The partition
   resolves all 1,024 dependency selections and local probes twice.
-  Only **three** requests receive clean decoder proofs. Each spells the
-  default selection differently. No verdict transfers from a matching
-  Cargo graph alone. The other 4,294,967,293 requests per profile lack
-  even these two certificates.
+  [Eight requests](DECODER_MATRIX.md) receive clean decoder proofs in
+  each profile. They cover three spellings of the default build, each
+  TLS provider separately, metrics, chrono and all stable flags together.
+  Only the three default spellings share a class. Each has its own proof.
+  The other 4,294,967,288 requests per profile lack these certificates.
 * `empty/` and `primed/` compare unchanged default builds with the same
   incremental compiler flags. They must agree on the graph, coverage,
   laws, premises and kernel conclusions. The separately rebuilt clean
@@ -89,6 +110,12 @@ JSON receipts. A downloaded summary alone cannot recheck a theorem.
   flags. The verifier's `coverage-gate.json` records the missing general
   replay bundles. The scalar edit check measures helper and caller
   invalidation separately.
+* `selection.request_replay` in the matrix receipt records the default dev
+  [live request](README.md#replay-against-the-default-compiler-builds).
+  Both runs must agree on its compiler inputs, nested transfer, 24 premises
+  and nine cycles. Each cycle shows a possible stall if one service is
+  removed and the other eight remain. Release and other feature builds
+  still need their own progress proof.
 * The [stream event transfer](STREAM_MACHINE.md) joins the selected dev
   object certificate to its conditional progress proof. Follow both digests
   in `stream.certificates` and the delivery and scheduler assumptions in

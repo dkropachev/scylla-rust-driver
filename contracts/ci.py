@@ -12,6 +12,10 @@ import subprocess
 import time
 import traceback
 
+from decoder_requests import requests as decoder_requests, validate_matrix
+from request_replay import validate_request_replay
+from selected_contracts import OUTCOMES, validate_handoff, validate_progress, validate_projects, validate_scalars
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 CHECK = BUILD / "check"
@@ -19,7 +23,6 @@ CHECK = BUILD / "check"
 # bounds compiler setup, container startup and evidence upload.
 MINUTES = {"source": 60, "full": 270, "matrix": 215, "loaded": 90, "benchmark": 275, "runtime": 95}
 FULL = ("full", "matrix", "loaded", "benchmark", "runtime")
-OUTCOMES = ("proved", "conditional", "violated", "unsupported", "unproved", "tool-error")
 RACE = "network::connection::stream_slots::tests::stream_slots_fail_all_concurrent_with_allocate"
 SENTINELS = {
     "stable": "scylla " + RACE,
@@ -30,7 +33,12 @@ SENTINELS = {
 
 
 def read(path):
-    return json.loads(path.read_text())
+    def unique(pairs):
+        data = dict(pairs)
+        if len(data) != len(pairs):
+            raise ValueError("duplicate JSON key in " + path.name)
+        return data
+    return json.loads(path.read_text(), object_pairs_hook=unique)
 
 
 def digest(data):
@@ -69,6 +77,8 @@ def stages(job):
         commands["trust-controls"] = ["python3", "/driver/contracts/test_trust.py", "-v"]
         for phase in ("empty", "primed", "partition", "features"):
             commands[phase] = ["python3", "-u", "/driver/contracts/build_matrix.py", check, phase]
+            if phase == "primed":
+                commands["request-controls"] = ["python3", "-u", "/driver/contracts/test_request_replay.py", check]
     elif job == "loaded":
         for stage, script in (("replay", "executable_matrix"), ("controls", "test_executable_matrix")):
             commands[stage] = ["python3", "-u", f"/driver/contracts/{script}.py", check + "/loaded"]
@@ -243,12 +253,12 @@ def validate(job, receipt, binding):
     if job in ("source", "full", "matrix") and selected["whole_driver"] != "unproved":
         raise ValueError("a selected result cannot assert whole-driver success")
     if job in ("source", "full"):
-        if not selected["decoder_requests"]:
-            raise ValueError("missing default decoder requests")
+        if selected["decoder_requests"] != decoder_requests(selected["space"]):
+            raise ValueError("missing or changed decoder requests")
         expected = [(f, p) for f in (["default", "including unstable"] if job == "full" else ["default"])
                     for p in ("dev", "release")]
         if ([(r["features"], r["id"]) for r in selected["builds"]] != expected
-                or selected["async_clean_replay"] != (job == "full")):
+                or selected["async_clean_replay"] is not (job == "full")):
             raise ValueError("missing operation inventory or replay")
         for row in selected["builds"]:
             population = sum(row[k] for k in ("definitions", "instances", "aliases", "boundaries", "unsafe_impls"))
@@ -276,22 +286,10 @@ def validate(job, receipt, binding):
                 or link["upstream"] != stream["certificates"]
                 or set(link["obligations"]) != {"entry", "providers", "allocation", "runtime", "request"}):
             raise ValueError("incomplete Session linkage or exchange")
-        scalar = selected["scalar"]
-        counts = Counter()
-        for row in scalar["cases"]:
-            expected = "violated" if row["role"] == "mutation" else "proved" if job == "full" else "unproved"
-            if row["outcome"] != expected or not row["passed"]:
-                raise ValueError(f"unexpected {row['outcome']} for {row['name']}")
-            counts[expected] += 1
-        if not counts or counts != Counter(scalar["outcomes"]):
-            raise ValueError("incomplete scalar outcomes")
-        if len(selected["progress"]) != 12 or not selected["handoff"]["properties"]:
-            raise ValueError("incomplete progress or handoff selection")
-        for row in (*selected["progress"].values(), *selected["handoff"]["properties"].values()):
-            if row["outcome"] != "conditional" or not row["premises"]:
-                raise ValueError("changed conditional claim")
-        if "delivery" not in selected["progress"]["async/repoll"]["premises"]:
-            raise ValueError("dropped wake delivery assumption")
+        validate_projects(selected["projects"], job == "full")
+        validate_scalars(selected["scalar"], job == "full")
+        validate_progress(selected["progress"], selected["progress_controls"])
+        validate_handoff(selected["handoff"])
     if job == "loaded":
         axes = selected["space"]["axes"]
         requests = [dict(defaults=True, features=flags) for flags in ([], axes)]
@@ -326,15 +324,8 @@ def validate(job, receipt, binding):
                             or any(row[k] != first[k] for k in ("request", "profile", "outcomes", "checked", "premises"))):
                         raise ValueError("stale or divergent executable replay")
     if job == "matrix":
-        if not selected["equivalent_default_decoders"]:
-            raise ValueError("clean and incremental decoder checks disagree")
-        expected = selected["space"]["requests"] - selected["unexamined_requests"]
-        for profile in ("dev", "release"):
-            rows = [r for r in selected["builds"] if r["profile"] == profile]
-            if (not rows or len({digest(r["request"]) for r in rows}) != len(rows) or len(rows) != expected
-                    or len({r["class_id"] for r in rows}) != selected["checked_classes"][profile]
-                    or any(r["outcome"] != "conditional" or not r["premises"] or len(r["claims"]) != 2 for r in rows)):
-                raise ValueError(f"missing or changed {profile} feature certificate")
+        validate_matrix(selected)
+        validate_request_replay(selected["request_replay"])
     if job == "runtime":
         tests = selected["tests"]
         if tests.keys() != SENTINELS.keys() or selected["ccm"] != "unexamined":
@@ -433,6 +424,8 @@ def markdown(report):
             classes = matrix["checked_classes"]
             lines.extend(["", "Default decoder replay agreed in both profiles. "
                           f"Checked feature classes totaled {classes['dev']} in dev and {classes['release']} in release.",
+                          "Default dev request progress remains conditional. The cold and primed proofs agree "
+                          "on nine omitted-service cycles. See `request_replay` for all premises.",
                           f"Routing microbenchmark median delta with annotations {delta:+.3f}%.",
                           f"Warm evidence hits {benchmark['phases']['warm']['hits']}. "
                           f"Edited misses {benchmark['phases']['edit']['misses']}."])

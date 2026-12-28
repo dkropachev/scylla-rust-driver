@@ -1,4 +1,4 @@
-"""Rebuild the driver feature partition and replay two selected decoder laws."""
+"""Rebuild the driver feature partition and replay decoder laws and live request progress."""
 
 from collections import Counter
 import json
@@ -15,18 +15,14 @@ from cpp_contracts.verification.feature_partition import (
 from cpp_contracts.verification.features import verify_feature_matrix, validate_feature_matrix
 from cpp_contracts.verification.replay import verify_replay, workspace_coverage
 
+from decoder_requests import DEFAULTS, EXTENSIONS, PACKAGES, selected, validate_matrix
+from nested_request import PROGRESS, request_summary
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "Cargo.toml"
 LOCK = Path(cpp_contracts.__file__).resolve().parents[1] / "environment/toolchain.lock.json"
 TOOLS = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                    Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
-PACKAGES = ["scylla", "scylla-cql", "scylla-cql-core", "scylla-macros"]
-EXTENSIONS = ["scylla-cql/unstable-python-rs", "scylla-cql-core/unstable-python-rs"] + [
-    "scylla/unstable-" + flag for flag in (
-        "client-routes", "cpp-rs", "csharp-rs", "host-listener", "nodejs-rs",
-        "python-rs", "reconnect-policy", "strong-consistency", "testing",
-    )
-]
 LAWS = {
     "scylla_cql_core::frame::types::zig_zag_decode": {
         "ensures": "result == if arg1 % 2 == 0 { arg1 / 2 } else { 0 - arg1 / 2 - 1 }",
@@ -46,25 +42,22 @@ def read(path):
 
 
 def domain():
-    return feature_space(MANIFEST, packages=PACKAGES, unstable=EXTENSIONS)
-
-
-def selected(space):
-    # Each spelling is proved separately. A matching projected dependency
-    # graph alone cannot transfer a certificate across compiler invocations.
-    return list(feature_aliases(space, defaults=True, features=[]))
+    space = feature_space(MANIFEST, packages=PACKAGES, unstable=EXTENSIONS)
+    if set(feature_aliases(space, defaults=True, features=[])) != set(DEFAULTS):
+        raise ValueError("changed default Cargo feature spellings")
+    return space
 
 
 def run(root, stage):
     if stage in ("empty", "primed"):
         result = verify_replay(
             MANIFEST, LOCK, root / stage, TOOLS, packages=PACKAGES, contracts=LAWS,
-            retained=root / "empty" if stage == "primed" else None,
+            progress=PROGRESS, retained=root / "empty" if stage == "primed" else None,
             environment=["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_RELEASE_DEBUG"],
         )
         print(stage, result.get("outcomes"), result.get("reason"), result["cost"])
-        if not result["passed"] or result["equivalent"] is False:
-            raise ValueError("default decoder replay failed")
+        if not result["passed"] or result["status"] != "conditional" or result["equivalent"] is False:
+            raise ValueError("default decoder or request replay failed")
     elif stage == "partition":
         for name in ("partition", "partition-replay"):
             replay = resolve_feature_partition(MANIFEST, root / name, packages=PACKAGES, unstable=EXTENSIONS)
@@ -93,7 +86,7 @@ def summarize(root, revision):
         raise ValueError("different feature selections")
     comparisons = {}
     for stage in ("empty", "primed"):
-        inventory = workspace_coverage(root / stage)
+        inventory = workspace_coverage(root / stage, progress=PROGRESS)
         result = read(root / stage / "replay.json")
         expected = dict(contracts=LAWS, packages=PACKAGES, features=[], no_default_features=False, refute=False)
         if (read(root / stage / "inputs.json")["selection"] != expected
@@ -129,11 +122,14 @@ def summarize(root, revision):
                                manifest=member["pair"]["profiles"][profile]["manifest"],
                                inventory=manifest["profile"]["counts"], claims=proof["claims"],
                                premises=proof["premises"], outcome="conditional", class_id=member["classes"][profile]))
-    return dict(space=space, checked_classes=matrix["checked_classes"], builds=builds,
-                unexamined_requests=matrix["unexamined_requests"],
-                probes={p: len(row["probes"]) for p, row in partition["profiles"].items()},
-                equivalent_default_decoders=True, default=comparisons["primed"]["claims"],
-                remaining=remaining, whole_driver="unproved")
+    selection = dict(space=space, checked_classes=matrix["checked_classes"], builds=builds,
+                     unexamined_requests=matrix["unexamined_requests"],
+                     probes={p: len(row["probes"]) for p, row in partition["profiles"].items()},
+                     equivalent_default_decoders=True, default=comparisons["primed"]["claims"],
+                     request_replay=request_summary(root, comparisons),
+                     remaining=remaining, whole_driver="unproved")
+    validate_matrix(selection)
+    return selection
 
 
 if __name__ == "__main__":
