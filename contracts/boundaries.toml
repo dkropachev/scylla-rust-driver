@@ -1,0 +1,78 @@
+schema_version = 1
+kind = "boundary-registry"
+repository = "dkropachev/scylla-rust-driver"
+
+[scope]
+branch = "experiments/cpp-contracts"
+declared_profiles = ["rust-dev", "rust-release"]
+policy_statement = "Keep external assumptions explicit. Safety cannot establish progress or transfer a proof to another compiler selection."
+
+[[categories]]
+id = "compiler_and_toolchain"
+title = "Rust compiler and toolchain"
+description = "Source contracts, machine code and loaded programs have separate proof obligations."
+
+[[categories]]
+id = "impossibility"
+title = "Unconditional progress"
+description = "A caller or scheduler may stop polling and a peer may never reply."
+
+[[entries]]
+id = "compiler/ordinary-rust"
+category = "compiler_and_toolchain"
+title = "Ordinary optimizing rustc and LLVM builds"
+boundary_kind = "unverified-toolchain"
+target_patterns = ["ordinary_optimizing_rust_executable"]
+rationale = "Source semantics alone cannot establish the behavior of every optimized, linked and loaded binary."
+strongest_achievable_guarantee = "Unsupported outside the exact checked translation, linkage and loaded-entry selections."
+allowed_verdicts = ["unsupported"]
+forbidden_verdicts = ["proved", "conditional"]
+
+[[entries.sources]]
+path = "contracts/limits/trust.md"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "compiler_translation_soundness"
+category = "compiler_translation"
+description = "The exact lowering and linked implementation preserve the source behavior."
+discharge_path = "Check the compiler, object, linkage and loaded-entry evidence for each selected operation."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Translation of a safety property leaves progress obligations open."
+
+[[entries]]
+id = "progress/request"
+category = "impossibility"
+title = "A request can remain pending without service"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = ["scylla::network::connection::Connection::send_request*"]
+rationale = "A pending future cannot complete if its caller stops polling or no reply or failure can arrive."
+strongest_achievable_guarantee = "Conditional progress for the checked transfer under every stated service and finite-work premise."
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla/src/network/connection.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "request_service"
+category = "scheduler_fairness"
+description = "Enabled request tasks are polled and registered wakes are delivered."
+discharge_path = "Replay each scheduler and delivery omission against the live request contract."
+
+[[entries.required_assumptions]]
+id = "peer_service"
+category = "peer_network_liveness"
+description = "The peer and transport eventually deliver the response or expose a detectable failure."
+discharge_path = "Keep the network and failure detection obligations in the replay and check their omission cycles."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Ownership of a stream slot cannot force a future poll or a server response."

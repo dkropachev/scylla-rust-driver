@@ -1,0 +1,32 @@
+schema_version = 1
+
+[project]
+name = "scylla-rust-driver"
+language = "rust"
+upstream_readonly = "scylladb/scylla-rust-driver"
+source_roots = ["scylla/src", "scylla-cql/src", "scylla-cql-core/src", "scylla-macros/src"]
+exclude_prefixes = ["build", "target"]
+
+[toolchain]
+image = "ghcr.io/dkropachev/cpp-contracts-toolchain@sha256:837b23221169fbffd84c8c29adf4ec374090e17b3dd61e51107cfe8e29ff8c9e"
+# The verifier checkout supplies the toolchain lock at contracts/verifier.rev.
+lock_file = "environment/toolchain.lock.json"
+antt_kernel = "both"
+allow_axioms = false
+allow_holes = false
+
+[boundaries]
+registry = "contracts/boundaries.toml"
+require_canonical = true
+
+[profiles.rust-dev]
+mode = "dev"
+cargo_profile = "dev"
+target_triple = "x86_64-unknown-linux-gnu"
+features = []
+
+[profiles.rust-release]
+mode = "release"
+cargo_profile = "release"
+target_triple = "x86_64-unknown-linux-gnu"
+features = []
