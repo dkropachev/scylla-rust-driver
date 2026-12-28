@@ -11,6 +11,7 @@ from async_paths import require
 from structured_values import remaining
 import loan_evidence
 import specializations
+import callback_targets
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -259,6 +260,7 @@ def operations(profile, specs, claims):
 def reconcile(profile, specs, claims, output, validate):
     """Compare contents, including identities and edges, before counts or digests."""
     plan, adapters = specializations.prove(profile, output, validate)
+    callbacks, target_report = callback_targets.check_callbacks(profile, output, validate)
     listing = profile["id"] + ".jsonl"
     counts, reached, blocked, outcomes = (Counter() for _ in range(4))
     digest = sha256()
@@ -270,6 +272,7 @@ def reconcile(profile, specs, claims, output, validate):
             key = row["id"]
             require(key not in seen, f"duplicate obligation {key}")
             seen.add(key)
+            callback_targets.attach(row, callbacks, target_report)
             counts[row["category"]] += 1
             outcomes[row["outcome"]] += 1
             public += row["public"]
@@ -293,6 +296,7 @@ def reconcile(profile, specs, claims, output, validate):
             digest.update(encoded)
         if validate:
             require(not stream.read(1), "extra obligation in " + listing)
+    require(not callbacks, "unmatched compiler callback obligations")
     totals = sum((Counter(unit) for unit in profile["counts"].values()), Counter())
     require(public == len(profile["roots"]) == totals["public"] + counts["alias"]
             and counts["definition"] == totals["definitions"] and counts["instance"] == totals["instances"]
@@ -306,4 +310,5 @@ def reconcile(profile, specs, claims, output, validate):
                 instances=counts["instance"], reachable_instances=reached["instance"],
                 boundaries=counts["boundary"], reachable_boundaries=reached["boundary"],
                 indirect=indirect, unsafe_impls=counts["impl"], outcomes=outcomes, blockers=blocked,
-                specializations=adapters, listing=listing, sha256=digest.hexdigest())
+                specializations=adapters,
+                callbacks=target_report, listing=listing, sha256=digest.hexdigest())
