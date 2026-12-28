@@ -100,18 +100,18 @@ Run the [ordinary source job](README.md) in the pinned proof environment.
 python3 "$ADAPTERS/check.py" /driver/build/check --verifier /workspace
 ```
 
-* [Default dispatch](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/decisions.py), [downgrade dispatch](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/downgrade.py)
-  and [fallthrough](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/callbacks.py) check the compiler's normal paths.
+* [Default dispatch](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/decisions.py), [downgrade dispatch](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/downgrade.py)
+  and [fallthrough](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/callbacks.py) check the compiler's normal paths.
   The scalar suites `retry`, `consistency` and `downgrade` separately
   check signed thresholds, serial tags, flags and allowance consumption.
   CI requires agreement between production definitions in the ordinary
   and mutation builds.
-* [Attempt inputs](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/attempt_consistency.py) checks statement setters and
+* [Attempt inputs](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/attempt_consistency.py) checks statement setters and
   bound statement forwarding, profile fallback, both tracing expansions,
   the failed attempt's payload, saved state across Pending, decision
   payloads, ignored outcomes and the query, execute and batch structures
   handed to serialization.
-* [Automatic paging](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/page_consistency.py) checks the pager snapshot and
+* [Automatic paging](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/page_consistency.py) checks the pager snapshot and
   the direct and prepared callbacks for both the eager first page and the
   background worker. Result processing can update the continuation and
   preferred coordinator. Each new page starts from the original snapshot
@@ -123,7 +123,7 @@ python3 "$ADAPTERS/check.py" /driver/build/check --verifier /workspace
   histories and page boundaries. Separate theorems prove the uncertainty
   and idempotent-effect results. The generated model and its receipts are
   in `attempts/model/`. The source checks and
-  [mutations](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_attempt_consistency.py) are in `attempts/binding.json`.
+  [mutations](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_attempt_consistency.py) are in `attempts/binding.json`.
   A model receipt alone leaves source correspondence open.
 
 The checks use default-feature dev MIR and reviewed Rust source. They

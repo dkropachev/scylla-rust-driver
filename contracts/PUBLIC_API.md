@@ -18,7 +18,7 @@ for each concrete operation. A dash marks a constant or constructor.
 A changed success type requires review even if the error enum remains
 unchanged. An exclamation mark
 marks a fallible signature. A following enum path fixes the expected compiler
-error type. The corresponding [law](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/rust/crates/contracts-scylla/src/public/laws.json) gives the precondition,
+error type. The corresponding [law](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/rust/crates/contracts-scylla/src/public/laws.json) gives the precondition,
 successful result, permitted writes and failure restrictions. A group of
 related accessors uses the selected member as a parameter. Concrete policies
 can have separate families for a particular method. A new owner or method
@@ -48,7 +48,7 @@ user conversion errors, serializer errors and boxed callback failures keep
 their Rust result type. Iterator item failures and the typed page stream
 carry their own errors. New concrete arms require review.
 
-The [indexer](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/public_api.py) expands these clauses into `specification.json`.
+The [indexer](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/public_api.py) expands these clauses into `specification.json`.
 Find an entry and its compiler evidence with the same profile and root key.
 
 ```sh

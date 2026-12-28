@@ -68,7 +68,7 @@ recovery if a worker dies.
 ## Checked callback and negative controls
 
 The production [fallthrough decision](../../scylla/src/policies/retry/fallthrough.rs)
-returns `DontRetry` for every `RequestInfo`. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/callbacks.py)
+returns `DontRetry` for every `RequestInfo`. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/callbacks.py)
 selects that implementation in the ordinary dev build and compares its
 source slice with the compiler fingerprint and the complete supported
 expression. Its MIR must assign only the fieldless decision to the return
@@ -81,7 +81,7 @@ result trusts rustc, extraction and the adapter. It starts after dispatch
 to this implementation. It excludes session allocation, arbitrary trait
 objects, the surrounding runner and executable preservation.
 
-The [runner checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/async_evidence.py) replay two separate withdrawals of
+The [runner checks](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/async_evidence.py) replay two separate withdrawals of
 assumptions. Dropping `cooperative` permits a repeating `non-yielding-poll`
 even with a timer. Dropping `plan` admits `unbounded-retries` without a
 timer. In both cases the remaining fairness premises admit a reachable

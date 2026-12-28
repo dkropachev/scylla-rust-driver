@@ -25,6 +25,11 @@ while any cell, source law, emitted copy, dependency or runtime step is open.
 The second command checks the retained results and rejects substitutions.
 A report alone cannot replace a new compiler and dual-kernel replay.
 
+The default receipt lists 852 files. The gate checks the complete list
+for each request, build and profile, including supporting kernel logs and
+negative controls. It rejects a missing or unexpected path even if someone
+recomputes the summary checksum. The worker checks the actual files.
+
 ## Scope and results
 
 The default selection contains two requests with Cargo defaults enabled.

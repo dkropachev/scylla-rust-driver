@@ -53,7 +53,7 @@ These statements concern the default policy with speculation disabled
 and a correct classification of the failure. Custom policies, overlapping
 attempts and caller resubmissions need separate accounting. The
 [retry proofs](../README.md#retry-limits-and-timeout-eligibility),
-[dispatch checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/decisions.py) and [deadline argument](../TIMEOUT.md)
+[dispatch checks](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/decisions.py) and [deadline argument](../TIMEOUT.md)
 establish driver properties within their respective assumptions. Server
 execution remains outside their observation boundary.
 

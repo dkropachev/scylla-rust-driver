@@ -60,7 +60,7 @@ The ordinary source job writes two distinct records under
   conditional return, a delay bound and the two cleanup continuations.
   Negative examples split the counter, bypass a debit, move the deadline,
   reverse poll order, stall a poll and disable retirement.
-* [execution_limits.py](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/execution_limits.py) checks normal rust-dev MIR
+* [execution_limits.py](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/execution_limits.py) checks normal rust-dev MIR
   and records evidence in `binding.json`. It checks 13 stable session
   entry points, subsequent page fetches, saved timer repolls, configuration
   forwarding, counter construction, locked effects and both tracing
@@ -68,7 +68,7 @@ The ordinary source job writes two distinct records under
   selection or reaching the next EXECUTE or BATCH send after the first.
   The source job requires matching [poll](POLL_WORK.md), [retry](RETRY.md)
   and orphan receipts. It separately checks the inner deadline and
-  generation ownership. [Compiler mutations](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_execution_limits.py)
+  generation ownership. [Compiler mutations](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_execution_limits.py)
   run after body selection, including resetting the deadline on repoll
   and changing the lifetime forwarded to the router.
 

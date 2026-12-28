@@ -24,7 +24,7 @@ python3 "$ADAPTERS/stream_machine.py" build/check/stream-machine --verifier /wor
 python3 "$ADAPTERS/test_stream_machine.py"
 ```
 
-[The adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/stream_machine.py) asks rustc for the selected lowered MIR,
+[The adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/stream_machine.py) asks rustc for the selected lowered MIR,
 frame layouts and emitted instances. It follows instructions, relocations,
 dispatch tables and unwind edges from the same compilation's rlib. The
 output directory contains the input observations, paths and premises in
@@ -89,7 +89,7 @@ edges. Other panics, double panic, stale responses, capacity queue service,
 other stream IDs, release builds and link-time transformations are outside
 this result.
 
-[Production controls](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_stream_machine.py) replay the saved paths and
+[Production controls](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_stream_machine.py) replay the saved paths and
 check that both kernel receipts are fresh. They admit a joint miss, bypass
 a barrier, redirect a resume, corrupt the saved state, skip a required drop
 on cancellation or unwind, corrupt one saved waker word and omit the wake.

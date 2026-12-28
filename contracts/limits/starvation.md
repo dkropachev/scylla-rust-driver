@@ -65,7 +65,7 @@ it. The caller now observes 2 and selects bit 0. A competitor claims bit
 Repeat with enough channel and response service for the competitors.
 Neither word is full and every claim by the caller loses.
 
-The [response graph](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/request_refinement.py) admits this
+The [response graph](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/request_refinement.py) admits this
 `allocate → lost-race → allocate` cycle with **all** current fairness sets
 satisfied. It occurs before the submitted trigger. Extending the trigger
 back to allocation would need a driver argument such as bounded attempts
@@ -112,7 +112,7 @@ service to check ID assignment, response consumption and release. A
 paused-clock test also cancels the queue wait without draining the
 channel and checks that the next permit is available once drained.
 
-The [replay test](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_request_refinement.py) checks two omitted
+The [replay test](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_request_refinement.py) checks two omitted
 premises for the waker, three for capacity, five for response and three
 for repoll. For each trace it follows actual graph edges from the
 initial state through the trigger, checks that the outcome never occurs

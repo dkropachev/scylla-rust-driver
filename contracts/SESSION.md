@@ -125,12 +125,12 @@ jobs, independently of peer progress. Final drop only initiates that process.
 ## Evidence
 
 Run `python3 "$ADAPTERS/session.py" build/check` in the pinned proof environment
-after [the selected proof adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/check.py) has produced the ordinary default-feature dev
+after [the selected proof adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/check.py) has produced the ordinary default-feature dev
 inventory. Both contract jobs require this check. The command creates
 `build/check/session/` with separate source, safety, progress and negative
 evidence.
 
-[Source checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/session_paths.py) follow the admission branches and both
+[Source checks](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/session_paths.py) follow the admission branches and both
 tracker clones, call operands and await order for shutdown, registry
 operations, worker ownership, pager cancellation and refiller drop.
 The checker traverses the lowered fresh, resumed and cancellation entries
@@ -142,7 +142,7 @@ model. Both AnTT kernels replay all named positive and counterexample
 theorems. Source correspondence is a separate structural check. Neither
 the temporal premises nor whole-program executable refinement are proved.
 
-[Controls](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_session.py) change compiler paths and retain countertraces.
+[Controls](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_session.py) change compiler paths and retain countertraces.
 Ignoring the second check admits after precheck, close and token increment.
 Losing a worker handle leaves a pending peer wait even with a fair executor.
 Separate cycles omit caller, timer, receiver, blocking job or executor

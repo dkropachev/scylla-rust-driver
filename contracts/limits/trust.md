@@ -17,7 +17,7 @@ change what a caller sees while the original theorem stays true.
 * **Library.** Keep the caller, package version, API and lockfile fixed.
   Replace the [stream encoder](../../scylla-cql/src/frame/mod.rs) with
   one using little endian. The same caller now sees `01 00` in place of
-  `00 01`. The peer reads 256. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/request_evidence.py)
+  `00 01`. The peer reads 256. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/request_evidence.py)
   rejects the changed compiler path when it sees it. If a linker selects
   the replacement *after* verification, the original source check has no
   observation of that selection.
@@ -36,7 +36,7 @@ about a particular compiler or runtime release.
 
 The [#136 baseline](https://github.com/dkropachev/cpp-contracts/issues/136)
 covers selected ordinary Linux x86-64 dev paths with default features.
-The [source gate](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/async_evidence.py) checks correspondence separately
+The [source gate](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/async_evidence.py) checks correspondence separately
 from temporal validity and reports the six top-level results as conditional.
 It also checks the direct await as a supporting theorem. A runnable task
 needs a scheduler, an issued wake needs delivery, and finite synchronous
@@ -131,7 +131,7 @@ cargo +1.98.1 test --locked -p scylla --lib runtime_trust
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib runtime_trust
 ```
 
-The [Python tests](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_trust.py) compile an unchanged consumer twice
+The [Python tests](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_trust.py) compile an unchanged consumer twice
 in a temporary checkout and check the selected CQL implementation each
 time. They also extract the ordinary driver and replay the repoll graph
 with and without delivery. The [Rust test](../../scylla/src/network/connection/stream_slots/tests/runtime_trust.rs)
