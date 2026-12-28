@@ -1,0 +1,183 @@
+MacroNS:scylla	scylla_macros	Fn	DeserializeRow=deserialize_row_derive DeserializeValue=deserialize_value_derive SerializeRow=serialize_row_derive SerializeValue=serialize_value_derive
+MacroNS:scylla::_macro_internal	scylla_macros	Fn	DeserializeRow=deserialize_row_derive DeserializeValue=deserialize_value_derive SerializeRow=serialize_row_derive SerializeValue=serialize_value_derive
+MacroNS:scylla_cql	scylla_macros	Fn	DeserializeRow=deserialize_row_derive DeserializeValue=deserialize_value_derive SerializeRow=serialize_row_derive SerializeValue=serialize_value_derive
+MacroNS:scylla_cql_core	scylla_macros	Fn	DeserializeRow=deserialize_row_derive DeserializeValue=deserialize_value_derive SerializeRow=serialize_row_derive SerializeValue=serialize_value_derive
+MacroNS:scylla_cql_core::_macro_internal	scylla_macros	Fn	DeserializeRow=deserialize_row_derive DeserializeValue=deserialize_value_derive SerializeRow=serialize_row_derive SerializeValue=serialize_value_derive
+TypeNS:scylla::_macro_internal	scylla_cql_core::_macro_internal	Mod	ser
+TypeNS:scylla::_macro_internal	scylla_cql_core::_macro_internal	Trait	PartialSerializeRowByName SerializeRowByName SerializeRowInOrder
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize	Struct	DeserializationError TypeCheckError
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::frame_slice	Struct	FrameSlice
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::row	Enum	BuiltinRowDeserializationErrorKind=BuiltinDeserializationErrorKind DeserBuiltinRowTypeCheckErrorKind=BuiltinTypeCheckErrorKind
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::row	Struct	BuiltinRowDeserializationError=BuiltinDeserializationError ColumnIterator
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::row	Trait	DeserializeRow
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::value	Enum	BuiltinTypeDeserializationErrorKind=BuiltinDeserializationErrorKind DeserBuiltinTypeTypeCheckErrorKind=BuiltinTypeCheckErrorKind DeserUdtTypeCheckErrorKind=UdtTypeCheckErrorKind UdtDeserializationErrorKind
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::value	Struct	BuiltinTypeDeserializationError=BuiltinDeserializationError UdtIterator
+TypeNS:scylla::_macro_internal	scylla_cql_core::deserialize::value	Trait	DeserializeValue
+TypeNS:scylla::_macro_internal	scylla_cql_core::frame::response::result	Enum	ColumnType
+TypeNS:scylla::_macro_internal	scylla_cql_core::frame::response::result	Struct	ColumnSpec
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize	Struct	SerializationError
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::row	Enum	BuiltinRowSerializationErrorKind=BuiltinSerializationErrorKind BuiltinRowTypeCheckErrorKind=BuiltinTypeCheckErrorKind
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::row	Struct	BuiltinRowSerializationError=BuiltinSerializationError BuiltinRowTypeCheckError=BuiltinTypeCheckError RowSerializationContext
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::row	Trait	SerializeRow
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::value	Enum	BuiltinTypeSerializationErrorKind=BuiltinSerializationErrorKind BuiltinTypeTypeCheckErrorKind=BuiltinTypeCheckErrorKind UdtSerializationErrorKind UdtTypeCheckErrorKind
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::value	Struct	BuiltinTypeSerializationError=BuiltinSerializationError BuiltinTypeTypeCheckError=BuiltinTypeCheckError
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::value	Trait	SerializeValue
+TypeNS:scylla::_macro_internal	scylla_cql_core::serialize::writers	Struct	CellValueBuilder CellWriter RowWriter WrittenCellProof
+TypeNS:scylla::authentication	scylla_cql_core::frame	Enum	Authenticator
+TypeNS:scylla::client	scylla::client::self_identity	Struct	SelfIdentity
+TypeNS:scylla::client	scylla::network::connection	Enum	WriteCoalescingDelay
+TypeNS:scylla::client	scylla::network::connection_pool	Enum	PoolSize
+TypeNS:scylla::client	scylla_cql_core::frame	Enum	Compression
+TypeNS:scylla::client::session	scylla::client::limits	Struct	ExecutionLimits
+TypeNS:scylla::cluster	scylla::cluster::node	Enum	KnownNode NodeAddr
+TypeNS:scylla::cluster	scylla::cluster::node	Struct	Node
+TypeNS:scylla::cluster	scylla::cluster::node	TyAlias	NodeRef
+TypeNS:scylla::cluster	scylla::cluster::state	Struct	ClusterState
+TypeNS:scylla::cluster::metadata	scylla_cql_core::frame::response::result	Enum	CollectionType ColumnType NativeType
+TypeNS:scylla::cluster::metadata	scylla_cql_core::frame::response::result	Struct	UserDefinedType
+TypeNS:scylla::deserialize	scylla_cql_core::deserialize	Struct	DeserializationError TypeCheckError
+TypeNS:scylla::deserialize	scylla_cql_core::deserialize::frame_slice	Struct	FrameSlice
+TypeNS:scylla::deserialize::result	scylla_cql_core::deserialize::result	Struct	TypedRowIterator
+TypeNS:scylla::deserialize::row	scylla_cql_core::deserialize::row	Enum	BuiltinDeserializationErrorKind BuiltinTypeCheckErrorKind
+TypeNS:scylla::deserialize::row	scylla_cql_core::deserialize::row	Struct	BuiltinDeserializationError BuiltinTypeCheckError ColumnIterator RawColumn
+TypeNS:scylla::deserialize::row	scylla_cql_core::deserialize::row	Trait	DeserializeRow
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Enum	BuiltinDeserializationErrorKind BuiltinTypeCheckErrorKind MapDeserializationErrorKind MapTypeCheckErrorKind SetOrListDeserializationErrorKind
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Enum	SetOrListTypeCheckErrorKind TupleDeserializationErrorKind TupleTypeCheckErrorKind UdtTypeCheckErrorKind VectorDeserializationErrorKind
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Enum	VectorTypeCheckErrorKind
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Struct	BuiltinDeserializationError BuiltinTypeCheckError FrameSliceWithMetadata ListlikeIterator MapIterator
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Struct	UdtIterator VectorIterator
+TypeNS:scylla::deserialize::value	scylla_cql_core::deserialize::value	Trait	DeserializeValue
+TypeNS:scylla::deserialize::value	scylla_cql_core::value	Enum	MaybeEmpty
+TypeNS:scylla::deserialize::value	scylla_cql_core::value	Trait	Emptiable
+TypeNS:scylla::errors	scylla::authentication	TyAlias	AuthError
+TypeNS:scylla::errors	scylla::client::pager	Enum	NextPageError NextRowError
+TypeNS:scylla::errors	scylla::network::tls	Enum	TlsError
+TypeNS:scylla::errors	scylla::response::query_result	Enum	FirstRowError IntoRowsResultError MaybeFirstRowError RowsError SingleRowError
+TypeNS:scylla::errors	scylla::response::query_result	Struct	ResultNotRowsError
+TypeNS:scylla::errors	scylla_cql_core::deserialize	Struct	DeserializationError TypeCheckError
+TypeNS:scylla::errors	scylla_cql_core::frame::frame_errors	Enum	CqlAuthChallengeParseError CqlAuthSuccessParseError CqlAuthenticateParseError CqlErrorParseError CqlEventParseError
+TypeNS:scylla::errors	scylla_cql_core::frame::frame_errors	Enum	CqlRequestSerializationError CqlResponseParseError CqlResultParseError CqlSupportedParseError FrameBodyExtensionsParseError
+TypeNS:scylla::errors	scylla_cql_core::frame::frame_errors	Enum	FrameHeaderParseError
+TypeNS:scylla::errors	scylla_cql_core::frame::request	Enum	CqlRequestKind
+TypeNS:scylla::errors	scylla_cql_core::frame::response	Enum	CqlResponseKind
+TypeNS:scylla::errors	scylla_cql_core::frame::response::error	Enum	DbError OperationType WriteType
+TypeNS:scylla::errors	scylla_cql_core::serialize	Struct	SerializationError
+TypeNS:scylla::frame	scylla_cql_core::frame	Enum	Authenticator Compression
+TypeNS:scylla::frame	scylla_cql_core::frame	Mod	frame_errors protocol_features
+TypeNS:scylla::frame::response	scylla_cql_core::frame::response	Enum	CqlResponseKind
+TypeNS:scylla::frame::response::result	scylla_cql_core::frame::response::result	Enum	CollectionType ColumnType NativeType
+TypeNS:scylla::frame::response::result	scylla_cql_core::frame::response::result	Struct	ColumnSpec PartitionKeyIndex TableSpec UserDefinedType
+TypeNS:scylla::frame::types	scylla_cql_core::frame::types	Enum	Consistency SerialConsistency
+TypeNS:scylla::policies::load_balancing	scylla::policies::load_balancing::default	Struct	DefaultPolicy DefaultPolicyBuilder
+TypeNS:scylla::policies::load_balancing	scylla::policies::load_balancing::default::latency_awareness	Struct	LatencyAwarenessBuilder
+TypeNS:scylla::policies::load_balancing	scylla::policies::load_balancing::plan	Struct	Plan
+TypeNS:scylla::policies::load_balancing	scylla::policies::load_balancing::single_target	Enum	NodeIdentifier
+TypeNS:scylla::policies::load_balancing	scylla::policies::load_balancing::single_target	Struct	SingleTargetLoadBalancingPolicy
+TypeNS:scylla::policies::retry	scylla::policies::retry::default	Struct	DefaultRetryPolicy DefaultRetrySession
+TypeNS:scylla::policies::retry	scylla::policies::retry::downgrading_consistency	Struct	DowngradingConsistencyRetryPolicy DowngradingConsistencyRetrySession
+TypeNS:scylla::policies::retry	scylla::policies::retry::fallthrough	Struct	FallthroughRetryPolicy FallthroughRetrySession
+TypeNS:scylla::policies::retry	scylla::policies::retry::retry_policy	Enum	RetryDecision
+TypeNS:scylla::policies::retry	scylla::policies::retry::retry_policy	Struct	RequestInfo
+TypeNS:scylla::policies::retry	scylla::policies::retry::retry_policy	Trait	RetryPolicy RetrySession
+TypeNS:scylla::response	scylla::response::coordinator	Struct	Coordinator
+TypeNS:scylla::response	scylla_cql_core::frame::request::query	Enum	PagingStateResponse
+TypeNS:scylla::response	scylla_cql_core::frame::request::query	Struct	PagingState
+TypeNS:scylla::routing	scylla::routing::sharding	Struct	InvalidShardAwarePortRange ShardAwarePortRange Sharder
+TypeNS:scylla::routing	scylla::routing::sharding	TyAlias	Shard ShardCount
+TypeNS:scylla::routing::locator	scylla::routing::locator::token_ring	Struct	TokenRing
+TypeNS:scylla::serialize	scylla_cql_core::serialize	Struct	SerializationError
+TypeNS:scylla::serialize::batch	scylla_cql_core::serialize::batch	Struct	BatchValuesFromIterator BatchValuesIteratorFromIterator TupleValuesIter
+TypeNS:scylla::serialize::batch	scylla_cql_core::serialize::batch	Trait	BatchValues BatchValuesIterator
+TypeNS:scylla::serialize::row	scylla_cql_core::serialize::row	Enum	BuiltinSerializationErrorKind BuiltinTypeCheckErrorKind
+TypeNS:scylla::serialize::row	scylla_cql_core::serialize::row	Struct	BuiltinSerializationError BuiltinTypeCheckError RowSerializationContext
+TypeNS:scylla::serialize::row	scylla_cql_core::serialize::row	Trait	SerializeRow
+TypeNS:scylla::serialize::value	scylla_cql_core::serialize::value	Enum	BuiltinSerializationErrorKind BuiltinTypeCheckErrorKind MapSerializationErrorKind MapTypeCheckErrorKind SetOrListSerializationErrorKind
+TypeNS:scylla::serialize::value	scylla_cql_core::serialize::value	Enum	SetOrListTypeCheckErrorKind TupleSerializationErrorKind TupleTypeCheckErrorKind UdtSerializationErrorKind UdtTypeCheckErrorKind
+TypeNS:scylla::serialize::value	scylla_cql_core::serialize::value	Enum	VectorSerializationErrorKind
+TypeNS:scylla::serialize::value	scylla_cql_core::serialize::value	Struct	BuiltinSerializationError BuiltinTypeCheckError
+TypeNS:scylla::serialize::value	scylla_cql_core::serialize::value	Trait	SerializeValue
+TypeNS:scylla::serialize::writers	scylla_cql_core::serialize::writers	Struct	CellOverflowError CellValueBuilder CellWriter RowWriter WrittenCellProof
+TypeNS:scylla::statement	scylla::statement::unprepared	Struct	Statement
+TypeNS:scylla::statement	scylla_cql_core::frame::types	Enum	Consistency SerialConsistency
+TypeNS:scylla::statement::batch	scylla_cql_core::frame::request::batch	Enum	BatchType
+TypeNS:scylla::value	scylla_cql_core::value	Enum	CqlValue MaybeEmpty MaybeUnset
+TypeNS:scylla::value	scylla_cql_core::value	Struct	Counter CqlDate CqlDecimal CqlDecimalBorrowed CqlDuration
+TypeNS:scylla::value	scylla_cql_core::value	Struct	CqlTime CqlTimestamp CqlTimeuuid CqlVarint CqlVarintBorrowed
+TypeNS:scylla::value	scylla_cql_core::value	Struct	Row Unset ValueOverflow
+TypeNS:scylla::value	scylla_cql_core::value	Trait	Emptiable
+TypeNS:scylla_cql	scylla_cql_core	Mod	_macro_internal
+TypeNS:scylla_cql::deserialize	scylla_cql_core::deserialize	Mod	frame_slice row value
+TypeNS:scylla_cql::deserialize	scylla_cql_core::deserialize	Struct	DeserializationError TypeCheckError
+TypeNS:scylla_cql::deserialize	scylla_cql_core::deserialize::frame_slice	Struct	FrameSlice
+TypeNS:scylla_cql::deserialize::result	scylla_cql_core::deserialize::result	Struct	RawRowIterator TypedRowIterator
+TypeNS:scylla_cql::frame	scylla_cql_core::frame	Enum	Authenticator Compression
+TypeNS:scylla_cql::frame	scylla_cql_core::frame	Mod	frame_errors protocol_features
+TypeNS:scylla_cql::frame	scylla_cql_core::frame	Struct	CompressionFromStrError TryFromPrimitiveError
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::auth_response	Struct	AuthResponse
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::batch	Struct	Batch
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::options	Struct	Options
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::prepare	Struct	Prepare
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::query	Struct	Query
+TypeNS:scylla_cql::frame::request	scylla_cql::frame::request::startup	Struct	Startup
+TypeNS:scylla_cql::frame::request	scylla_cql_core::frame::request	Enum	CqlRequestKind
+TypeNS:scylla_cql::frame::request::batch	scylla_cql_core::frame::request::batch	Enum	BatchStatement BatchType
+TypeNS:scylla_cql::frame::request::batch	scylla_cql_core::frame::request::batch	Struct	BatchTypeParseError
+TypeNS:scylla_cql::frame::request::query	scylla_cql_core::frame::request::query	Enum	PagingStateResponse
+TypeNS:scylla_cql::frame::request::query	scylla_cql_core::frame::request::query	Struct	PagingState
+TypeNS:scylla_cql::frame::response	scylla_cql::frame::response::supported	Struct	Supported
+TypeNS:scylla_cql::frame::response	scylla_cql_core::frame::response	Enum	CqlResponseKind
+TypeNS:scylla_cql::frame::response	scylla_cql_core::frame::response	Mod	error
+TypeNS:scylla_cql::frame::response	scylla_cql_core::frame::response::error	Struct	Error
+TypeNS:scylla_cql::frame::response::result	scylla_cql_core::frame::response::result	Enum	CollectionType ColumnType NativeType
+TypeNS:scylla_cql::frame::response::result	scylla_cql_core::frame::response::result	Struct	ColumnSpec PartitionKeyIndex PreparedMetadata TableSpec UserDefinedType
+TypeNS:scylla_cql::frame::types	scylla_cql_core::frame::types	Enum	Consistency RawValue SerialConsistency
+TypeNS:scylla_cql::frame::types	scylla_cql_core::frame::types	Struct	NonSerialConsistencyError
+TypeNS:scylla_cql::serialize	scylla_cql_core::serialize	Mod	batch row value writers
+TypeNS:scylla_cql::serialize	scylla_cql_core::serialize	Struct	SerializationError
+TypeNS:scylla_cql::serialize	scylla_cql_core::serialize::writers	Struct	CellValueBuilder CellWriter RowWriter
+TypeNS:scylla_cql::utils::parse	scylla_cql_core::utils::parse	Enum	ParseErrorCause
+TypeNS:scylla_cql::value	scylla_cql_core::value	Enum	CqlValue MaybeEmpty MaybeUnset
+TypeNS:scylla_cql::value	scylla_cql_core::value	Struct	Counter CqlDate CqlDecimal CqlDecimalBorrowed CqlDuration
+TypeNS:scylla_cql::value	scylla_cql_core::value	Struct	CqlTime CqlTimestamp CqlTimeuuid CqlVarint CqlVarintBorrowed
+TypeNS:scylla_cql::value	scylla_cql_core::value	Struct	Row Unset ValueOverflow
+TypeNS:scylla_cql::value	scylla_cql_core::value	Trait	Emptiable
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize	Struct	DeserializationError TypeCheckError
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::frame_slice	Struct	FrameSlice
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::row	Enum	BuiltinRowDeserializationErrorKind=BuiltinDeserializationErrorKind DeserBuiltinRowTypeCheckErrorKind=BuiltinTypeCheckErrorKind
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::row	Struct	BuiltinRowDeserializationError=BuiltinDeserializationError ColumnIterator
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::row	Trait	DeserializeRow
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::value	Enum	BuiltinTypeDeserializationErrorKind=BuiltinDeserializationErrorKind DeserBuiltinTypeTypeCheckErrorKind=BuiltinTypeCheckErrorKind DeserUdtTypeCheckErrorKind=UdtTypeCheckErrorKind UdtDeserializationErrorKind
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::value	Struct	BuiltinTypeDeserializationError=BuiltinDeserializationError UdtIterator
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::value	Trait	DeserializeValue
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::frame::response::result	Enum	ColumnType
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::frame::response::result	Struct	ColumnSpec
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize	Struct	SerializationError
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::row	Enum	BuiltinRowSerializationErrorKind=BuiltinSerializationErrorKind BuiltinRowTypeCheckErrorKind=BuiltinTypeCheckErrorKind
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::row	Struct	BuiltinRowSerializationError=BuiltinSerializationError BuiltinRowTypeCheckError=BuiltinTypeCheckError RowSerializationContext
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::row	Trait	SerializeRow
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::value	Enum	BuiltinTypeSerializationErrorKind=BuiltinSerializationErrorKind BuiltinTypeTypeCheckErrorKind=BuiltinTypeCheckErrorKind UdtSerializationErrorKind UdtTypeCheckErrorKind
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::value	Struct	BuiltinTypeSerializationError=BuiltinSerializationError BuiltinTypeTypeCheckError=BuiltinTypeCheckError
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::value	Trait	SerializeValue
+TypeNS:scylla_cql_core::_macro_internal	scylla_cql_core::serialize::writers	Struct	CellValueBuilder CellWriter RowWriter WrittenCellProof
+TypeNS:scylla_cql_core::deserialize	scylla_cql_core::deserialize::frame_slice	Struct	FrameSlice
+TypeNS:scylla_cql_core::deserialize::value	scylla_cql_core::value	Enum	MaybeEmpty
+TypeNS:scylla_cql_core::deserialize::value	scylla_cql_core::value	Trait	Emptiable
+TypeNS:scylla_cql_core::serialize	scylla_cql_core::serialize::writers	Struct	CellValueBuilder CellWriter RowWriter
+ValueNS:scylla::_macro_internal	scylla_cql_core::deserialize::row	Fn	mk_row_deser_err=mk_deser_err mk_row_typck_err=mk_typck_err row_deser_error_replace_rust_name=deser_error_replace_rust_name
+ValueNS:scylla::_macro_internal	scylla_cql_core::deserialize::value	Fn	mk_value_deser_err=mk_deser_err mk_value_typck_err=mk_typck_err value_deser_error_replace_rust_name=deser_error_replace_rust_name
+ValueNS:scylla::errors	scylla::response::query_result	Ctor(Struct, Const)	ResultNotRowsError
+ValueNS:scylla::policies::retry	scylla::policies::retry::default	Ctor(Struct, Const)	DefaultRetryPolicy
+ValueNS:scylla::policies::retry	scylla::policies::retry::downgrading_consistency	Ctor(Struct, Const)	DowngradingConsistencyRetryPolicy
+ValueNS:scylla::policies::retry	scylla::policies::retry::fallthrough	Ctor(Struct, Const)	FallthroughRetryPolicy FallthroughRetrySession
+ValueNS:scylla::routing	scylla::routing::sharding	Ctor(Struct, Const)	InvalidShardAwarePortRange
+ValueNS:scylla::serialize::writers	scylla_cql_core::serialize::writers	Ctor(Struct, Const)	CellOverflowError
+ValueNS:scylla::value	scylla_cql_core::value	Ctor(Struct, Const)	Unset ValueOverflow
+ValueNS:scylla::value	scylla_cql_core::value	Ctor(Struct, Fn)	Counter CqlDate CqlTime CqlTimestamp
+ValueNS:scylla_cql::frame::request	scylla_cql::frame::request::options	Ctor(Struct, Const)	Options
+ValueNS:scylla_cql::frame::types	scylla_cql_core::frame::types	Fn	read_bytes_opt read_consistency read_int read_int_length read_short
+ValueNS:scylla_cql::frame::types	scylla_cql_core::frame::types	Fn	read_short_bytes read_short_length read_string read_string_list read_value
+ValueNS:scylla_cql::value	scylla_cql_core::value	Ctor(Struct, Const)	Unset ValueOverflow
+ValueNS:scylla_cql::value	scylla_cql_core::value	Ctor(Struct, Fn)	Counter CqlDate CqlTime CqlTimestamp
+ValueNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::row	Fn	mk_row_deser_err=mk_deser_err mk_row_typck_err=mk_typck_err row_deser_error_replace_rust_name=deser_error_replace_rust_name
+ValueNS:scylla_cql_core::_macro_internal	scylla_cql_core::deserialize::value	Fn	mk_value_deser_err=mk_deser_err mk_value_typck_err=mk_typck_err value_deser_error_replace_rust_name=deser_error_replace_rust_name
+ValueNS:scylla_cql_core::_macro_internal::ser::row	scylla_cql_core::serialize::row	Fn	mk_typck_err

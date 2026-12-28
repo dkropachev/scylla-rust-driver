@@ -108,6 +108,45 @@ transfer alone leaves borrow validity, full operation laws and emitted
 instances open. The default job checks the selected capture. The full
 job also rebuilds the compiler inventories independently.
 
+## Public aliases and generated methods
+
+[Public alias promises](public_aliases.tsv) identify the namespace and
+exporting module, provider module, defining item kind and member names.
+A renamed member uses `visible=original`. The OpenSSL configuration adds
+one promise when the effective scylla features include `openssl-010`.
+The [provider checker](provider_bindings.py) compares each target with
+the declaration in the defining crate. This distinguishes the type,
+constructor and derive macro even when their spellings agree.
+
+The default inventory has 379 public bindings per profile. Their
+non-callable targets account for 184 alias roots and 257 reexport
+boundaries. All features add one root and one boundary. The two kernels
+check that alias resolution preserves any summary indexed by the
+provider identity. The provider's own behavior remains a separate
+obligation. The ledger keeps those dependencies and the previous
+`export` classification.
+
+Each `origins-dev` or `origins-release` project binds the profile, input
+and import digests, expansion sites, provider declarations, expanded HIR
+and available contracts. Follow a definition's ordered `expansion` list
+and the provider edges in `dependencies`. Each external expansion
+boundary references its sites in `spec.json`. The macro crate's host and
+library builds in release have separate identities.
+
+The source proofs cover `SerializeRow::is_empty` on unit, the zero-length
+byte array and tuples of arity 1 through 16. The typed expressions have no
+effects. All subtraction intermediates fit and each comparison agrees
+with the receiver arity. Generated defaults must return LocalQuorum for
+Consistency, Murmur3 for PartitionerName and Free for a stream slot.
+Provider implementations on arbitrary inputs, other generated bodies,
+expression-only expansions and emitted code remain open. The checks
+assume valid Rust inputs, live references and authentic compiler output.
+
+[Controls](test_provider_bindings.py) change a derive input digest, replace
+the DeserializeRow provider, remove a generated item's expansion stack,
+retarget Counter to CqlDate and alter the comparison and default. See
+`origins.rejected` under each profile in the handoff summary.
+
 ## Read the ledger
 
 Each JSON line identifies a definition, emitted copy, alias, open boundary
