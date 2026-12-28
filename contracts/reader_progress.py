@@ -184,7 +184,8 @@ def main():
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
     context = [HERE / name for name in ("reader_evidence.py", "reader_progress.py", "stream_interference.py",
-                                        "async_paths.py", "request_evidence.py", "request_refinement.py")]
+                                        "async_paths.py", "request_evidence.py", "request_refinement.py",
+                                        "progress_plan.py")]
     for name, verify, claims in (("ReadChunks", verify_progress_model, CHUNKS),
                                  ("ReadDispatch", verify_safety_model, DISPATCH)):
         model = HERE / (name + ".antt")

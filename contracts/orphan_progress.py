@@ -96,7 +96,8 @@ def _relation():
 
 def verify_retirement(driver, lock, output, tools):
     context = [HERE / f for f in ("orphan_progress.py", "orphan_evidence.py", "cancellation_refinement.py",
-                                   "request_evidence.py", "async_paths.py", "ownership.py", "slot_layout.py")]
+                                   "request_evidence.py", "async_paths.py", "ownership.py", "slot_layout.py",
+                                   "progress_plan.py")]
     model = verify_progress_model(HERE / "Orphan.antt", CLAIMS, lock, output / "age", tools, context=context)
     require(model["passed"], "orphan age model failed")
 

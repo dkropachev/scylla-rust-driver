@@ -15,6 +15,7 @@ from cpp_contracts.verification.feature_partition import (
 from cpp_contracts.verification.features import verify_feature_matrix, validate_feature_matrix
 from cpp_contracts.verification.replay import verify_replay, workspace_coverage
 
+from decoder_requests import DEFAULTS, EXTENSIONS, PACKAGES, selected, validate_matrix
 from nested_request import PROGRESS, request_summary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,13 +23,6 @@ MANIFEST = ROOT / "Cargo.toml"
 LOCK = Path(cpp_contracts.__file__).resolve().parents[1] / "environment/toolchain.lock.json"
 TOOLS = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                    Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
-PACKAGES = ["scylla", "scylla-cql", "scylla-cql-core", "scylla-macros"]
-EXTENSIONS = ["scylla-cql/unstable-python-rs", "scylla-cql-core/unstable-python-rs"] + [
-    "scylla/unstable-" + flag for flag in (
-        "client-routes", "cpp-rs", "csharp-rs", "host-listener", "nodejs-rs",
-        "python-rs", "reconnect-policy", "strong-consistency", "testing",
-    )
-]
 LAWS = {
     "scylla_cql_core::frame::types::zig_zag_decode": {
         "ensures": "result == if arg1 % 2 == 0 { arg1 / 2 } else { 0 - arg1 / 2 - 1 }",
@@ -48,13 +42,10 @@ def read(path):
 
 
 def domain():
-    return feature_space(MANIFEST, packages=PACKAGES, unstable=EXTENSIONS)
-
-
-def selected(space):
-    # Each spelling is proved separately. A matching projected dependency
-    # graph alone cannot transfer a certificate across compiler invocations.
-    return list(feature_aliases(space, defaults=True, features=[]))
+    space = feature_space(MANIFEST, packages=PACKAGES, unstable=EXTENSIONS)
+    if set(feature_aliases(space, defaults=True, features=[])) != set(DEFAULTS):
+        raise ValueError("changed default Cargo feature spellings")
+    return space
 
 
 def run(root, stage):
@@ -131,12 +122,14 @@ def summarize(root, revision):
                                manifest=member["pair"]["profiles"][profile]["manifest"],
                                inventory=manifest["profile"]["counts"], claims=proof["claims"],
                                premises=proof["premises"], outcome="conditional", class_id=member["classes"][profile]))
-    return dict(space=space, checked_classes=matrix["checked_classes"], builds=builds,
-                unexamined_requests=matrix["unexamined_requests"],
-                probes={p: len(row["probes"]) for p, row in partition["profiles"].items()},
-                equivalent_default_decoders=True, default=comparisons["primed"]["claims"],
-                request_replay=request_summary(root, comparisons),
-                remaining=remaining, whole_driver="unproved")
+    selection = dict(space=space, checked_classes=matrix["checked_classes"], builds=builds,
+                     unexamined_requests=matrix["unexamined_requests"],
+                     probes={p: len(row["probes"]) for p, row in partition["profiles"].items()},
+                     equivalent_default_decoders=True, default=comparisons["primed"]["claims"],
+                     request_replay=request_summary(root, comparisons),
+                     remaining=remaining, whole_driver="unproved")
+    validate_matrix(selection)
+    return selection
 
 
 if __name__ == "__main__":

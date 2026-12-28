@@ -1,29 +1,19 @@
 """Join the selected proofs to their own compiler inventories without claiming whole-driver coverage."""
 
-from collections import Counter
 import json
 from pathlib import Path
 
 from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification.check import file_hash
 
-from async_evidence import OUTCOMES, SUPPORT, read, require
-from build_matrix import domain, selected as default_requests
-from check import SUITES, verdict
+from async_evidence import counterexamples, read, require
+from build_matrix import domain
+from check import verdict
+from decoder_requests import requests
 from event_report import linkage_report, stream_report
-from scalars import EXTRA_MUTATIONS
-
-# Each of these is required even when the enclosing shell script exits 0.
-# A safety-model receipt never serves as a Rust progress transfer.
-PROJECTS = """
-    allocation attempts/model codec/positive execution-limits/model extensions/dispatch extensions/positive
-    fallthrough frames/positive metadata/safety metadata/progress interference/stream/proof nested/transfer
-    observers/model paging/model
-    paging/progress placement/progress placement/safety poll-work pool/progress pool/safety ports
-    prepared/progress prepared/safety progress public/model query/model reader/ReadChunks reader/ReadDispatch
-    reader/turn/transfer readers retirement/age retirement/lifetime retry/model setup/safety setup/temporal
-    session/model session/progress source-object/dev source-object/release writer/progress writer/safety
-""".split()
+from progress_plan import ASYNC_PROJECTS, MODES, SUPPORT
+from scalars import SUITES, targets
+from selected_contracts import projects as required_projects, validate_handoff, validate_progress, validate_scalars
 
 
 def project(path):
@@ -55,33 +45,69 @@ def project(path):
     return report
 
 
+def check_omissions(spec, goal, observed):
+    # Recheck the lasso and the remaining services against the retained
+    # transition system. Speculation can have another valid initial prefix.
+    replay = counterexamples(spec, goal)
+    require(replay.keys() == observed.keys(), f"missing omission control for {goal}")
+    for name, witness in replay.items():
+        require(all(canonical_digest(observed[name][k]) == canonical_digest(value)
+                    for k, value in witness.items() if k != "prefix" or goal != "selection"),
+                f"changed {goal} control for {name}")
+
+
+def check_lemmas(folder, name, lemmas):
+    require(lemmas.keys() == SUPPORT[name], f"incomplete {name} lemmas")
+    for key, lemma in lemmas.items():
+        report = project(folder / key)
+        if key == "rank":
+            require(lemma["proof"] == report["generated"]["src/Lib.antt"] and lemma["claims"] == report["claims"],
+                    "changed speculation rank")
+        else:
+            spec = read(folder / key / "spec.json")
+            require(lemma["proof"] == report["fingerprint"] and lemma["claims"] == spec["claims"]
+                    and lemma["premises"] == spec["premises"], f"changed {name} lemma {key}")
+            if key == "untimed":
+                check_omissions(spec, key, lemma["counterexamples"])
+
+
 def progress(root, summary, full):
     completion, gate = summary["completion"], summary["async_progress"]
-    require(completion == read(root / "completion/binding.json") and completion["passed"]
-            and completion["source_correspondence"] == "checked"
+    require(completion == read(root / "completion/binding.json") and completion["passed"] is True
+            and completion["source_correspondence"] == "checked" and completion["outcome"] == "conditional"
             and completion["source_revision"] == summary["source_revision"]
-            and completion["claims"].keys() == {"outer", "inner", "cold", "direct", "agreement", "cancel"}
-            and len(completion["claims"]["cancel"]["entries"]) == 23, "incomplete request completion")
-    require(gate["passed"] and gate["claims"].keys() == SUPPORT.keys() and gate["rejections"]
-            and (not full or gate["matched_clean_replay"]), "incomplete async replay")
+            and completion["claims"].keys() == set(MODES), "incomplete request completion")
+    require(gate["passed"] is True and not gate["open_obligations"] and gate["claims"].keys() == SUPPORT.keys()
+            and (not full or gate["matched_clean_replay"] is True), "incomplete async replay")
     selected = {}
     for group, section in (("async", gate), ("completion", completion)):
         for name, row in section["claims"].items():
-            folder = root / row["project"]
-            report = project(folder)
-            require(report["fingerprint"] == row["fingerprint"] and row["premises"]
-                    and row["premises"] == read(folder / "spec.json")["premises"],
-                    f"stale {group} premises for {name}")
+            key = group + "/" + name
+            path = ASYNC_PROJECTS[name] if group == "async" else key
+            require(row["project"] == path, f"wrong project for {key}")
+            folder = root / path
+            report, spec = project(folder), read(folder / "spec.json")
+            goal = "selection" if name == "speculation" else name
+            claim = report["claims"][goal]
+            require(report["kind"] == "rust-async-transfer" and report["status"] == "checked"
+                    and report["fingerprint"] == row["fingerprint"] and row["premises"] == spec["premises"]
+                    and claim["kind"] == "progress" and claim["premises"] == sorted(row["premises"])
+                    and claim["theorem"] == row["theorem"], f"stale progress claim for {key}")
             if group == "completion":
-                require(completion["rejections"]["stall-" + name]["cycle"] and row["omitted"]
-                        and all(w["cycle"] for w in row["omitted"].values()), f"missing {name} controls")
+                details = dict(outcome=completion["outcome"], omitted=row["omitted"], entries=row["entries"])
             else:
                 require(row["outcome"] == "conditional" and not row["open_obligations"]
-                        and row["source_correspondence"] == "checked", f"invalid {name} transfer")
-            selected[group + "/" + name] = dict(outcome="conditional", premises=row["premises"],
-                                                project=row["project"], theorem=row["theorem"])
-    require("delivery" in selected["async/repoll"]["premises"], "dropped wake delivery premise")
-    return selected
+                        and row["claims"] == spec["claims"] and row["source_correspondence"] == "checked",
+                        f"invalid {name} transfer")
+                check_lemmas(folder.parent, name, row["lemmas"])
+                details = dict(outcome=row["outcome"], omitted=row["counterexamples"], lemmas=sorted(row["lemmas"]))
+            check_omissions(spec, goal, details["omitted"])
+            selected[key] = dict(premises=row["premises"], project=row["project"], theorem=row["theorem"], **details)
+    untimed = gate["claims"]["timeout"]["lemmas"]["untimed"]
+    controls = {"async": gate["rejections"], "completion": completion["rejections"],
+                "untimed": dict(premises=untimed["premises"], omitted=untimed["counterexamples"])}
+    validate_progress(selected, controls)
+    return selected, controls
 
 
 def scalars(root, summary, full):
@@ -99,26 +125,25 @@ def scalars(root, summary, full):
             items[key] = item
     rows = []
     for suite, cases in summary["suites"].items():
-        expected = {}
-        for area, definition, mutation, witness in SUITES[suite]:
-            expected[area] = (definition, None)
-            for name, args in ((mutation, witness), *EXTRA_MUTATIONS.get(area, ())):
-                expected[name] = (None, args)
+        expected = {name: (function, example) for _, name, function, example in targets(suite)}
         for case in cases:
             definition, witness = expected.pop(case["name"])
             item = items.pop(case["target_id"])
             require(item == read(root / case["receipt"]) and item["outcome"] == case["outcome"]
                     and item["binding"]["external_assumptions"] == case["assumptions"]
                     and item["qualified_name"] == case["function"] and case["witness"] == witness
-                    and (definition is None or case["function"] == definition)
+                    and case["function"] == definition and case["source"] == item["source"]
+                    and case["binding"] == item["binding"]["fingerprint"]
+                    and case["source_contract"] == item["evidence_stages"]["source_contract"]["status"]
+                    and case["mir"] == item["evidence_stages"]["ir_to_rattle_mir"]["status"]
                     and case["passed"] is True and verdict(item, witness, summary["scope"]),
                     f"changed proof result for {case['name']}")
             rows.append(case)
         require(not expected, f"missing {suite} cases {list(expected)}")
-    counts = Counter(row["outcome"] for row in rows)
-    require(not items and summary["outcomes"] == {s: counts[s] for s in OUTCOMES},
-            "unaccounted scalar result")
-    return dict(cases=rows, outcomes=summary["outcomes"], trusted=trusted)
+    require(not items, "unaccounted scalar result")
+    result = dict(cases=rows, outcomes=summary["outcomes"], trusted=trusted)
+    validate_scalars(result, full)
+    return result
 
 
 def summarize(root, scope, revision, verifier):
@@ -128,8 +153,9 @@ def summarize(root, scope, revision, verifier):
             and summary["verifier_revision"] == verifier and summary["coverage"]["source_dirty"] is False
             and summary["scope"] == ("full" if full else "source-contracts"), "stale selected source run")
     projects = {}
-    for name in PROJECTS + (["public-all/model"] if full else []):
+    for name, kind in required_projects(full).items():
         proof = project(root / name)
+        require(proof["kind"] == kind, f"wrong proof kind for {name}")
         claims = proof["concrete_claims"] if proof["kind"] == "rust-dispatch" else proof["claims"]
         premises = proof.get("premises")
         if proof["kind"] == "rust-async-transfer":
@@ -156,7 +182,7 @@ def summarize(root, scope, revision, verifier):
                 and [p["id"] for p in ledger["profiles"]] == ["dev", "release"], "missing operation ledger")
         if not suffix:
             handoff = ledger["selected"]
-            require(handoff["properties"] and handoff["rejected"], "missing handoff guarantees or controls")
+            validate_handoff(handoff)
         for profile in ledger["profiles"]:
             listing = root / directory / profile["listing"]
             require(file_hash(listing) == profile["sha256"], f"stale operations in {listing}")
@@ -171,8 +197,9 @@ def summarize(root, scope, revision, verifier):
     require(setup["revision"] == revision and setup["configurations"] ==
             ["default", "openssl-010", "rustls-023", "openssl-010,rustls-023"], "missing TLS build")
     stream = stream_report(root / "stream-machine", revision)
-    return dict(builds=builds, projects=projects, handoff=handoff, progress=progress(root, summary, full),
+    transfers, controls = progress(root, summary, full)
+    return dict(builds=builds, projects=projects, handoff=handoff, progress=transfers, progress_controls=controls,
                 scalar=scalars(root, summary, full), setup=setup, space=space, whole_driver="unproved",
-                decoder_requests=[dict(defaults=d, features=list(f)) for d, f in default_requests(space)],
+                decoder_requests=requests(space),
                 stream=stream, linkage=linkage_report(root / "linkage", stream),
                 async_clean_replay=full, executable_preservation="unsupported")

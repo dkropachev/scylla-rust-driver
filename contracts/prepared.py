@@ -108,7 +108,7 @@ def verify_prepared(inventories, attempts, limits, lock, output, tools):
     context = [receipt, *(HERE / p for p in ("prepared.py", "prepared_evidence.py", "test_prepared.py",
                                               "prepared_sources.tsv", "async_paths.py", "keyspace_evidence.py",
                                               "cancellation_refinement.py", "request_evidence.py", "ownership.py",
-                                              "slot_layout.py", "slot_loops.py", "synchronization.py"))]
+                                              "slot_layout.py", "slot_loops.py", "synchronization.py", "progress_plan.py"))]
     reports = {}
     for package, model, claims, verify in (("safety", "Prepared", CLAIMS, verify_safety_model),
                                            ("progress", "Reprepare", PROGRESS, verify_progress_model)):

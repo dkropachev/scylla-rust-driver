@@ -18,6 +18,7 @@ from cpp_contracts.verification.transfer import verify_transfer
 
 from async_paths import require
 from ownership import DROP, SELF, UNIT, borrow
+from progress_plan import BASE, LIBRARY, PROGRESS, cancellation_premises
 from request_evidence import body_source, inspect_request, selected
 from synchronization import MODULE
 
@@ -393,35 +394,6 @@ def _steps(s, rules, evidence, *, stale=False):
         raise ValueError("unknown reservation state")
 
 
-BASE = {
-    "runtime": "Normal execution without panic, poisoning, abort or allocation failure. Poll and drop "
-               "of one future are exclusive. Wakes cannot forge access to the slot or the handle.",
-    "protocol": "At most one matching response per request on this connection. No frame for a retired "
-                "generation is delivered on a reused ID. No unsolicited or misaddressed frames.",
-}
-LIBRARY = {
-    "storage": "Rust structural destruction drops a live Option payload once. Dropping the final Arc "
-               "destroys its value after all borrows end. Pin, Box and Try preserve payload identity.",
-    "memory": "A u64 RMW sees its immediate predecessor. Release sequences, mutex handoff, OnceLock and "
-              "SC fences publish writes as in the Rust memory rules. Guards are exclusive.",
-    "collections": "HashMap and BTreeSet start empty and update exactly the keyed entry. Iteration, "
-                   "collection and slice indexing preserve order. Integer primitives have Rust semantics.",
-    "channel": "A Tokio reservation transfers one permit or reports closure. Dropping a pending reserve "
-               "abandons the waiter. Sending consumes that permit. Waker clone, wake and drop obey Rust semantics.",
-}
-PROGRESS = {
-    "delivery": (("orphan",), "For an open orphan, a matching frame eventually reaches the reader, "
-                 "the router observes failure or the runtime drops the guard."),
-    "locks": (("late",), "A late response worker eventually gets CPU time and both slot and tracker locks."),
-    "drop-locks": (("dropping", "dropping-unpolled", "drop-ready", "closing"),
-                   "Destruction and scan workers eventually run. Each attempted lock succeeds, "
-                   "including earlier slots in the finite scan. Library calls finish."),
-    "teardown": (("closed",), "After closure with no late response, all owners eventually relinquish their "
-                 "Arc references and live borrows."),
-    "schedule": (("clear",), "The owner of a finite unlocked suffix eventually runs. Library calls finish."),
-}
-
-
 def _system(states, initial, edges, projection):
     terminal = {s: projection[s] for s in states if projection[s] in ("destroyed", "no-id")}
     fairness = {
@@ -439,9 +411,7 @@ def _relation(sources, rules, evidence, tools):
     require(closure["status"] == "closed", "incomplete cancellation state space")
     labels = {s: str(s) for s in closure["states"]}
     alpha = {label: s.violation() or s.phase for s, label in labels.items()}
-    premises = {name: dict(owner="library", statement=statement) for name, statement in LIBRARY.items()}
-    premises.update({name: dict(owner="environment", statement=statement) for name, statement in BASE.items()})
-    premises.update({name: dict(owner="environment", statement=text) for name, (_, text) in PROGRESS.items()})
+    premises = cancellation_premises()
     operations, edges, model = {}, {}, {}
     for i, (src, (event, role), dst) in enumerate(closure["transitions"]):
         owner = premises[role]["owner"] if role in premises else "driver"
@@ -474,7 +444,7 @@ def derive_cancellation(bundle, tools):
         checked = derive_frame(inventory, units["send"], frame, tools=tools)
         sources[role] = checked["sources"]["frame"]
     files = ("cancellation_refinement.py", "keyspace_evidence.py", "request_evidence.py", "ownership.py", "async_paths.py",
-             "synchronization.py", "slot_layout.py", "slot_loops.py")
+             "synchronization.py", "slot_layout.py", "slot_loops.py", "progress_plan.py")
     bindings = {name: sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in files}
     bindings["memory.py"] = sha256(Path(memory.__file__).read_bytes()).hexdigest()
     return _relation(sources, rules, evidence, {**tools, **bindings, "evidence": canonical_digest(evidence)})

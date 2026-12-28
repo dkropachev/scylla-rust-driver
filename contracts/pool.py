@@ -186,7 +186,7 @@ def main():
     (root / "source.json").write_text(json.dumps(data, indent=2) + "\n")
     context = [root / "source.json", Path(__file__), *[HERE / name for name in (
         "Pool.antt", "pool_paths.py", "pool_controls.py", "pool_sources.tsv", "async_paths.py",
-        "setup_paths.py", "cancellation_refinement.py")]]
+        "setup_paths.py", "cancellation_refinement.py", "progress_plan.py")]]
     model = root / "Pool.antt"
     model.write_text(materialize(data["decisions"]))
     claims = [ModelClaim(name, conclusion, {"pool": premise}, {"pool": counter})
