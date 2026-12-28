@@ -213,3 +213,93 @@ SUPPORT = {
     "speculation": {"frame", "rank"},
     "timeout": {"wrapper", "runner", "generator", "untimed"},
 }
+
+# Match each result to its source project, including the selection theorem
+# called "speculation" in the summary. Keep service obligations separate
+# from library and execution assumptions that are never fairness rules.
+ASYNC_PROJECTS = {
+    "capacity": "async/requests/capacity",
+    "response": "async/requests/response",
+    "repoll": "async/requests/repoll",
+    "cancellation": "async/cancellation/cancellation",
+    "speculation": "async/speculation/selection",
+    "timeout": "async/timeout/timeout",
+}
+ASYNC_FAIRNESS = {
+    "capacity": {"delivery", "queue", "scheduler"},
+    "response": {"acquisition", "delivery", "detection", "network", "scheduler"},
+    "repoll": {"acquisition", "delivery", "scheduler"},
+    "cancellation": set(PROGRESS),
+    "speculation": {"attempt", "clock", "delivery", "executor", "wake"},
+    "timeout": {"clock", "cooperative", "scheduler", "timer"},
+}
+UNTIMED_FAIRNESS = {"auxiliary", "capacity", "clock", "cooperative", "keyspace", "network", "plan", "scheduler", "wake"}
+EXPIRY = {"callbacks", "cleanup", "clock", "poll", "schedule", "timer", "wake"}
+COMPLETION_FAIRNESS = {
+    "agreement": EXPIRY,
+    "outer": EXPIRY | {"cache"},
+    "inner": EXPIRY | {"cache", "workers"},
+    "cold": set(SERVICE) - {"auxiliary", "plan", "resend", "selection"},
+    "direct": set(SERVICE),
+    "cancel": {"cleanup"},
+}
+
+# Public futures selected by each path through the runner. Compare with
+# the actual partition computed from the ordinary driver MIR.
+COLD = {"cache_batch", "cache_execute_iter", "cache_execute_single_page", "cache_execute_unpaged", "query_iter"}
+INNER = COLD | {
+    "batch", "execute_bound_iter", "execute_bound_single_page", "execute_bound_unpaged", "execute_iter",
+    "execute_single_page", "execute_unpaged", "get_tracing_info", "query_single_page", "query_unpaged",
+}
+OUTER = (INNER - {"get_tracing_info"}) | {
+    "cache_add_prepared_statement", "cache_prepare_batch", "prepare", "prepare_batch", "use_keyspace",
+}
+DIRECT = OUTER | {"check_schema_agreement", "get_tracing_info", "refresh_metadata"}
+COMPLETION_ENTRIES = {
+    "outer": OUTER, "inner": INNER, "cold": COLD, "direct": DIRECT,
+    "agreement": {"await_schema_agreement"}, "cancel": DIRECT | {"await_schema_agreement"},
+}
+
+
+def async_premises():
+    cancellation = cancellation_premises()
+    safety = {"reservation." + k: cancellation[k] for k in BASE.keys() | LIBRARY.keys()}
+    return {
+        "capacity": CAPACITY, "response": {**WAKER, **RESPONSE}, "repoll": {**WAKER, **REPOLL},
+        "cancellation": cancellation, "speculation": speculation_premises(),
+        "timeout": {**timeout_premises(True), **safety},
+    }
+
+
+def untimed_premises():
+    # An unguarded await imports progress as well as reservation safety.
+    # Finite retries discharge the speculation attempt premise.
+    dependencies = async_premises()
+    safety = {k: v for k, v in dependencies["timeout"].items() if k.startswith("reservation.")}
+    progress = {name + "." + k: v for name in ("capacity", "response", "repoll", "speculation")
+                for k, v in dependencies[name].items() if (name, k) != ("speculation", "attempt")}
+    return {**timeout_premises(False), **safety, **progress}
+
+
+def completion_premises(mode):
+    return dict(rust=RUNTIME, **{k: environment(SERVICE[k]) for k in COMPLETION_FAIRNESS[mode]})
+
+
+# The worker must report each rejection run by test_async_evidence and
+# test_completion. A single rejection cannot stand in for the rest.
+ASYNC_REJECTIONS = {
+    "relation only", "missing frame", "different claim",
+    *("changed " + key for key in ("ordinary", "cql", "driver", "adapters", "verifier", "lock",
+                                   "proof_tools", "premise", "fairness", "edge", "MIR")),
+    *("omitted " + path for path in ("requests/boxed/new.log", "requests/frame/proved.log",
+                                     "requests/waker/report.json", "speculation/rank/src/Lib.antt",
+                                     "cancellation/cancellation/spec.json", "timeout/untimed/report.json")),
+    "tampered lemmas", "tampered kernels", "tampered premises",
+}
+COMPLETION_REJECTIONS = {
+    "skip-token", "blocked-keyspace",
+    *("missing-return-" + role for role in ("query_unpaged", "execute_unpaged", "cache_batch",
+                                          "prepare_batch", "pager_result")),
+    *("substitute-child-" + role for role in ("query_iter", "execute_bound_single_page",
+                                             "do_refresh_metadata", "cache_execute_iter")),
+}

@@ -22,3 +22,10 @@ TEMPORAL = {
         "Cleanup and outstanding blocking jobs terminate. Untracked pager tasks are outside the join.",
         "Leads closed joined", "Leads closed (guard (suc zero))"),
 }
+
+DEPENDENCIES = {"attempts", "completion", "limits", "paging", "placement", "pool", "prepared", "query", "session"}
+REJECTIONS = {"hidden_branch", "mismatched_summaries", "private_helper"}
+SCALAR_REJECTIONS = {
+    "arguments", "error_only", "missing_expansion", "payload", "public", "scaling",
+    "without_source-port", "without_token-bias", "without_token-scale",
+}
