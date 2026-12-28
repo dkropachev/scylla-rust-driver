@@ -475,7 +475,7 @@ def _derive(bundle, tools):
     routes, evidence = _correspondence(frame)
     evidence["actions"] = ACTIONS
     binding = {**ownership["tools"], "db-error-match": db, "selection-evidence": canonical_digest(evidence)}
-    for path in (Path(__file__), HERE / "async_paths.py", HERE / "awaits.py", RANK):
+    for path in (Path(__file__), HERE / "async_paths.py", HERE / "awaits.py", HERE / "progress_plan.py", RANK):
         binding[path.name] = file_hash(path)
     return _relation(sources, binding, routes), evidence
 
@@ -530,7 +530,7 @@ def verify_speculation(bundle, lock, output, proof_tools, tools):
                               {k: p["statement"] for k, p in spec["premises"].items()},
                               {"clock": "frozen_clock", "attempt": "stuck_attempt"})
         rank = verify_progress_model(source, [claim], lock, root / "rank", proof_tools,
-                                     context=[RANK, RULES, Path(__file__)])
+                                     context=[RANK, RULES, Path(__file__), HERE / "progress_plan.py"])
         report["rank"] = rank
         require(rank["passed"], "unbounded descent failed")
         require(source.read_text() == _rank_source(spec, theorem)

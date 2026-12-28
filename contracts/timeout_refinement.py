@@ -180,7 +180,7 @@ def _derive(bundle, tools, support, timed):
     _, _, sources, evidence = inspect_timeout(bundle)
     fingerprints, drops, safety, progress = support
     files = {name: file_hash(Path(__file__).with_name(name)) for name in (
-        "timeout_refinement.py", "timeout_evidence.py", "async_paths.py")}
+        "timeout_refinement.py", "timeout_evidence.py", "async_paths.py", "progress_plan.py")}
     bindings = {**tools, **files, "deadline.paths": canonical_digest(evidence),
                 "deadline.support": canonical_digest(fingerprints)}
     relation = _relation(sources, evidence, bindings, drops, timed)

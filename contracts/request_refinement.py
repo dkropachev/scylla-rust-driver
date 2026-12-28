@@ -250,7 +250,7 @@ def _derive(inventory, claim, tools, cql):
         graph = _repoll(waker) if claim == "repoll" else _response(facts, waker)
     adapter = {name: file_hash(Path(__file__).with_name(name)) for name in (
         "keyspace_evidence.py", "request_evidence.py", "request_refinement.py", "async_paths.py", "ownership.py",
-        "synchronization.py", "slot_loops.py", "slot_layout.py")}
+        "synchronization.py", "slot_loops.py", "slot_layout.py", "progress_plan.py")}
     return dict(graph, sources=sources, tools={**tools, **adapter}), facts
 
 

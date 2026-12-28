@@ -444,7 +444,7 @@ def derive_cancellation(bundle, tools):
         checked = derive_frame(inventory, units["send"], frame, tools=tools)
         sources[role] = checked["sources"]["frame"]
     files = ("cancellation_refinement.py", "keyspace_evidence.py", "request_evidence.py", "ownership.py", "async_paths.py",
-             "synchronization.py", "slot_layout.py", "slot_loops.py")
+             "synchronization.py", "slot_layout.py", "slot_loops.py", "progress_plan.py")
     bindings = {name: sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in files}
     bindings["memory.py"] = sha256(Path(memory.__file__).read_bytes()).hexdigest()
     return _relation(sources, rules, evidence, {**tools, **bindings, "evidence": canonical_digest(evidence)})
