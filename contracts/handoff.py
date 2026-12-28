@@ -11,7 +11,9 @@ from cpp_contracts.verification.check import file_hash
 from async_paths import require
 from handoff_proof import SAFETY, TEMPORAL, imported, projects, verify
 from handoff_sources import SELECTED, SERIAL, serial_law, sources
-from operation_ledger import CAUSES, reconcile
+from operation_ledger import CAUSES, obstacle, reconcile
+from loan_evidence import prove as prove_loans
+from test_loan_evidence import controls as loan_controls
 from public_api import ROOT, check_bindings
 from scalar_handoff import complete
 from structured_values import prove as prove_structured
@@ -215,7 +217,12 @@ def run(base, all_features, validate):
         transfers = prove_structured(profile, specs, output, validate)
         for key, claims in transfers.items():
             evidence.setdefault(key, []).extend(claims)
+        selected = {k for k, row in profile["definitions"].items() if obstacle(row) in {"borrow", "place", "unsafe"}}
+        loans, coverage = prove_loans(profile, selected, output, validate)
+        for key, claims in loans.items():
+            evidence.setdefault(key, []).extend(claims)
         result = reconcile(profile, specs, evidence, output, validate)
+        result["loans"] = dict(coverage, rejected=loan_controls(profile))
         result["rejected_structured"] = structured_controls(profile)
         summary["profiles"].append(result)
         print(output.name, result["id"], "roots", result["roots"], "reachable definitions",

@@ -9,6 +9,7 @@ from cpp_contracts.shared.schema import canonical_digest
 
 from async_paths import require
 from structured_values import remaining
+import loan_evidence
 
 
 # The first obstacle reported by lowering is a work selector. Fixing that
@@ -159,14 +160,16 @@ def operations(profile, specs, claims):
     roots = specs["roots"]
     require(graph.roots == roots.keys() and len(parent) == profile["reachable_nodes"],
             "public specifications or reachable identities differ")
-    require(claims.keys() <= definitions.keys(), "proof without a definition")
-    # A private constructor can lack a public witness. Its transfer is still
-    # checked, and the obligation to establish its context remains open.
-    for key in claims.keys() - parent.keys():
-        require(len(claims[key]) == 1 and claims[key][0]["property"] == "structured-transfer"
-                and definitions[key]["kind"].startswith("Ctor("), "proof without a reachable definition")
-    checked = complete_sources(definitions, roots, claims)
+    markers = {"impl:" + i["id"] for i in profile["unsafe_impls"]}
+    require(claims.keys() <= definitions.keys() | markers, "proof without a definition")
+    # Missing reachability cannot exclude a constructor, access or marker.
+    for key in claims.keys() - parent.keys() - markers:
+        require(all(f["property"] == "loan-access" or (f["property"] == "structured-transfer"
+                    and definitions[key]["kind"].startswith("Ctor(")) for f in claims[key]),
+                "proof without a reachable definition")
     invocations = canonical_digest(profile["invocations"])
+    loan_evidence.validate_join(profile, claims, invocations)
+    checked = complete_sources(definitions, roots, claims)
     aliases = graph.roots - definitions.keys()
     nodes = definitions.keys() | instances.keys() | aliases
     require(parent.keys() <= nodes and len(nodes) == len(definitions) + len(instances) + len(aliases),
@@ -219,6 +222,13 @@ def operations(profile, specs, claims):
         elif any("covers" in fact for fact in facts):
             cause, outcome = "callee", "unproved"
             reason = "Missing complete source law for a callee used by this proof."
+        loans = [f for f in facts if f.get("property") == "loan-access"]
+        if loans and not transfers and key not in checked:
+            prior = cause
+            cause, reason = loan_evidence.remaining(raw, cause, loans[0])
+            if cause != prior:
+                extra["previous_blocker"] = prior
+                outcome = "unproved"
         specification = (canonical_digest(roots[key]) if key in roots else
                          checked[key]["covers"] if key in checked else None)
         yield dict(id=key, category=category, kind=kind, unit=unit, name=name, public=key in roots,
@@ -230,10 +240,19 @@ def operations(profile, specs, claims):
     # These are additional obligations outside the callable graph. There
     # is no negative reachability evidence for an impl, even without calls.
     for impl in profile["unsafe_impls"]:
-        yield dict(id="impl:" + impl["id"], category="impl", kind="unsafe", unit=impl["unit"],
+        identity = "impl:" + impl["id"]
+        facts = claims.get(identity, [])
+        cause, outcome, reason = "unsafe", "unsupported", CAUSES["unsafe"]
+        if facts and impl["name"] == loan_evidence.TRIVIAL:
+            cause, outcome = None, "conditional"
+            reason = "The matching Clone body returns an exact copy of its receiver."
+        elif facts:
+            cause, outcome = "external", "unproved"
+            reason = "Wrapper delegation checked. Stable storage and ownership depend on the Bytes provider."
+        yield dict(id=identity, category="impl", kind="unsafe", unit=impl["unit"],
                    name=impl["type"] + " as " + impl["name"], source=impl["source"], public=False,
-                   reachable=None, dependencies=[], claims=[], outcome="unsupported",
-                   blocker="unsafe", reason=CAUSES["unsafe"])
+                   reachable=None, dependencies=[], claims=facts, outcome=outcome,
+                   blocker=cause, reason=reason, **({"previous_blocker": "unsafe"} if facts else {}))
 
 
 def reconcile(profile, specs, claims, output, validate):
