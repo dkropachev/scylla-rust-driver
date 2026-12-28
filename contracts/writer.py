@@ -293,7 +293,7 @@ def main():
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
     context = (Path(__file__), ROOT / SOURCE, ROOT / CQL_FRAME,
-               HERE / "request_evidence.py", HERE / "cancellation_refinement.py", evidence)
+               HERE / "request_evidence.py", HERE / "cancellation_refinement.py", HERE / "progress_plan.py", evidence)
     safety = verify_safety_model(HERE / "WriterQueue.antt", SAFETY, args.lock, out / "safety", tools, context=context)
     progress = verify_progress_model(HERE / "Writer.antt", PROGRESS, args.lock, out / "progress", tools, context=context)
     require(safety["passed"] and progress["passed"], "writer proof failed")

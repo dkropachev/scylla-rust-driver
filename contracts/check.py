@@ -44,7 +44,7 @@ from lifecycle import lifecycle
 from ports import port_paths, range_path, verify_ports
 from wire import wire_model, wire_paths
 from synchronization import completion_paths, launch_order, request_paths, shutdown_publication, slot_order
-from scalars import ROOT, SUITES, plan
+from scalars import ROOT, SUITES, case_role, plan
 from slot_loops import slot_loops
 from slot_layout import layout_controls
 from test_paths import check_rejections, check_wire_rejections
@@ -53,10 +53,6 @@ from test_poll_work import check_poll_rejections
 from test_retry_accounting import check_retry_rejections
 from test_execution_limits import check_limit_rejections
 from test_orphan_progress import check_orphan_rejections
-
-# Theorems that compose production functions live alongside the negative
-# fixtures. They have no counterpart in an ordinary driver build.
-LEMMAS = {"zig_zag_reverse", "zig_zag_round_trip", "vint_word_round_trip"}
 
 
 def write(path, value):
@@ -425,9 +421,7 @@ def main():
                 stages = item["evidence_stages"]
                 witness = witnesses.get(case.target_id)
                 match = None
-                role = "mutation" if witness is not None else "production"
-                if item["qualified_name"] in {"scylla_cql_core::frame::types::" + n for n in LEMMAS}:
-                    role = "composition"
+                role = case_role(item["qualified_name"], witness)
                 if role == "production":
                     # The proof build includes mutation fixtures. The production
                     # definitions must agree with the ordinary build.
