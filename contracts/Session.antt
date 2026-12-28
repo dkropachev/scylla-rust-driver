@@ -1,0 +1,177 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌
+from std.Bool use Bool, true, false, false≢true
+from std.Path use ◌≡◌, refl, sym, ◌∙◌
+
+-- Two observations of the same closed bit. The second is optional.
+-- In linearization, atToken records whether close precedes the token RMW.
+pub data Decision : Type 0 where
+  reject withdraw grant : Decision
+
+abbrev pub enter : Bool → Bool → Decision
+enter true after = reject
+enter false true = withdraw
+enter false false = grant
+
+abbrev pub allows : Decision → Bool
+allows grant = true
+allows withdraw = false
+allows reject = false
+
+-- If close linearizes first, coherence of the following load forces
+-- the closed branch. No claim about the recency of the first load.
+pub closed : (before : Bool) → allows (enter before true) ≡ false
+closed true = refl
+closed false = refl
+
+abbrev pub visible : Bool → Bool → Bool
+visible true false = false
+visible true true = true
+visible false seen = true
+
+pub linearization : (before atToken seen : Bool) → visible atToken seen ≡ true →
+  allows (enter before seen) ≡ true → atToken ≡ false
+linearization before false seen h ok = refl
+linearization before true true h ok = absurd (false≢true (sym (closed before) ∙ ok))
+linearization before true false h ok = absurd (false≢true h)
+
+-- Project the atomic history onto token ownership. An accepted request
+-- reserves its token while open. A losing race can temporarily take a
+-- token even after close. It cannot convert that token into a guard.
+-- Indices: closed, issued guards, live guards, dispositions, tentative,
+-- tracker count. A repeated close leaves the bit set.
+pub data Ledger : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0 where
+  start : Ledger false zero zero zero zero zero
+  accept : {i a d p n : ℕ} → Ledger false i a d p n →
+    Ledger false (suc i) (suc a) d p (suc n)
+  close : {c : Bool} → {i a d p n : ℕ} → Ledger c i a d p n → Ledger true i a d p n
+  reserve : {c : Bool} → {i a d p n : ℕ} → Ledger c i a d p n →
+    Ledger c i a d (suc p) (suc n)
+  undo : {i a d p n : ℕ} → Ledger true i a d (suc p) (suc n) → Ledger true i a d p n
+  dispose : {c : Bool} → {i a d p n : ℕ} → Ledger c i (suc a) d p (suc n) →
+    Ledger c i a (suc d) p n
+
+pub balance : {c : Bool} → {i a d p n : ℕ} → Ledger c i a d p n →
+  (a + p ≡ n) × (a + d ≡ i)
+balance start = (refl, refl)
+balance (accept prior) = (omega (balance prior).0, omega (balance prior).1)
+balance (close prior) = balance prior
+balance (reserve prior) = (omega (balance prior).0, (balance prior).1)
+balance (undo prior) = (omega (balance prior).0, (balance prior).1)
+balance (dispose prior) = (omega (balance prior).0, omega (balance prior).1)
+
+pub drained : {i a d p : ℕ} → Ledger true i a d p zero → (a ≡ zero) × (i ≡ d)
+drained prior = (omega (balance prior).0, omega ((balance prior).0, (balance prior).1))
+
+-- Project onto a single accepted operation. Only the first owner
+-- release can issue a disposition. A server reply or an abort request
+-- on its own is not a release.
+pub data Outcome : Type 0 where
+  success error cancelled : Outcome
+pub data Events : Type 0 where
+  end : Events
+  wait : Events → Events
+  release : Outcome → Events → Events
+pub data Ticket : Type 0 where
+  live : Ticket
+  done : Outcome → Ticket
+abbrev pub run : Ticket → Events → Ticket
+run s end = s
+run s (wait more) = run s more
+run live (release why more) = run (done why) more
+run (done first) (release why more) = run (done first) more
+
+pub unique : (why : Outcome) → (xs : Events) → run (done why) xs ≡ done why
+unique why end = refl
+unique why (wait xs) = unique why xs
+unique why (release other xs) = unique why xs
+
+pub disposition : (why : Outcome) → (xs : Events) →
+  run live (release why xs) ≡ done why
+disposition why xs = unique why xs
+
+-- Stopping serializes with registered spawns. A still-running parent
+-- can start blocking work even after stop. Destruction of the parent
+-- or completion of the job, respectively, removes its tracker token.
+pub data Tasks : Bool → ℕ → ℕ → ℕ → Type 0 where
+  empty : Tasks false zero zero zero
+  spawn : {w b n : ℕ} → Tasks false w b n → Tasks false (suc w) b (suc n)
+  seal : {c : Bool} → {w b n : ℕ} → Tasks c w b n → Tasks true w b n
+  block : {c : Bool} → {w b n : ℕ} → Tasks c (suc w) b n → Tasks c (suc w) (suc b) (suc n)
+  drop : {c : Bool} → {w b n : ℕ} → Tasks c (suc w) b (suc n) → Tasks c w b n
+  finish : {c : Bool} → {w b n : ℕ} → Tasks c w (suc b) (suc n) → Tasks c w b n
+
+pub tracked : {c : Bool} → {w b n : ℕ} → Tasks c w b n → w + b ≡ n
+tracked empty = refl
+tracked (spawn prior) = omega (tracked prior)
+tracked (seal prior) = tracked prior
+tracked (block prior) = omega (tracked prior)
+tracked (drop prior) = omega (tracked prior)
+tracked (finish prior) = omega (tracked prior)
+
+pub joined : {w b : ℕ} → Tasks true w b zero → (w ≡ zero) × (b ≡ zero)
+joined log = (omega (tracked log), omega (tracked log))
+
+-- Concrete traces for the lost second check, early drain, second
+-- disposition, incomplete registry and a force that waits for callers.
+pub stale : (enter false false ≡ grant) × (enter false true ≡ withdraw)
+stale = (refl, refl)
+pub missed : Ledger true 1 1 0 0 1 × Ledger true 1 0 1 0 0
+missed = (close (accept start), dispose (close (accept start)))
+pub duplicate : (run live (release success (release cancelled end)) ≡ done success) ×
+  (run live (release cancelled end) ≡ done cancelled)
+duplicate = (refl, refl)
+pub running : Tasks true 1 0 1 × Tasks true 0 1 1
+running = (seal (spawn empty), drop (block (seal (spawn empty))))
+pub parked : Tasks true 0 0 0 × Ledger true 1 1 0 0 1
+parked = (drop (seal (spawn empty)), close (accept start))
+
+-- Shutdown returns only after the task tracker is empty. Graceful
+-- additionally observes an idle request tracker, possibly earlier.
+pub data Mode : Type 0 where
+  graceful forced : Mode
+
+abbrev pub ready : Mode → ℕ → ℕ → Bool
+ready mode guards (suc jobs) = false
+ready graceful zero zero = true
+ready graceful (suc n) zero = false
+ready forced guards zero = true
+
+pub barrier : (mode : Mode) → (guards tasks : ℕ) →
+  ready mode guards tasks ≡ true → tasks ≡ zero
+barrier mode guards zero ok = refl
+barrier mode guards (suc tasks) ok = absurd (false≢true ok)
+
+pub waits : (guards tasks : ℕ) → ready graceful guards tasks ≡ true → guards ≡ zero
+waits zero tasks ok = refl
+waits (suc guards) zero ok = absurd (false≢true ok)
+waits (suc guards) (suc tasks) ok = absurd (false≢true ok)
+
+pub independent : (guards : ℕ) → ready forced guards zero ≡ true
+independent guards = refl
+
+-- Project the taken abort vector onto any one live worker. Keeping
+-- completed handles until compaction can only add redundant aborts.
+pub data Handles : Type 0 where
+  nil : Handles
+  target : Handles → Handles
+  other : Handles → Handles
+
+abbrev pub contains : Handles → Bool
+contains nil = false
+contains (target xs) = true
+contains (other xs) = contains xs
+
+abbrev pub aborts : Bool → Handles → Bool
+aborts sent nil = sent
+aborts sent (target xs) = aborts true xs
+aborts sent (other xs) = aborts sent xs
+
+issued : (xs : Handles) → aborts true xs ≡ true
+issued nil = refl
+issued (target xs) = issued xs
+issued (other xs) = issued xs
+
+pub abort_all : (xs : Handles) → contains xs ≡ true → aborts false xs ≡ true
+abort_all nil missing = absurd (false≢true missing)
+abort_all (target xs) found = issued xs
+abort_all (other xs) found = abort_all xs found

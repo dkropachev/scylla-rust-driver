@@ -53,6 +53,9 @@ includes the independent compiler replay, caller model and mutation checks.
 [Public request completion](COMPLETION.md) covers admission through return,
 including cache wrappers, first pages, response side effects and caller drop.
 
+[Session shutdown](SESSION.md) follows admission through cancellation and
+drain, forced worker teardown, public pager ownership and final drop.
+
 [Prepared statements](PREPARED.md) covers keyspace changes, concurrent
 cache misses, binding order, metadata snapshots and UNPREPARED recovery.
 
