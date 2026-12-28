@@ -20,7 +20,7 @@ enable them. Use the local commands below independently of GitHub.
 |---|---|---:|
 | source | PRs only. Dev source kernels, controls, stable regressions, default dev and release operation inventories, selected LLVM and x86-64 object checks and handoffs | 60 / 80 |
 | full | Scheduled and manual. Also run Rattle, clean async replay, default and all-feature clean inventory replay and paging mutations | 270 / 300 |
-| matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
+| matrix | Scheduled and manual. Resolve stable Cargo selections, replay decoder certificates and dev request progress, compare fresh and primed builds and run dependency and wake controls | 215 / 245 |
 | loaded | Scheduled and manual. Replay [loaded client entries](EXECUTABLE_MATRIX.md) in default and all-stable dev and release builds. Keep each unexamined configuration visible. | 90 / 115 |
 | benchmark | Scheduled and manual. Cold, warm, helper edit and fresh comparison, compilation and routing samples | 275 / 305 |
 | runtime | Scheduled and manual. Stable all-feature nextest suite, targeted Miri, doctests and three-node integration, excluding CCM | 95 / 115 |
@@ -110,6 +110,12 @@ that omitted the progress controls must be regenerated.
   flags. The verifier's `coverage-gate.json` records the missing general
   replay bundles. The scalar edit check measures helper and caller
   invalidation separately.
+* `selection.request_replay` in the matrix receipt records the default dev
+  [live request](README.md#replay-against-the-default-compiler-builds).
+  Both runs must agree on its compiler inputs, nested transfer, 24 premises
+  and nine cycles. Each cycle shows a possible stall if one service is
+  removed and the other eight remain. Release and other feature builds
+  still need their own progress proof.
 * The [stream event transfer](STREAM_MACHINE.md) joins the selected dev
   object certificate to its conditional progress proof. Follow both digests
   in `stream.certificates` and the delivery and scheduler assumptions in

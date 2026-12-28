@@ -19,7 +19,9 @@ from cpp_contracts.verification.nested import diagnose, verify_nested
 from async_paths import FRAME, check_paths, require, yields
 from request_evidence import CONNECTION, ROOT, ROLES
 from request_refinement import derive_request
-from request_replay import CASE, JUSTICE, RECEIPTS, check_witnesses, progress_digest, validate_request_replay
+from request_replay import (
+    CASE, FINITE_WORK, JUSTICE, RECEIPTS, SYNCHRONOUS, check_witnesses, progress_digest, validate_request_replay,
+)
 from stream_interference import stream_protocol
 
 
@@ -68,13 +70,10 @@ def compose_request(inventory, cql):
                     for e in steps if e["from"] == entry]
         require(outgoing == [("submit", "allocate", "submit")], "different submission branches")
     tail = from_state(response, "direct.permit")
-    tail = service(tail, "finite-work", {"allocate"},
-                   "The synchronous bitmap search reaches a claim or exhaustion in finite work.")
+    tail = service(tail, "finite-work", {"allocate"}, FINITE_WORK)
     router = sequence({"capacity": capacity, "response": tail}, "capacity",
                       {("capacity", "permit"): "response"}, capacity["sources"]["send"])
-    contract = nested(inventory, unit, {3: (ROUTER, router)}, synchronous=(
-        "Serialization, parsing, conversions and destructors return normally. CPU service and "
-        "the request adapter's library and liveness premises apply throughout the enclosing call."))
+    contract = nested(inventory, unit, {3: (ROUTER, router)}, synchronous=SYNCHRONOUS)
     require(contract["concrete"]["fairness"].keys() == JUSTICE, "unexpected request service obligations")
     services = {
         "queue": "capacity", "network": "response", "detection": "response",
@@ -119,7 +118,7 @@ def replay_request(manifest):
 CONTEXT = [ROOT / "contracts" / name for name in (
     "stream_interference.py", "request_replay.py", "request_refinement.py", "request_evidence.py",
     "keyspace_evidence.py", "async_paths.py", "ownership.py", "synchronization.py", "slot_loops.py",
-    "slot_layout.py",
+    "slot_layout.py", "progress_plan.py", "selected_contracts.py",
 )]
 PROGRESS = {CASE: (replay_request, CONTEXT)}
 
@@ -159,7 +158,8 @@ def main():
     result = verify_nested(derive, args.lock, args.output, tools, context=CONTEXT)
     require(result["passed"], result.get("reason", result["status"]))
     witnesses = result["diagnostics"]["omitted"]
-    check_witnesses(witnesses)
+    # The in-memory diagnostics can contain tuples. Use the receipt representation.
+    check_witnesses(json.loads(json.dumps(witnesses)))
     print(result["status"], len(witnesses), "omitted-premise cycles", result["source_correspondence"])
 
 

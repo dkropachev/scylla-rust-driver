@@ -1,5 +1,6 @@
 """Check the request summary and corrupt copies of the matrix's retained evidence."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -7,13 +8,13 @@ import sys
 import tempfile
 import unittest
 
-from request_replay import CASE, JUSTICE, RECEIPTS, progress_digest, validate_request_replay
+from request_replay import CASE, JUSTICE, RECEIPTS, progress_digest, request_premises, validate_request_replay
 
 
 def request_receipt():
     row = dict(status="conditional", profiles=["dev"], source_correspondence="adapter-replayed",
-               model_validity="checked", justice=9, sources=72, certificate="a" * 64, receipts=RECEIPTS.copy(),
-               premises={k: dict(owner="environment", statement="eventually " + k) for k in JUSTICE},
+               model_validity="checked", justice=9, sources=71, certificate="a" * 64, receipts=RECEIPTS.copy(),
+               premises=deepcopy(request_premises()),
                omitted={k: dict(status="violated", cycle=[["s", "wait", "s"]], justice=sorted(JUSTICE - {k}))
                         for k in JUSTICE})
     return dict(row, digests={stage: progress_digest(row) for stage in RECEIPTS})
@@ -30,7 +31,8 @@ class RequestReplay(unittest.TestCase):
 
     def test_every_omission_has_a_cycle_under_the_other_eight_conditions(self):
         for name in JUSTICE:
-            for change in (dict(status="checked"), dict(cycle=[]), dict(justice=sorted(JUSTICE))):
+            for change in (dict(status="checked"), dict(cycle=[]), dict(cycle=[["s", "poll", "t"]]),
+                           dict(justice=sorted(JUSTICE))):
                 row = request_receipt()
                 row["omitted"][name].update(change)
                 with self.subTest(name=name, change=change), self.assertRaises(ValueError):
@@ -44,6 +46,12 @@ class RequestReplay(unittest.TestCase):
         row["premises"]["poll3/response/network"]["statement"] = "a reply may arrive"
         with self.assertRaises(ValueError):
             validate_request_replay(row)
+        for name in request_premises():
+            row = request_receipt()
+            del row["premises"][name]
+            row["digests"] = {stage: progress_digest(row) for stage in RECEIPTS}
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "premises"):
+                validate_request_replay(row)
         row = request_receipt()
         del row["digests"]["empty"]
         with self.assertRaises(ValueError):
