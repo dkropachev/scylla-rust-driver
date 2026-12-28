@@ -7,9 +7,9 @@ from std.Path use ◌≡◌, refl, subst, ap, ap₂, sym, ◌∙◌
 -- C indexes the immutable preparation (ID, ordered markers, key slots)
 -- by exact text, session generation and target. Result columns are
 -- negotiated separately for each execution.
-abbrev Catalog : Type 0
+abbrev pub Catalog : Type 0
 Catalog = ℕ → ℕ → ℕ → ℕ
-abbrev Uniform : Catalog → Type 0
+abbrev pub Uniform : Catalog → Type 0
 Uniform c = (q e s t : ℕ) → c q e s ≡ c q e t
 
 pub data Slot : Type 0 where

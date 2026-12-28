@@ -996,3 +996,9 @@ of the two-kernel model proof. Full Rust refinement remains unproved.
 and derive attributes. Its standalone consumer exercises generic rows,
 nested UDTs, a bounded retry policy and an open callback. The public job
 checks the actual expansions and replays dispatch and mapping laws.
+
+## Cross-subsystem verification
+
+[Prepared page handoffs and coverage](HANDOFF.md) connects routing, pool
+replacement, execution, paging and shutdown. The per-operation ledgers
+retain unresolved dependencies in both compiler profiles.

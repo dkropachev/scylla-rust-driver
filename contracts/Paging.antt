@@ -15,7 +15,7 @@ pub data Items : Type 0 where
   empty : Items
   put : Item → Items → Items
 
-abbrev append : Items → Items → Items
+abbrev pub append : Items → Items → Items
 append empty ys = ys
 append (put x xs) ys = put x (append xs ys)
 
@@ -47,7 +47,7 @@ pub data Replies : Type 0 where
   eager : Reply → Replies
   later : Replies → Reply → Replies
 
-abbrev latest : Replies → State
+abbrev pub latest : Replies → State
 latest (eager r) = token r
 latest (later h r) = token r
 abbrev expected : ℕ → Replies → Requests
@@ -111,7 +111,7 @@ pending {op} p = ap₂ (λ a b. fetch a op b) (continuation p).0 (continuation p
 
 -- Unread suffix in delivery order. An empty full slot is still
 -- occupied until the receive, even though it contributes zero items.
-abbrev suffix : Items → Slot → Slot → Items
+abbrev pub suffix : Items → Slot → Slot → Items
 suffix c s w = append c (append (items s) (items w))
 
 pub ordered : {op : ℕ} → {q : Requests} → {h : Replies} → {k : State} →

@@ -39,7 +39,7 @@ pub data Change : Type 0 where
   keep : Change
   set : ℕ → Change
 
-abbrev select : Change → ℕ → ℕ
+abbrev pub select : Change → ℕ → ℕ
 select keep c = c
 select (set c) _ = c
 
@@ -49,7 +49,7 @@ pub data History : Type 0 where
   followingPage : History → History
 
 -- Specification by the last replacement in reverse chronological order.
-abbrev latest : History → Change
+abbrev pub latest : History → Change
 latest initial = keep
 latest (followingPage h) = keep
 latest (retry h keep) = latest h
@@ -57,7 +57,7 @@ latest (advance h keep) = latest h
 latest (retry h (set c)) = set c
 latest (advance h (set c)) = set c
 
-abbrev target : History → ℕ
+abbrev pub target : History → ℕ
 target initial = zero
 target (followingPage h) = zero
 target (retry h c) = target h
