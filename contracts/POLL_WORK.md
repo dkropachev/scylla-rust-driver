@@ -7,7 +7,7 @@ A deadline cannot interrupt that call. The bound below counts work
 and makes no promise about elapsed time, a whole request, or all tasks
 on a runtime thread.
 
-[the selected proof adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py) writes two receipts. The kernels check
+[the selected proof adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/check.py) writes two receipts. The kernels check
 `PollWork.antt` and the counterexamples in `poll-work/report.json`.
 The driver adapter writes `poll-work/binding.json` with the compiler
 definitions, loop edges, rank cuts, longest segment lengths and normal

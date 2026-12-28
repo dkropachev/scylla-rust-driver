@@ -124,10 +124,10 @@ remain necessary for progress. No uniform latency bound follows.
 
 ## Evidence and replay
 
-The normal [proof job](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py) compiles both ordinary inventories at one
-clean revision. [Profile checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/profile_snapshot.py) reuse the attempt
+The normal [proof job](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/check.py) compiles both ordinary inventories at one
+clean revision. [Profile checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/profile_snapshot.py) reuse the attempt
 and pager data-flow checks and compare exact setter effects, fallback
-expressions and retained values. [Event checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/observer_events.py) follow
+expressions and retained values. [Event checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/observer_events.py) follow
 MIR branches, identifier and argument origins, resumes and returns. They
 generate the next observable edges per fiber and per wrapper independently.
 Discarding unobserved control flow can merge paths. Both builds have the
@@ -142,7 +142,7 @@ scalar effects, standard library, ArcSwap linearizability and Tokio's
 poll contract remain trusted. The selection proof concerns the normal
 compiled paths, with body review for opaque expressions, macros and
 async captures. It excludes executable preservation and arbitrary user
-implementations. [Source mutations](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_observers.py) run after selection,
+implementations. [Source mutations](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_observers.py) run after selection,
 including reversed timeout precedence, a second request completion and
 a missing attempt-success event in the metrics-enabled projection alone.
 

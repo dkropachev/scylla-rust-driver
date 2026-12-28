@@ -13,11 +13,13 @@ cluster is needed. Choose a new directory under `build/` on each run.
 export PYTHONPATH="$VERIFIER" CARGO_BUILD_JOBS=2
 export CPP_CONTRACTS_DRIVER_TARGET_DIR="$PWD/build/proof-driver"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
-python3 "$ADAPTERS/executable_matrix.py" build/matrix
+"$CONTRACTS_SCYLLA" scylla loaded build/matrix --verifier "$VERIFIER"
 python3 "$ADAPTERS/test_executable_matrix.py" build/matrix
 ```
 
-The first command requires successful replay of the selected predicates.
+The Rust CLI selects the requests and checks each retained file and
+the agreement between fresh and primed builds. Its compiler adapter
+builds each client and checks the selected predicate in both kernels.
 Pass `--require-whole` to also require a complete verdict. This must fail
 while any cell, source law, emitted copy, dependency or runtime step is open.
 The second command checks the retained results and rejects substitutions.
@@ -30,7 +32,7 @@ One requests no extra flags. The other requests all stable flags across
 the four production packages. Pass `--requests FILE` to add selections,
 for example a file containing
 `[{"defaults": false, "features": ["scylla/metrics"]}]`.
-Use sorted, distinct, qualified axes from `build_matrix.domain()`.
+Use sorted, distinct, qualified flags from `space.axes` in the default report.
 A request excludes unstable features and targets other than Linux x86-64.
 The default switch and 31 stable axes give 2³² requests in **each** profile.
 No decoder, dependency graph or spelling equivalence transfers a loaded

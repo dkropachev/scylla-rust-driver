@@ -111,12 +111,19 @@ Install its pinned nightly and compiler components as described in
 Run from the experiment root with a fresh output path.
 
 ```sh
+mkdir -p build
 "$CONTRACTS_SCYLLA" scylla collect build/inventory --rustc-wrapper "$VERIFIER/rust/driver/target/debug/cpp-contracts-rustc-driver"
 ```
 
+The Rust collector keeps the source receipts, dependency graph and
+coroutine dispatch mappings used in request replay. Each extraction has
+a fresh nonce. Compare the profile fingerprints and units across runs.
+The raw extraction digest includes the nonce. Collection alone leaves
+scalar translation and contract type checking unexamined.
+
 The initial default-feature dev inventories were generated twice with
 nightly-2026-08-20 on the unmodified baseline. Both runs matched byte for
-byte per package. The 31 production targets in the [Rust inventory](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/inventory.rs) each resolved
+byte per package. The 31 production targets in the [Rust inventory](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/rust/crates/contracts-scylla/src/inventory.rs) each resolved
 to one definition. The report records their identities and blockers in
 `backlog.json`. Each package's `inventory.json` retains all rows and compiler
 arguments. Release and other feature combinations remain unexamined.

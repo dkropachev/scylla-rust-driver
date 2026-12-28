@@ -90,9 +90,9 @@ the runner's winner and authorized policy decisions. [Completion](COMPLETION.md)
 separately supplies the six conditional progress transfers, including
 the required service and the local cancellation boundary.
 
-[The source adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/query_paths.py) checks promoted arguments,
+[The source adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/query_paths.py) checks promoted arguments,
 serialization, return values and error paths against ordinary rust-dev
-inventories. [The wire checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/query_wire.py) follow all 2304 structural
+inventories. [The wire checks](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/query_wire.py) follow all 2304 structural
 query parameter paths, including infeasible combinations from repeated
 reads of immutable fields. They check a batch loop step and the exhaustion
 and mismatch exits. The prepared checks establish the EXECUTE ID, values, metadata snapshot
@@ -115,7 +115,7 @@ on a clean checkout. Under `build/check/query/`, inspect `source.json`,
 the generated `Query.antt`, the independent two-kernel receipts under
 `model/`, each rejected theorem and diagnostic under `negative/` and the
 revision and dependency digests in `binding.json`. The job also requires
-[altered compiler graphs](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_query.py) to fail independently, including
+[altered compiler graphs](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_query.py) to fail independently, including
 reverse batch iteration and suppression of ERROR.
 
 The scripted tests use the production router and a duplex peer. The

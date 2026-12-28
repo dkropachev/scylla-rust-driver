@@ -87,7 +87,7 @@ pool. There is no elapsed-time guarantee.
 ## Evidence and limits
 
 Run in a fresh locked proof checkout after the ordinary inventory step
-of [check.py](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py). The second command runs on stable with real
+of [check.py](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/check.py). The second command runs on stable with real
 loopback sockets and scripted CQL peers.
 
 ```sh

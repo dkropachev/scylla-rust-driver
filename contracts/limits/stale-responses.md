@@ -48,7 +48,7 @@ replies. One such pair defeats the universal claim.
 The [ownership proof](../cancellation_refinement.md) from
 [issue 143](https://github.com/dkropachev/cpp-contracts/issues/143)
 protects a reservation on one connection. Its
-[stale-frame counterexample](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_cancellation_refinement.py) reaches
+[stale-frame counterexample](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_cancellation_refinement.py) reaches
 a second owner after release, claim and send. Safe attribution requires
 the following premises.
 

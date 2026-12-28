@@ -62,7 +62,7 @@ trusts the current workflow's artifact transfer and reads only its small
 JSON receipts. A downloaded summary alone cannot recheck a theorem.
 
 The worker and the final gate both compare the receipts with the
-[required contracts](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/selection.rs) in the checked-out revision.
+[required contracts](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/rust/crates/contracts-scylla/src/selection.rs) in the checked-out revision.
 The checksum detects changes to the selection data. Recomputing it cannot
 replace a missing law, control or assumption. Receipts from older workers
 that omitted the progress controls must be regenerated.
@@ -78,10 +78,10 @@ that omitted the progress controls must be regenerated.
   The six outcomes are `proved`, `conditional`, `violated`, `unsupported`,
   `unproved` and `tool-error`. `projects` records the proof kind, claims and
   receipts. `progress` and `handoff` keep each transfer's assumptions.
-  The [scalar plan](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/scalars.py) selects 31 production functions, three
+  The [scalar plan](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/scalars.py) selects 31 production functions, three
   composition theorems and 39 mutations. Each case must identify its
   function, role, witness and expected proof stages exactly once.
-* The [progress plan](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/progress_plan.py) specifies six async and six
+* The [progress plan](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/progress_plan.py) specifies six async and six
   completion claims. The gate compares each project, theorem, entry set
   or supporting lemma list, and every premise's owner and statement.
   For each service in `progress.<claim>.omitted`, the worker replays the
@@ -89,11 +89,11 @@ that omitted the progress controls must be regenerated.
   remaining services. The `progress_controls` section retains the async
   rejections, completion mutations and stall cycles, and the separate
   premises and cycles for an untimed await.
-* The [handoff plan](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/handoff_plan.py) binds all four conditional laws to
+* The [handoff plan](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/handoff_plan.py) binds all four conditional laws to
   their conclusions and assumptions. Missing dependencies or negative
   checks also fail the selection. A safety proof cannot discharge a
   liveness premise.
-* For `matrix`, [build_matrix.py](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/build_matrix.py) enumerates the stable
+* For `matrix`, [build_matrix.py](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/build_matrix.py) enumerates the stable
   domain of four crates. Each profile currently has 4,294,967,296 raw
   requests and 1,205,184 candidate root feature sets. The partition
   resolves all 1,024 dependency selections and local probes twice.
@@ -123,7 +123,7 @@ that omitted the progress controls must be regenerated.
 * The [static exchange](LINKAGE.md) proves the selected loaded entry under
   its runtime and peer assumptions. The dynamic Session inventory must refer
   to both stream certificates and keep all five runtime obligations open.
-* [Trust controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_trust.py) swap a same-version codec and suppress
+* [Trust controls](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_trust.py) swap a same-version codec and suppress
   a wake. [The boundary](limits/trust.md) retains compiler, kernel,
   dependency, executor and hardware assumptions. Tests against a cluster
   and Miri supply regression evidence. They grant no source or executable
@@ -182,7 +182,7 @@ proof_job() (
     -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS \
     -e CARGO_PROFILE_DEV_DEBUG -e CARGO_PROFILE_RELEASE_DEBUG -e GIT_OPTIONAL_LOCKS=0 \
     -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
-    -e CPP_CONTRACTS_ROOT=/workspace \
+    -e CPP_CONTRACTS_ROOT=/workspace -e CPP_CONTRACTS_PROOF_IMAGE="$image" \
     "$image" /workspace/rust/target/release/contracts scylla run "$1" \
       --root /driver --verifier /workspace --run-id "$id"
 )

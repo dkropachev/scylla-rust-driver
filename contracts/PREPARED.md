@@ -130,12 +130,12 @@ automatically evict every copy of the stale statement.
 ## Evidence
 
 The ordinary source job writes three separate records under
-`build/check/prepared`. [The source adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/prepared_evidence.py) matches
+`build/check/prepared`. [The source adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/prepared_evidence.py) matches
 reviewed rust-dev definitions in three crates and checks normal compiler
 paths, operand origins, capacity guards, tuple and collection serializers,
 recovery errors and shared credit. It evaluates all zero/nonzero, negotiated,
 opted-in and version-present combinations of the metadata decision.
-[Compiler controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_prepared.py) modify graphs after selection.
+[Compiler controls](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/test_prepared.py) modify graphs after selection.
 The two pinned AnTT kernels check [safety](Prepared.antt) and
 [conditional progress](Reprepare.antt) independently. Each report retains
 its counterexamples and kernel logs. Identifiers in the model are exact

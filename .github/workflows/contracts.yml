@@ -93,7 +93,7 @@ jobs:
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin -e CARGO_BUILD_JOBS \
             -e CARGO_PROFILE_DEV_DEBUG -e CARGO_PROFILE_RELEASE_DEBUG -e GIT_OPTIONAL_LOCKS=0 \
             -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
-            -e CPP_CONTRACTS_ROOT=/workspace \
+            -e CPP_CONTRACTS_ROOT=/workspace -e CPP_CONTRACTS_PROOF_IMAGE="$PROOF_IMAGE" \
             "$PROOF_IMAGE" /workspace/rust/target/release/contracts scylla \
               run "$SUITE" --root /driver --verifier /workspace --run-id "$ATTEMPT"
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

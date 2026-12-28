@@ -95,17 +95,17 @@ are separate from release of the session guard.
 
 ## Evidence and scope
 
-Both source and full contract jobs run [the checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py) and write
+Both source and full contract jobs run [the checker](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/check.py) and write
 `build/check/paging/`. The jobs require the same ordinary dev revision and
 matching query and attempt evidence.
 
-* [The source adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/paging_evidence.py) checks both builders, worker
+* [The source adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/paging_evidence.py) checks both builders, worker
   captures, statement and serialized row ownership, page size, token,
   winner, send and receive branches, wake calls, cursor updates and typed
   stream paths. It follows the generated suspension and normal destructor
   paths for the worker, the admitted fetch and a blocked send. The receipt
   in `source.json` records the selections, drop traces and control results.
-* [The model adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/paging.py) inserts the observed token stores and
+* [The model adapter](https://github.com/dkropachev/cpp-contracts/blob/ceef2026098a70c9535e8478208e31174ffa00da/cpp_contracts/scylla/paging.py) inserts the observed token stores and
   cursor constants into the safety proof. The two AnTT kernels check the
   positive laws and counterexamples separately under `model/` and
   `progress/`. The `negative/` directory retains deliberately broken
