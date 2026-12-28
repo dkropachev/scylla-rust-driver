@@ -448,11 +448,12 @@ The existing boundary test also checks pointer identity and error fields.
 
 ## Bounded and scheduled verification
 
-The fork-only `.github/workflows/contracts.yml` selects a 35-minute source
-job on pull requests to `experiments/cpp-contracts`. Manual and weekly runs
-select the full combined safety check and the full Rattle benchmark with a 150-minute
-limit per job. The inner timeouts of 25 and 135 minutes leave time for
-setup and artifact upload. The exit code, selected budget and timeout status
+The fork-only `.github/workflows/contracts.yml` gives the source job on
+pull requests to `experiments/cpp-contracts` up to 80 minutes. The initial
+source check has a 25-minute limit. The job also builds the consumer,
+checks public contracts and replays the extension proofs. Manual and
+weekly runs give each full safety check and Rattle benchmark 150 minutes,
+including 135 minutes for the main command. The exit code, selected budget and timeout status
 are retained. The jobs keep reports, assumptions, inventory gaps, generated
 obligations, kernel logs and retained verdicts for 14 days. The workflow
 needs the exact verifier commit in `contracts/verifier.rev` to be available
