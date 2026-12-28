@@ -13,6 +13,7 @@ import time
 import traceback
 
 from decoder_requests import requests as decoder_requests, validate_matrix
+from request_replay import validate_request_replay
 from selected_contracts import OUTCOMES, validate_handoff, validate_progress, validate_projects, validate_scalars
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,8 @@ def stages(job):
         commands["trust-controls"] = ["python3", "/driver/contracts/test_trust.py", "-v"]
         for phase in ("empty", "primed", "partition", "features"):
             commands[phase] = ["python3", "-u", "/driver/contracts/build_matrix.py", check, phase]
+            if phase == "primed":
+                commands["request-controls"] = ["python3", "-u", "/driver/contracts/test_request_replay.py", check]
     elif job == "loaded":
         for stage, script in (("replay", "executable_matrix"), ("controls", "test_executable_matrix")):
             commands[stage] = ["python3", "-u", f"/driver/contracts/{script}.py", check + "/loaded"]
@@ -322,6 +325,7 @@ def validate(job, receipt, binding):
                         raise ValueError("stale or divergent executable replay")
     if job == "matrix":
         validate_matrix(selected)
+        validate_request_replay(selected["request_replay"])
     if job == "runtime":
         tests = selected["tests"]
         if tests.keys() != SENTINELS.keys() or selected["ccm"] != "unexamined":
@@ -420,6 +424,8 @@ def markdown(report):
             classes = matrix["checked_classes"]
             lines.extend(["", "Default decoder replay agreed in both profiles. "
                           f"Checked feature classes totaled {classes['dev']} in dev and {classes['release']} in release.",
+                          "Default dev request progress remains conditional. The cold and primed proofs agree "
+                          "on nine omitted-service cycles. See `request_replay` for all premises.",
                           f"Routing microbenchmark median delta with annotations {delta:+.3f}%.",
                           f"Warm evidence hits {benchmark['phases']['warm']['hits']}. "
                           f"Edited misses {benchmark['phases']['edit']['misses']}."])

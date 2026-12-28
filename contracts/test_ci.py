@@ -9,6 +9,7 @@ import unittest
 
 from decoder_requests import requests as decoder_requests
 from test_decoder_requests import DecoderRequests, SPACE, matrix
+from test_request_replay import request_receipt
 
 import handoff_plan as handoff
 import progress_plan as progress
@@ -116,6 +117,7 @@ def receipt(job):
                         handoff=handoff_selection(), async_clean_replay=full)
     elif job == "matrix":
         selected = matrix()
+        selected["request_replay"] = request_receipt()
     elif job == "loaded":
         requests = [dict(defaults=True, features=flags) for flags in ([], SPACE["axes"])]
         def pair(request, cache):
@@ -298,6 +300,14 @@ class DriverGate(unittest.TestCase):
         self.assertTrue(partial["selected_passed"])
         self.assertEqual(set(partial["jobs"]), {"source"})
         self.assertIn("PR selection omits", markdown(partial))
+
+    def test_live_request_replay_is_required_in_both_runs(self):
+        self.verify("matrix", lambda r: r["selection"].pop("request_replay"), "request_replay")
+        self.verify("matrix", lambda r: r["selection"]["request_replay"].update(profiles=["release"]),
+                    "incomplete dev request")
+        self.verify("matrix", lambda r: r["selection"]["request_replay"]["digests"].pop("primed"),
+                    "changed request replay")
+        self.verify("matrix", lambda r: r["stages"].pop("request-controls"), "incomplete")
 
     def test_no_substitution_or_shrinking_of_the_feature_selection(self):
         self.verify("full", lambda r: r["selection"]["decoder_requests"].pop(), "decoder requests")

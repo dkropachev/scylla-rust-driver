@@ -898,6 +898,35 @@ branch while dropping its waiting sibling, and join a request observing
 receiver closure. These cancellation scenarios are separate from the live
 outer-call proof.
 
+#### Replay against the default compiler builds
+
+The [matrix job](CI.md) reruns the transfer in the cold and primed default
+builds. To check just this comparison in the pinned image, use a fresh
+output directory and the same checkout and build environment for both stages.
+
+```sh
+out=/driver/build/request-check
+python3 /driver/contracts/build_matrix.py "$out" empty
+python3 /driver/contracts/build_matrix.py "$out" primed
+python3 /driver/contracts/test_request_replay.py "$out"
+```
+
+Each stage independently rebuilds the caller and router for the default
+dev profile. The verifier checks the compiler, frontend binary, target,
+profile flags, revision and workspace source digests against the selected
+workspace build. Both deserialization modules use Cargo's crate directory
+to preserve their README symlink paths in rustc's input list. The adapter
+uses a fresh target outside the checkout so that generated dependency files
+stay outside the workspace source set. Its path stays fixed because rustc
+records absolute paths for generated files.
+
+Each stage retains the model, transfer, kernel logs and nine starvation
+cycles under `progress/send_request/`. The matrix summary keeps the
+conditional result, premises, cycles and certificate digest. The controls
+change a network premise and a compiler input digest and remove each kernel
+log in turn. The proof supplies no release or feature-variant progress
+claim, executable guarantee or whole-driver verdict.
+
 ## Bounded stream allocation
 
 Both immediate and queued channel permits enter the same synchronous

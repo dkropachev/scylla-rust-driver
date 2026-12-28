@@ -1,18 +1,27 @@
 """Compose the live Connection::send_request future from its compiler-selected router awaits."""
 
 import argparse
+import fcntl
+import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 from cpp_contracts.rust_frontend.effects import at
 from cpp_contracts.rust_frontend.interference import analyze_interference, async_constructor
 from cpp_contracts.rust_frontend.inventory import inventory_rust
 from cpp_contracts.rust_frontend.nested import AwaitContract, from_state, nested, sequence, service
+from cpp_contracts.shared.schema import canonical_digest
 from cpp_contracts.verification import ProofTools
-from cpp_contracts.verification.nested import verify_nested
+from cpp_contracts.verification.nested import diagnose, verify_nested
 
 from async_paths import FRAME, check_paths, require, yields
 from request_evidence import CONNECTION, ROOT, ROLES
 from request_refinement import derive_request
+from request_replay import (
+    CASE, FINITE_WORK, JUSTICE, RECEIPTS, SYNCHRONOUS, check_witnesses, progress_digest, validate_request_replay,
+)
 from stream_interference import stream_protocol
 
 
@@ -20,9 +29,6 @@ ROUTER = AwaitContract(ROLES["send"], "capacity/frame", "capacity/start", {
     "capacity/closed": "closed", "response/rejected": "rejected",
     "response/response": "response", "response/failure": "failure",
 })
-JUSTICE = ({"poll3/capacity/" + k for k in ("queue", "delivery", "scheduler")} |
-           {"poll3/response/" + k for k in ("acquisition", "delivery", "scheduler", "network",
-                                            "detection", "finite-work")})
 
 
 def _outer(path, frame):
@@ -64,13 +70,10 @@ def compose_request(inventory, cql):
                     for e in steps if e["from"] == entry]
         require(outgoing == [("submit", "allocate", "submit")], "different submission branches")
     tail = from_state(response, "direct.permit")
-    tail = service(tail, "finite-work", {"allocate"},
-                   "The synchronous bitmap search reaches a claim or exhaustion in finite work.")
+    tail = service(tail, "finite-work", {"allocate"}, FINITE_WORK)
     router = sequence({"capacity": capacity, "response": tail}, "capacity",
                       {("capacity", "permit"): "response"}, capacity["sources"]["send"])
-    contract = nested(inventory, unit, {3: (ROUTER, router)}, synchronous=(
-        "Serialization, parsing, conversions and destructors return normally. CPU service and "
-        "the request adapter's library and liveness premises apply throughout the enclosing call."))
+    contract = nested(inventory, unit, {3: (ROUTER, router)}, synchronous=SYNCHRONOUS)
     require(contract["concrete"]["fairness"].keys() == JUSTICE, "unexpected request service obligations")
     services = {
         "queue": "capacity", "network": "response", "detection": "response",
@@ -83,6 +86,63 @@ def compose_request(inventory, cql):
     return contract, dependencies, providers, checks
 
 
+def _extract(manifest, target):
+    return compose_request(*(inventory_rust(manifest, package=package, target_dir=target)
+                             for package in ("scylla", "scylla-cql")))
+
+
+def replay_request(manifest):
+    # Generated build-script files must be outside the workspace. Their
+    # absolute paths occur in the profile, so reuse the name on both passes.
+    name = f"scylla-request-{os.getuid()}-{canonical_digest(str(manifest))}"
+    scratch = Path(tempfile.gettempdir()) / name
+    scratch.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(scratch, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("expected a private request compiler directory")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        target = scratch / "target"
+        if target.exists():  # A previous compiler run was interrupted.
+            shutil.rmtree(target)
+        target.mkdir()
+        try:
+            return _extract(manifest, target)
+        finally:
+            shutil.rmtree(target)
+    finally:
+        os.close(fd)
+
+
+CONTEXT = [ROOT / "contracts" / name for name in (
+    "stream_interference.py", "request_replay.py", "request_refinement.py", "request_evidence.py",
+    "keyspace_evidence.py", "async_paths.py", "ownership.py", "synchronization.py", "slot_loops.py",
+    "slot_layout.py", "progress_plan.py", "selected_contracts.py",
+)]
+PROGRESS = {CASE: (replay_request, CONTEXT)}
+
+
+def request_summary(root, comparisons):
+    digests = {}
+    for stage, path in RECEIPTS.items():
+        evidence = comparisons[stage]
+        row = evidence["progress"][CASE]
+        report = json.loads((root / path).read_text())
+        spec = json.loads((root / path).with_name("spec.json").read_text())
+        if (spec["sources"]["caller"]["def_path"] != CONNECTION + "Connection::send_request::{closure#0}"
+                or spec["concrete"]["fairness"].keys() != JUSTICE
+                or spec["premises"] != row["premises"]
+                or canonical_digest(report["diagnostics"]) != canonical_digest(diagnose(spec))):
+            raise ValueError("different request caller, premises or progress diagnostics")
+        summary = dict(row, sources=len(spec["sources"]), justice=len(spec["concrete"]["fairness"]),
+                       receipts=RECEIPTS, certificate=evidence["nodes"][f"progress/{CASE}/certificate"]["digest"])
+        digests[stage] = progress_digest(summary)
+    summary["digests"] = digests
+    validate_request_replay(summary)
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -91,19 +151,15 @@ def main():
     target = args.output.resolve() / "target"
 
     def derive():
-        return compose_request(*(inventory_rust(ROOT / "Cargo.toml", package=package, target_dir=target)
-                                 for package in ("scylla", "scylla-cql")))
+        return _extract(ROOT / "Cargo.toml", target)
 
     tools = ProofTools(Path("/opt/rattle/rattle"), Path("/usr/local/bin/antt"),
                        Path("/usr/local/bin/antt-core"), Path("/usr/local/bin/bazel"))
-    result = verify_nested(derive, args.lock, args.output, tools,
-                           context=[ROOT / "contracts/stream_interference.py"])
+    result = verify_nested(derive, args.lock, args.output, tools, context=CONTEXT)
     require(result["passed"], result.get("reason", result["status"]))
     witnesses = result["diagnostics"]["omitted"]
-    require(witnesses.keys() == JUSTICE, "incomplete set of omitted-premise controls")
-    for name, witness in witnesses.items():
-        require(witness["status"] == "violated" and witness["cycle"]
-                and set(witness["justice"]) == JUSTICE - {name}, "missing witness for " + name)
+    # The in-memory diagnostics can contain tuples. Use the receipt representation.
+    check_witnesses(json.loads(json.dumps(witnesses)))
     print(result["status"], len(witnesses), "omitted-premise cycles", result["source_correspondence"])
 
 
