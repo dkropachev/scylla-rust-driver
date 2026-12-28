@@ -15,6 +15,8 @@ from cpp_contracts.verification.feature_partition import (
 from cpp_contracts.verification.features import verify_feature_matrix, validate_feature_matrix
 from cpp_contracts.verification.replay import verify_replay, workspace_coverage
 
+from nested_request import PROGRESS, request_summary
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "Cargo.toml"
 LOCK = Path(cpp_contracts.__file__).resolve().parents[1] / "environment/toolchain.lock.json"
@@ -59,12 +61,12 @@ def run(root, stage):
     if stage in ("empty", "primed"):
         result = verify_replay(
             MANIFEST, LOCK, root / stage, TOOLS, packages=PACKAGES, contracts=LAWS,
-            retained=root / "empty" if stage == "primed" else None,
+            progress=PROGRESS, retained=root / "empty" if stage == "primed" else None,
             environment=["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_RELEASE_DEBUG"],
         )
         print(stage, result.get("outcomes"), result.get("reason"), result["cost"])
         if not result["passed"] or result["equivalent"] is False:
-            raise ValueError("default decoder replay failed")
+            raise ValueError("default decoder or request replay failed")
     elif stage == "partition":
         for name in ("partition", "partition-replay"):
             replay = resolve_feature_partition(MANIFEST, root / name, packages=PACKAGES, unstable=EXTENSIONS)
@@ -93,7 +95,7 @@ def summarize(root, revision):
         raise ValueError("different feature selections")
     comparisons = {}
     for stage in ("empty", "primed"):
-        inventory = workspace_coverage(root / stage)
+        inventory = workspace_coverage(root / stage, progress=PROGRESS)
         result = read(root / stage / "replay.json")
         expected = dict(contracts=LAWS, packages=PACKAGES, features=[], no_default_features=False, refute=False)
         if (read(root / stage / "inputs.json")["selection"] != expected
@@ -133,6 +135,7 @@ def summarize(root, revision):
                 unexamined_requests=matrix["unexamined_requests"],
                 probes={p: len(row["probes"]) for p, row in partition["profiles"].items()},
                 equivalent_default_decoders=True, default=comparisons["primed"]["claims"],
+                request_replay=request_summary(root, comparisons),
                 remaining=remaining, whole_driver="unproved")
 
 
