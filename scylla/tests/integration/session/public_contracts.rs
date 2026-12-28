@@ -1,4 +1,4 @@
-//! Observable traces for contracts/public_api.py. The oracle sees only the
+//! Observable traces for the verifier’s public API checks. The oracle sees only the
 //! public result, the public admission state and the peer's request log.
 
 use std::assert_matches;

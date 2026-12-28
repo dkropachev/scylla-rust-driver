@@ -2,7 +2,7 @@
 
 The ordinary verification job writes separate results for the
 [AnTT model](Retry.antt) in `retry/model/report.json` and the
-[compiler checks](retry_accounting.py) in `retry/binding.json`. The
+[compiler checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/retry_accounting.py) in `retry/binding.json`. The
 model imports the exact state and transition definitions from
 [Speculation.antt](Speculation.antt). Both kernels replay the positive
 theorems and the negative witnesses. A model receipt alone leaves Rust

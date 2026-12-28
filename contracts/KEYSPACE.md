@@ -78,7 +78,7 @@ the mutex before dropping a permit.
 
 ## Evidence and limits
 
-[The ordered send adapter](keyspace_evidence.py) checks the permit
+[The ordered send adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/keyspace_evidence.py) checks the permit
 counts, branch outcomes, table operations and three waits in ordinary
 dev MIR. The request and cancellation adapters check stream identity,
 handoff order, matching reader dispatch, shutdown and saved owners on

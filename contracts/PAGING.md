@@ -1,5 +1,7 @@
 # Automatic paging
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 [Issue 174](https://github.com/dkropachev/cpp-contracts/issues/174) asks which
 rows an automatic pager can expose. This argument covers the public Session
 pager after selection of its unprepared or prepared builder. It applies to
@@ -93,17 +95,17 @@ are separate from release of the session guard.
 
 ## Evidence and scope
 
-Both source and full contract jobs run [the checker](check.py) and write
+Both source and full contract jobs run [the checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py) and write
 `build/check/paging/`. The jobs require the same ordinary dev revision and
 matching query and attempt evidence.
 
-* [The source adapter](paging_evidence.py) checks both builders, worker
+* [The source adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/paging_evidence.py) checks both builders, worker
   captures, statement and serialized row ownership, page size, token,
   winner, send and receive branches, wake calls, cursor updates and typed
   stream paths. It follows the generated suspension and normal destructor
   paths for the worker, the admitted fetch and a blocked send. The receipt
   in `source.json` records the selections, drop traces and control results.
-* [The model adapter](paging.py) inserts the observed token stores and
+* [The model adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/paging.py) inserts the observed token stores and
   cursor constants into the safety proof. The two AnTT kernels check the
   positive laws and counterexamples separately under `model/` and
   `progress/`. The `negative/` directory retains deliberately broken
@@ -122,7 +124,7 @@ command needs the standard three-node integration cluster.
 
 ```sh
 cargo +stable test --locked -p scylla --lib paging_tests
-CARGO_TARGET_DIR="$PWD/build/stable" python3 contracts/paging_mutations.py build/paging-controls
+CARGO_TARGET_DIR="$PWD/build/stable" "$CONTRACTS_SCYLLA" scylla paging
 cargo +stable test --locked -p scylla --test integration session::pager::test_pager_basic
 ```
 

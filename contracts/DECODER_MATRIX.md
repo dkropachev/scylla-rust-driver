@@ -48,7 +48,7 @@ directory holds the independent run. The standalone gate checks the
 expected rows and class relationships in the worker receipt. It relies
 on the worker for compiler correspondence and kernel replay.
 
-Run `python3 contracts/test_decoder_requests.py` from the driver root for
-the receipt controls. They cover an omitted TLS request with adjusted
+Run the receipt controls in the pinned verifier with
+`cargo +stable test --locked --manifest-path rust/Cargo.toml -p contracts-scylla --test features`. They cover an omitted TLS request with adjusted
 counts, a narrowed domain, a duplicated selection, conflicting classes,
 reused evidence, a substituted claim and a change to the required premises.

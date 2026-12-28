@@ -1,5 +1,7 @@
 # What a driver can promise about user code
 
+Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+
 [Issue #217](https://github.com/dkropachev/cpp-contracts/issues/217)
 asks whether *every* implementation of a callback or policy returns,
 preserves request invariants and permits completion. Safe Rust permits all
@@ -66,7 +68,7 @@ recovery if a worker dies.
 ## Checked callback and negative controls
 
 The production [fallthrough decision](../../scylla/src/policies/retry/fallthrough.rs)
-returns `DontRetry` for every `RequestInfo`. The [adapter](../callbacks.py)
+returns `DontRetry` for every `RequestInfo`. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/callbacks.py)
 selects that implementation in the ordinary dev build and compares its
 source slice with the compiler fingerprint and the complete supported
 expression. Its MIR must assign only the fieldless decision to the return
@@ -79,7 +81,7 @@ result trusts rustc, extraction and the adapter. It starts after dispatch
 to this implementation. It excludes session allocation, arbitrary trait
 objects, the surrounding runner and executable preservation.
 
-The [runner checks](../async_evidence.py) replay two separate withdrawals of
+The [runner checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/async_evidence.py) replay two separate withdrawals of
 assumptions. Dropping `cooperative` permits a repeating `non-yielding-poll`
 even with a timer. Dropping `plan` admits `unbounded-retries` without a
 timer. In both cases the remaining fairness premises admit a reachable
@@ -102,7 +104,7 @@ environments.
 
 ```sh
 cargo +stable test --locked -p scylla --lib callback_tests
-PYTHONPATH=/workspace python3 /driver/contracts/check.py /driver/build/check --verifier /workspace
+python3 "$ADAPTERS/check.py" /driver/build/check --verifier /workspace
 ```
 
 Inspect `summary.json` under `callback` and the source identities, transfer

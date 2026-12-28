@@ -1,5 +1,7 @@
 # From a prepared pager to its attempts
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 [Issue 183](https://github.com/dkropachev/cpp-contracts/issues/183) asks
 whether every public promise has checked production evidence. The current
 answer is **no**. The inventory covers four crates in both dev and release.
@@ -8,7 +10,7 @@ features. A new build needs its own correspondence and proof receipts.
 
 ## Checked handoffs
 
-[The compiler checks](handoff_sources.py) start at
+[The compiler checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/handoff_sources.py) start at
 `Session::execute_iter`. They follow the captured session, statement and
 values through admission, serialization, rejection and pager construction.
 The partition key comes from that binding. The eager and worker routing
@@ -69,7 +71,7 @@ projection of a public promise.
 
 ## Structured value transfers
 
-[Structured laws](structured_values.py) run for each selected profile and
+[Structured laws](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/structured_values.py) run for each selected profile and
 feature set. Read `structured-dev/spec.json` or `structured-release/spec.json`
 beside the ledger. Look up the definition ID under `claims`. The matching
 report names the theorem for that identity. The certificate includes every
@@ -95,7 +97,7 @@ retained certificate, command lines, proof inputs and transcripts.
   expected values. Integer operands assume rustc constant evaluation.
   The external providers of timestamp bounds remain separate obligations.
 
-[Mutation controls](test_structured_values.py) change the socket address
+[Mutation controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_structured_values.py) change the socket address
 variant, replace the minimum timestamp field bits and redirect the error
 edge to Ready. Each change must fail at the named definition in each
 profile. See `rejected_structured` under that profile in the summary.
@@ -114,7 +116,7 @@ job also rebuilds the compiler inventories independently.
 exporting module, provider module, defining item kind and member names.
 A renamed member uses `visible=original`. The OpenSSL configuration adds
 one promise when the effective scylla features include `openssl-010`.
-The [provider checker](provider_bindings.py) compares each target with
+The [provider checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/provider_bindings.py) compares each target with
 the declaration in the defining crate. This distinguishes the type,
 constructor and derive macro even when their spellings agree.
 
@@ -142,7 +144,7 @@ Provider implementations on arbitrary inputs, other generated bodies,
 expression-only expansions and emitted code remain open. The checks
 assume valid Rust inputs, live references and authentic compiler output.
 
-[Controls](test_provider_bindings.py) change a derive input digest, replace
+[Controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_provider_bindings.py) change a derive input digest, replace
 the DeserializeRow provider, remove a generated item's expansion stack,
 retarget Counter to CqlDate and alter the comparison and default. See
 `origins.rejected` under each profile in the handoff summary.
@@ -162,8 +164,8 @@ reconcile independently to the compiler counts.
 
 ## Scalar operations
 
-In the default dev build, [the scalar checker](scalar_handoff.py) joins
-31 production annotations to [independent typed clauses](scalar_laws.py).
+In the default dev build, [the scalar checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/scalar_handoff.py) joins
+31 production annotations to [independent typed clauses](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/scalar_laws.py).
 The public laws cover both Sharder methods, DefaultRetrySession::reset
 and Consistency::is_serial. The other 27 are private helper contracts.
 A private row's specification digest covers the operation in its claim.
@@ -232,7 +234,7 @@ Another may appear after that one closes.
 
 ## Loans, writes and unsafe implementations
 
-[The loan checker](loan_evidence.py) selects every original borrow, place
+[The loan checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/loan_evidence.py) selects every original borrow, place
 and unsafe definition in each build, including those without a public
 path. It also selects the peer replacement and Clone methods needed by
 unsafe markers. See `loans-dev/spec.json` and `loans-release/spec.json`
@@ -268,7 +270,7 @@ in-bounds field offsets and remove an unsafe implementation.
 
 ## Generic definitions, emitted copies and call shims
 
-[Specialization checks](specializations.py) run for each profile and
+[Specialization checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/specializations.py) run for each profile and
 feature selection. In the handoff directory, open
 `specializations-dev/spec.json` or `specializations-release/spec.json`.
 Each ledger row selected by the command below links to a section and key
@@ -295,7 +297,7 @@ jq -c 'select(.blocker == "generic" or .blocker == "instance" or .blocker == "sh
   construction require further checks.
 
 The certificate binds the full compiler profile. A changed callee also
-invalidates caller evidence. [Production controls](test_specializations.py)
+invalidates caller evidence. [Production controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_specializations.py)
 remove the DeserializeOwnedRow bound, exchange the NodeInfoRow and
 LocalNodeInfoRow copies of TypedRowStream::poll_next and change the
 target of a FnOnce adapter. These partial checks confer no whole-driver
@@ -303,7 +305,7 @@ or machine-code verdict.
 
 ## External providers
 
-[The call checker](external_calls.py) joins each external function use
+[The call checker](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/external_calls.py) joins each external function use
 to the imported provider, Cargo package and features, signature and
 substitution. In each profile look up the ledger's `external[].group`
 in `external-dev/groups.json` or `external-release/groups.json`. Use
@@ -339,7 +341,7 @@ has this proof. Separate function values, other substitutions, missing
 signatures and emitted implementations remain open. A caller's
 complete law and linkage still need their own evidence.
 
-The [controls](test_external_calls.py) replace the tracing provider,
+The [controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_external_calls.py) replace the tracing provider,
 change its artifact, weaken addition progress and remove the null
 pointer premise. The profile summary's `external.rejected` lists stale
 sites and public consumers in the conservative graph. A public path
@@ -348,7 +350,7 @@ The full coverage gate must still account for all outstanding rows.
 
 ## Coroutines, destructor calls and panics
 
-[Exit evidence](exit_evidence.py) adds an `exits` section to each profile.
+[Exit evidence](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/exit_evidence.py) adds an `exits` section to each profile.
 The `cleanup` entry on each async, drop and panic row points into
 `cleanup-dev/spec.json` or `cleanup-release/spec.json`. Use the same
 profile and feature selection throughout. Each source site records the
@@ -379,7 +381,7 @@ their owner, including private owners without a public witness.
   Normal locking, cloning and invocation are premises. Wake delivery,
   repoll, worker service and destructor termination are separate.
 * `registration` follows the task from the tracker through the local
-  abort guard to the caller. The [registration checks](task_registration.py)
+  abort guard to the caller. The [registration checks](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/ownership.rs)
   join each call and drop in the compiler's cleanup graph to its operands.
   Both kernels check the [ownership transitions](Registration.antt) on
   return and on unwind from registry access, abort handle lookup or
@@ -392,7 +394,7 @@ their owner, including private owners without a public witness.
   or allocation failure. Abort requests can race with execution. They
   give no deadline for termination. Process abort and failures inside
   the spawn operation remain outside the claim.
-* The [registration test](test_task_registration.py) compiles a temporary
+* The [registration test](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/runtime/controls.rs) compiles a temporary
   copy with a panic before the second insertion. A single-thread runtime
   waits until after unwind to poll the tasks. The new task must drop its
   sender without running. Shutdown must stop the first task and reject
@@ -409,7 +411,7 @@ under the caller's polling contract remains open.
 
 Both kernels check destruction, task ownership and the wake model. The
 compiler, graph interpreter and binding to the model are trusted.
-[Controls](test_exit_evidence.py) remove a peer wake, duplicate a field
+[Controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_exit_evidence.py) remove a peer wake, duplicate a field
 drop, omit the blocked sender's destructor and alter the setup panic
 edge. They also bypass the abort guard at each registration unwind,
 drop the wrong guard and copy the guard during handoff. The setup check
@@ -422,7 +424,7 @@ verification blocked.
 ## Replay
 
 Run the [locked contract jobs](README.md) on a clean checkout. Both run
-`check.py` and [public_ci.sh](public_ci.sh). After the pool, session and
+`check.py` and [plan.rs](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/plan.rs). After the pool, session and
 public API checks, the default command below creates `build/check/handoff/`.
 The full job also does independent clean compiler replay and creates
 `handoff-all/` for all features. The validation command compares retained
@@ -432,10 +434,10 @@ driver unproved.
 
 ```sh
 cd /driver
-python3 contracts/handoff.py build/check
-python3 contracts/handoff.py build/check --validate
-python3 contracts/handoff.py build/check --all-features
-python3 contracts/handoff.py build/check --all-features --validate
+python3 "$ADAPTERS/handoff.py" build/check
+python3 "$ADAPTERS/handoff.py" build/check --validate
+python3 "$ADAPTERS/handoff.py" build/check --all-features
+python3 "$ADAPTERS/handoff.py" build/check --all-features --validate
 jq -c 'select(.blocker == "indirect" and .reachable)' build/check/handoff/dev.jsonl
 cargo +stable test --locked -p scylla --lib paging_tests
 ```
@@ -450,7 +452,7 @@ dropping the stream and forcing transport failure through the live stream.
 
 For [#265](https://github.com/dkropachev/cpp-contracts/issues/265), inspect
 `profiles[].callbacks` in the summary and `callback` in each selected
-ledger row. [The adapter](callback_targets.py) preserves individual calls
+ledger row. [The adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/callback_targets.py) preserves individual calls
 behind a shared boundary ID, including receiver and substitutions.
 Closure rows keep capture order, ownership, observed borrows and direct
 writes. Missing provenance and unknown providers remain open.
@@ -476,7 +478,7 @@ establishes a closed receiver set.
   implementation laws. The scripted disconnect exercises a custom retry
   policy. Its runtime behavior supplies no general proof.
 
-Each law has a rejected mutation. [Source controls](test_callback_targets.py)
+Each law has a rejected mutation. [Source controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_callback_targets.py)
 also add a registration, substitute an unchecked pointer, change a captured
 field, select another override and change the retry decision. Run the
 handoff and stable paging commands above to reproduce the checks. Any

@@ -1,5 +1,7 @@
 # What a checked source theorem says about a running driver
 
+Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+
 [Issue #219](https://github.com/dkropachev/cpp-contracts/issues/219) asks
 whether the selected Rust proofs survive arbitrary compiler, library and
 runtime behavior. They do not. The theorem concerns executions admitted
@@ -15,7 +17,7 @@ change what a caller sees while the original theorem stays true.
 * **Library.** Keep the caller, package version, API and lockfile fixed.
   Replace the [stream encoder](../../scylla-cql/src/frame/mod.rs) with
   one using little endian. The same caller now sees `01 00` in place of
-  `00 01`. The peer reads 256. The [adapter](../request_evidence.py)
+  `00 01`. The peer reads 256. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/request_evidence.py)
   rejects the changed compiler path when it sees it. If a linker selects
   the replacement *after* verification, the original source check has no
   observation of that selection.
@@ -34,7 +36,7 @@ about a particular compiler or runtime release.
 
 The [#136 baseline](https://github.com/dkropachev/cpp-contracts/issues/136)
 covers selected ordinary Linux x86-64 dev paths with default features.
-The [source gate](../async_evidence.py) checks correspondence separately
+The [source gate](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/async_evidence.py) checks correspondence separately
 from temporal validity and reports the six top-level results as conditional.
 It also checks the direct await as a supporting theorem. A runnable task
 needs a scheduler, an issued wake needs delivery, and finite synchronous
@@ -124,12 +126,12 @@ rustc-dev, llvm-tools-preview and rust-src installed.
 ```sh
 cp contracts/baseline.lock Cargo.lock
 git apply contracts/experiment.patch
-PYTHONPATH="$VERIFIER" python3 contracts/test_trust.py -v
+python3 "$ADAPTERS/test_trust.py" -v
 cargo +1.98.1 test --locked -p scylla --lib runtime_trust
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib runtime_trust
 ```
 
-The [Python tests](../test_trust.py) compile an unchanged consumer twice
+The [Python tests](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_trust.py) compile an unchanged consumer twice
 in a temporary checkout and check the selected CQL implementation each
 time. They also extract the ordinary driver and replay the repoll graph
 with and without delivery. The [Rust test](../../scylla/src/network/connection/stream_slots/tests/runtime_trust.rs)

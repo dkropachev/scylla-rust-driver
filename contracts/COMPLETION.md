@@ -108,7 +108,7 @@ speculative selection and enabled sleeps must progress. Without a limit
 a batch also needs finitely many recoverable UNPREPARED replies. Even a
 cooperative retry loop can otherwise continue indefinitely.
 
-[The adapter](completion_evidence.py) checks the public selector inventory,
+[The adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/completion_evidence.py) checks the public selector inventory,
 exact compiler return types, admission effects, promoted branches, await
 origins, lowered repolls and finite normal drop graphs. It restricts opaque
 expressions and closures to reviewed source spans. For a finite join,
@@ -119,7 +119,7 @@ On a cache miss the publication section follows successful preparation.
 It can remove at most one entry before inserting. Neither the publication
 mutex nor a shard guard spans the preparation await.
 
-[The transfers](completion.py) use an overapproximation of possible blocking
+[The transfers](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/completion.py) use an overapproximation of possible blocking
 stages. The adapter joins shared stages and contracts finite prefixes.
 A runner can be represented by any still-unresolved wait or indefinitely
 repeated decision. For a serviced timeout it suffices to distinguish a
@@ -133,7 +133,7 @@ are trusted. There is no release, machine-code or elapsed-time theorem here.
 ## Replay
 
 The normal [source job](../.github/workflows/contracts.yml) runs
-`contracts/check.py` in the pinned image. Under `build/check/completion/`,
+[the selected proof adapter](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/check.py) in the pinned image. Under `build/check/completion/`,
 `paths.json` gives the MIR observations and expanded routes. The sibling
 `binding.json` records the dependencies, selected methods, premises and
 omitted-premise cycles for each transfer. Each mode retains the relation,
@@ -141,7 +141,7 @@ generated AnTT, report and separate new and proved kernel logs. Kernel
 reports alone establish the relation. The enclosing job requires fresh
 source correspondence and the lower-level contracts.
 
-[Negative controls](test_completion.py) remove Ready returns, substitute
+[Negative controls](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_completion.py) remove Ready returns, substitute
 children, bypass admission, stall keyspace processing and introduce a
 fair infinite internal loop in each transfer. The job requires failure in
 each case. The ordinary tests exercise saturated writer, silent peer,

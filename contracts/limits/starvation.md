@@ -1,5 +1,7 @@
 # When a live request can stop making progress
 
+Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+
 [Issue 216](https://github.com/dkropachev/cpp-contracts/issues/216)
 rejects the claim that every live request eventually returns even if its
 task can be starved or a required resource can stay unavailable forever.
@@ -63,7 +65,7 @@ it. The caller now observes 2 and selects bit 0. A competitor claims bit
 Repeat with enough channel and response service for the competitors.
 Neither word is full and every claim by the caller loses.
 
-The [response graph](../request_refinement.py) admits this
+The [response graph](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/request_refinement.py) admits this
 `allocate → lost-race → allocate` cycle with **all** current fairness sets
 satisfied. It occurs before the submitted trigger. Extending the trigger
 back to allocation would need a driver argument such as bounded attempts
@@ -98,8 +100,8 @@ cp contracts/baseline.lock Cargo.lock
 git apply contracts/experiment.patch
 cargo +stable test --locked -p scylla --lib stream_slots::tests
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib starvation
-python3 contracts/inventory.py build/stalls --cargo-contracts "$VERIFIER/rust/cargo-contracts/target/debug/cargo-contracts"
-PYTHONPATH="$VERIFIER" python3 contracts/test_request_refinement.py build/stalls/scylla/inventory.json --cql build/stalls/scylla-cql/inventory.json
+"$CONTRACTS_SCYLLA" scylla collect build/stalls --rustc-wrapper "$VERIFIER/rust/driver/target/debug/cpp-contracts-rustc-driver"
+python3 "$ADAPTERS/test_request_refinement.py" build/stalls/scylla/inventory.json --cql build/stalls/scylla-cql/inventory.json
 ```
 
 The [Rust tests](../../scylla/src/network/connection/stream_slots/tests/starvation.rs)
@@ -109,7 +111,7 @@ service to check ID assignment, response consumption and release. A
 paused-clock test also cancels the queue wait without draining the
 channel and checks that the next permit is available once drained.
 
-The [replay test](../test_request_refinement.py) checks two omitted
+The [replay test](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/test_request_refinement.py) checks two omitted
 premises for the waker, three for capacity, five for response and three
 for repoll. For each trace it follows actual graph edges from the
 initial state through the trigger, checks that the outcome never occurs

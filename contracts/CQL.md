@@ -1,5 +1,7 @@
 # CQL cell contract
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 This contract covers the built-in production implementations of
 `SerializeValue`, `DeserializeValue` and their type checks in
 `scylla-cql-core`. The compiler matrix in `codec_sources.py` includes
@@ -196,7 +198,7 @@ does not cover stateful user codecs, process failure, panic paths or
 compiler preservation.
 
 After the normal contract job and public captures, run
-`python3 contracts/codec.py build/check --full` inside the pinned image.
+`python3 "$ADAPTERS/codec.py" build/check --full` inside the pinned image.
 Omit `--full` for default features only. The job creates a fresh
 `build/check/codec` directory for each run. The job retains compiler bindings,
 positive logs for both kernels, individual altered modules and their named

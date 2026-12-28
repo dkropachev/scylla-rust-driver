@@ -1,5 +1,7 @@
 # Contracts for downstream driver implementations
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 The [consumer](consumer/src/lib.rs) is a standalone crate using only the
 public driver API. Its [integration tests](consumer/tests/mappings.rs)
 construct real metadata, writers, frame slices and column iterators. This
@@ -95,7 +97,7 @@ lockfile and writable build mount, run the following from `/driver`.
 
 ```sh
 export CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver
-python3 contracts/extensions.py build/check/extensions
+python3 "$ADAPTERS/extensions.py" build/check/extensions
 ```
 
 For a normal standalone test outside the image, copy the driver lock into

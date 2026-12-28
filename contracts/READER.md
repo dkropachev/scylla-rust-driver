@@ -1,5 +1,7 @@
 # Reader dispatch and failure publication
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 Start with one submitted, live waiter. Choose any current ID in 0–32767.
 The reader either handles an unrelated frame and starts its next read, or
 the waiter observes the winning response or connection error. A complete
@@ -13,8 +15,8 @@ Prepare the experiment lockfile and use a clean checkout in the pinned
 proof image. Use a fresh output directory for each proof run.
 
 ```sh
-python3 contracts/reader_progress.py build/check/reader --lock /workspace/environment/toolchain.lock.json
-python3 contracts/test_reader_progress.py build/check/reader/target
+python3 "$ADAPTERS/reader_progress.py" build/check/reader --lock /workspace/environment/toolchain.lock.json
+python3 "$ADAPTERS/test_reader_progress.py" build/check/reader/target
 ```
 
 Run the in-memory tests on stable in the driver checkout.

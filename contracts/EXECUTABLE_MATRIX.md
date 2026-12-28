@@ -1,5 +1,7 @@
 # Executable coverage of driver entry points
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 Run from the experiment root with a clean checkout of the verifier at
 `contracts/verifier.rev`. Use the pinned proof tools and Rust components
 from [the experiment](README.md), both Git directories, the locked Cargo
@@ -11,8 +13,8 @@ cluster is needed. Choose a new directory under `build/` on each run.
 export PYTHONPATH="$VERIFIER" CARGO_BUILD_JOBS=2
 export CPP_CONTRACTS_DRIVER_TARGET_DIR="$PWD/build/proof-driver"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
-python3 contracts/executable_matrix.py build/matrix
-python3 contracts/test_executable_matrix.py build/matrix
+python3 "$ADAPTERS/executable_matrix.py" build/matrix
+python3 "$ADAPTERS/test_executable_matrix.py" build/matrix
 ```
 
 The first command requires successful replay of the selected predicates.

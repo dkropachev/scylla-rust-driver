@@ -1,5 +1,7 @@
 # Stream cancellation and retirement
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 `verify_cancellation` checks the ordinary scylla request path for an arbitrary
 nonnegative stream ID on one connection. It produces two claims.
 
@@ -91,7 +93,7 @@ Use the matching verifier and freshly extracted ordinary scylla inventory.
 Omit both optional flags for the source, graph and mutation checks alone.
 
 ```sh
-PYTHONPATH="$VERIFIER" python3 contracts/test_cancellation_refinement.py "$INVENTORY" \
+python3 "$ADAPTERS/test_cancellation_refinement.py" "$INVENTORY" \
   --lock "$VERIFIER/environment/toolchain.lock.json" --kernels build/cancellation-proof
 cargo +1.101.0 nextest run --locked --all-features -p scylla --lib stream_slots_cancel
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib stream_slots_cancel

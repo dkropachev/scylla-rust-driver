@@ -44,7 +44,7 @@ success or request error can therefore win even at or after the deadline.
 This argument also requires the initial work to reach the timer. Public
 completion additionally requires all subsequent processing to finish.
 
-The [transfer](../timeout_refinement.py) checks progress with the listed
+The [transfer](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/timeout_refinement.py) checks progress with the listed
 premises and retains repeating traces when premises are removed. The
 [cooperative polling work in #163](https://github.com/dkropachev/cpp-contracts/issues/163)
 can bound driver work per poll. Converting work into elapsed time also

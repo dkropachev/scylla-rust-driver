@@ -1,5 +1,7 @@
 # Connection admission
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 The claim concerns one attempt to open a connection. The driver returns
 the connection and its failure receiver together, after all required
 checks pass and a final check finds no published router failure. A failure
@@ -83,7 +85,7 @@ Prepare the experiment lockfile and use the pinned image and mounts in
 clean driver checkout. CI runs this after the framing checks.
 
 ```sh
-CARGO_PROFILE_DEV_DEBUG=0 python3 contracts/connection_setup.py build/check/setup
+CARGO_PROFILE_DEV_DEBUG=0 python3 "$ADAPTERS/connection_setup.py" build/check/setup
 cargo +stable test --locked -p scylla --lib --features openssl-010,rustls-023 setup_
 cargo +stable test --locked -p scylla --test frame_transport
 ```

@@ -1,5 +1,7 @@
 # Public driver contracts
 
+Set the [verifier environment](README.md#individual-proof-adapters) before running the commands below.
+
 A caller observes the Rust value or error, the order of stream items, writes
 to supplied objects, state visible through handles, callback and telemetry
 events, and the messages observed by a peer. The contract follows the
@@ -16,7 +18,7 @@ for each concrete operation. A dash marks a constant or constructor.
 A changed success type requires review even if the error enum remains
 unchanged. An exclamation mark
 marks a fallible signature. A following enum path fixes the expected compiler
-error type. The corresponding [law](public_laws.py) gives the precondition,
+error type. The corresponding [law](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/rust/crates/contracts-scylla/src/public/laws.json) gives the precondition,
 successful result, permitted writes and failure restrictions. A group of
 related accessors uses the selected member as a parameter. Concrete policies
 can have separate families for a particular method. A new owner or method
@@ -46,7 +48,7 @@ user conversion errors, serializer errors and boxed callback failures keep
 their Rust result type. Iterator item failures and the typed page stream
 carry their own errors. New concrete arms require review.
 
-The [indexer](public_api.py) expands these clauses into `specification.json`.
+The [indexer](https://github.com/dkropachev/cpp-contracts/blob/0030f3ba3d1d36a563bccb6350668dab47be6418/cpp_contracts/scylla/public_api.py) expands these clauses into `specification.json`.
 Find an entry and its compiler evidence with the same profile and root key.
 
 ```sh
@@ -111,10 +113,10 @@ checkout. Use an unused output directory for each capture.
 cp contracts/baseline.lock Cargo.lock
 git apply contracts/experiment.patch
 export CARGO_BUILD_JOBS=3 PYTHONPATH="$VERIFIER"
-python3 contracts/test_public_api.py
-python3 contracts/public_api.py capture build/check/public
-python3 contracts/public_api.py replay build/check/public
-python3 contracts/public_api.py capture --all-features build/check/public-all
+python3 "$ADAPTERS/test_public_api.py"
+python3 "$ADAPTERS/public_api.py" capture build/check/public
+python3 "$ADAPTERS/public_api.py" replay build/check/public
+python3 "$ADAPTERS/public_api.py" capture --all-features build/check/public-all
 ```
 
 Use repeated `--feature crate/name` and optional `--no-default-features` to
@@ -137,7 +139,7 @@ English clauses or prove implementation refinement.
 
 In the pinned proof image with the mounts from
 [contracts.yml](../.github/workflows/contracts.yml), run
-`python3 /driver/contracts/public_api.py prove /driver/build/check/public`
+`python3 "$ADAPTERS/public_api.py" prove /driver/build/check/public`
 after capture. The workflow also runs this check on pull requests. Full
 runs include clean replays and the all-feature capture. Inspect
 `model/report.json` and the per-theorem logs.
@@ -159,7 +161,7 @@ stays `unproved`.
 
 ```sh
 cargo +1.98.1 test --locked -p scylla --test integration session::public_contracts
-python3 contracts/public_mutations.py build/check/public-mutations
+python3 "$ADAPTERS/public_mutations.py" build/check/public-mutations
 ```
 
 The dry proxy exercises public operations over real local sockets without
