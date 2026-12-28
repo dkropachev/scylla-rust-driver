@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from executable_matrix import METRICS, SERIAL, client, compare, domain, file_hash, matrix, pinned, require, runtime_link
+from executable_matrix import METRICS, SERIAL, client, compare, domain, entry_claim, file_hash, matrix, pinned, require, runtime_link
 from cpp_contracts.rust_frontend.coverage import validate_coverage
 from cpp_contracts.shared.schema import canonical_digest
 
@@ -59,6 +59,10 @@ def check(output):
                     and index["outcomes"]["conditional"] == 1 and index["executable"] == "unproved",
                     "different executable entries")
             if request == requests[1] and profile["id"] == "dev":
+                key = cell["checked"]["definition"]
+                definition = deepcopy(profile["definitions"][key])
+                definition["boundaries"]["calls"].append({"name": "unverified"})
+                reject("unexpected call", entry_claim, {"definitions": {key: definition}}, {}, key, {}, proof)
                 controls(profile, folder, runtime, proof, cold)
     totals = matrix.totals(space, requests, cells)
     require(all(report[k] == v for k, v in totals.items()) and not totals["complete"]

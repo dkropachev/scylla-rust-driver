@@ -84,6 +84,16 @@ def link(folder, profile, target):
     return record, runtime, required, overhead(image, observations)
 
 
+def entry_claim(profile, specs, key, law, proof):
+    definition = profile["definitions"][key]
+    require(definition["name"] == SERIAL and not definition["boundaries"]["calls"],
+            "unexpected call in the loaded serial predicate")
+    return dict(law, source_contract="checked", property="serial classification",
+                definition=canonical_digest(definition), operation=specs["roots"][key],
+                calls=[], callees={}, digest=proof["fingerprint"],
+                receipt="proof/report.json", theorem=proof["theorem"])
+
+
 def check(folder, profile, specs, build, capture, tools):
     record, runtime, required, cost = capture
     key, _, _, unit, _ = linked_tag.predicate(profile, SERIAL)
@@ -94,8 +104,7 @@ def check(folder, profile, specs, build, capture, tools):
                                     build=build, lock=LOCK, tools=tools)
     entry = matrix.index(profile, folder, runtime, build, proof, required=required)
     save(folder / "entries.json", entry)
-    source = {key: [dict(law, source_contract="checked", property="serial classification",
-                         receipt="proof/report.json", theorem=proof["theorem"])]}
+    source = {key: [entry_claim(profile, specs, key, law, proof)]}
     ledger = reconcile(profile, specs, source, folder, False)
     require(ledger["roots"] == len(entry["roots"]) and ledger["instances"] == len(entry["instances"]),
             "source and executable inventories differ")

@@ -119,6 +119,37 @@ def check_graph(profile):
     return graph, parent
 
 
+def complete_sources(definitions, roots, claims):
+    """Only promote a caller after each local callee has the exact proof used at the call site."""
+    candidates = {}
+    for key, facts in claims.items():
+        for fact in facts:
+            if "covers" not in fact:
+                continue
+            raw = definitions[key]
+            calls = raw["boundaries"]["calls"]
+            local = {c["target"] for c in calls if c["target"] in definitions}
+            require(key not in candidates and obstacle(raw) in {"law", "callee"}
+                    and fact["definition"] == canonical_digest(raw)
+                    and fact["covers"] == canonical_digest(roots.get(key, fact["operation"]))
+                    and fact["source_contract"] == "checked" and fact["source_outcome"] == "conditional"
+                    and fact["calls"] == calls and fact["callees"].keys() == local
+                    and all(c["name"] in fact["assumptions"] for c in calls if c["target"] not in local),
+                    "invalid whole-operation source claim " + key)
+            candidates[key] = fact
+    checked = {}
+    while True:
+        before = len(checked)
+        for key, fact in candidates.items():
+            if key not in checked and all(
+                target in checked and checked[target]["digest"] == callee["digest"]
+                for target, callee in fact["callees"].items()
+            ):
+                checked[key] = fact
+        if len(checked) == before:
+            return checked
+
+
 def operations(profile, specs, claims):
     require(profile["id"] == specs["profile"], "different compiler profile")
     graph, parent = check_graph(profile)
@@ -128,6 +159,7 @@ def operations(profile, specs, claims):
     require(graph.roots == roots.keys() and len(parent) == profile["reachable_nodes"],
             "public specifications or reachable identities differ")
     require(claims.keys() <= definitions.keys() & parent.keys(), "proof without a reachable definition")
+    checked = complete_sources(definitions, roots, claims)
     aliases = graph.roots - definitions.keys()
     nodes = definitions.keys() | instances.keys() | aliases
     require(parent.keys() <= nodes and len(nodes) == len(definitions) + len(instances) + len(aliases),
@@ -167,18 +199,18 @@ def operations(profile, specs, claims):
                        outcome="unsupported", blocker=blocker, reason=CAUSES[blocker])
         facts = claims.get(key, [])
         outcome = "unproved" if cause == "law" else "unsupported"
-        for fact in facts:
-            if "covers" in fact:
-                require(cause == "law" and key in roots and fact["covers"] == canonical_digest(roots[key])
-                        and fact["source_contract"] == "checked" and not raw["uses"]
-                        and fact["source_outcome"] in {"conditional", "proved"},
-                        "invalid whole-operation source claim")
-                cause = None
-                reason = "Full source law checked. Emitted-instance obligations remain separate."
-                outcome = fact["source_outcome"]
+        if key in checked:
+            cause = None
+            reason = "Full source law checked under the listed premises. Boundary and instance obligations remain separate."
+            outcome = checked[key]["source_outcome"]
+        elif any("covers" in fact for fact in facts):
+            cause, outcome = "callee", "unproved"
+            reason = "Missing complete source law for a callee used by this proof."
+        specification = (canonical_digest(roots[key]) if key in roots else
+                         checked[key]["covers"] if key in checked else None)
         yield dict(id=key, category=category, kind=kind, unit=unit, name=name, public=key in roots,
                    reachable=reached, predecessor=parent.get(key), dependencies=edges,
-                   specification=canonical_digest(roots[key]) if key in roots else None,
+                   specification=specification,
                    claims=facts, outcome=outcome,
                    blocker=cause, reason=reason, **extra)
 
