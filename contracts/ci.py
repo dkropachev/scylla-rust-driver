@@ -256,6 +256,12 @@ def validate(job, receipt, binding):
                     or set(proof["claims"]) != {"scylla::client::driver_config::positive_timeout",
                                                 "scylla::routing::sharding::bias_token"}):
                 raise ValueError(f"missing {profile} object transfer")
+        stream = selected["stream"]
+        if (stream["profile"] != "dev" or stream["outcome"] != "conditional"
+                or stream["symbols"] != 23 or not stream["paths"] or not stream["premises"] or not stream["handoff"]
+                or set(stream["fairness"]) != {"delivery", "scheduler"}
+                or set(stream["certificates"]) != {"events", "progress"} or not all(stream["certificates"].values())):
+            raise ValueError("incomplete stream event transfer")
         scalar = selected["scalar"]
         counts = Counter()
         for row in scalar["cases"]:
