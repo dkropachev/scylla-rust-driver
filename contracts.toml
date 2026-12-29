@@ -31,6 +31,26 @@ cargo_profile = "release"
 target_triple = "x86_64-unknown-linux-gnu"
 features = []
 
+[features]
+packages = ["scylla", "scylla-cql", "scylla-cql-core", "scylla-macros"]
+exclude = [
+    "scylla-cql-core/unstable-python-rs",
+    "scylla-cql/unstable-python-rs",
+    "scylla/unstable-client-routes",
+    "scylla/unstable-cpp-rs",
+    "scylla/unstable-csharp-rs",
+    "scylla/unstable-host-listener",
+    "scylla/unstable-nodejs-rs",
+    "scylla/unstable-python-rs",
+    "scylla/unstable-reconnect-policy",
+    "scylla/unstable-strong-consistency",
+    "scylla/unstable-testing",
+]
+strategy = "interference-components"
+max_component_size = 6
+max_builds_per_profile = 64
+equivalence_mode = "mir-and-normalized-elf"
+
 [budgets]
 max_cold_elapsed_ms = 600000
 max_warm_elapsed_ms = 60000

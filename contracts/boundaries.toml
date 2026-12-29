@@ -107,8 +107,8 @@ boundary_kind = "unexamined-configuration-dimension"
 target_patterns = [
     "cargo_feature_matrix_unbuilt_combination",
 ]
-rationale = "31 stable Cargo feature axes plus --no-default-features across dev and release produce 2^33 (8,589,934,592) distinct build requests; exhaustively compiling every combination is computationally impossible."
-strongest_achievable_guarantee = "Exact connected-component FeaturePartition + checked EquivalenceJustification across orthogonal feature axes, with independent live verification of every canonical representative class in rust-dev and rust-release."
+rationale = "31 stable Cargo feature axes plus --no-default-features across dev and release produce 2^33 (8,589,934,592) raw build spellings; 21 dead/forwarding axes per profile collapse via AST cfg-support + 5-edge FIM to 11 active axes in 5 connected components (30 builds/profile), while raw bit-exact ELF equality across dead-cfg aliases still diverges under default codegen-units=16 due to rustc SVH-hashed CGU partitioning."
+strongest_achievable_guarantee = "Exact AST cfg-support + 5-edge FeatureInterferenceMatrix decomposition (32/32 component states across 30 builds/profile), SVH-normalized MIR equivalence across dead-cfg aliases, user-specific [usage] shrinking to consumer slices, and checked EquivalenceJustification in rust-dev and rust-release."
 issues = [
     "dkropachev/cpp-contracts#185",
     "dkropachev/cpp-contracts#210",
@@ -125,8 +125,8 @@ scope = "whole-file"
 [[entries.required_assumptions]]
 id = "cargo_orthogonal_feature_invariance"
 category = "build_configuration_scope"
-description = "Orthogonal Cargo features outside an active dependency component preserve unaffected crate MIR and artifact digests."
-discharge_path = "Generate and validate FeaturePartition and EquivalenceJustification across all canonical feature representatives in rust-dev and rust-release."
+description = "Orthogonal Cargo features outside an active dependency component preserve unaffected crate MIR and SVH-normalized artifact semantics (and raw ELF requires -C codegen-units=1 or per-function translation validation)."
+discharge_path = "Generate and validate FeaturePartition, 5-edge FeatureInterferenceMatrix, FIM FeatureBuildPlan, and EquivalenceJustification in rust-dev and rust-release."
 
 [entries.progress_policy]
 discharged_by_safety = false
