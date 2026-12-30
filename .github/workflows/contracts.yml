@@ -144,11 +144,18 @@ jobs:
                 --cache-dir /driver/build/contracts-cache \
                 --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
                 --json > /dev/null
-              "$CLI" --container never --root /driver \
-                --output /driver/build/verify/exec-scylla-cql.json \
-                exec rust --manifest-path /driver/Cargo.toml \
-                --package scylla-cql --profiles rust-dev,rust-release \
-                --json > /dev/null
+              for m2_pkg in scylla-cql-core scylla-cql scylla scylla-proxy scylla-ccm-bridge; do
+                "$CLI" --container never --root /driver \
+                  --output "/driver/build/verify/exec-${m2_pkg}.json" \
+                  exec rust --manifest-path /driver/Cargo.toml \
+                  --package "$m2_pkg" --profiles rust-dev,rust-release \
+                  --json > /dev/null
+                test -f "/driver/build/verify/exec-${m2_pkg}.json"
+                test "$(jq -r ".antt_receipt.verdict" "/driver/build/verify/exec-${m2_pkg}.json")" = "passed"
+                test "$(jq -r ".antt_receipt.allow_axioms_used" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
+                test "$(jq -r ".antt_receipt.allow_holes_used" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
+                test "$(jq -r ".progress_discharged_by_safety" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
+              done
               # Fail the job if any target is unproved, unsupported, violated, errored,
               # has violated progress, or conflated safety with progress.
               for rpt in \
@@ -189,6 +196,14 @@ jobs:
                   ([ $dv[] | select(.proof_status == "proved") ] | length) as $p |
                   ([ $dv[] | select(.proof_status == "conditional") ] | length) as $c |
                   "- **Offline `--verify-dep \($dep)`**: verified=`\($p + $c)/\($dv | length)` (`\($p)` proved + `\($c)` conditional, `0` unsupported/unproved/violated)"
+                ' "$rpt"
+              fi
+            done
+            for m2_pkg in scylla-cql-core scylla-cql scylla scylla-proxy scylla-ccm-bridge; do
+              rpt="driver/build/verify/exec-${m2_pkg}.json"
+              if [ -f "$rpt" ]; then
+                jq -r --arg pkg "$m2_pkg" '
+                  "- **M2 `exec rust` (\($pkg), `rust-dev`+`rust-release`)**: llvm_ir=`\(.total_llvm_ir_files)` | rlib=`\(.total_rlib_members)` | lsda=`\(.total_lsda_tables)` | x86_64=`\(.total_x86_decoded_functions)` | `executable=conditional`=`\(.total_leaf_conditional)` | `#341` `executable=unproved`=`\(.total_unproved_341)` | cert=`\(.antt_receipt.verdict)`"
                 ' "$rpt"
               fi
             done
