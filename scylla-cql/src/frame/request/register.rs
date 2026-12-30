@@ -19,6 +19,7 @@ pub struct Register {
 impl SerializableRequest for Register {
     const OPCODE: RequestOpcode = RequestOpcode::Register;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         let event_types_list = self
             .event_types_to_register_for

@@ -34,6 +34,7 @@ pub mod timestamp_generator;
 ///
 /// Supplies the `name` that the driver configuration report sends for policies
 /// the driver does not recognise, so it must be allocation-free and never empty.
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn simple_type_name<T: ?Sized>() -> &'static str {
     let full = std::any::type_name::<T>();
     // Only the outermost type's path may be stripped: in `a::b::Foo<some::Bar>`

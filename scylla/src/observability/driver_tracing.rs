@@ -53,6 +53,7 @@ pub(crate) struct RequestSpan {
 }
 
 impl RequestSpan {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_query(contents: &str) -> Self {
         use tracing::field::Empty;
 
@@ -75,6 +76,7 @@ impl RequestSpan {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_prepared<'ps, 'spec: 'ps>(
         partition_key: Option<impl Iterator<Item = (&'ps [u8], &'ps ColumnSpec<'spec>)> + Clone>,
         token: Option<Token>,
@@ -114,6 +116,7 @@ impl RequestSpan {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_cc_query<'ps, 'spec: 'ps>(contents: &str, request_size: usize) -> Self {
         let span = trace_span!(
             "Request on control connection",
@@ -128,6 +131,7 @@ impl RequestSpan {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_batch() -> Self {
         use tracing::field::Empty;
 
@@ -149,23 +153,27 @@ impl RequestSpan {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn record_shard_id(&self, conn: &Connection) {
         if let Some(info) = conn.get_shard_info() {
             self.span.record("shard", info.shard);
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn record_raw_rows_fields(&self, raw_rows: &DeserializedMetadataAndRawRows) {
         self.span
             .record("raw_result_size", raw_rows.metadata_and_rows_bytes_size());
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn record_result_fields(&self, query_result: &QueryResult) {
         if let Some(raw_rows) = query_result.deserialized_metadata_and_rows() {
             self.record_raw_rows_fields(raw_rows);
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn record_replicas<'a>(
         &'a self,
         replicas: impl Iterator<Item = (impl Borrow<Arc<Node>> + 'a, Shard)> + Clone,
@@ -175,6 +183,7 @@ impl RequestSpan {
         where
             N: Borrow<Arc<Node>>,
         {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 let Self(node, shard) = self;
                 write!(f, "{}-shard{}", node.borrow().address.ip(), shard)
@@ -190,20 +199,24 @@ impl RequestSpan {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn record_request_size(&self, size: usize) {
         self.span.record("request_size", size);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_speculative_executions(&self) {
         self.speculative_executions.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn span(&self) -> &tracing::Span {
         &self.span
     }
 }
 
 impl Drop for RequestSpan {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         self.span.record(
             "speculative_executions",
@@ -212,6 +225,7 @@ impl Drop for RequestSpan {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn partition_key_displayer<
     'ps,
     'res,

@@ -9,6 +9,7 @@ use std::time::Duration;
 /// never change the CQL protocol. Timeouts and cancelled attempts can leave a
 /// request running at the server. Retrying a write can duplicate its effects.
 #[derive(Clone, Copy, Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ExecutionLimits {
     /// Additional attempts per query, execute or batch, including speculative
     /// execution, connection selection failures and retries after UNPREPARED.
@@ -43,6 +44,7 @@ pub struct ExecutionLimits {
 }
 
 impl ExecutionLimits {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run<T, E>(
         self,
         request: impl Future<Output = Result<T, E>>,
@@ -56,6 +58,7 @@ impl ExecutionLimits {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn attempts(self) -> AttemptBudget {
         AttemptBudget(
             self.max_retries
@@ -67,9 +70,11 @@ impl ExecutionLimits {
 /// One shared counter per logical request. No allocation or lock by default.
 /// Never hold the lock across a call into user code or a suspension.
 #[derive(Clone, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct AttemptBudget(Option<Arc<Mutex<u64>>>);
 
 impl AttemptBudget {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn admit(&self) -> bool {
         let Some(counter) = &self.0 else {
             return true;

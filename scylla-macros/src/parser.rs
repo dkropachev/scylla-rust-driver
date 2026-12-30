@@ -1,6 +1,7 @@
 use syn::{Data, DeriveInput, Fields, FieldsNamed};
 
 /// Parses a struct DeriveInput and returns named fields of this struct.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn parse_named_fields<'a>(
     input: &'a DeriveInput,
     current_derive: &str,

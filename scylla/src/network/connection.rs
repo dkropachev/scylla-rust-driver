@@ -88,6 +88,7 @@ const OLD_AGE_ORPHAN_THRESHOLD: std::time::Duration = std::time::Duration::from_
 /// Represents a write coalescing delay configuration option.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum WriteCoalescingDelay {
     /// A delay implemented by yielding a tokio task.
     /// This should be used for sub-millisecond delays.
@@ -156,6 +157,7 @@ struct RouterConfig {
 }
 
 impl RouterConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(config: &HostConnectionConfig) -> Self {
         Self {
             write_coalescing_delay: config.write_coalescing_delay.clone(),
@@ -181,6 +183,7 @@ struct RouterGuard {
 }
 
 impl Drop for RouterGuard {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // After the error path of `router`, this changes nothing: `fail_all`
         // keeps the error of its first call.
@@ -191,6 +194,7 @@ impl Drop for RouterGuard {
 }
 
 impl RouterHandle {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn send_request(
         &self,
         request: SerializedRequest,
@@ -231,6 +235,7 @@ impl RouterHandle {
     }
 
     /// Allocates a stream id for `request` and submits it for writing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn submit<'a>(
         &'a self,
         permit: mpsc::Permit<'_, SerializedRequest>,
@@ -244,6 +249,7 @@ impl RouterHandle {
 }
 
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ConnectionFeatures {
     shard_info: Option<ShardInfo>,
     shard_aware_port: Option<u16>,
@@ -262,6 +268,7 @@ const DEFAULT_DRIVER_NAME: &str = "ScyllaDB Rust Driver";
 const DEFAULT_DRIVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl<'id: 'map, 'map> SelfIdentity<'id> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn add_startup_options(&'id self, options: &'map mut HashMap<Cow<'id, str>, Cow<'id, str>>) {
         /* Driver identity. */
         let driver_name = self.get_custom_driver_name().unwrap_or(DEFAULT_DRIVER_NAME);
@@ -304,6 +311,7 @@ impl<'id: 'map, 'map> SelfIdentity<'id> {
 ///
 /// These options are applied to the socket before binding and connecting.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TcpSocketOptions {
     /// Whether to set the `TCP_NODELAY` flag on the socket.
     pub(crate) nodelay: bool,
@@ -327,6 +335,7 @@ pub(crate) struct TcpSocketOptions {
 }
 
 impl Default for TcpSocketOptions {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             nodelay: true,
@@ -349,6 +358,7 @@ pub(crate) type TabletSender = mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)
 /// [HostConnectionConfig] using [ConnectionConfig::for_regular_connection_host]
 /// or [ConnectionConfig::for_control_connection_host].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ConnectionConfig {
     pub(crate) local_ip_address: Option<IpAddr>,
     pub(crate) shard_aware_local_port_range: ShardAwarePortRange,
@@ -384,6 +394,7 @@ impl ConnectionConfig {
     ///
     /// A pool connection feeds the tablet updater. It does not receive server
     /// events, and it does not report the driver configuration.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_regular_connection_host(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -397,6 +408,7 @@ impl ConnectionConfig {
     /// A control connection passes the server events of `event_types` on
     /// through `event_sender`, and it reports the driver configuration if
     /// `driver_config_reporter` is set. It does not feed the tablet updater.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_control_connection_host(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -417,6 +429,7 @@ impl ConnectionConfig {
     /// The arguments are the values that depend on the kind of the connection.
     /// Only the constructors above call it, so that each kind gets its own
     /// combination of them.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_host_connection_config(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -459,6 +472,7 @@ impl ConnectionConfig {
 ///
 /// Created from [ConnectionConfig] using [ConnectionConfig::to_host_connection_config].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct HostConnectionConfig {
     pub(crate) local_ip_address: Option<IpAddr>,
     pub(crate) shard_aware_local_port_range: ShardAwarePortRange,
@@ -558,6 +572,7 @@ impl Default for ConnectionConfig {
 }
 
 impl HostConnectionConfig {
+    #[cpp_contracts_macros::contract(ensures(result == (self.tls_config.tag == 1)))]
     fn is_tls(&self) -> bool {
         self.tls_config.is_some()
     }
@@ -590,6 +605,7 @@ impl Connection {
     // Returns new connection and ErrorReceiver which can be used to wait for a fatal error
     /// Opens a connection and makes it ready to send/receive CQL frames on it,
     /// but does not yet send any frames (no OPTIONS/STARTUP handshake nor REGISTER requests).
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn new(
         connect_address: SocketAddr,
         source_port: Option<u16>,
@@ -643,6 +659,7 @@ impl Connection {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn new_with_transport(
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         connect_address: SocketAddr,
@@ -683,6 +700,7 @@ impl Connection {
         Ok((connection, error_receiver))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn startup(
         &self,
         options: HashMap<Cow<'_, str>, Cow<'_, str>>,
@@ -735,6 +753,7 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn get_options(&self) -> Result<response::Supported, ConnectionSetupRequestError> {
         let err = |kind: ConnectionSetupRequestErrorKind| {
             ConnectionSetupRequestError::new(CqlRequestKind::Options, kind)
@@ -784,6 +803,7 @@ impl Connection {
     ///
     /// Extracted in order to avoid needless allocations upon [PreparedStatement] construction
     /// in cases when the [PreparedStatement] is not used anyway.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn prepare_raw<'statement>(
         &self,
         statement: &'statement Statement,
@@ -821,6 +841,7 @@ impl Connection {
     }
 
     /// Prepares the given statement and returns [PreparedStatement].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn prepare(
         &self,
         statement: &Statement,
@@ -831,6 +852,7 @@ impl Connection {
         Ok(prepared_statement)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn reprepare(
         &self,
         query: impl Into<Statement>,
@@ -895,6 +917,7 @@ impl Connection {
     // to observe a lost connection. Keep the router failure subscribed
     // through the final callback, and return the receiver to the caller
     // on success. Dropping the losing future cancels its pending work.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn authenticate_while_live(
         &mut self,
         authenticate: &Authenticate,
@@ -912,6 +935,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn perform_authenticate(
         &mut self,
         authenticate: &Authenticate,
@@ -969,6 +993,7 @@ impl Connection {
 
     // Neither the free-form reason nor additional fields of unexpected DB
     // errors are safe to include in a diagnostic after sending credentials.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn redacted_setup_error(&self, error: DbError) -> ConnectionSetupRequestErrorKind {
         let error = match error {
             DbError::AuthenticationError
@@ -983,6 +1008,7 @@ impl Connection {
 
     // AUTH_RESPONSE and the subsequent REGISTER can receive echoed
     // credentials even in warning extensions or on unexpected opcodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn send_sensitive_request(
         &self,
         request: &impl SerializableRequest,
@@ -999,6 +1025,7 @@ impl Connection {
         )?)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn authenticate_response(
         &self,
         response: Option<Vec<u8>>,
@@ -1056,6 +1083,7 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn query_unpaged(
         &self,
         statement: &Statement,
@@ -1070,6 +1098,7 @@ impl Connection {
             })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn query_raw_unpaged(
         &self,
         statement: &Statement,
@@ -1087,6 +1116,7 @@ impl Connection {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn query_raw_with_consistency(
         &self,
         statement: &Statement,
@@ -1123,6 +1153,7 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_result_metadata_new_id(
         prepared_statement: &PreparedStatement,
         query_response: &QueryResponse,
@@ -1156,6 +1187,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn calculate_cached_metadata_params<'statement>(
         &self,
         statement: &'statement PreparedStatement,
@@ -1228,6 +1260,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn execute_raw_with_consistency(
         &self,
         args: &ExecuteArgs<'_>,
@@ -1359,6 +1392,7 @@ impl Connection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn execute_iter(
         self: Arc<Self>,
         prepared_statement: PreparedStatement,
@@ -1380,6 +1414,7 @@ impl Connection {
         .map_err(NextRowError::NextPageError)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn batch_with_consistency(
         &self,
         init_batch: &Batch,
@@ -1518,6 +1553,7 @@ impl Connection {
 
     /// Returns the unprepared statements of the batch that have values, which
     /// have to be prepared before sending the batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_statements_to_prepare(batch: &Batch, values: impl BatchValues) -> HashSet<&str> {
         let mut to_prepare = HashSet::<&str>::new();
         let mut values_iter = values.batch_values_iter();
@@ -1533,6 +1569,7 @@ impl Connection {
         to_prepare
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn prepare_batch(
         &self,
         init_batch: &Batch,
@@ -1562,6 +1599,7 @@ impl Connection {
         Ok(batch)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) async fn use_keyspace(
         &self,
         keyspace_name: &VerifiedKeyspaceName,
@@ -1589,6 +1627,7 @@ impl Connection {
         Self::verify_use_keyspace_result(keyspace_name, query_response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn verify_use_keyspace_result(
         keyspace_name: &VerifiedKeyspaceName,
         query_response: QueryResponse,
@@ -1619,6 +1658,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn register(
         &self,
         event_types_to_register_for: Vec<EventType>,
@@ -1661,6 +1701,7 @@ impl Connection {
     // PREPARE, including implicit preparation and recovery, may run in
     // parallel with other PREPAREs. A driver-issued USE needs exclusive
     // access until the peer has finished changing this connection's default.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn send_keyspace_request(
         &self,
         request: &impl SerializableRequest,
@@ -1696,6 +1737,7 @@ impl Connection {
         Ok(self.parse_task_response(response.await?, None)?)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn send_request(
         &self,
         request: &impl SerializableRequest,
@@ -1708,6 +1750,7 @@ impl Connection {
         self.parse_task_response(task_response, cached_metadata)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_request(
         &self,
         request: &impl SerializableRequest,
@@ -1722,6 +1765,7 @@ impl Connection {
         SerializedRequest::make(request, compression, tracing)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_task_response(
         &self,
         task_response: TaskResponse,
@@ -1737,6 +1781,7 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_response(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -1746,6 +1791,7 @@ impl Connection {
         Self::decode_response(task_response, compression, features, cached_metadata, true)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn decode_response(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -1783,6 +1829,7 @@ impl Connection {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn run_router(
         config: HostConnectionConfig,
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -1791,6 +1838,7 @@ impl Connection {
         router_handle: Arc<RouterHandle>,
         node_address: SocketAddr,
     ) -> Result<TaskHandle, std::io::Error> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         async fn spawn_router_and_get_handle(
             config: HostConnectionConfig,
             stream: impl AsyncRead + AsyncWrite + Send + 'static,
@@ -1862,6 +1910,7 @@ impl Connection {
         .await)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn router(
         config: RouterConfig,
         stream: impl AsyncRead + AsyncWrite + Send,
@@ -1915,6 +1964,7 @@ impl Connection {
         let _ = error_sender.send(error.into());
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn reader(
         mut read_half: impl AsyncRead + Unpin,
         streams: &StreamSlots,
@@ -1968,6 +2018,7 @@ impl Connection {
     // Bound the work before a flush even when every try_recv succeeds.
     const WRITE_BATCH_LIMIT: usize = 64;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn writer(
         mut write_half: impl AsyncWrite + Unpin,
         request_receiver: &mut mpsc::Receiver<SerializedRequest>,
@@ -2028,6 +2079,7 @@ impl Connection {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn orphaner(
         streams: &StreamSlots,
         orphan_lifetime: Option<Duration>,
@@ -2047,6 +2099,7 @@ impl Connection {
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
         let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
         loop {
@@ -2062,12 +2115,14 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn keepaliver(
         router_handle: Arc<RouterHandle>,
         keepalive_interval: Option<Duration>,
         keepalive_timeout: Option<Duration>,
         node_address: SocketAddr, // This address is only used to enrich the log messages
     ) -> Result<(), BrokenConnectionError> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         async fn issue_keepalive_query(
             router_handle: &RouterHandle,
         ) -> Result<(), BrokenConnectionError> {
@@ -2144,6 +2199,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn handle_event(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -2190,10 +2246,17 @@ impl Connection {
             .map_err(|_| CqlEventHandlingError::SendError)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_shard_info(&self) -> &Option<ShardInfo> {
         &self.features.shard_info
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.features.shard_aware_port.tag
+                && (result.tag == 0 || result.Some == self.features.shard_aware_port.Some)
+        )
+    )]
     pub(crate) fn get_shard_aware_port(&self) -> Option<u16> {
         self.features.shard_aware_port
     }
@@ -2202,14 +2265,17 @@ impl Connection {
     ///
     /// `None` if the node did not report one (Cassandra, ScyllaDB without host ID
     /// discovery) or reported a malformed value.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_host_id(&self) -> Option<Uuid> {
         self.features.host_id
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn set_features(&mut self, features: ConnectionFeatures) {
         self.features = features;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_to_scylladb(&self) -> bool {
         let features = &self.features;
         let proto_features = &features.protocol_features;
@@ -2222,15 +2288,18 @@ impl Connection {
             || proto_features.scylla_metadata_id_supported
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablets_v2_supported(&self) -> bool {
         self.features.protocol_features.tablets_v2_supported
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_connect_address(&self) -> SocketAddr {
         self.connect_address
     }
 
     /// The background tasks of the session that opened this connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn background_tasks(&self) -> &BackgroundTasks {
         &self.config.background_tasks
     }
@@ -2251,11 +2320,13 @@ impl Connection {
     /// This is a no-op if keepalives are disabled for this connection
     /// (`keepalive_interval == None`), because then there is no keepaliver task to
     /// consume the notification.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_keepalive(&self) {
         self.router_handle.keepalive_hint.notify_one();
     }
 
     /// The first error published by the router or its drop guard.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn closed_error(&self) -> Option<ConnectionError> {
         self.router_handle
             .streams
@@ -2268,6 +2339,7 @@ impl Connection {
     ///
     /// Takes the response and gives it back, so that the caller can box this
     /// future together with the response.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn update_tablets_from_response(
         &self,
         table: &Arc<TableSpec<'static>>,
@@ -2302,6 +2374,7 @@ impl Connection {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn maybe_translated_addr(
     endpoint: &UntranslatedEndpoint,
     address_translator: Option<&dyn AddressTranslator>,
@@ -2361,6 +2434,7 @@ async fn maybe_translated_addr(
 /// - registers for all event types using REGISTER request (if this is control connection).
 ///
 /// At the beginning, translates node's address, if it is subject to address translation.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn open_connection(
     endpoint: &UntranslatedEndpoint,
     source_port: Option<u16>,
@@ -2530,6 +2604,7 @@ pub(crate) async fn open_connection(
 // The router can publish failure during the last callback poll, after
 // select polled the receiver. Check the first failure immediately before
 // handoff. Later failures still travel through the returned receiver.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn finish_setup(
     connection: Connection,
     error_receiver: ErrorReceiver,
@@ -2540,6 +2615,7 @@ fn finish_setup(
     Ok((connection, error_receiver))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(super) async fn open_connection_to_shard_aware_port(
     endpoint: &UntranslatedEndpoint,
     shard: Shard,
@@ -2563,6 +2639,7 @@ pub(super) async fn open_connection_to_shard_aware_port(
     Err(ConnectionError::NoSourcePortForShard(shard))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn connect_with_source_ip_and_port(
     connect_address: SocketAddr,
     source_ip: Option<IpAddr>,
@@ -2597,6 +2674,7 @@ async fn connect_with_source_ip_and_port(
 /// Uses Tokio's built-in `TcpSocket` methods where possible. TCP keepalive
 /// and `SO_LINGER` are configured via `socket2` since Tokio does not expose a
 /// keepalive API on `TcpSocket`, and `TcpSocket::set_linger` is deprecated.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn apply_socket_options(
     socket: &TcpSocket,
     options: &TcpSocketOptions,
@@ -2626,6 +2704,7 @@ fn apply_socket_options(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_tcp_keepalive(sf: &SockRef<'_>, tcp_keepalive_interval: Duration) -> std::io::Result<()> {
     // It may be surprising why we call `with_time()` with `tcp_keepalive_interval`
     // and `with_interval() with some other value. This is due to inconsistent naming:
@@ -2676,12 +2755,14 @@ fn setup_tcp_keepalive(sf: &SockRef<'_>, tcp_keepalive_interval: Duration) -> st
 
 /// This type can only hold a valid keyspace name
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct VerifiedKeyspaceName {
     name: Arc<String>,
     pub(crate) is_case_sensitive: bool,
 }
 
 impl VerifiedKeyspaceName {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         keyspace_name: String,
         case_sensitive: bool,
@@ -2694,6 +2775,7 @@ impl VerifiedKeyspaceName {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn as_str(&self) -> &str {
         self.name.as_str()
     }
@@ -2704,6 +2786,7 @@ impl VerifiedKeyspaceName {
     // Despite that cassandra accepts underscore as first character so we do too
     // https://github.com/scylladb/scylla/blob/62551b3bd382c7c47371eb3fc38173bd0cfed44d/test/cql-pytest/test_keyspace.py#L58
     // https://github.com/scylladb/scylla/blob/718976e794790253c4b24e2c78208e11f24e7502/cql3/statements/create_keyspace_statement.cc#L75
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn verify_keyspace_name_is_valid(keyspace_name: &str) -> Result<(), BadKeyspaceName> {
         if keyspace_name.is_empty() {
             return Err(BadKeyspaceName::Empty);

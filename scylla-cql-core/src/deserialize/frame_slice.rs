@@ -43,6 +43,7 @@ use crate::frame::types;
 //      - why not a &'frame Bytes only? Because we want to somehow represent subslices, and subslicing
 //        &'frame Bytes return Bytes, not &'frame Bytes.
 #[derive(Clone, Copy, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct FrameSlice<'frame> {
     // The actual subslice represented by this FrameSlice.
     frame_subslice: &'frame [u8],
@@ -61,6 +62,7 @@ impl<'frame> FrameSlice<'frame> {
     /// This method is exposed to allow writing deserialization tests
     /// for custom types.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(frame: &'frame Bytes) -> Self {
         Self {
             frame_subslice: frame,
@@ -70,6 +72,7 @@ impl<'frame> FrameSlice<'frame> {
 
     /// Creates an empty FrameSlice.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_empty() -> Self {
         Self {
             frame_subslice: &EMPTY_BYTES,
@@ -88,6 +91,7 @@ impl<'frame> FrameSlice<'frame> {
     /// a deficient slice, a special treatment is added there that copies
     /// the slice into a new-allocation-based Bytes.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_borrowed(frame_subslice: &'frame [u8]) -> Self {
         Self {
             frame_subslice,
@@ -97,18 +101,21 @@ impl<'frame> FrameSlice<'frame> {
 
     /// Returns `true` if the slice has length of 0.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.frame_subslice.is_empty()
     }
 
     /// Returns the subslice.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_slice(&self) -> &'frame [u8] {
         self.frame_subslice
     }
 
     /// Returns a mutable reference to the subslice.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_slice_mut(&mut self) -> &mut &'frame [u8] {
         &mut self.frame_subslice
     }
@@ -120,6 +127,7 @@ impl<'frame> FrameSlice<'frame> {
     /// points only to the subslice represented by the FrameSlice object,
     /// see [FrameSlice::to_bytes].
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_original_frame_bytes(&self) -> &'frame Bytes {
         self.original_frame
     }
@@ -130,6 +138,7 @@ impl<'frame> FrameSlice<'frame> {
     // Check triggers because `self` is `Copy`, so `to_` should take it by value.
     // TODO(2.0): Take self by value.
     #[expect(clippy::wrong_self_convention)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn to_bytes(&self) -> Bytes {
         if self.original_frame.is_empty() {
             // For the borrowed, deficient version of FrameSlice - the one created with
@@ -150,6 +159,7 @@ impl<'frame> FrameSlice<'frame> {
     /// Panics if `mid` is greater than the slice's length, as
     /// [`slice::split_at`] does.
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn split_at(self, mid: usize) -> (Self, Self) {
         let (left, right) = self.frame_subslice.split_at(mid);
         (
@@ -172,6 +182,7 @@ impl<'frame> FrameSlice<'frame> {
     ///
     /// Panics if `chunk_size` is 0.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn chunks_exact(
         self,
         chunk_size: usize,
@@ -190,6 +201,7 @@ impl<'frame> FrameSlice<'frame> {
     ///
     /// If the operation fails then the slice remains unchanged.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_cql_bytes(
         &mut self,
     ) -> Result<Option<FrameSlice<'frame>>, LowLevelDeserializationError> {
@@ -215,6 +227,7 @@ impl<'frame> FrameSlice<'frame> {
     /// (non-null) slice. If the slice does not contain enough data, returns `Err`
     /// and leaves the slice unchanged.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_exact_bytes(
         &mut self,
         count: usize,
@@ -243,6 +256,7 @@ impl<'frame> FrameSlice<'frame> {
         note = "An empty slice is reported as null, which hides empty values and truncated data. Use `read_exact_bytes` instead."
     )]
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_n_bytes(
         &mut self,
         count: usize,
@@ -260,10 +274,12 @@ impl<'frame> FrameSlice<'frame> {
 // Sometimes users might be interested in operating on Option<FrameSlice<'_>> directly.
 // Implementing DeserializeValue for it allows us to simplify our interface.
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Option<FrameSlice<'frame>> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(_typ: &ColumnType) -> Result<(), TypeCheckError> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         _typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,

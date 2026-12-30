@@ -84,6 +84,7 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 #[derive(Error, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum TabletParsingError {
     #[error(transparent)]
     Deserialization(#[from] DeserializationError),
@@ -98,11 +99,13 @@ pub(crate) enum TabletParsingError {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct RawTabletReplicas {
     replicas: Vec<(Uuid, Shard)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct RawTablet {
     /// First token belonging to the tablet, inclusive
     first_token: Token,
@@ -192,11 +195,13 @@ const CUSTOM_PAYLOAD_TABLETS_V2_KEY: &str = "tablets-routing-v2";
 /// whenever the sampled nibble disagrees with its own version. See
 /// [`block_for`](TabletVersion::block_for).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TabletVersion([u8; 8]);
 
 impl TabletVersion {
     /// Builds a version from the signed `bigint` the server sends in a TABLETS_ROUTING_V2
     /// payload. Only the bit pattern matters.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn from_server_value(raw: i64) -> Self {
         Self(raw.to_be_bytes())
     }
@@ -206,6 +211,7 @@ impl TabletVersion {
     ///
     /// The index of the block is randomized so that, over successive requests,
     /// the driver eventually probes every nibble and detects any version change.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn choose_block(self) -> u8 {
         let index: u8 = rand::rng().random::<u8>() & 0x0F; // 0..=15
         // Bytes are big-endian, so nibble `index` (counted from the least significant one)
@@ -223,6 +229,7 @@ impl TabletVersion {
     /// Returns a random tablet-version block byte, used when no tablet version
     /// is cached for the target token. A random block maximizes the chance of
     /// a mismatch, which prompts the server to return fresh routing information.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn random_block() -> u8 {
         rand::rng().random::<u8>()
     }
@@ -231,6 +238,7 @@ impl TabletVersion {
     /// TABLETS_ROUTING_V2 connection: the cached version's block when known (see
     /// [`choose_block`](TabletVersion::choose_block)), or a random probe byte on a cache miss
     /// (see [`random_block`](TabletVersion::random_block)).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn block_for(version: Option<Self>) -> u8 {
         match version {
             Some(version) => version.choose_block(),
@@ -240,6 +248,7 @@ impl TabletVersion {
 }
 
 impl RawTablet {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn from_custom_payload(
         payload: &HashMap<String, Bytes>,
     ) -> Option<Result<RawTablet, TabletParsingError>> {
@@ -254,6 +263,7 @@ impl RawTablet {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_v1(payload: &Bytes) -> Result<RawTablet, TabletParsingError> {
         <RawTabletPayloadV1 as DeserializeValue<'_, '_>>::type_check(
             RAW_TABLETS_V1_CQL_TYPE.deref(),
@@ -266,6 +276,7 @@ impl RawTablet {
         Self::build(first_token, last_token, replicas, None)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_v2(payload: &Bytes) -> Result<RawTablet, TabletParsingError> {
         <RawTabletPayloadV2 as DeserializeValue<'_, '_>>::type_check(
             RAW_TABLETS_V2_CQL_TYPE.deref(),
@@ -283,6 +294,7 @@ impl RawTablet {
         )
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn build(
         first_token: i64,
         last_token: i64,
@@ -322,6 +334,7 @@ impl RawTablet {
 
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(test, derive(Eq))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct TabletReplicas {
     /// The replicas in payload order. A datacenter-scoped query is answered
     /// with a mask of positions in this list (see `dc_masks` and
@@ -352,6 +365,7 @@ impl TabletReplicas {
     /// `Node` objects.
     /// In case of failure this function returns Self, but with the problematic nodes skipped,
     /// and a list of skipped uuids - so that the caller can e.g. do some logging.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn from_raw_replicas(
         raw_replicas: &RawTabletReplicas,
         replica_translator: impl Fn(Uuid) -> Option<Arc<Node>>,
@@ -376,12 +390,14 @@ impl TabletReplicas {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(all: Arc<[(Arc<Node>, Shard)]>) -> Self {
         let dc_masks = Self::index(&all);
         Self { all, dc_masks }
     }
 
     /// Builds the `dc_masks` of `all`.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn index(all: &[(Arc<Node>, Shard)]) -> SmallVec<[u64; 3]> {
         let words = Self::mask_words(all.len());
         let mut dc_masks: SmallVec<[u64; 3]> = SmallVec::new();
@@ -409,11 +425,13 @@ impl TabletReplicas {
     ///
     /// At least one, so that an empty list still has a well-defined (and
     /// non-zero) stride for `chunks_exact`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mask_words(len: usize) -> usize {
         len.div_ceil(u64::BITS as usize).max(1)
     }
 
     /// The datacenter a mask of `dc_masks` stands for: that of its first replica.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn datacenter_of_mask<'a>(all: &'a [(Arc<Node>, Shard)], mask: &[u64]) -> Option<&'a str> {
         // Spelled out rather than `MaskBits::new(mask).next()`: this runs for
         // every datacenter of the tablet on every datacenter-scoped lookup.
@@ -427,6 +445,7 @@ impl TabletReplicas {
     // A plain stepping loop instead of `chunks_exact`, which divides by the
     // chunk size up front; measurably cheaper on this hot path.
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn dc_mask(&self, dc: &str) -> &[u64] {
         let words = Self::mask_words(self.all.len());
         let masks: &[u64] = &self.dc_masks;
@@ -475,6 +494,7 @@ impl PartialEq for TabletReplicas {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct Tablet {
     /// First token belonging to the tablet, inclusive
     first_token: Token,
@@ -496,6 +516,7 @@ impl Tablet {
     /// The replica leading this tablet's Raft group, if it is known.
     ///
     /// Precondition: the tablet is strongly-consistent.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn known_leader(&self) -> Option<(&Arc<Node>, Shard)> {
         let leader = self.replicas.all.first()?;
 
@@ -513,6 +534,7 @@ impl Tablet {
         Some((&leader.0, leader.1))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn from_raw_tablet(
         raw_tablet: RawTablet,
         replica_translator: impl Fn(Uuid) -> Option<Arc<Node>>,
@@ -540,6 +562,7 @@ impl Tablet {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn range(&self) -> (Token, Token) {
         (self.first_token, self.last_token)
     }
@@ -551,6 +574,7 @@ impl Tablet {
     /// Comparing host ids is exact because a state's tablets only ever hold the
     /// `Node` objects of its `known_nodes` (maintenance replaces recreated ones),
     /// which is also what `raw` would resolve to.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_same_as(&self, raw: &RawTablet) -> bool {
         self.first_token == raw.first_token
             && self.last_token == raw.last_token
@@ -570,6 +594,7 @@ impl Tablet {
     // Returns `Ok(())` if after the operation Tablet replicas are fully resolved.
     // Return `Err(replicas)` if some replicas failed to resolve. `replicas` is a
     // list of Uuids that failed to resolve.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn re_resolve_replicas(
         &mut self,
         replica_translator: impl Fn(Uuid) -> Option<Arc<Node>>,
@@ -589,6 +614,7 @@ impl Tablet {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_stale_nodes(&mut self, recreated_nodes: &HashMap<Uuid, Arc<Node>>) {
         // The replica list is shared with the previous `ClusterState`, so it is
         // only copied (by `make_mut`) if there is something to replace in it.
@@ -634,6 +660,7 @@ pub(crate) type MaskedReplicas<'a> = (&'a [(Arc<Node>, Shard)], &'a [u64]);
 ///
 /// `len()` is exact and costs one bit count per word of the mask.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct MaskBits<'a> {
     /// The bits of the current word not yielded yet.
     word: u64,
@@ -644,6 +671,7 @@ pub(crate) struct MaskBits<'a> {
 }
 
 impl<'a> MaskBits<'a> {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn new(mask: &'a [u64]) -> Self {
         let (word, rest) = mask
             .split_first()
@@ -656,6 +684,7 @@ impl<'a> MaskBits<'a> {
     }
 
     /// Moves to the next word; `false` if there is none (the iterator is then exhausted).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn advance_word(&mut self) -> bool {
         let Some((word, rest)) = self.rest.split_first() else {
             return false;
@@ -675,6 +704,7 @@ impl Iterator for MaskBits<'_> {
     // bit each time), so an override could only skip whole words. A mask has
     // more than one word only when a tablet has more than 64 replicas.
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn next(&mut self) -> Option<usize> {
         while self.word == 0 {
             if !self.advance_word() {
@@ -686,6 +716,7 @@ impl Iterator for MaskBits<'_> {
         Some(pos)
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         let ones = |word: &u64| word.count_ones() as usize;
         let n = ones(&self.word) + self.rest.iter().map(ones).sum::<usize>();
@@ -705,6 +736,7 @@ impl ExactSizeIterator for MaskBits<'_> {}
 /// Adding new Tablet will first remove all tablets that overlap with the new tablet.
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TableTablets {
     tablet_list: Vec<Tablet>,
     /// In order to make typical tablet maintance faster
@@ -716,6 +748,7 @@ pub(crate) struct TableTablets {
 }
 
 impl TableTablets {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         Self {
             tablet_list: Default::default(),
@@ -723,6 +756,7 @@ impl TableTablets {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn tablet_for_token(&self, token: Token) -> Option<&Tablet> {
         let idx = self
             .tablet_list
@@ -731,6 +765,7 @@ impl TableTablets {
         tablet.filter(|t| t.first_token <= token)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn replicas_for_token(&self, token: Token) -> Option<&[(Arc<Node>, Shard)]> {
         self.tablet_for_token(token)
             .map(|tablet| &*tablet.replicas.all)
@@ -738,6 +773,7 @@ impl TableTablets {
 
     /// The replicas of the tablet owning `token` together with the mask of
     /// those of them that are in datacenter `dc`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn dc_replicas_for_token(
         &self,
         token: Token,
@@ -751,6 +787,7 @@ impl TableTablets {
     ///
     /// `None` means either no tablet is cached for the token, or the cached tablet was
     /// learned via TABLETS_ROUTING_V1 (which carries no version).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablet_version_for_token(&self, token: Token) -> Option<TabletVersion> {
         self.tablet_for_token(token)
             .and_then(|tablet| tablet.tablet_version)
@@ -759,12 +796,14 @@ impl TableTablets {
     /// Returns the replica leading the Raft group of the tablet owning `token`, if it is known.
     ///
     /// The caller must ensure the tablet is strongly-consistent.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn leader_for_token(&self, token: Token) -> Option<(&Arc<Node>, Shard)> {
         self.tablet_for_token(token)?.known_leader()
     }
 
     /// Whether the tablet `raw` describes is already present exactly so (see
     /// [`Tablet::is_same_as`]), so that adding it would change nothing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn contains(&self, raw: &RawTablet) -> bool {
         self.tablet_for_token(raw.first_token)
             .is_some_and(|present| present.is_same_as(raw))
@@ -775,6 +814,7 @@ impl TableTablets {
     /// - adds `tablet` to `self`
     ///
     /// This preserves the invariant that all tablets in `self` are non-overlapping.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn add_tablet(&mut self, tablet: Tablet) {
         if tablet.failed.is_some() {
             self.has_unknown_replicas = true;
@@ -796,6 +836,7 @@ impl TableTablets {
         self.tablet_list.insert(left_idx, tablet);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn perform_maintenance(
         &mut self,
         table_spec: &TableSpec<'_>,
@@ -849,11 +890,13 @@ impl TableTablets {
 /// Needed to query hashbrown::HashMap<Arc<TableSpec<'static>>, Arc<TableTablets>>
 /// with `TableSpec` of any lifetime.
 #[derive(Hash)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct TableSpecQueryKey<'a> {
     table_spec: &'a TableSpec<'a>,
 }
 
 impl<'key, 'query> hashbrown::Equivalent<Arc<TableSpec<'key>>> for TableSpecQueryKey<'query> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn equivalent(&self, key: &Arc<TableSpec<'key>>) -> bool {
         self.table_spec == &**key
     }
@@ -861,6 +904,7 @@ impl<'key, 'query> hashbrown::Equivalent<Arc<TableSpec<'key>>> for TableSpecQuer
 
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TabletsInfo {
     // We use hashbrown hashmap instead of std hashmap because with
     // std one it is not possible to query map with key `Arc<TableSpec<'static>>`
@@ -881,6 +925,7 @@ pub(crate) struct TabletsInfo {
 }
 
 impl TabletsInfo {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         Self {
             tablets: hashbrown::HashMap::new(),
@@ -888,6 +933,7 @@ impl TabletsInfo {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablets_for_table<'a, 'b>(
         &'a self,
         table_spec: &'b TableSpec<'b>,
@@ -899,11 +945,13 @@ impl TabletsInfo {
     /// Whether the tablet `raw` describes is already present for `table_spec`
     /// exactly so, so that adding it would change nothing. See
     /// [`TableTablets::contains`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn contains(&self, table_spec: &TableSpec<'_>, raw: &RawTablet) -> bool {
         self.tablets_for_table(table_spec)
             .is_some_and(|tablets| tablets.contains(raw))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn add_tablet(&mut self, table_spec: Arc<TableSpec<'static>>, tablet: Tablet) {
         if tablet.failed.is_some() {
             self.has_unknown_replicas = true;
@@ -977,6 +1025,7 @@ impl TabletsInfo {
     /// * Removing the keyspace and recreating it immediately without tablets. This seems so absurd
     ///   that we most likely don't need to worry about it, but I'm putting it here as a potential problem
     ///   for completeness.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn perform_maintenance(
         &mut self,
         keyspaces: &KeyspaceMap,

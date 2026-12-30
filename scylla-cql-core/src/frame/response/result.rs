@@ -11,6 +11,7 @@ use crate::utils::safe_format::IteratorSafeFormatExt;
 ///
 /// For a given cluster, [TableSpec] uniquely identifies a table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TableSpec<'a> {
     ks_name: Cow<'a, str>,
     table_name: Cow<'a, str>,
@@ -18,6 +19,7 @@ pub struct TableSpec<'a> {
 
 impl<'a> TableSpec<'a> {
     /// Creates a new borrowed [TableSpec] with the given keyspace and table names.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn borrowed(ks: &'a str, table: &'a str) -> Self {
         Self {
             ks_name: Cow::Borrowed(ks),
@@ -26,11 +28,13 @@ impl<'a> TableSpec<'a> {
     }
 
     /// Retrieves the keyspace name.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ks_name(&'a self) -> &'a str {
         self.ks_name.as_ref()
     }
 
     /// Retrieves the table name.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn table_name(&'a self) -> &'a str {
         self.table_name.as_ref()
     }
@@ -38,6 +42,7 @@ impl<'a> TableSpec<'a> {
     /// Converts the [TableSpec] to an owned version, where all references are replaced with owned values.
     ///
     /// Does not allocate if the [TableSpec] is already owned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_owned(self) -> TableSpec<'static> {
         TableSpec::owned(self.ks_name.into_owned(), self.table_name.into_owned())
     }
@@ -45,6 +50,7 @@ impl<'a> TableSpec<'a> {
     /// Converts the [TableSpec] to an owned version, where all references are replaced with owned values.
     ///
     /// Allocates a new [TableSpec] even if the original is already owned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn to_owned(&self) -> TableSpec<'static> {
         TableSpec::owned(self.ks_name().to_owned(), self.table_name().to_owned())
     }
@@ -52,6 +58,7 @@ impl<'a> TableSpec<'a> {
 
 impl TableSpec<'static> {
     /// Creates a new owned [TableSpec] with the given keyspace and table names.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn owned(ks_name: String, table_name: String) -> Self {
         Self {
             ks_name: Cow::Owned(ks_name),
@@ -71,6 +78,7 @@ impl TableSpec<'static> {
 /// corresponding to given marker / result type is frozen).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ColumnType<'frame> {
     /// Types that are "simple" (non-recursive).
     Native(NativeType),
@@ -117,6 +125,7 @@ pub enum ColumnType<'frame> {
 /// A [ColumnType] variants that are "simple" (non-recursive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NativeType {
     /// ASCII-only string.
     Ascii,
@@ -166,6 +175,27 @@ impl NativeType {
     /// it is needed as the variable size types (`None`) are de/serialized
     /// differently than the fixed size types (`Some(size)`). Note that
     /// many fixed size types are treated as variable size by Cassandra.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            if self.tag == 1 {
+                result.tag == 1 && result.Some == 1
+            } else {
+                if self.tag == 8 || self.tag == 9 {
+                    result.tag == 1 && result.Some == 4
+                } else {
+                    if self.tag == 6 || self.tag == 10 || self.tag == 12 {
+                        result.tag == 1 && result.Some == 8
+                    } else {
+                        if self.tag == 17 || self.tag == 18 {
+                            result.tag == 1 && result.Some == 16
+                        } else {
+                            result.tag == 0
+                        }
+                    }
+                }
+            }
+        )
+    )]
     pub fn type_size_for_vector(&self) -> Option<usize> {
         match self {
             NativeType::Ascii => None,
@@ -194,6 +224,7 @@ impl NativeType {
 
 /// Formats the type in CQL syntax, e.g. `bigint`.
 impl std::fmt::Display for NativeType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
             NativeType::Ascii => "ascii",
@@ -227,6 +258,7 @@ impl std::fmt::Display for NativeType {
 /// Tuple and vector are not collections because they have predefined size.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CollectionType<'frame> {
     /// A list of CQL values of the same types.
     List(Box<ColumnType<'frame>>),
@@ -240,6 +272,7 @@ pub enum CollectionType<'frame> {
 /// Definition of a user-defined type (UDT).
 /// UDT is composed of fields, each with a name and an optional value of its own type.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct UserDefinedType<'frame> {
     /// Name of the user-defined type.
     pub name: Cow<'frame, str>,
@@ -254,6 +287,7 @@ impl ColumnType<'_> {
     /// references are replaced with owned values.
     ///
     /// Unfortunately, this allocates even if the type is already owned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_owned(self) -> ColumnType<'static> {
         match self {
             ColumnType::Native(b) => ColumnType::Native(b),
@@ -295,6 +329,7 @@ impl ColumnType<'_> {
     }
 
     /// Returns the size of the type in bytes, as it is seen by the vector type if it is treated as fixed size.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn type_size_for_vector(&self) -> Option<usize> {
         match self {
             ColumnType::Native(n) => n.type_size_for_vector(),
@@ -313,6 +348,7 @@ impl ColumnType<'_> {
     ///
     /// Unlike [`type_size_for_vector`](Self::type_size_for_vector), this counts all
     /// fixed-size native types.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn size_hint(&self) -> usize {
         match self {
             ColumnType::Native(native) => match native {
@@ -345,6 +381,7 @@ impl ColumnType<'_> {
     }
 
     /// Returns the size hint of a tuple or UDT value with fields of the given types.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn fields_size_hint<'a>(field_types: impl Iterator<Item = &'a Self>) -> usize
     where
         Self: 'a,
@@ -363,6 +400,7 @@ impl ColumnType<'_> {
     /// Scylla: date, time, smallint and tinyint. We will only check against
     /// Scylla's set of types supported for empty values as it's smaller;
     /// with Cassandra, some rejects will just have to be rejected on the db side.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn supports_special_empty_value(&self) -> bool {
         #[expect(clippy::match_like_matches_macro)]
         match self {
@@ -383,6 +421,7 @@ impl ColumnType<'_> {
 /// a tuple with `frozen<>`, so it is printed as `frozen<tuple<...>>`
 /// even though [ColumnType::Tuple] carries no `frozen` flag.
 impl std::fmt::Display for ColumnType<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ColumnType::Native(typ) => std::fmt::Display::fmt(typ, f),
@@ -406,6 +445,7 @@ impl std::fmt::Display for ColumnType<'_> {
 
 /// Formats the type in CQL syntax, e.g. `map<text, int>`.
 impl std::fmt::Display for CollectionType<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CollectionType::List(typ) => write!(f, "list<{typ}>"),
@@ -420,6 +460,7 @@ impl CollectionType<'_> {
     /// references are replaced with owned values.
     ///
     /// Unfortunately, this allocates even if the type is already owned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn into_owned(self) -> CollectionType<'static> {
         match self {
             CollectionType::List(elem_type) => {
@@ -437,6 +478,7 @@ impl CollectionType<'_> {
 ///
 /// For a given cluster, [ColumnSpec] uniquely identifies a column.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnSpec<'frame> {
     table_spec: TableSpec<'frame>,
     name: Cow<'frame, str>,
@@ -446,6 +488,7 @@ pub struct ColumnSpec<'frame> {
 impl ColumnSpec<'static> {
     /// Creates a new owned [ColumnSpec] with the given name, type, and table specification.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn owned(name: String, typ: ColumnType<'static>, table_spec: TableSpec<'static>) -> Self {
         Self {
             table_spec,
@@ -458,6 +501,7 @@ impl ColumnSpec<'static> {
 impl<'frame> ColumnSpec<'frame> {
     /// Creates a new borrowed [ColumnSpec] with the given name, type, and table specification.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn borrowed(
         name: &'frame str,
         typ: ColumnType<'frame>,
@@ -472,23 +516,27 @@ impl<'frame> ColumnSpec<'frame> {
 
     /// Retrieves the table specification associated with this column.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn table_spec(&self) -> &TableSpec<'frame> {
         &self.table_spec
     }
 
     /// Retrieves the name of the column.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Retrieves the type of the column.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn typ(&self) -> &ColumnType<'frame> {
         &self.typ
     }
 
     /// Converts the [ColumnSpec] to an owned version, where all references are replaced with owned values.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_owned(self) -> ColumnSpec<'static> {
         ColumnSpec::owned(
             self.name.into_owned(),
@@ -506,6 +554,7 @@ impl<'frame> ColumnSpec<'frame> {
 /// For example, `PartitionKeyIndex { index: 2, sequence: 1 }` means
 /// that the third bind marker is the second column of the partition key.
 #[derive(Debug, Copy, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PartitionKeyIndex {
     /// Index of the bind marker.
     pub index: u16,
@@ -515,6 +564,7 @@ pub struct PartitionKeyIndex {
 
 /// Metadata of a prepared statement about its bound values.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PreparedMetadata {
     /// Currently just the `GLOBAL_TABLES_SPEC` flag.
     pub flags: i32,

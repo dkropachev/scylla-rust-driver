@@ -9,6 +9,7 @@ use syn::parse_quote;
 use crate::Flavor;
 
 #[derive(FromAttributes)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct Attributes {
     #[darling(rename = "crate")]
@@ -26,6 +27,7 @@ struct Attributes {
 }
 
 impl Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -41,6 +43,7 @@ struct Field {
 }
 
 impl Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn column_name(&self) -> String {
         match &self.attrs.rename {
             Some(name) => name.clone(),
@@ -50,6 +53,7 @@ impl Field {
 }
 
 #[derive(FromAttributes)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the column with this particular name
@@ -80,6 +84,7 @@ struct Context {
     generics: syn::Generics,
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
     let struct_name = input.ident.clone();
@@ -150,6 +155,7 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
 }
 
 impl Context {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn validate(&self, struct_ident: &syn::Ident) -> Result<(), syn::Error> {
         let mut errors = darling::Error::accumulator();
 
@@ -210,7 +216,9 @@ impl Context {
 }
 
 trait Generator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_serialize(&self) -> syn::TraitItemFn;
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_is_empty(&self) -> syn::TraitItemFn;
 }
 
@@ -400,7 +408,7 @@ impl Generator for ColumnSortingGenerator<'_> {
         };
 
         // 3. Implement SerializeRowByName
-        let num_fields = flattened_visited_flag_names.len() + nonflattened_visited_flag_names.len();
+        let num_fields = self.ctx.fields.len();
         let partial_turbofish = partial_ty_generics.as_turbofish();
         let serialize_by_name: syn::ItemImpl = parse_quote! {
             impl #impl_generics #crate_path::SerializeRowByName for #struct_name #ty_generics #where_clause {
@@ -457,6 +465,7 @@ impl Generator for ColumnSortingGenerator<'_> {
 }
 
 /// Replaces `Self` in `tokens` with `self_type`.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn replace_self(
     tokens: proc_macro2::TokenStream,
     self_type: &proc_macro2::TokenStream,

@@ -67,9 +67,11 @@ pub(crate) struct Receiver<T> {
 /// so that no update can ever be observed again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("the receiving end of the channel has been dropped")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct SendError;
 
 /// Creates a capacity-one, merge-on-send channel.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn merge_channel<T>() -> (Sender<T>, Receiver<T>) {
     let shared = Arc::new(Shared {
         slot: Mutex::new(None),
@@ -99,6 +101,7 @@ impl<T> Sender<T> {
     ///
     /// Returns [`SendError`] if the receiver has been dropped. In that case `f`
     /// is not applied at all.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn modify<F>(&mut self, f: F) -> Result<(), SendError>
     where
         F: FnOnce(&mut Option<T>),
@@ -121,6 +124,7 @@ impl<T> Sender<T> {
 }
 
 impl<T> Drop for Sender<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // The flag must be set before notifying, so that a receiver woken by
         // this notification is guaranteed to observe it.
@@ -132,6 +136,7 @@ impl<T> Drop for Sender<T> {
 impl<T> Receiver<T> {
     /// Takes the pending value without waiting.
     #[cfg_attr(not(test), expect(dead_code,))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn try_recv(&mut self) -> Option<T> {
         self.shared.slot.lock().unwrap().take()
     }
@@ -146,6 +151,7 @@ impl<T> Receiver<T> {
     /// it is actually returned, and the `Notified` future is enabled (i.e.
     /// registered in the wait list) before the slot is inspected, so no wakeup
     /// can be lost by dropping the returned future.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn recv(&mut self) -> Option<T> {
         // Borrow the shared state through a local `Arc` reference so that the
         // `Notified` future (which borrows `notify`) does not conflict with the
@@ -176,6 +182,7 @@ impl<T> Receiver<T> {
 }
 
 impl<T> Drop for Receiver<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         self.shared.receiver_dropped.store(true, Ordering::Release);
     }

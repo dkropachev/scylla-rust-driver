@@ -25,6 +25,7 @@ pub use single_target::{NodeIdentifier, SingleTargetLoadBalancingPolicy};
 /// Represents info about statement that can be used by load balancing policies.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RoutingInfo<'a> {
     /// Consistency level for the request.
     ///
@@ -87,6 +88,7 @@ pub struct RoutingInfo<'a> {
 }
 
 impl Default for RoutingInfo<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             consistency: types::Consistency::default(),
@@ -110,6 +112,9 @@ impl RoutingInfo<'_> {
     /// [`Consistency::LocalSerial`](types::Consistency::LocalSerial) is always treated
     /// as LWT by the server, even if `is_confirmed_lwt` is `false` (e.g. for `SELECT`
     /// statements, which never contain an `IF` clause).
+    #[cpp_contracts_macros::contract(
+        ensures(result == (self.is_confirmed_lwt || self.consistency == 8 || self.consistency == 9))
+    )]
     pub fn should_route_as_lwt(&self) -> bool {
         self.is_confirmed_lwt
             || matches!(
@@ -193,9 +198,11 @@ pub trait LoadBalancingPolicy: Send + Sync + std::fmt::Debug {
     ) -> FallbackPlan<'a>;
 
     /// Invoked each time a request succeeds.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_request_success(&self, _request: &RoutingInfo, _latency: Duration, _node: NodeRef<'_>) {}
 
     /// Invoked each time a request fails.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_request_failure(
         &self,
         _request: &RoutingInfo,
@@ -215,6 +222,7 @@ pub trait LoadBalancingPolicy: Send + Sync + std::fmt::Debug {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }

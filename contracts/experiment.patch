@@ -1,17 +1,45 @@
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -437,2 +437,6 @@
+@@ -435,6 +435,10 @@
+ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+ 
  [[package]]
 +name = "cpp-contracts-macros"
 +version = "0.1.0"
 +
 +[[package]]
  name = "criterion"
-@@ -2076,2 +2080,3 @@
+ version = "0.8.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2074,6 +2078,7 @@
+  "bigdecimal",
+  "bytes",
   "chrono",
 + "cpp-contracts-macros",
   "criterion",
-@@ -2155,2 +2160,3 @@
+  "dashmap",
+  "env_logger",
+@@ -2134,6 +2139,7 @@
+ version = "3.0.0"
+ dependencies = [
+  "bytes",
++ "cpp-contracts-macros",
+  "criterion",
+  "itertools 0.15.0",
+  "lz4_flex",
+@@ -2153,6 +2159,7 @@
+  "bigdecimal",
+  "bytes",
   "chrono",
 + "cpp-contracts-macros",
   "num-bigint 0.3.3",
+  "num-bigint 0.4.8",
+  "postcard",
+@@ -2170,6 +2177,7 @@
+ name = "scylla-macros"
+ version = "1.10.0"
+ dependencies = [
++ "cpp-contracts-macros",
+  "darling",
+  "proc-macro2",
+  "quote",

@@ -179,26 +179,33 @@ pub(crate) mod defaults {
     use crate::policies::speculative_execution::SpeculativeExecutionPolicy;
     use std::sync::Arc;
     use std::time::Duration;
+    #[cpp_contracts_macros::contract(ensures(result == 6))]
     pub(crate) fn consistency() -> Consistency {
         Consistency::LocalQuorum
     }
+    #[cpp_contracts_macros::contract(ensures(result.tag == 1 && result.Some == 9))]
     pub(crate) fn serial_consistency() -> Option<SerialConsistency> {
         Some(SerialConsistency::LocalSerial)
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn request_timeout() -> Option<Duration> {
         Some(Duration::from_secs(30))
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn load_balancing_policy() -> Arc<dyn LoadBalancingPolicy> {
         Arc::new(load_balancing::DefaultPolicy::default())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn retry_policy() -> Arc<dyn RetryPolicy> {
         Arc::new(DefaultRetryPolicy::new())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn speculative_execution_policy() -> Option<Arc<dyn SpeculativeExecutionPolicy>> {
         None
     }
 
     impl Default for ExecutionProfileInner {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn default() -> Self {
             Self {
                 request_timeout: request_timeout(),
@@ -229,6 +236,7 @@ pub(crate) mod defaults {
 /// # }
 /// ```
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ExecutionProfileBuilder {
     request_timeout: Option<Option<Duration>>,
     consistency: Option<Consistency>,
@@ -255,6 +263,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.request_timeout = Some(timeout);
         self
@@ -262,6 +271,7 @@ impl ExecutionProfileBuilder {
 
     /// Specify a default consistency to be used for statement executions.
     /// It's possible to override it by explicitly setting a consistency on the chosen query.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn consistency(mut self, consistency: Consistency) -> Self {
         self.consistency = Some(consistency);
         self
@@ -270,6 +280,7 @@ impl ExecutionProfileBuilder {
     /// Specify a default serial consistency to be used for statement executions.
     /// It's possible to override it by explicitly setting a serial consistency
     /// on the chosen statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn serial_consistency(mut self, serial_consistency: Option<SerialConsistency>) -> Self {
         self.serial_consistency = Some(serial_consistency);
         self
@@ -290,6 +301,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn load_balancing_policy(
         mut self,
         load_balancing_policy: Arc<dyn LoadBalancingPolicy>,
@@ -314,6 +326,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn retry_policy(mut self, retry_policy: Arc<dyn RetryPolicy>) -> Self {
         self.retry_policy = Some(retry_policy);
         self
@@ -343,6 +356,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn speculative_execution_policy(
         mut self,
         speculative_execution_policy: Option<Arc<dyn SpeculativeExecutionPolicy>>,
@@ -365,6 +379,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn build(self) -> ExecutionProfile {
         ExecutionProfile(Arc::new(ExecutionProfileInner {
             request_timeout: self
@@ -386,6 +401,7 @@ impl ExecutionProfileBuilder {
 }
 
 impl Default for ExecutionProfileBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         ExecutionProfile::builder()
     }
@@ -398,9 +414,11 @@ impl Default for ExecutionProfileBuilder {
 /// which enables on-fly changing the actual profile associated with all entities (statements/Session)
 /// by the same handle.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ExecutionProfile(pub(crate) Arc<ExecutionProfileInner>);
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ExecutionProfileInner {
     pub(crate) request_timeout: Option<Duration>,
 
@@ -414,6 +432,7 @@ pub(crate) struct ExecutionProfileInner {
 
 impl ExecutionProfileInner {
     /// Creates a builder having all options set to the same as set in this ExecutionProfileInner.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn to_builder(&self) -> ExecutionProfileBuilder {
         ExecutionProfileBuilder {
             request_timeout: Some(self.request_timeout),
@@ -427,11 +446,13 @@ impl ExecutionProfileInner {
 }
 
 impl ExecutionProfile {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_from_inner(inner: ExecutionProfileInner) -> Self {
         Self(Arc::new(inner))
     }
 
     /// Creates a blank builder that can be used to construct new ExecutionProfile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> ExecutionProfileBuilder {
         ExecutionProfileBuilder {
             request_timeout: None,
@@ -444,11 +465,13 @@ impl ExecutionProfile {
     }
 
     /// Creates a builder having all options set to the same as set in this ExecutionProfile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn to_builder(&self) -> ExecutionProfileBuilder {
         self.0.to_builder()
     }
 
     /// Returns a new handle to this ExecutionProfile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_handle(self) -> ExecutionProfileHandle {
         ExecutionProfileHandle(Arc::new((ArcSwap::new(self.0), None)))
     }
@@ -457,36 +480,43 @@ impl ExecutionProfile {
     /// The tag, as its name suggests, is only useful for debugging purposes, while being confused
     /// about which statement/session is assigned which handle. Identifying handles with tags
     /// could then help.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_handle_with_label(self, label: String) -> ExecutionProfileHandle {
         ExecutionProfileHandle(Arc::new((ArcSwap::new(self.0), Some(label))))
     }
 
     /// Gets client timeout associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_request_timeout(&self) -> Option<Duration> {
         self.0.request_timeout
     }
 
     /// Gets consistency associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_consistency(&self) -> Consistency {
         self.0.consistency
     }
 
     /// Gets serial consistency (if set) associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_serial_consistency(&self) -> Option<SerialConsistency> {
         self.0.serial_consistency
     }
 
     /// Gets load balancing policy associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_load_balancing_policy(&self) -> &Arc<dyn LoadBalancingPolicy> {
         &self.0.load_balancing_policy
     }
 
     /// Gets retry policy associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_retry_policy(&self) -> &Arc<dyn RetryPolicy> {
         &self.0.retry_policy
     }
 
     /// Gets speculative execution policy associated with this profile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_speculative_execution_policy(&self) -> Option<&Arc<dyn SpeculativeExecutionPolicy>> {
         self.0.speculative_execution_policy.as_ref()
     }
@@ -504,19 +534,23 @@ impl ExecutionProfile {
 /// The optional String is just for debug purposes. Its purpose is described
 /// in [ExecutionProfile::into_handle_with_label].
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ExecutionProfileHandle(Arc<(ArcSwap<ExecutionProfileInner>, Option<String>)>);
 
 impl ExecutionProfileHandle {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn access(&self) -> Arc<ExecutionProfileInner> {
         self.0.0.load_full()
     }
 
     /// Creates a builder having all options set to the same as set in the ExecutionProfile pointed by this handle.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn pointee_to_builder(&self) -> ExecutionProfileBuilder {
         self.0.0.load().to_builder()
     }
 
     /// Returns execution profile pointed by this handle.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn to_profile(&self) -> ExecutionProfile {
         ExecutionProfile(self.access())
     }
@@ -526,6 +560,7 @@ impl ExecutionProfileHandle {
     /// resolving its settings. A remap changes subsequent loads and leaves
     /// settings already selected for a request or automatic pager intact.
     /// Manual page calls each select their own settings.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn map_to_another_profile(&mut self, profile: ExecutionProfile) {
         self.0.0.store(profile.0)
     }

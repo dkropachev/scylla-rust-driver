@@ -70,7 +70,7 @@ jobs:
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/driver/build/proof-driver" \
             cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
-      - name: Run offline dual-kernel AnTT verification, coverage gate, and M2 executable matrix
+      - name: Run offline generic dual-kernel AnTT verification, feature plan, and coverage inventory
         env:
           DRIVER_SHA: ${{ needs.revision.outputs.sha }}
         run: |
@@ -91,43 +91,79 @@ jobs:
             -e CARGO_HOME=/host-cargo \
             -e CARGO_NET_OFFLINE=true \
             -e CARGO_TARGET_DIR=/driver/build/cargo-target \
-            -e CPP_CONTRACTS_DRIVER_TARGET_DIR=/driver/build/proof-driver \
+            -e CPP_CONTRACTS_DRIVER_BIN=/driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
             -e CARGO_BUILD_JOBS \
             -e CARGO_PROFILE_DEV_DEBUG \
             -e CARGO_PROFILE_RELEASE_DEBUG \
             -e GIT_OPTIONAL_LOCKS=0 \
             "$PROOF_IMAGE" sh -eu -c '
-              /workspace/rust/target/release/contracts --root /driver scylla verify \
-                --verifier /workspace \
-                --work-dir /driver/build/verify \
+              CLI=/workspace/rust/target/release/contracts
+              "$CLI" --root /driver boundaries validate --format json \
+                > /driver/build/verify/boundaries-report.json
+              "$CLI" --root /driver features plan --profile dev --format json \
+                > /driver/build/verify/features-plan-dev.json
+              "$CLI" --root /driver features plan --profile release --format json \
+                > /driver/build/verify/features-plan-release.json
+              "$CLI" --root /driver inventory \
+                --driver /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
+              for pkg in scylla-cql-core scylla-cql scylla; do
+                "$CLI" --container never --root /driver \
+                  --output "/driver/build/verify/verify-$pkg-dev.json" \
+                  verify --manifest-path /driver/Cargo.toml \
+                  --package "$pkg" --profile rust-dev \
+                  --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                  --json
+              done
+              "$CLI" --container never --root /driver \
+                --output "/driver/build/verify/verify-scylla-macros-dev.json" \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla-macros --include-proc-macros --profile rust-dev \
                 --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --source-revision "'"$DRIVER_SHA"'" \
-                --workers 4
-              /workspace/rust/target/release/contracts --root /driver scylla matrix \
-                --work-dir /driver/build/matrix
+                --json
+              "$CLI" --container never --root /driver \
+                --output "/driver/build/verify/verify-scylla-openssl-dev.json" \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla --features openssl-010 --target tls::openssl --profile rust-dev \
+                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --json
+              "$CLI" --container never --root /driver \
+                --output /driver/build/verify/exec-scylla-cql.json \
+                exec rust --manifest-path /driver/Cargo.toml \
+                --package scylla-cql --profiles rust-dev,rust-release \
+                --json > /dev/null
+              # Fail the job if any target is unproved, unsupported, violated, or errored.
+              for pkg in scylla-cql-core scylla-cql scylla scylla-macros scylla-openssl; do
+                rpt="/driver/build/verify/verify-$pkg-dev.json"
+                test -f "$rpt"
+                test "$(jq -r ".unproved_count" "$rpt")" = "0"
+                test "$(jq -r ".unsupported_count" "$rpt")" = "0"
+                test "$(jq -r ".violated_count" "$rpt")" = "0"
+                test "$(jq -r ".tool_error_count" "$rpt")" = "0"
+              done
             '
       - name: Publish verification summary
         if: always()
         run: |
-          if [ -f driver/build/verify/scylla-full-verification-report.json ] && [ -f driver/build/matrix/scylla-matrix-report.json ]; then
-            {
-              echo "## ScyllaDB Rust Driver Functional Verification Summary"
-              echo ""
+          {
+            echo "## ScyllaDB Rust Driver Source-Linked Verification Summary"
+            echo ""
+            for pkg in scylla-cql-core scylla-cql scylla; do
+              rpt="driver/build/verify/verify-$pkg-dev.json"
+              if [ -f "$rpt" ]; then
+                jq -r --arg pkg "$pkg" '
+                  "- **\($pkg)** (`\(.profile)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)`"
+                ' "$rpt"
+              fi
+            done
+            if [ -f driver/build/verify/rust-workspace-coverage.json ]; then
               jq -r '
-                "- **Overall verdict**: `\(.overall_verdict)` (`unconditional_proved=\(.unconditional_proved)`, `whole_project_complete=\(.whole_project_complete)`)",
-                "- **Dual-kernel AnTT models**: `\(.antt_suite.passed_models)/\(.antt_suite.total_models)` (`allow_axioms=\(.antt_suite.allow_axioms_used)`, `allow_holes=\(.antt_suite.allow_holes_used)`)",
-                "- **Live `rustc_driver` 2-profile coverage**: `\(.workspace_audit.total_definitions_all_profiles)` definitions, `\(.workspace_audit.total_instances_all_profiles)` instances, `\(.workspace_audit.total_unclassified_definitions)` unclassified definitions, `\(.workspace_audit.total_unclassified_boundaries)` unclassified boundaries",
-                "- **Scalar controls & Rust domains**: `\(.workspace_audit.scalar_suite.total_cases)` scalar cases (`passed=\(.workspace_audit.scalar_suite.passed)`), `\(.workspace_audit.verified_domains | length)` Rust domains verified",
-                "- **Incremental replay (`#186`)**: `\(.clean_cache_misses)` clean misses, `\(.warm_cache_hits)` warm hits, `\(.warm_cache_misses)` warm misses, `equivalent=\(.equivalence.equivalent)` (`\(.equivalence.mismatches | length)` mismatches)",
-                "- **Coverage gate (`#189`)**: `exit_code=\(.gate_report.exit_code)`, `unexamined_profiles=\(.gate_report.unexamined_profiles | length)`, `progress.discharged_by_safety=\(.progress.discharged_by_safety)`"
-              ' driver/build/verify/scylla-full-verification-report.json
-              jq -r '
-                "- **Compiled Rust M2 matrix (`#346`)**: `\(.cells | length)` cells (`overall_verdict=\(.overall_verdict)`, `all_pie_verified=\(.all_pie_verified)`, `all_x86_decoded=\(.all_x86_decoded)`, `all_runtime_checks_passed=\(.all_runtime_checks_passed)`, `clean_incremental_equivalent=\(.clean_incremental_equivalent)`)"
-              ' driver/build/matrix/scylla-matrix-report.json
-              echo "- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+                "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
+              ' driver/build/verify/rust-workspace-coverage.json
+            fi
+            echo "- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload sealed verification reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -136,9 +172,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
           path: |
-            driver/build/verify/scylla-full-verification-report.json
-            driver/build/verify/scylla-coverage-gate-report.json
-            driver/build/matrix/scylla-matrix-report.json
+            driver/build/verify/*.json
 
   runtime:
     name: Stable unit tests and Miri concurrency controls

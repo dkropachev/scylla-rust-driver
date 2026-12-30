@@ -49,6 +49,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -59,6 +60,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn reported_name(&self) -> &'static str {
         crate::policies::simple_type_name::<Self>()
     }
@@ -67,6 +69,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
 /// A [`SpeculativeExecutionPolicy`] that schedules a given number of speculative
 /// executions, separated by a fixed delay.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SimpleSpeculativeExecutionPolicy {
     /// The maximum number of speculative executions that will be triggered
     /// for a given request (does not include the initial request)
@@ -91,14 +94,17 @@ pub struct PercentileSpeculativeExecutionPolicy {
 }
 
 impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
+    #[cpp_contracts_macros::contract(ensures(result == self.max_retry_count))]
     fn max_retry_count(&self, _: &Context) -> usize {
         self.max_retry_count
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn retry_interval(&self, _: &Context) -> Duration {
         self.retry_interval
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -134,6 +140,7 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
 ///
 /// We should ignore errors such that their presence when executing the request
 /// on one node, does not imply that the same error will appear during retry on some other node.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
     match result {
         Ok(_) => false,
@@ -201,6 +208,7 @@ fn reserve_retry(remaining: &mut usize) -> bool {
     true
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn execute<QueryFut, T>(
     policy: &dyn SpeculativeExecutionPolicy,
     context: &Context,

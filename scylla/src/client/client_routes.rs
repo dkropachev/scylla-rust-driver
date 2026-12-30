@@ -33,6 +33,7 @@ use crate::policies::address_translator::{AddressTranslator, UntranslatedPeer};
 /// Optionally, the hostname can be overridden with a custom one, which can
 /// be useful for testing and for some cloud architectures.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ClientRoutesProxy {
     connection_id: String,
     overridden_hostname: Option<String>,
@@ -42,6 +43,7 @@ impl ClientRoutesProxy {
     /// Creates a new ClientRoutes proxy configuration with the given connection ID.
     /// The hostname will be obtained from client_routes table, using the connection ID
     /// for filtering.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_with_connection_id(connection_id: String) -> Self {
         Self {
             connection_id,
@@ -52,6 +54,7 @@ impl ClientRoutesProxy {
     /// Overrides the hostname obtained from client_routes table with the provided one.
     ///
     /// Useful for testing and for some cloud architectures.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn with_overridden_hostname(mut self, hostname: String) -> Self {
         self.overridden_hostname = Some(hostname);
         self
@@ -62,6 +65,7 @@ impl ClientRoutesProxy {
 // Overriding the hostname is rare enough that it doesn't warrant a separate From implementation,
 // and can be done with the builder-like API.
 impl From<String> for ClientRoutesProxy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(connection_id: String) -> Self {
         Self::new_with_connection_id(connection_id)
     }
@@ -69,12 +73,14 @@ impl From<String> for ClientRoutesProxy {
 
 /// Routing configuration for Scylla Cloud.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ClientRoutesConfig {
     proxies: Vec<ClientRoutesProxy>,
 }
 
 impl ClientRoutesConfig {
     /// Creates a new routing configuration for Scylla Cloud.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(proxies: Vec<ClientRoutesProxy>) -> Result<Self, ClientRoutesConfigError> {
         if proxies.is_empty() {
             return Err(ClientRoutesConfigError::EmptyConnectionIds);
@@ -88,6 +94,7 @@ impl ClientRoutesConfig {
 /// Error that occurred when creating [ClientRoutesConfig].
 #[non_exhaustive]
 #[derive(Debug, Error)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ClientRoutesConfigError {
     /// Passed no connection ids.
     #[error("Passed no connection ids")]
@@ -130,6 +137,7 @@ pub(crate) struct ClientRoutesAddressTranslator {
 
 /// Known routes for a host, with a distinguished preferred ("sticky" route).
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct KnownHostRoutes {
     sticky_route: ClientRoute,
     other_routes: HashSet<RouteCmpByConnId>,
@@ -137,37 +145,44 @@ struct KnownHostRoutes {
 
 /// Wrapper over ClientRoute, used to compare by connection id only.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct RouteCmpByConnId(ClientRoute);
 impl PartialEq for RouteCmpByConnId {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.0.connection_id == other.0.connection_id
     }
 }
 impl Eq for RouteCmpByConnId {}
 impl std::hash::Hash for RouteCmpByConnId {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.0.connection_id.hash(state);
     }
 }
 impl std::borrow::Borrow<str> for RouteCmpByConnId {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn borrow(&self) -> &str {
         &self.0.connection_id
     }
 }
 
 impl From<RouteCmpByConnId> for ClientRoute {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(RouteCmpByConnId(route): RouteCmpByConnId) -> Self {
         route
     }
 }
 
 impl From<ClientRoute> for RouteCmpByConnId {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(route: ClientRoute) -> Self {
         Self(route)
     }
 }
 
 impl ClientRoutesAddressTranslator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         config: ClientRoutesConfig,
         hostname_resolution_timeout: Option<Duration>,
@@ -202,10 +217,12 @@ impl ClientRoutesAddressTranslator {
 // using some connection id, we want the driver to continue using that connection id as a safety measure.
 // See https://github.com/scylladb/scylla-rust-driver/pull/1582#discussion_r2965490779 for discussion.
 impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_connection_ids(&self) -> &[String] {
         &self.connection_ids
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn replace_client_routes(&self, mut new_routes: ClientRoutes) -> HashSet<Uuid> {
         let mut guard = self.client_routes.write().unwrap();
 
@@ -296,6 +313,7 @@ impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
         added_or_updated_host_ids
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn merge_client_routes_update(&self, update: ClientRoutesUpdate) -> HashSet<Uuid> {
         let mut guard = self.client_routes.write().unwrap();
         let mut added_or_updated_host_ids = HashSet::new();
@@ -381,6 +399,7 @@ impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
 
 #[async_trait]
 impl AddressTranslator for ClientRoutesAddressTranslator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn translate_address(
         &self,
         untranslated_peer: &UntranslatedPeer,

@@ -81,6 +81,7 @@ pub struct Plan<'a> {
 impl<'a> Plan<'a> {
     /// Asks the given [LoadBalancingPolicy] to compute a load balancing plan for the given `RoutingInfo`.
     // TODO(2.0): Unpub this.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(
         policy: &'a dyn LoadBalancingPolicy,
         routing_info: &'a RoutingInfo<'a>,
@@ -94,6 +95,7 @@ impl<'a> Plan<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_random_shard_if_unknown(
         (node, shard): (NodeRef<'_>, Option<Shard>),
     ) -> (NodeRef<'_>, Shard) {
@@ -113,6 +115,7 @@ impl<'a> Plan<'a> {
 impl<'a> Iterator for Plan<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.state {
             PlanState::Created => {

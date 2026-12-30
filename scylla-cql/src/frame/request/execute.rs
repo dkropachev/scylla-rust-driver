@@ -37,6 +37,7 @@ pub struct Execute<'a> {
 impl SerializableRequest for Execute<'_> {
     const OPCODE: RequestOpcode = RequestOpcode::Execute;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         // Serializing statement id
         types::write_short_bytes(self.id.as_ref(), buf)
@@ -62,23 +63,25 @@ impl SerializableRequest for Execute<'_> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         // Both ids are [short bytes].
-        let id_size = size_of::<u16>() + self.id.as_ref().len();
+        let id_size = size_of::<u16>().saturating_add(self.id.as_ref().len());
         let result_metadata_id_size = self
             .result_metadata_id
             .as_ref()
-            .map_or(0, |id| size_of::<u16>() + id.as_ref().len());
+            .map_or(0, |id| size_of::<u16>().saturating_add(id.as_ref().len()));
         let tablet_version_block_size = self.tablet_version_block.map_or(0, |_| size_of::<u8>());
         let size = id_size
-            + result_metadata_id_size
-            + self.parameters.serialized_size()
-            + tablet_version_block_size;
+            .saturating_add(result_metadata_id_size)
+            .saturating_add(self.parameters.serialized_size())
+            .saturating_add(tablet_version_block_size);
         (size, Some(size))
     }
 }
 
 impl DeserializableRequest for Execute<'static> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         features: &ProtocolFeatures,

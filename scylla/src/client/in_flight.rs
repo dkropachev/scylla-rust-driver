@@ -27,12 +27,14 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 /// new requests, and [`wait_idle`](Self::wait_idle) waits until the admitted
 /// requests finish.
 #[derive(Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct InFlightRequests {
     /// Never reopened. A reopen would admit requests after a shutdown.
     tracker: TaskTracker,
 }
 
 impl InFlightRequests {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -40,6 +42,7 @@ impl InFlightRequests {
     /// Admits a new request, unless the counter is closed.
     ///
     /// The request is in flight until the returned guard is dropped.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn try_enter(&self) -> Option<InFlightGuard> {
         // After a close, do not touch the counter. Otherwise, rejected
         // requests could keep it above zero, and the shutdown would never end.
@@ -56,16 +59,19 @@ impl InFlightRequests {
 
     /// Rejects all requests that try to enter after this call.
     /// It is safe to call this more than once.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn close(&self) {
         self.tracker.close();
     }
 
     /// Returns `true` once [`close`](Self::close) was called.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_closed(&self) -> bool {
         self.tracker.is_closed()
     }
 
     /// Waits until the counter is closed and no request is in flight.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn wait_idle(&self) {
         self.tracker.wait().await;
     }

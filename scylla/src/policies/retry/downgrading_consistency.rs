@@ -21,26 +21,31 @@ use crate::errors::{DbError, RequestAttemptError, WriteType};
 ///
 /// </div>
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct DowngradingConsistencyRetryPolicy;
 
 impl DowngradingConsistencyRetryPolicy {
     /// Creates a new instance of [DowngradingConsistencyRetryPolicy].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> DowngradingConsistencyRetryPolicy {
         DowngradingConsistencyRetryPolicy
     }
 }
 
 impl Default for DowngradingConsistencyRetryPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> DowngradingConsistencyRetryPolicy {
         DowngradingConsistencyRetryPolicy::new()
     }
 }
 
 impl RetryPolicy for DowngradingConsistencyRetryPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new_session(&self) -> Box<dyn RetrySession> {
         Box::new(DowngradingConsistencyRetrySession::new())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -54,12 +59,14 @@ pub struct DowngradingConsistencyRetrySession {
 impl DowngradingConsistencyRetrySession {
     /// Creates a new instance of [DowngradingConsistencyRetrySession].
     // TODO(2.0): unpub this.
+    #[cpp_contracts_macros::contract(ensures(result == false))]
     pub fn new() -> DowngradingConsistencyRetrySession {
         DowngradingConsistencyRetrySession { was_retry: false }
     }
 }
 
 impl Default for DowngradingConsistencyRetrySession {
+    #[cpp_contracts_macros::contract(ensures(result == false))]
     fn default() -> DowngradingConsistencyRetrySession {
         DowngradingConsistencyRetrySession::new()
     }
@@ -102,6 +109,7 @@ fn reduction(known_ok: i32, each_quorum: bool) -> Reduction {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn max_likely_to_work_cl(known_ok: i32, previous_cl: Consistency) -> RetryDecision {
     let level = match reduction(known_ok, matches!(previous_cl, Consistency::EachQuorum)) {
         Reduction::Three => Consistency::Three,
@@ -113,6 +121,7 @@ fn max_likely_to_work_cl(known_ok: i32, previous_cl: Consistency) -> RetryDecisi
     RetryDecision::RetrySameTarget(Some(level))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn log_reduction(previous_cl: Consistency, level: Consistency) {
     debug!(
         "Decided to lower required consistency from {} to {:?}.",
@@ -122,6 +131,7 @@ fn log_reduction(previous_cl: Consistency, level: Consistency) {
 }
 
 impl RetrySession for DowngradingConsistencyRetrySession {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
         let cl = request_info.consistency;
         if cl.is_serial() {
@@ -259,8 +269,9 @@ impl RetrySession for DowngradingConsistencyRetrySession {
         }
     }
 
+    #[cpp_contracts_macros::contract(modifies(self), ensures(!self.was_retry))]
     fn reset(&mut self) {
-        *self = DowngradingConsistencyRetrySession::new();
+        self.was_retry = false;
     }
 }
 

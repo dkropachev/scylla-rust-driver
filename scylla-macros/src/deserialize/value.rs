@@ -11,6 +11,7 @@ use crate::Flavor;
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
 #[derive(FromAttributes)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct StructAttrs {
     #[darling(rename = "crate")]
@@ -41,6 +42,7 @@ impl DeserializeCommonStructAttrs for StructAttrs {
 }
 
 #[derive(FromField)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct Field {
     // If true, then the field is not parsed at all, but it is initialized
@@ -84,6 +86,7 @@ impl DeserializeCommonFieldAttrs for Field {
 }
 
 // derive(DeserializeValue) for the DeserializeValue trait
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn deserialize_value_derive(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
@@ -110,6 +113,7 @@ pub(crate) fn deserialize_value_derive(
     Ok(s.generate_impl(implemented_trait, items))
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::Error> {
     let mut errors = darling::Error::accumulator();
 
@@ -175,11 +179,13 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
 impl Field {
     // Returns whether this field is mandatory for deserialization.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_required(&self) -> bool {
         !self.skip && !self.default_when_missing
     }
 
     // The name of UDT field corresponding to this Rust struct field
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn udt_field_name(&self) -> String {
         match self.rename.as_ref() {
             Some(rename) => rename.to_owned(),
@@ -188,6 +194,7 @@ impl Field {
     }
 
     // A Rust literal representing the name of this field
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn cql_name_literal(&self) -> syn::LitStr {
         syn::LitStr::new(&self.udt_field_name(), Span::call_site())
     }
@@ -197,6 +204,7 @@ type StructDesc = super::StructDescForDeserialize<StructAttrs, Field>;
 
 impl StructDesc {
     /// Generates an expression which extracts the UDT fields or returns an error.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_extract_fields_from_type(&self, typ_expr: syn::Expr) -> syn::Expr {
         let macro_internal = &self.struct_attrs().macro_internal_path();
         parse_quote!(
@@ -212,6 +220,7 @@ impl StructDesc {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_type_check_method(&self) -> syn::ImplItemFn {
         match self.attrs.flavor {
             Flavor::MatchByName => TypeCheckUnorderedGenerator(self).generate(),
@@ -219,6 +228,7 @@ impl StructDesc {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialize_method(&self) -> syn::ImplItemFn {
         match self.attrs.flavor {
             Flavor::MatchByName => DeserializeUnorderedGenerator(self).generate(),
@@ -231,6 +241,7 @@ struct TypeCheckAssumeOrderGenerator<'sd>(&'sd StructDesc);
 
 impl TypeCheckAssumeOrderGenerator<'_> {
     // Generates name and type validation for given Rust struct's field.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_field_validation(&self, rust_field_idx: usize, field: &Field) -> syn::Expr {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
@@ -314,6 +325,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
     }
 
     // Generates the type_check method for when ensure_order == true.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will:
         // - Check that every required field appears on the list in the same order as struct fields
@@ -406,6 +418,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
 struct DeserializeAssumeOrderGenerator<'sd>(&'sd StructDesc);
 
 impl DeserializeAssumeOrderGenerator<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
@@ -530,6 +543,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn generate(&self) -> syn::ImplItemFn {
         // We can assume that type_check was called.
 
@@ -573,6 +587,7 @@ struct TypeCheckUnorderedGenerator<'sd>(&'sd StructDesc);
 impl TypeCheckUnorderedGenerator<'_> {
     // An identifier for a bool variable that represents whether given
     // field was already visited during type check
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn visited_flag_variable(field: &Field) -> syn::Ident {
         quote::format_ident!("visited_{}", field.ident.as_ref().unwrap().unraw())
     }
@@ -580,6 +595,7 @@ impl TypeCheckUnorderedGenerator<'_> {
     // Generates a declaration of a "visited" flag for the purpose of type check.
     // We generate it even if the flag is not required in order to protect
     // from fields appearing more than once
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_visited_flag_decl(field: &Field) -> Option<syn::Stmt> {
         (!field.skip).then(|| {
             let visited_flag = Self::visited_flag_variable(field);
@@ -590,6 +606,7 @@ impl TypeCheckUnorderedGenerator<'_> {
     }
 
     // Generates code that, given variable `typ`, type-checks given field
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_type_check(&self, field: &Field) -> Option<syn::Block> {
         (!field.skip).then(|| {
             let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -631,6 +648,7 @@ impl TypeCheckUnorderedGenerator<'_> {
 
     // Generates code that appends the field name if it is missing.
     // The generated code is used to construct a nice error message.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_append_name(field: &Field) -> Option<syn::Block> {
         field.is_required().then(|| {
             let visited_flag = Self::visited_flag_variable(field);
@@ -646,6 +664,7 @@ impl TypeCheckUnorderedGenerator<'_> {
     }
 
     // Generates the type_check method for when ensure_order == false.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will:
         // - Check that every required field appears on the list exactly once, in any order
@@ -737,12 +756,14 @@ struct DeserializeUnorderedGenerator<'sd>(&'sd StructDesc);
 impl DeserializeUnorderedGenerator<'_> {
     /// An identifier for a variable that is meant to store the parsed variable
     /// before being ultimately moved to the struct on deserialize.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn deserialize_field_variable(field: &Field) -> syn::Ident {
         quote::format_ident!("f_{}", field.ident.as_ref().unwrap().unraw())
     }
 
     /// Generates an expression which produces a value ready to be put into a field
     /// of the target structure.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
@@ -769,6 +790,7 @@ impl DeserializeUnorderedGenerator<'_> {
 
     /// Generates code that performs deserialization when the raw field
     /// is being processed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialization(&self, field: &Field) -> Option<syn::Expr> {
         (!field.skip).then(|| {
             let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -825,6 +847,7 @@ impl DeserializeUnorderedGenerator<'_> {
 
     // Generate a declaration of a variable that temporarily keeps
     // the deserialized value
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialize_field_decl(field: &Field) -> Option<syn::Stmt> {
         (!field.skip).then(|| {
             let deserialize_field = Self::deserialize_field_variable(field);
@@ -834,6 +857,7 @@ impl DeserializeUnorderedGenerator<'_> {
         })
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();

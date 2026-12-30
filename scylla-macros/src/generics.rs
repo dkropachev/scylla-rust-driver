@@ -16,6 +16,7 @@ use syn::parse_quote;
 /// - fields like `&'a T` and `&'b T`, which still get ambiguous bounds (E0283),
 /// - recursive structs, e.g. `MyStruct<T>` with an `Option<Box<MyStruct<T>>>`
 ///   field, whose bounds can't be proven (E0275).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn field_bounds<'a>(
     generics: &'a syn::Generics,
     field_types: impl IntoIterator<Item = &'a syn::Type>,
@@ -27,7 +28,9 @@ pub(crate) fn field_bounds<'a>(
         .map(move |typ| parse_quote!(#typ: #trait_))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mentions_type_or_const_param(typ: &syn::Type, generics: &syn::Generics) -> bool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_param(ident: &proc_macro2::Ident, generics: &syn::Generics) -> bool {
         generics.params.iter().any(|param| match param {
             syn::GenericParam::Type(param) => param.ident == *ident,
@@ -36,6 +39,7 @@ fn mentions_type_or_const_param(typ: &syn::Type, generics: &syn::Generics) -> bo
         })
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn mentions(tokens: TokenStream, generics: &syn::Generics) -> bool {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
         tokens.iter().enumerate().any(|(i, token)| match token {

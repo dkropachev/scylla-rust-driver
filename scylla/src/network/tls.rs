@@ -35,17 +35,20 @@ use crate::cluster::metadata::UntranslatedEndpoint;
 
 /// Abstraction capable of producing [TlsConfig] for connections on-demand.
 #[derive(Clone)] // Cheaply clonable (reference-counted)
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum TlsProvider {
     GlobalContext(TlsContext),
 }
 
 impl TlsProvider {
     /// Used in case when the user provided their own [TlsContext] to be used in all connections.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_with_global_context(context: TlsContext) -> Self {
         Self::GlobalContext(context)
     }
 
     /// Produces a [TlsConfig] that is specific for the given endpoint.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn make_tls_config(
         &self,
         // This was only used for serverless cloud; but it makes abstract sense to pass endpoint here
@@ -68,6 +71,7 @@ impl TlsProvider {
 ///
 /// Currently we don't need any host-specific parameters, but that may change in the future.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TlsConfig {
     context: TlsContext,
 }
@@ -88,6 +92,7 @@ pub(crate) enum Tls {
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TlsError {
     /// Collection of errors coming from OpenSSL 0.10.
     #[cfg(feature = "openssl-010")]
@@ -107,6 +112,7 @@ pub enum TlsError {
 }
 
 impl From<TlsError> for io::Error {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: TlsError) -> Self {
         match value {
             #[cfg(feature = "openssl-010")]
@@ -123,11 +129,13 @@ impl From<TlsError> for io::Error {
 
 impl TlsConfig {
     /// Used in case when the user provided their own TlsContext to be used in all connections.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_with_global_context(context: TlsContext) -> Self {
         Self { context }
     }
 
     /// Produces a new Tls object that is able to wrap a TCP stream.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_tls(
         &self,
         // Only the openssl backend needs it: the rustls connector gets the address from

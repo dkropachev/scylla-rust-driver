@@ -464,6 +464,38 @@ requires_separate_progress_premises = true
 note = "Ownership of a stream slot cannot force a future poll or a server response."
 
 [[entries]]
+id = "runtime/allocated-stream-forget"
+category = "syscall_and_kernel"
+title = "Intentional mem::forget in AllocatedStream::release after explicit slot release"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "scylla::network::connection::stream_slots::AllocatedStream::*release",
+]
+rationale = "AllocatedStream::release calls std::mem::forget(self) at lock depth 0 after calling streams.release(id) so Drop does not double-release; strict safe-Rust exits refuses mem::forget fail-closed."
+strongest_achievable_guarantee = "Explicitly audited ownership handoff outside safe-Rust exits; cannot be promoted to unconditional proved."
+issues = [
+    "dkropachev/cpp-contracts#219",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla/src/network/connection/stream_slots.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "allocated_stream_single_release"
+category = "fault_termination_model"
+description = "AllocatedStream::release suppresses Drop only after transitioning the stream slot to Free and releasing the stream id."
+discharge_path = "Audit AllocatedStream::release alongside StreamSlots::release and AllocatedStream::drop."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Stream slot cleanup never establishes progress."
+
+[[entries]]
 id = "runtime/std-alloc-and-termination"
 category = "syscall_and_kernel"
 title = "Rust stdlib, global allocator/OOM, OS syscalls, and abrupt termination"
@@ -545,3 +577,35 @@ discharge_path = "Verify timeout/speculation temporal models with explicit timer
 discharged_by_safety = false
 requires_separate_progress_premises = true
 note = "Safety invariants never establish hard real-time deadline bounds."
+
+[[entries]]
+id = "unsafe/yoke-self-borrowed-metadata"
+category = "ffi"
+title = "Yokeable unsafe lifetime-transmute derives for ResultMetadataWrapper"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "scylla_cql::*ResultMetadataWrapper*",
+]
+rationale = "ResultMetadataWrapper derives yoke::Yokeable (generating unsafe fn make and an unsafe block in transform_mut) backed by unsafe impl StableDeref/CloneableCart for BytesWrapper; safe-Rust exits verification refuses to discharge unsafe code."
+strongest_achievable_guarantee = "Audited unsafe boundary; cannot be promoted to unconditional proved."
+issues = [
+    "dkropachev/cpp-contracts#219",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla-cql/src/frame/response/result.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "yoke_stable_deref_soundness"
+category = "external_ffi_abi"
+description = "yoke::Yokeable derive macro and bytes::Bytes StableDeref invariants preserve lifetime covariance without dangling borrows."
+discharge_path = "Keep unsafe Yokeable derives explicitly outside safe-Rust exits verification and audit any change to BytesWrapper."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Lifetime covariance safety never establishes progress."

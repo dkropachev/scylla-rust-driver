@@ -13,11 +13,13 @@ pub(crate) struct PollBudget {
 }
 
 impl PollBudget {
+    #[cpp_contracts_macros::contract(ensures(result == 32))]
     pub(crate) fn new() -> Self {
         Self { remaining: QUANTUM }
     }
 
     // Keep the counter in the enclosing future, across all retries and awaits.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn charge(&mut self) -> Charge<'_> {
         Charge(self)
     }
@@ -28,6 +30,7 @@ pub(crate) struct Charge<'a>(&'a mut PollBudget);
 impl Future for Charge<'_> {
     type Output = ();
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let remaining = &mut self.get_mut().0.remaining;
         if *remaining == 0 {

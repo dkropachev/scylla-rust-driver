@@ -61,6 +61,7 @@ impl<T: SerializeRowByName + ?Sized> SerializeRowByName for &T {
     where
         Self: 'd;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn partial(&self) -> Self::Partial<'_> {
         <T as SerializeRowByName>::partial(self)
     }
@@ -106,6 +107,7 @@ pub trait SerializeRowInOrder {
 }
 
 impl<T: SerializeRowInOrder + ?Sized> SerializeRowInOrder for &T {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_in_order(
         &self,
         columns: &mut self::ser::row::NextColumnSerializer<'_, '_>,
@@ -138,6 +140,7 @@ pub mod ser {
         /// `T` is not used for any sanity nor logical checks; it is only used when creating an
         /// error message.
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub fn serialize_column<'b, T: ?Sized, V: SerializeValue + ?Sized>(
             value: &V,
             spec: &ColumnSpec,
@@ -181,6 +184,7 @@ pub mod ser {
         /// For now this enum is an implementation detail of `#[derive(SerializeRow)]` when
         /// serializing by name
         #[derive(Debug)]
+        #[cpp_contracts_macros::contract_derives(ensures(true))]
         pub enum FieldStatus {
             /// Serializing to the column finished serialization for this (possibly flattened)
             /// field.
@@ -200,6 +204,7 @@ pub mod ser {
         impl<T: SerializeRowByName + ?Sized> ByName<'_, T> {
             #[inline]
             /// Serializes all the fields/columns by name
+            #[cpp_contracts_macros::contract(ensures(true))]
             pub fn serialize(
                 self,
                 ctx: &RowSerializationContext,
@@ -242,6 +247,7 @@ pub mod ser {
             /// If `ENFORCE_NAME` is `true` then a check is done at runtime to verify that the name
             /// of the column matches the struct's expectation. Otherwise the name isn't checked.
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             pub fn serialize<
                 'b,
                 T: ?Sized,
@@ -259,6 +265,7 @@ pub mod ser {
 
             /// Verifies that there are no remaining columns that have not been serialized
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             pub fn finish<T: ?Sized>(mut self) -> Result<(), SerializationError> {
                 match self.columns.next() {
                     None => Ok(()),
@@ -271,6 +278,7 @@ pub mod ser {
             }
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn next_spec<T: ?Sized, const ENFORCE_NAME: bool>(
                 &mut self,
                 expected: &str,
@@ -300,6 +308,7 @@ pub mod ser {
         impl<T: SerializeRowInOrder + ?Sized> InOrder<'_, T> {
             /// Serializes all the fields/columns in order
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             pub fn serialize(
                 self,
                 ctx: &RowSerializationContext,

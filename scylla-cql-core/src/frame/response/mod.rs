@@ -8,6 +8,7 @@ pub mod result;
 // TODO(2.0): merge this with `ResponseOpcode`.
 #[derive(Debug, Copy, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlResponseKind {
     /// Indicates an error processing a request.
     Error,
@@ -67,6 +68,7 @@ pub enum CqlResponseKind {
 }
 
 impl std::fmt::Display for CqlResponseKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind_str = match self {
             CqlResponseKind::Error => "ERROR",

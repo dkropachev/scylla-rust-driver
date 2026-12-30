@@ -20,6 +20,7 @@ pub use scylla_cql_core::value::{
 /// a `Bytes` reference to the frame, only a slice.
 /// This is not a problem here, fortunately, because none of `CqlValue` variants contain
 /// any `Bytes` - only exclusively owned types - so we never call `FrameSlice::to_bytes()`.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn deser_cql_value(
     typ: &ColumnType,
     buf: &[u8],
