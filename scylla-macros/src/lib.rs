@@ -23,6 +23,19 @@
 use darling::{FromMeta, ToTokens};
 use proc_macro::TokenStream;
 
+cpp_contracts_macros::extern_contract! {
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "darling attribute macro parsing")]
+    extern crate darling;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "darling_core attribute macro parsing")]
+    extern crate darling_core;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "proc_macro2 token streams")]
+    extern crate proc_macro2;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "quote code generation")]
+    extern crate quote;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "syn Rust AST parsing")]
+    extern crate syn;
+}
+
 mod generics;
 mod parser;
 

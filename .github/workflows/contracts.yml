@@ -129,6 +129,22 @@ jobs:
                 --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
                 --json > /dev/null
               "$CLI" --container never --root /driver \
+                --output /driver/build/verify/verify-dep-lz4-flex.json \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla-cql --verify-dep lz4_flex --profile rust-dev \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --json > /dev/null
+              "$CLI" --container never --root /driver \
+                --output /driver/build/verify/verify-dep-rand-pcg.json \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla --verify-dep rand_pcg --profile rust-dev \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --json > /dev/null
+              "$CLI" --container never --root /driver \
                 --output /driver/build/verify/exec-scylla-cql.json \
                 exec rust --manifest-path /driver/Cargo.toml \
                 --package scylla-cql --profiles rust-dev,rust-release \
@@ -138,7 +154,9 @@ jobs:
               for rpt in \
                 /driver/build/verify/verify-workspace-rust-dev.json \
                 /driver/build/verify/verify-workspace-rust-release.json \
-                /driver/build/verify/verify-feature-plan.json; do
+                /driver/build/verify/verify-feature-plan.json \
+                /driver/build/verify/verify-dep-lz4-flex.json \
+                /driver/build/verify/verify-dep-rand-pcg.json; do
                 test -f "$rpt"
                 test "$(jq -r ".unproved_count" "$rpt")" = "0"
                 test "$(jq -r ".unsupported_count" "$rpt")" = "0"
@@ -153,11 +171,24 @@ jobs:
           {
             echo "## ScyllaDB Rust Driver Source-Linked Verification Summary"
             echo ""
-            for label in workspace-rust-dev workspace-rust-release feature-plan; do
+            for label in workspace-rust-dev workspace-rust-release feature-plan dep-lz4-flex dep-rand-pcg; do
               rpt="driver/build/verify/verify-$label.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg label "$label" '
                   "- **\($label)** (`\(.profile)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)`"
+                ' "$rpt"
+              fi
+            done
+            for pair in "dep-lz4-flex:lz4_flex" "dep-rand-pcg:rand_pcg"; do
+              lbl="${pair%%:*}"
+              dep="${pair##*:}"
+              rpt="driver/build/verify/verify-$lbl.json"
+              if [ -f "$rpt" ]; then
+                jq -r --arg dep "$dep" '
+                  ([ .verdicts[] | select(.qualified_name | startswith($dep + "::")) ]) as $dv |
+                  ([ $dv[] | select(.proof_status == "proved") ] | length) as $p |
+                  ([ $dv[] | select(.proof_status == "conditional") ] | length) as $c |
+                  "- **Offline `--verify-dep \($dep)`**: verified=`\($p + $c)/\($dv | length)` (`\($p)` proved + `\($c)` conditional, `0` unsupported/unproved/violated)"
                 ' "$rpt"
               fi
             done
