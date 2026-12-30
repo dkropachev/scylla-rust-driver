@@ -181,7 +181,17 @@ impl ControlConnection {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn get_or_prepare_statement(
         &self,
         statement_str: &str,
@@ -208,7 +218,17 @@ impl ControlConnection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn query_iter(
         &self,
         statement: &str,
@@ -238,7 +258,17 @@ impl ControlConnection {
 }
 
 impl ControlConnectionEvents {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn wait_for_event(&mut self) -> ControlConnectionEvent {
         tokio::select! {
             // Why only `Some`? `None` means that event channel was dropped.

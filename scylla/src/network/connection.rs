@@ -690,7 +690,17 @@ impl Connection {
         .await
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn new_with_transport(
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         connect_address: SocketAddr,
@@ -731,7 +741,17 @@ impl Connection {
         Ok((connection, error_receiver))
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn startup(
         &self,
         options: HashMap<Cow<'_, str>, Cow<'_, str>>,
@@ -784,7 +804,17 @@ impl Connection {
         Ok(response)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn get_options(&self) -> Result<response::Supported, ConnectionSetupRequestError> {
         let err = |kind: ConnectionSetupRequestErrorKind| {
             ConnectionSetupRequestError::new(CqlRequestKind::Options, kind)
@@ -834,7 +864,17 @@ impl Connection {
     ///
     /// Extracted in order to avoid needless allocations upon [PreparedStatement] construction
     /// in cases when the [PreparedStatement] is not used anyway.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn prepare_raw<'statement>(
         &self,
         statement: &'statement Statement,
@@ -872,7 +912,17 @@ impl Connection {
     }
 
     /// Prepares the given statement and returns [PreparedStatement].
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn prepare(
         &self,
         statement: &Statement,
@@ -883,7 +933,17 @@ impl Connection {
         Ok(prepared_statement)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn reprepare(
         &self,
         query: impl Into<Statement>,
@@ -948,7 +1008,17 @@ impl Connection {
     // to observe a lost connection. Keep the router failure subscribed
     // through the final callback, and return the receiver to the caller
     // on success. Dropping the losing future cancels its pending work.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn authenticate_while_live(
         &mut self,
         authenticate: &Authenticate,
@@ -966,7 +1036,17 @@ impl Connection {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn perform_authenticate(
         &mut self,
         authenticate: &Authenticate,
@@ -1039,7 +1119,17 @@ impl Connection {
 
     // AUTH_RESPONSE and the subsequent REGISTER can receive echoed
     // credentials even in warning extensions or on unexpected opcodes.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn send_sensitive_request(
         &self,
         request: &impl SerializableRequest,
@@ -1056,7 +1146,17 @@ impl Connection {
         )?)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn authenticate_response(
         &self,
         response: Option<Vec<u8>>,
@@ -1114,7 +1214,17 @@ impl Connection {
         Ok(response)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn query_unpaged(
         &self,
         statement: &Statement,
@@ -1129,7 +1239,17 @@ impl Connection {
             })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn query_raw_unpaged(
         &self,
         statement: &Statement,
@@ -1443,7 +1563,17 @@ impl Connection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn execute_iter(
         self: Arc<Self>,
         prepared_statement: PreparedStatement,
@@ -1630,7 +1760,17 @@ impl Connection {
         to_prepare
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn prepare_batch(
         &self,
         init_batch: &Batch,
@@ -1729,7 +1869,17 @@ impl Connection {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn register(
         &self,
         event_types_to_register_for: Vec<EventType>,
@@ -1920,7 +2070,17 @@ impl Connection {
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn run_router(
         config: HostConnectionConfig,
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -1929,7 +2089,17 @@ impl Connection {
         router_handle: Arc<RouterHandle>,
         node_address: SocketAddr,
     ) -> Result<TaskHandle, std::io::Error> {
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(RespondedOrClosed)
+            )
+        )]
         async fn spawn_router_and_get_handle(
             config: HostConnectionConfig,
             stream: impl AsyncRead + AsyncWrite + Send + 'static,
@@ -2235,7 +2405,17 @@ impl Connection {
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
         let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
         loop {
@@ -2269,7 +2449,17 @@ impl Connection {
         keepalive_timeout: Option<Duration>,
         node_address: SocketAddr, // This address is only used to enrich the log messages
     ) -> Result<(), BrokenConnectionError> {
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(RespondedOrClosed)
+            )
+        )]
         async fn issue_keepalive_query(
             router_handle: &RouterHandle,
         ) -> Result<(), BrokenConnectionError> {
@@ -2346,7 +2536,17 @@ impl Connection {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn handle_event(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -2486,7 +2686,17 @@ impl Connection {
     ///
     /// Takes the response and gives it back, so that the caller can box this
     /// future together with the response.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn update_tablets_from_response(
         &self,
         table: &Arc<TableSpec<'static>>,
@@ -2521,7 +2731,17 @@ impl Connection {
     }
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 async fn maybe_translated_addr(
     endpoint: &UntranslatedEndpoint,
     address_translator: Option<&dyn AddressTranslator>,
@@ -2773,7 +2993,17 @@ fn finish_setup(
     Ok((connection, error_receiver))
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 pub(super) async fn open_connection_to_shard_aware_port(
     endpoint: &UntranslatedEndpoint,
     shard: Shard,
@@ -2797,7 +3027,17 @@ pub(super) async fn open_connection_to_shard_aware_port(
     Err(ConnectionError::NoSourcePortForShard(shard))
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 async fn connect_with_source_ip_and_port(
     connect_address: SocketAddr,
     source_ip: Option<IpAddr>,

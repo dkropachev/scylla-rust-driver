@@ -578,7 +578,7 @@ fn mk_col_spec_parse_error(
     ColumnSpecParseError::new(col_idx, err.into())
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn deser_col_specs_generic<'frame, 'result>(
     buf: &mut &'frame [u8],
     global_table_spec: Option<TableSpec<'frame>>,
@@ -880,7 +880,7 @@ fn deser_result_metadata_body_owned(
     )
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn deser_prepared_metadata(
     buf: &mut &[u8],
 ) -> StdResult<PreparedMetadata, PreparedMetadataParseError> {
@@ -1185,7 +1185,7 @@ mod test_utils {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn serialize_col_specs(
         col_specs: &[ColumnSpec<'_>],
         global_table_spec: Option<&TableSpec<'_>>,
@@ -1213,7 +1213,7 @@ mod test_utils {
         /// Lets test tooling, like `scylla-proxy`, forge `RESULT::Prepared` responses.
         /// The result metadata ID is written only if `result_metadata` has one, so it
         /// must be set exactly when the ScyllaDB metadata ID extension was negotiated.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
         pub fn serialize(&self, buf: &mut impl BufMut) -> StdResult<(), TryFromIntError> {
             types::write_short_bytes(&self.id, buf)?;
             if let Some(result_metadata_id) = self.result_metadata.id() {

@@ -607,7 +607,7 @@ impl SessionConfig {
     /// let mut config = SessionConfig::new();
     /// config.add_known_nodes(&["127.0.0.1:9042", "db1.example.com"]);
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn add_known_nodes(&mut self, hostnames: impl IntoIterator<Item = impl AsRef<str>>) {
         for hostname in hostnames {
             self.add_known_node(hostname);
@@ -625,7 +625,7 @@ impl SessionConfig {
     /// let mut config = SessionConfig::new();
     /// config.add_known_nodes_addr(&[addr1, addr2]);
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn add_known_nodes_addr(
         &mut self,
         node_addrs: impl IntoIterator<Item = impl Borrow<SocketAddr>>,

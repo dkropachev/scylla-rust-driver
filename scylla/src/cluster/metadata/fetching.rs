@@ -174,7 +174,17 @@ impl ControlConnection {
     /// affects which peers the [`ControlConnectionEstablisher`](super::cc_establisher::ControlConnectionEstablisher)
     /// establishes control connections to, so the establisher must absorb it before
     /// anything else can use it.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_metadata(&self) -> Result<TopologyUpdateGuard, MetadataError> {
         let connect_port = self.endpoint().address().port();
 
@@ -222,7 +232,17 @@ impl ControlConnection {
     /// The result comes wrapped in a [`TopologyUpdateGuard`] for the same reason
     /// as in `query_metadata`: the establisher must absorb the new peer list
     /// before anything else uses it.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_topology(
         &self,
     ) -> Result<TopologyUpdateGuard<Vec<Peer>>, MetadataError> {
@@ -302,7 +322,17 @@ impl ControlConnection {
     ///
     /// Returns, besides the peers, the cluster name and the host ID of the queried
     /// node, both read from its `system.local`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_peers(
         &self,
         connect_port: u16,
@@ -398,7 +428,17 @@ impl ControlConnection {
         Ok((peers, cluster_name, local_host_id))
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn create_peer_from_row(
         source: NodeInfoSource,
         row: NodeInfoRow,
@@ -552,7 +592,17 @@ pub(crate) enum LastKeyspaceChange {
 }
 
 impl ControlConnection {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_client_routes(
         &self,
         // List of connection ids that are accepted.
@@ -562,7 +612,17 @@ impl ControlConnection {
         // If empty, all host ids are accepted.
         host_ids: &[Uuid],
     ) -> Result<ClientRoutes, MetadataError> {
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(FetchedOrFailed)
+            )
+        )]
         async fn query_client_routes_with_values(
             conn: &ControlConnection,
             query_str: &str,
@@ -630,7 +690,17 @@ impl ControlConnection {
     /// the update into the [`ClientRoutesSubscriber`]'s knowledge is the caller's job.
     ///
     /// [`ClientRoutesSubscriber`]: crate::client::client_routes::ClientRoutesSubscriber
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn fetch_client_routes_update(
         &self,
         pairs: &HashSet<(String, Uuid)>,
@@ -692,7 +762,17 @@ impl ControlConnection {
     ///
     /// Returns `None` when the configuration leaves nothing to do at all -
     /// there is then no update to publish.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn fetch_schema_update(
         &self,
         request: HashMap<String, LastKeyspaceChange>,
@@ -759,7 +839,17 @@ impl ControlConnection {
         // This function is extracted to reduce monomorphisation penalty:
         // query_filter_keyspace_name() is going to be monomorphised into 5 distinct functions,
         // so it's better to extract the common part.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(FetchedOrFailed)
+            )
+        )]
         async fn make_keyspace_filtered_query_pager(
             conn: &ControlConnection,
             query_str: &str,
@@ -789,7 +879,17 @@ impl ControlConnection {
             .try_flatten()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_keyspaces(
         &self,
         keyspaces_to_fetch: &[String],
@@ -976,7 +1076,17 @@ impl TryFrom<UdtRow> for UdtRowWithParsedFieldTypes {
 }
 
 impl ControlConnection {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_user_defined_types(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1325,7 +1435,17 @@ mod toposort_tests {
 }
 
 impl ControlConnection {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_tables(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1373,7 +1493,17 @@ impl ControlConnection {
         Ok(result)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_views(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1433,7 +1563,17 @@ impl ControlConnection {
         Ok(result)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_tables_schema(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1819,7 +1959,17 @@ fn freeze_type(typ: PreColumnType) -> PreColumnType {
 }
 
 impl ControlConnection {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_table_partitioners(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1865,7 +2015,17 @@ impl ControlConnection {
     /// On Cassandra and old ScyllaDB versions the table does not exist at all. In that case,
     /// empty metadata is returned, so every keyspace defaults to non-tablet-based and eventually
     /// consistent.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_keyspaces_scylladb_specific(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1897,7 +2057,17 @@ impl ControlConnection {
 
     /// Reads `system_schema.scylla_keyspaces` including the `consistency` column. Fails with a
     /// [`DbError::Invalid`] if the server does not have that column.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_scylla_keyspaces_with_consistency(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1934,7 +2104,17 @@ impl ControlConnection {
     /// Reads `system_schema.scylla_keyspaces` without the `consistency` column, for servers
     /// that have tablets but no strong consistency. Every keyspace is then reported as
     /// eventually consistent.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_scylla_keyspaces_tablets_only(
         &self,
         keyspaces_to_fetch: &[String],

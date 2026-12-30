@@ -1116,7 +1116,17 @@ impl QueryPager {
     /// borrows from self.
     ///
     /// This is cancel-safe.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     async fn next(&mut self) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {
         let res = std::future::poll_fn(|cx| Pin::new(&mut *self).poll_fill_page(cx)).await;
         let fresh_page = match res {
@@ -1238,7 +1248,17 @@ If you are using this API, you are probably doing something wrong."
         TypedRowStream::<RowT>::new(self)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_unprepared_statement_without_values(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1349,7 +1369,17 @@ If you are using this API, you are probably doing something wrong."
     ///
     /// The values are not checked to match the statement, so this must not be
     /// exposed to end users. It isn't generic, to reduce code bloat.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_prepared_statement(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1555,7 +1585,17 @@ If you are using this API, you are probably doing something wrong."
         Self::new_from_first_page(request_token, first_page, receiver, session).await
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_connection_execute_iter(
         prepared: PreparedStatement,
         values: SerializedValues,
@@ -1633,7 +1673,17 @@ If you are using this API, you are probably doing something wrong."
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     async fn new_from_first_page(
         request_token: &InFlightGuard,
         first_page: FirstReceivedPage,

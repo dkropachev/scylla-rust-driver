@@ -156,7 +156,17 @@ impl ControlConnectionEstablisher {
     /// [`establish_cc_and_fetch_metadata`](Self::establish_cc_and_fetch_metadata)
     /// for that.
     #[expect(clippy::too_many_arguments)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(crate) async fn new(
         initial_known_nodes: Vec<KnownNode>,
         hostname_resolution_timeout: Option<Duration>,
@@ -228,7 +238,17 @@ impl ControlConnectionEstablisher {
     ///
     /// In both of these cases the caller is expected to re-establish the control
     /// connection at the repair cadence.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(super) async fn establish_cc_and_fetch_metadata<F: FetchOnCandidate>(
         &mut self,
         initial: bool,
@@ -440,7 +460,17 @@ impl ControlConnectionOpener {
     /// Returns `Err(None)` if the iterator was empty (no connection was ever
     /// attempted), or `Err(Some(err))` with the most recent error otherwise.
     #[expect(clippy::result_large_err)] // The `Option` in Err variant causes the ignore in `clippy.toml` to not work here.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     async fn try_establish_on_nodes<F: FetchOnCandidate>(
         &self,
         initial: bool,
@@ -563,7 +593,17 @@ impl ControlConnectionOpener {
         false
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     async fn make_control_connection(
         endpoint: UntranslatedEndpoint,
         config: &ConnectionConfig,

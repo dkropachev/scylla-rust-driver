@@ -44,7 +44,17 @@ pub struct ExecutionLimits {
 }
 
 impl ExecutionLimits {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn run<T, E>(
         self,
         request: impl Future<Output = Result<T, E>>,

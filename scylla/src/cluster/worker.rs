@@ -71,7 +71,17 @@ impl std::fmt::Debug for ClusterNeatDebug<'_> {
 
 impl Cluster {
     #[expect(clippy::too_many_arguments)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new(
         known_nodes: Vec<KnownNode>,
         mut connection_config: ConnectionConfig,
@@ -217,7 +227,17 @@ impl Cluster {
         self.state.load_full()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn refresh_metadata(&self) -> Result<(), MetadataError> {
         let (response_sender, response_receiver) = tokio::sync::oneshot::channel();
 
@@ -233,7 +253,17 @@ impl Cluster {
         response_receiver.await.map_err(|_| SessionShutDownError)?
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -326,7 +356,17 @@ struct UseKeyspaceRequest {
 }
 
 impl ClusterWorker {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn work(mut self) {
         loop {
             let mut tablets = Vec::new();
@@ -413,7 +453,17 @@ impl ClusterWorker {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn handle_use_keyspace_request(
         cluster_state: Arc<ClusterState>,
         request: UseKeyspaceRequest,
@@ -427,7 +477,17 @@ impl ClusterWorker {
         let _ = request.response_chan.send(result);
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn send_use_keyspace(
         cluster_state: Arc<ClusterState>,
         keyspace_name: &VerifiedKeyspaceName,
@@ -447,7 +507,17 @@ impl ClusterWorker {
     ///
     /// See [`MetadataUpdate`] for what an update can contain and why several
     /// discoveries can arrive merged into one.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn apply_metadata_update(&mut self, mut update: MetadataUpdate) {
         // Apply the client routes BEFORE constructing the new `ClusterState` below,
         // because `ClusterState::new` creates connection pools, which translate addresses
