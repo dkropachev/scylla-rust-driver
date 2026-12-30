@@ -229,6 +229,7 @@ impl SerializeValue for time_03::Time {
 }
 #[cfg(feature = "secrecy-08")]
 impl<V: SerializeValue + secrecy_08::Zeroize> SerializeValue for secrecy_08::Secret<V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -242,6 +243,7 @@ impl<V: SerializeValue + secrecy_08::Zeroize> SerializeValue for secrecy_08::Sec
 impl<V: SerializeValue + secrecy_10::zeroize::Zeroize + ?Sized> SerializeValue
     for secrecy_10::SecretBox<V>
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,

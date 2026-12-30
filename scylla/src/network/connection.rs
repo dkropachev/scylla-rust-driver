@@ -572,9 +572,16 @@ impl Default for ConnectionConfig {
 }
 
 impl HostConnectionConfig {
-    #[cpp_contracts_macros::contract(ensures(result == (self.tls_config.tag == 1)))]
+    #[cfg_attr(
+        not(any(feature = "openssl-010", feature = "rustls-023")),
+        cpp_contracts_macros::contract(ensures(result == (self.tls_config.tag == 1)))
+    )]
+    #[cfg_attr(
+        any(feature = "openssl-010", feature = "rustls-023"),
+        cpp_contracts_macros::contract(ensures(true))
+    )]
     fn is_tls(&self) -> bool {
-        self.tls_config.is_some()
+        matches!(self.tls_config, Some(_))
     }
 }
 

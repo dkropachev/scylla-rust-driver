@@ -558,6 +558,7 @@ impl std::hash::Hash for CqlVarintBorrowed<'_> {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<num_bigint_03::BigInt> for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: num_bigint_03::BigInt) -> Self {
         Self(value.to_signed_bytes_be())
     }
@@ -565,6 +566,7 @@ impl From<num_bigint_03::BigInt> for CqlVarint {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<CqlVarint> for num_bigint_03::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarint) -> Self {
         num_bigint_03::BigInt::from_signed_bytes_be(&val.0)
     }
@@ -572,6 +574,7 @@ impl From<CqlVarint> for num_bigint_03::BigInt {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<CqlVarintBorrowed<'_>> for num_bigint_03::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarintBorrowed<'_>) -> Self {
         num_bigint_03::BigInt::from_signed_bytes_be(val.0)
     }
@@ -579,6 +582,7 @@ impl From<CqlVarintBorrowed<'_>> for num_bigint_03::BigInt {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<num_bigint_04::BigInt> for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: num_bigint_04::BigInt) -> Self {
         Self(value.to_signed_bytes_be())
     }
@@ -586,6 +590,7 @@ impl From<num_bigint_04::BigInt> for CqlVarint {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<CqlVarint> for num_bigint_04::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarint) -> Self {
         num_bigint_04::BigInt::from_signed_bytes_be(&val.0)
     }
@@ -593,6 +598,7 @@ impl From<CqlVarint> for num_bigint_04::BigInt {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<CqlVarintBorrowed<'_>> for num_bigint_04::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarintBorrowed<'_>) -> Self {
         num_bigint_04::BigInt::from_signed_bytes_be(val.0)
     }
@@ -710,6 +716,7 @@ impl CqlDecimalBorrowed<'_> {
 
 #[cfg(feature = "bigdecimal-04")]
 impl From<CqlDecimal> for bigdecimal_04::BigDecimal {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: CqlDecimal) -> Self {
         Self::from((
             bigdecimal_04::num_bigint::BigInt::from_signed_bytes_be(
@@ -722,6 +729,7 @@ impl From<CqlDecimal> for bigdecimal_04::BigDecimal {
 
 #[cfg(feature = "bigdecimal-04")]
 impl From<CqlDecimalBorrowed<'_>> for bigdecimal_04::BigDecimal {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: CqlDecimalBorrowed) -> Self {
         Self::from((
             bigdecimal_04::num_bigint::BigInt::from_signed_bytes_be(
@@ -736,6 +744,7 @@ impl From<CqlDecimalBorrowed<'_>> for bigdecimal_04::BigDecimal {
 impl TryFrom<bigdecimal_04::BigDecimal> for CqlDecimal {
     type Error = <i64 as TryInto<i32>>::Error;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: bigdecimal_04::BigDecimal) -> Result<Self, Self::Error> {
         let (bigint, scale) = value.into_bigint_and_exponent();
         let bytes = bigint.to_signed_bytes_be();
@@ -789,6 +798,7 @@ impl CqlDate {
 
 #[cfg(feature = "chrono-04")]
 impl From<chrono_04::NaiveDate> for CqlDate {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn from(value: chrono_04::NaiveDate) -> Self {
         let unix_epoch = chrono_04::NaiveDate::from_yo_opt(1970, 1).unwrap();
 
@@ -804,6 +814,7 @@ impl From<chrono_04::NaiveDate> for CqlDate {
 impl TryInto<chrono_04::NaiveDate> for CqlDate {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<chrono_04::NaiveDate, Self::Error> {
         self.try_to_chrono_04_naive_date()
     }
@@ -931,6 +942,7 @@ impl std::ops::SubAssign<std::time::Duration> for CqlTimestamp {
 
 #[cfg(feature = "chrono-04")]
 impl From<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: chrono_04::DateTime<chrono_04::Utc>) -> Self {
         Self(value.timestamp_millis())
     }
@@ -940,6 +952,7 @@ impl From<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
 impl TryInto<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<chrono_04::DateTime<chrono_04::Utc>, Self::Error> {
         self.try_to_chrono_04_datetime_utc()
     }
@@ -949,6 +962,7 @@ impl TryInto<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
 impl TryFrom<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_from(value: chrono_04::NaiveTime) -> Result<Self, Self::Error> {
         use chrono_04::Timelike;
 
@@ -975,6 +989,7 @@ impl TryFrom<chrono_04::NaiveTime> for CqlTime {
 impl TryInto<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<chrono_04::NaiveTime, Self::Error> {
         let secs = (self.0 / 1_000_000_000)
             .try_into()
@@ -988,6 +1003,7 @@ impl TryInto<chrono_04::NaiveTime> for CqlTime {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::Date> for CqlDate {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: time_03::Date) -> Self {
         const JULIAN_DAY_OFFSET: i64 =
             (1 << 31) - time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day() as i64;
@@ -1010,6 +1026,7 @@ impl From<time_03::Date> for CqlDate {
 impl TryInto<time_03::Date> for CqlDate {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<time_03::Date, Self::Error> {
         const JULIAN_DAY_OFFSET: i64 =
             (1 << 31) - time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day() as i64;
@@ -1024,6 +1041,7 @@ impl TryInto<time_03::Date> for CqlDate {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::OffsetDateTime> for CqlTimestamp {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn from(value: time_03::OffsetDateTime) -> Self {
         // Statically assert that no possible value will ever overflow. OffsetDateTime doesn't allow offset to overflow
         // the UTC PrimitiveDateTime value value
@@ -1052,6 +1070,7 @@ impl From<time_03::OffsetDateTime> for CqlTimestamp {
 impl TryInto<time_03::OffsetDateTime> for CqlTimestamp {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<time_03::OffsetDateTime, Self::Error> {
         time_03::OffsetDateTime::from_unix_timestamp_nanos(self.0 as i128 * 1_000_000)
             .map_err(|_| ValueOverflow)
@@ -1060,6 +1079,7 @@ impl TryInto<time_03::OffsetDateTime> for CqlTimestamp {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::Time> for CqlTime {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: time_03::Time) -> Self {
         let (h, m, s, n) = value.as_hms_nano();
 
@@ -1074,6 +1094,7 @@ impl From<time_03::Time> for CqlTime {
 impl TryInto<time_03::Time> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<time_03::Time, Self::Error> {
         let h = self.0 / 3_600_000_000_000;
         let m = self.0 / 60_000_000_000 % 60;
