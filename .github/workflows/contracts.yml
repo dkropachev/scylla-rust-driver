@@ -200,6 +200,10 @@ jobs:
                   violated: ([ \$v[] | select(.progress.outcome == \"violated\") ] | length)
                 }" /driver/build/verify/verify-workspace-rust-dev.json \
                   > /driver/build/verify/progress-rust-dev.json
+                # Enforce monotonic Tier-0 and Tier-2 progress floors (#92 / D-12)
+                test "$(jq -r ".tier0_proved" /driver/build/verify/progress-rust-dev.json)" -ge 804
+                test "$(jq -r ".tier2_explicit" /driver/build/verify/progress-rust-dev.json)" -ge 127
+                test "$(jq -r ".violated" /driver/build/verify/progress-rust-dev.json)" = "0"
               fi
             '
       - name: Enforce contract strength non-regression bounds (functional floor & exits(unwind) ceiling)
@@ -210,7 +214,7 @@ jobs:
           MAX_WORKSPACE_UNWIND = 114
           MAX_RUNTIME_FN_UNWIND = 47
           MAX_RUNTIME_DERIVE_UNWIND = 6
-          MIN_WORKSPACE_FUNCTIONAL = 274
+          MIN_WORKSPACE_FUNCTIONAL = 382
           func = unwind = rt_unwind = rt_derives_unwind = 0
           for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
               if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:

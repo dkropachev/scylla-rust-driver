@@ -112,7 +112,17 @@ impl KeyspaceOrder {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(SlotOrClosed)
+        )
+    )]
     pub(super) async fn acquire(
         &self,
         kind: KeyspaceRequest,
@@ -456,7 +466,17 @@ impl StreamSlots {
     /// is visible under the mutex. Later inserts see the initialized signal.
     /// A notification between the empty snapshot and the wait leaves a
     /// permit, so even a single orphan can never lose its wake.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(SlotOrClosed)
+        )
+    )]
     pub(super) async fn expire_orphan(&self, limit: Duration) -> Result<(), BrokenConnectionError> {
         let signal = self.orphan_inserted.get_or_init(Notify::new);
         loop {

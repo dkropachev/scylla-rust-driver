@@ -184,7 +184,17 @@ impl Default for FrameParams {
 /// Then parses and validates the frame header and extracts the body.
 /// On any error discard the connection. The reader may be between frame
 /// boundaries, including when it rejects a body over 256 MiB.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 pub async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<(FrameParams, ResponseOpcode, Bytes), FrameHeaderParseError> {
@@ -241,7 +251,17 @@ pub async fn read_response_frame(
 static VOID_RESULT_BODY: [u8; 4] = 0x0001_i32.to_be_bytes();
 
 /// Fills `body` from `reader`. `length` is the length of the whole body.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 async fn read_response_body(
     reader: &mut (impl AsyncRead + Unpin),
     mut body: impl BufMut,

@@ -176,7 +176,17 @@ type KnownNodes = HashMap<Uuid, Arc<Node>>;
 type Ring = Vec<(Token, Arc<Node>)>;
 
 impl ClusterState {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn wait_until_all_pools_are_initialized(&self) {
         for node in self.locator.unique_nodes_in_global_ring().iter() {
             node.wait_until_pool_initialized().await;
@@ -188,7 +198,7 @@ impl ClusterState {
     /// waiting for the next retry timeout.
     ///
     /// Suitable, among others, for nodes whose client routes were added or updated.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn trigger_pool_refills_for_hosts(&self, host_ids: impl Iterator<Item = Uuid>) {
         for host_id in host_ids {
             if let Some(node) = self.topology.known_nodes.get(&host_id) {
@@ -260,7 +270,17 @@ impl ClusterState {
         node.trigger_keepalive();
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new(
         metadata: Metadata,
         node_config: &NodeConfig,
@@ -301,7 +321,17 @@ impl ClusterState {
 
     /// Creates new ClusterState using information about topology and schema held
     /// in `metadata`. Uses `self` to reuse data when possible.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new_updated(
         &self,
         metadata: Metadata,
@@ -358,7 +388,17 @@ impl ClusterState {
     /// the peer list, if re-read, describes the topology of `self` exactly.
     /// `self` then stands as it is; building an identical state would only
     /// cost a locator rebuild.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new_with_partial_changes(
         &self,
         peers: Option<Vec<Peer>>,
@@ -618,7 +658,7 @@ impl ClusterState {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn perform_tablets_maintenance(
         tablets: &mut TabletsInfo,
         old_known_nodes: &KnownNodes,
@@ -652,7 +692,17 @@ impl ClusterState {
         tablets.perform_maintenance(keyspaces, &removed_nodes, new_known_nodes, &recreated_nodes)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn calculate_new_locator(
         keyspaces: Arc<KeyspaceMap>,
         ring: Ring,

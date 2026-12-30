@@ -204,7 +204,7 @@ pub mod ser {
         impl<T: SerializeRowByName + ?Sized> ByName<'_, T> {
             #[inline]
             /// Serializes all the fields/columns by name
-            #[cpp_contracts_macros::contract(ensures(true))]
+            #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
             pub fn serialize(
                 self,
                 ctx: &RowSerializationContext,

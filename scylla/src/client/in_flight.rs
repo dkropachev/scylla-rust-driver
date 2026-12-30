@@ -71,7 +71,17 @@ impl InFlightRequests {
     }
 
     /// Waits until the counter is closed and no request is in flight.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Idle)
+        )
+    )]
     pub(crate) async fn wait_idle(&self) {
         self.tracker.wait().await;
     }

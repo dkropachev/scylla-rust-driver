@@ -266,7 +266,17 @@ impl<'a> NodeAttemptTarget<'a> {
 impl AttemptTarget for NodeAttemptTarget<'_> {
     type Coordinator = Coordinator;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn get_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         self.node.connection_for_shard(self.shard).await
     }
@@ -315,7 +325,17 @@ impl SingleConnectionTarget {
 impl AttemptTarget for SingleConnectionTarget {
     type Coordinator = ();
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn get_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         Ok(Arc::clone(&self.connection))
     }
@@ -463,7 +483,17 @@ impl<'a, F> Request<'a, F> {
     /// [`run_request_speculative_fiber`] fibers; otherwise runs a single fiber.
     ///
     /// `request_plan` is an iterator of targets.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn run_request_no_side_effects<Target, QueryFut>(
         &self,
         // Taken by reference: an async fn keeps arguments taken by value twice in
@@ -576,7 +606,17 @@ impl<'a, F> Request<'a, F> {
     ///
     /// Returns `None` when the fiber cannot start its first attempt,
     /// either because the plan is empty or the shared budget is exhausted.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn run_request_speculative_fiber<Target, QueryFut>(
         &self,
         request_plan: impl Iterator<Item = Target>,

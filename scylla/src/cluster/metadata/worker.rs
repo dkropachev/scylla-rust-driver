@@ -112,7 +112,17 @@ struct CandidateFetcher<'a> {
 impl FetchOnCandidate for CandidateFetcher<'_> {
     type Payload = FetchPlan;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch(
         &mut self,
         cc: &ControlConnection,
@@ -257,7 +267,17 @@ impl ClientRoutesFetchRequest {
     /// Takes `self` by value so that the returned future borrows only the
     /// control connection - it is stored in [`PendingFetches`] across
     /// `select!` iterations.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on(
         self,
         cc: &ControlConnection,
@@ -300,7 +320,17 @@ impl SchemaFetchRequest {
     ///
     /// Takes `self` by value for the same reason as
     /// [`ClientRoutesFetchRequest::fetch_on`].
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on(self, cc: &ControlConnection) -> Result<Option<SchemaUpdate>, MetadataError> {
         cc.fetch_schema_update(self.keyspaces).await
     }
@@ -567,7 +597,17 @@ impl Relocation {
     /// Resolves to the result of the attempt in flight, together with whether
     /// it is outdated, or to `None` once an attempt is due. Pends forever when
     /// idle.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn wait(&mut self) -> Option<(RelocationResult<FetchPlan>, bool)> {
         match self {
             Relocation::Idle => std::future::pending().await,
@@ -699,7 +739,17 @@ impl MetadataWorker {
     /// events would thus let a burst of events deadlock the establishment.
     /// Hence the fetch is awaited only in `select!`, with event draining as
     /// the other branch.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on_candidate(
         mut updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         cc: &ControlConnection,

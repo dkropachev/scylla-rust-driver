@@ -224,7 +224,17 @@ impl Node {
 
     /// Get a connection targetting the given shard
     /// If such connection is broken, get any random connection to this `Node`
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn connection_for_shard(
         &self,
         shard: Shard,
@@ -276,7 +286,17 @@ impl Node {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -299,7 +319,17 @@ impl Node {
         self.get_pool()?.random_connection()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn wait_until_pool_initialized(&self) {
         if let Some(pool) = &self.pool {
             pool.wait_until_initialized().await;
@@ -351,7 +381,17 @@ pub(crate) struct ResolvedContactPoint {
 }
 
 /// Performs a DNS lookup with provided optional timeout.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrFailed)
+    )
+)]
 async fn lookup_host_with_timeout(
     host: impl ToSocketAddrs,
     hostname_resolution_timeout: Option<Duration>,
@@ -372,7 +412,17 @@ async fn lookup_host_with_timeout(
 // Resolve the given hostname using a DNS lookup if necessary.
 // The resolution may return multiple IPs, all of which are returned in the
 // order provided by the resolver (without deduplication or reordering).
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrFailed)
+    )
+)]
 pub(crate) async fn resolve_hostname(
     hostname: &str,
     hostname_resolution_timeout: Option<Duration>,
@@ -426,7 +476,17 @@ fn dedup_contact_points(mut peers: Vec<ResolvedContactPoint>) -> Vec<ResolvedCon
 /// In case of a hostname, resolves it using a DNS lookup, producing one
 /// [`ResolvedContactPoint`] per resolved address.
 /// In case of a plain IP address, parses it and uses straight.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrFailed)
+    )
+)]
 pub(crate) async fn resolve_contact_points(
     known_nodes: &[KnownNode],
     hostname_resolution_timeout: Option<Duration>,
@@ -444,7 +504,17 @@ pub(crate) async fn resolve_contact_points(
 /// [`KnownNode::Hostname`] may produce multiple [`ResolvedContactPoint`]s.
 /// The resulting contact points are deduplicated by address
 /// (see [`dedup_contact_points`]).
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrFailed)
+    )
+)]
 async fn resolve_contact_points_inner(
     known_nodes: &[KnownNode],
     // This is generic only to allow mocking in unit tests; the real resolver is `resolve_hostname`.

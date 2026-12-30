@@ -440,7 +440,7 @@ pub(crate) struct ClientRoutes {
 
 // Needed for `Stream::try_collect()` to work.
 impl Extend<ClientRoute> for ClientRoutes {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn extend<T: IntoIterator<Item = ClientRoute>>(&mut self, into_iter: T) {
         for route in into_iter {
             self.routes
