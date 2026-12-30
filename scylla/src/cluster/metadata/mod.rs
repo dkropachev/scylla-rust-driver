@@ -115,6 +115,10 @@ pub(crate) struct Metadata {
 
 /// Represents a node in the cluster, as fetched from the `system.{peers,local}` tables.
 #[cfg_attr(all(scylla_unstable, feature = "unstable-python-rs"), derive(Clone))] // <- for python-rs HostFilter wrapper to store Peer and reconstruct it from &Peer in accept()
+#[cfg_attr(
+    all(scylla_unstable, feature = "unstable-python-rs"),
+    cpp_contracts_macros::contract_derives(ensures(true))
+)]
 #[non_exhaustive] // <- so that we can add more fields in a backwards-compatible way
 pub struct Peer {
     /// Unique identifier of the node.
@@ -205,6 +209,7 @@ impl Peer {
 /// That's why it's gated behind an unstable feature.
 //
 // Note: Local strong consistency isn't implemented yet.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg(all(scylla_unstable, feature = "unstable-strong-consistency"))]

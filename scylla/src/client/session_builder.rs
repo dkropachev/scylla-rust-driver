@@ -47,6 +47,7 @@ pub type SessionBuilder = GenericSessionBuilder<DefaultMode>;
 
 /// Session builder kind used to create sessions connected to clusters with custom routing based on `system.client_routes`.
 #[cfg(feature = "unstable-client-routes")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub enum ClientRoutesMode {}
 #[cfg(feature = "unstable-client-routes")]
@@ -149,6 +150,7 @@ impl GenericSessionBuilder<ClientRoutesMode> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(config: super::client_routes::ClientRoutesConfig) -> Self {
         ClientRoutesSessionBuilder {
             config: SessionConfig {

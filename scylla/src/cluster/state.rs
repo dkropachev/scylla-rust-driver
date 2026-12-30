@@ -1084,6 +1084,7 @@ impl ClusterState {
     /// each value to check its type against the table schema. Therefore, it is the caller’s
     /// responsibility to ensure that the provided serialized values are correct for the target
     /// table’s partition key.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn compute_token_preserialized(
         &self,
         keyspace: &str,
@@ -1106,6 +1107,7 @@ impl ClusterState {
     /// public ICollection<HostShard> GetReplicas(string keyspaceName, byte[] partitionKey);
     /// ```
     /// Once this API is removed, this method can be removed as well.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn compute_token_preserialized_with_partitioner(
         &self,
         partitioner: &PartitionerName,

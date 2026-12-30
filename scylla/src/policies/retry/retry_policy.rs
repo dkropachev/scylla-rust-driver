@@ -28,6 +28,7 @@ pub struct RequestInfo<'a> {
 impl<'a> RequestInfo<'a> {
     /// Creates a new `RequestInfo` instance.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(
         error: &'a RequestAttemptError,
         is_idempotent: bool,

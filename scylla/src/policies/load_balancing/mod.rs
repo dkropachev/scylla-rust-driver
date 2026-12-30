@@ -131,6 +131,7 @@ impl<'a> RoutingInfo<'a> {
     /// routing metadata, enabling built-in driver components—such as the
     /// default load balancing policy to be exposed to Python.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(
         consistency: types::Consistency,
         serial_consistency: Option<types::SerialConsistency>,

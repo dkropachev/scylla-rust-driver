@@ -316,6 +316,7 @@ pub mod internal_testing {
     use crate::routing::partitioner::PartitionerName;
     use crate::statement::prepared::TokenCalculationError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_token_for_partition_key(
         serialized_partition_key_values: &SerializedValues,
         partitioner: &PartitionerName,

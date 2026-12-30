@@ -2293,6 +2293,7 @@ impl Session {
     /// If `paged` is `true`, paging is enabled using the prepared statement's
     /// validated page size.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_unstable(
         &self,
         prepared: &PreparedStatement,
@@ -2466,6 +2467,7 @@ impl Session {
     /// Therefore, this function must not be exposed to end users of the Rust driver.
     #[cfg(all(scylla_unstable, feature = "unstable-csharp-rs"))]
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_iter_preserialized(
         &self,
         prepared: PreparedStatement,
@@ -3389,6 +3391,7 @@ enum SchemaNodeResult {
 impl Session {
     /// Needed to bridge C#'s counterpart of `await_schema_agreement`
     /// which requires a specified host to participate in agreement checking.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn await_schema_agreement_with_required_node_external(
         &self,
         required_node: Option<Uuid>,
