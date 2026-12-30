@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
   CARGO_BUILD_JOBS: "4"
@@ -59,7 +63,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
-          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview
           cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
           mkdir tools
           cp verifier/rust/target/release/contracts verifier/rust/driver/target/debug/cpp-contracts-rustc-driver tools/
