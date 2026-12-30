@@ -212,7 +212,18 @@ fn reserve_retry(remaining: &mut usize) -> bool {
     true
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            timer_eventually_fires,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(CompletedOrExhausted)
+    )
+)]
 pub(crate) async fn execute<QueryFut, T>(
     policy: &dyn SpeculativeExecutionPolicy,
     context: &Context,

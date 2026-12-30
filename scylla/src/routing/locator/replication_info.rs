@@ -188,7 +188,7 @@ where
 {
     type Item = &'a Arc<Node>;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<&'a Arc<Node>> {
         if self.replicas_left_to_find == 0 {
             return None;

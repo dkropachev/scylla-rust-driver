@@ -215,7 +215,7 @@ impl<'result> CustomTypeParser<'result> {
     }
 
     /// Parse a string of hexadecimal representation of bytes into a byte vector.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn from_hex(s: &'result str) -> Result<Vec<u8>, CustomTypeParseError> {
         for c in s.chars() {
             if !c.is_ascii_hexdigit() {

@@ -282,7 +282,7 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
         debug_assert!(buf_len < Self::BUF_CAPACITY);
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn finish(&self) -> Token {
         let mut h1 = self.h1;
         let mut h2 = self.h2;
@@ -422,7 +422,7 @@ impl PartitionerHasher for CDCPartitionerHasher {
 ///
 /// NOTE: the provided values must completely constitute partition key
 /// and be in the order defined in CREATE TABLE statement.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub(crate) fn calculate_token_for_partition_key(
     serialized_partition_key_values: &SerializedValues,
     partitioner: &PartitionerName,

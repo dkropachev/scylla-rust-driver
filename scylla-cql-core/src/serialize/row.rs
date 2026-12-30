@@ -204,7 +204,7 @@ impl<T: SerializeRow + ?Sized> SerializeRow for Box<T> {
 
 macro_rules! impl_serialize_row_for_map {
     () => {
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
         fn serialize(
             &self,
             ctx: &RowSerializationContext<'_>,
@@ -677,7 +677,7 @@ impl SerializedValues {
     /// described in CQL protocol).
     /// Buffer may contain additional data, and will be advanced past all the values.
     /// The format is, in other words: `[<n><value_1>...<value_n>]<arbitrary data>`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn new_from_frame(buf: &mut &[u8]) -> Result<Self, LowLevelDeserializationError> {
         let values_num = types::read_short(buf)?;
         let values_beg = *buf;

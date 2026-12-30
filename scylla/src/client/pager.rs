@@ -208,7 +208,19 @@ impl PagingExecutor {
     /// The last successful coordinator is preferred for the next page
     /// (coordinator stability), but all other nodes remain available
     /// for retry.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ExhaustedOrClosed)
+        )
+    )]
     async fn query_remaining_pages<QueryFunc, QueryFut, SpanCreator>(
         mut self,
         sender: SlotSender<ResultNextPage>,
@@ -258,7 +270,17 @@ impl PagingExecutor {
 
     // Keep admission through result processing under one timer. Receive-side
     // backpressure must hold neither the request token nor an active timer.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn fetch_next_page<QueryFunc, QueryFut, SpanCreator>(
         &mut self,
         routing_info: &RoutingInfo<'_>,
@@ -292,7 +314,17 @@ impl PagingExecutor {
 
     /// Fetches the first page on the caller task (no spawning).
     /// Returns the first page and whether more pages should be fetched.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn query_first_page<QueryFunc, QueryFut>(
         &mut self,
         request_token: &InFlightGuard,
@@ -342,7 +374,17 @@ impl PagingExecutor {
     /// `self.paging_state` is injected into each attempt.
     /// If `self.stable_coordinator` is set, it is tried first (and filtered out
     /// of the fresh load balancing plan so it is not attempted twice).
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn fetch_one_page<PageQuery, QueryFut>(
         &self,
         _request_token: &InFlightGuard,
@@ -593,7 +635,17 @@ struct SingleConnectionPagingExecutor {
 impl SingleConnectionPagingExecutor {
     /// Fetches exactly one page from the fixed connection by delegating to
     /// [`run_request_no_side_effects`] with a single-connection plan.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn fetch_one_page(
         &self,
         paging_state: &PagingState,
@@ -695,7 +747,18 @@ impl SingleConnectionPagingExecutor {
     }
 
     /// Fetches remaining pages (pages 2+) and sends them through the channel.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ExhaustedOrClosed)
+        )
+    )]
     async fn fetch_remaining_pages(
         self,
         mut paging_state: PagingState,
@@ -822,7 +885,17 @@ mod slot_channel {
 
     impl<T> SlotSender<T> {
         /// Waits until the slot is empty, and puts `item` in it.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_signals_or_drops
+                ),
+                eventually(SentOrDropped)
+            )
+        )]
         pub(super) async fn send(&self, item: T) -> Result<(), ReceiverDropped> {
             // `poll_fn` calls the closure on every poll, so the closure can't move
             // `item` out. It takes it from the `Option` on the poll that succeeds.
@@ -1068,7 +1141,17 @@ impl QueryPager {
     /// that is conditionally compiled and is public.
     #[cfg(all(scylla_unstable, feature = "unstable-csharp-rs"))]
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(RowOrExhausted)
+        )
+    )]
     pub async fn next_column_iterator(
         &mut self,
     ) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {

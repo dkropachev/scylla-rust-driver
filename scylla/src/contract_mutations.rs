@@ -159,3 +159,13 @@ fn wrong_policy_as_any_some(v: &'static u8) -> Option<&'static dyn std::any::Any
 fn wrong_valid_shard_id(shard: u16, nr_shards: u16) -> bool {
     shard <= nr_shards
 }
+
+/// Negative control for Tier-0 `decreases(rank)` (#73 / G-3):
+/// claims `decreases(remaining)` on a loop that increments `remaining` instead of decreasing it.
+#[cpp_contracts_macros::contract(ensures(true), decreases(remaining))]
+fn non_decreasing_loop(mut remaining: u64) -> u64 {
+    while remaining < 10 {
+        remaining = remaining.saturating_add(1);
+    }
+    remaining
+}

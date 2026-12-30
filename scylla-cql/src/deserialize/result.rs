@@ -52,7 +52,7 @@ impl RawRowLendingIterator {
     /// continue.
     #[inline]
     #[expect(clippy::should_implement_trait)] // https://github.com/rust-lang/rust-clippy/issues/5004
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn next(&mut self) -> Option<Result<ColumnIterator<'_, '_>, DeserializationError>> {
         self.remaining = self.remaining.checked_sub(1)?;
 

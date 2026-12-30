@@ -965,7 +965,7 @@ make_error_replace_rust_name!(
 /// then grown geometrically from empty, which for a 1536-element vector means
 /// ten allocations instead of one.
 /// See <https://github.com/rust-lang/rust/issues/48994>.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn collect_exact_vec<T, E>(iter: impl ExactSizeIterator<Item = Result<T, E>>) -> Result<Vec<T>, E> {
     let mut collected = Vec::with_capacity(iter.len());
     for item in iter {
@@ -1343,7 +1343,7 @@ where
     /// through `Iterator::next` instead costs, for every element, a bounds
     /// check and a `Result<Option<FrameSlice>>` to build and match - which for
     /// a 1536-dimension `vector<float>` is most of the work.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn into_vec(mut self) -> Result<Vec<T>, DeserializationError> {
         // A zero length would make `chunks_exact` panic.
         let Some(element_length) = self.element_length.filter(|&len| len > 0) else {
@@ -1470,7 +1470,7 @@ where
         (self.remaining, Some(self.remaining))
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         if let Some(element_length) = self.element_length {
             // Fast path: fixed-size elements — skip n elements by advancing the frame
