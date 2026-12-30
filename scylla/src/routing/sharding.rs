@@ -13,6 +13,7 @@ use super::Token;
 /// The range is inclusive and has to be a sub-range of [1024, 65535].
 #[derive(Debug, Clone)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ShardAwarePortRange(RangeInclusive<u16>);
 
 impl ShardAwarePortRange {
@@ -26,6 +27,7 @@ impl ShardAwarePortRange {
     /// 2. Provided range starts at a port lower than 1024. Ports 0-1023 are reserved and
     ///    should not be used by application.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(range: impl Into<RangeInclusive<u16>>) -> Result<Self, InvalidShardAwarePortRange> {
         let range = range.into();
         if range.is_empty() || range.start() < &1024 {
@@ -36,6 +38,7 @@ impl ShardAwarePortRange {
 }
 
 impl Default for ShardAwarePortRange {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::EPHEMERAL_PORT_RANGE
     }
@@ -44,6 +47,7 @@ impl Default for ShardAwarePortRange {
 /// An error returned by [`ShardAwarePortRange::new()`].
 #[derive(Debug, Error)]
 #[error("Invalid shard-aware local port range")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct InvalidShardAwarePortRange;
 
 /// Identifies a single shard in a ScyllaDB node.
@@ -56,6 +60,7 @@ pub type ShardCount = NonZeroU16;
 
 /// Sharding information for a ScyllaDB node, read from the server's SUPPORTED frame.
 #[derive(PartialEq, Eq, Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ShardInfo {
     pub(crate) shard: u16,
     pub(crate) nr_shards: ShardCount,
@@ -68,6 +73,7 @@ pub(crate) struct ShardInfo {
 /// - drawing a source port for a given shard;
 /// - iterating over all source ports for a given shard.
 #[derive(PartialEq, Eq, Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Sharder {
     /// Number of shards in the node.
     pub nr_shards: ShardCount,
@@ -77,12 +83,14 @@ pub struct Sharder {
 
 impl std::str::FromStr for Token {
     type Err = std::num::ParseIntError;
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Token, std::num::ParseIntError> {
         Ok(Token { value: s.parse()? })
     }
 }
 
 impl ShardInfo {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         shard: u16,
         nr_shards: ShardCount,
@@ -102,6 +110,7 @@ impl ShardInfo {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_sharder(&self) -> Sharder {
         Sharder::new(self.nr_shards, self.msb_ignore)
     }
@@ -148,6 +157,7 @@ fn within_range(candidate: u32, end: u16) -> bool {
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(nr_shards: ShardCount, msb_ignore: u8) -> Self {
         Sharder {
             nr_shards,
@@ -181,6 +191,7 @@ impl Sharder {
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
     ///
     /// The port is chosen from ephemeral port range [49152, 65535].
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn draw_source_port_for_shard(&self, shard: Shard) -> u16 {
         self.draw_source_port_for_shard_from_range(
             shard,
@@ -189,6 +200,7 @@ impl Sharder {
         .expect("Impossible to draw any port from provided range")
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn calculate_lowest_port_for_shard_in_range(
         &self,
         shard: u16,
@@ -206,6 +218,7 @@ impl Sharder {
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
     ///
     /// The port is chosen from the provided port range.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn draw_source_port_for_shard_from_range(
         &self,
         shard: Shard,
@@ -236,6 +249,7 @@ impl Sharder {
     /// Stops once all possible ports have been returned
     ///
     /// The ports are chosen from ephemeral port range [49152, 65535].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter_source_ports_for_shard(&self, shard: Shard) -> impl Iterator<Item = u16> + use<> {
         self.iter_source_ports_for_shard_from_range(
             shard,
@@ -248,6 +262,7 @@ impl Sharder {
     /// Stops once all possible ports have been returned
     ///
     /// The ports are chosen from the provided port range.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn iter_source_ports_for_shard_from_range(
         &self,
         shard: Shard,
@@ -280,6 +295,7 @@ impl Sharder {
 }
 
 #[derive(Clone, Error, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum ShardingError {
     /// This indicates that we are most likely connected to a Cassandra cluster.
     /// Unless, there is some serious bug in Scylla.
@@ -315,6 +331,7 @@ const MSB_IGNORE_ENTRY: &str = "SCYLLA_SHARDING_IGNORE_MSB";
 
 impl<'a> TryFrom<&'a HashMap<String, Vec<String>>> for ShardInfo {
     type Error = ShardingError;
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(options: &'a HashMap<String, Vec<String>>) -> Result<Self, Self::Error> {
         let shard_entry = options.get(SHARD_ENTRY);
         let nr_shards_entry = options.get(NR_SHARDS_ENTRY);

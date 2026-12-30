@@ -10,6 +10,7 @@ use crate::frame::types::{self, Consistency};
 /// Represents a CQL protocol-level error that is sent by the database in response to a query
 /// that failed to execute successfully.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Error {
     /// Error code and other context of the error.
     pub error: DbError,
@@ -18,6 +19,7 @@ pub struct Error {
     pub reason: String,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn make_error_field_err(
     db_error: &'static str,
     field: &'static str,
@@ -32,6 +34,7 @@ fn make_error_field_err(
 
 impl Error {
     /// Deserializes the error response from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         features: &ProtocolFeatures,
         buf: &mut &[u8],
@@ -155,6 +158,7 @@ impl Error {
 
 /// Type of the operation rejected by rate limiting
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum OperationType {
     Read,
     Write,
@@ -162,6 +166,13 @@ pub enum OperationType {
 }
 
 impl From<u8> for OperationType {
+    #[cpp_contracts_macros::contract(
+        ensures(
+            (operation_type == 0 && result.tag == 0)
+                || (operation_type == 1 && result.tag == 1)
+                || (operation_type != 0 && operation_type != 1 && result.tag == 2 && result.Other == operation_type)
+        )
+    )]
     fn from(operation_type: u8) -> OperationType {
         match operation_type {
             0 => OperationType::Read,
@@ -173,6 +184,7 @@ impl From<u8> for OperationType {
 
 /// Type of write operation requested
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum WriteType {
     /// Non-batched non-counter write
     Simple,
@@ -196,12 +208,14 @@ pub enum WriteType {
 }
 
 impl std::fmt::Display for WriteType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
 impl From<&str> for WriteType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(write_type_str: &str) -> WriteType {
         match write_type_str {
             "SIMPLE" => WriteType::Simple,
@@ -219,6 +233,7 @@ impl From<&str> for WriteType {
 
 impl WriteType {
     /// Returns the string representation of the write type as defined in the CQL protocol specification.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_str(&self) -> &str {
         match self {
             WriteType::Simple => "SIMPLE",
@@ -238,6 +253,7 @@ impl WriteType {
 /// as described in the [specification](https://github.com/apache/cassandra/blob/5ed5e84613ef0e9664a774493db7d2604e3596e0/doc/native_protocol_v4.spec#L1029)
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum DbError {
     /// The submitted query has a syntax error
     #[error("The submitted query has a syntax error")]
@@ -418,6 +434,7 @@ pub enum DbError {
 
 impl DbError {
     /// Returns the error code for this error, as defined in the CQL protocol specification.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn code(&self, protocol_features: &ProtocolFeatures) -> i32 {
         match self {
             DbError::ServerError => 0x0000,
@@ -445,6 +462,9 @@ impl DbError {
 
     /// Decides whether the error can be ignored. If true, the driver can perform
     /// a speculative retry to the next target.
+    #[cpp_contracts_macros::contract(
+        ensures(result == ((self.tag >= 7 && self.tag <= 9) || (self.tag >= 11 && self.tag <= 16) || self.tag == 18))
+    )]
     pub fn can_speculative_retry(&self) -> bool {
         // Do not remove this lint!
         // It's there for a reason - we don't want new variants

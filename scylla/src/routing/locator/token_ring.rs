@@ -8,15 +8,18 @@ use crate::routing::Token;
 /// The ring is circular and can be traversed in the order of increasing tokens.
 /// `TokenRing` makes it easy and efficient to traverse the ring starting at a given token.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TokenRing<ElemT> {
     ring: Vec<(Token, ElemT)>,
 }
 
 impl<ElemT> TokenRing<ElemT> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) const fn new_empty() -> TokenRing<ElemT> {
         Self { ring: Vec::new() }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(ring_iter: impl Iterator<Item = (Token, ElemT)>) -> TokenRing<ElemT> {
         let mut ring: Vec<(Token, ElemT)> = ring_iter.collect();
         ring.sort_by_key(|a| a.0);
@@ -24,6 +27,7 @@ impl<ElemT> TokenRing<ElemT> {
     }
 
     /// Iterates over all members of the ring starting at the lowest token.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter(&self) -> impl Iterator<Item = &(Token, ElemT)> {
         self.ring.iter()
     }
@@ -34,6 +38,7 @@ impl<ElemT> TokenRing<ElemT> {
     /// The iterator visits each member once, it doesn't have infinite length.
     /// Equal endpoints retain their order in this snapshot. A token matching
     /// several endpoints starts at the first of them.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn ring_range_full(&self, token: Token) -> impl Iterator<Item = &(Token, ElemT)> {
         // Keep the same first owner in the global, filtered and precomputed
         // rings even when a snapshot contains coincident endpoints. The
@@ -51,21 +56,25 @@ impl<ElemT> TokenRing<ElemT> {
     /// After reaching the maximum token it wraps around and continues from the lowest one.
     /// The iterator visits each member once, it doesn't have an infinite length.
     /// To access the token along with the element you can use `ring_range_full`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ring_range(&self, token: Token) -> impl Iterator<Item = &ElemT> {
         self.ring_range_full(token).map(|(_t, e)| e)
     }
 
     /// Traverses the ring starting at the given token and returns the first ring member encountered.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_elem_for_token(&self, token: Token) -> Option<&ElemT> {
         self.ring_range(token).next()
     }
 
     /// Get the total number of members in the ring.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn len(&self) -> usize {
         self.ring.len()
     }
 
     /// Returns `true` if the token ring contains no elements.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.ring.is_empty()
     }

@@ -57,3 +57,10 @@ max_warm_elapsed_ms = 60000
 min_warm_cache_hit_rate = 0.85
 max_incremental_reverified_ratio = 0.25
 max_peak_memory_kib = 4194304
+
+[progress]
+discharged_by_safety = false
+
+[progress.defaults]
+async_premises = ["runnable_eventually_polled", "wake_eventually_delivered"]
+boundary_id = "runtime/tokio-cooperative-deadlines"

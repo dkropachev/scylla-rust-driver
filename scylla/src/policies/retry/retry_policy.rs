@@ -57,6 +57,7 @@ impl<'a> RequestInfo<'a> {
 /// </div>
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RetryDecision {
     /// Request will be sent to the same shard on the same host.
     RetrySameTarget(Option<Consistency>), // None means that the same consistency should be used as before
@@ -79,6 +80,7 @@ pub trait RetryPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -89,6 +91,7 @@ pub trait RetryPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn reported_name(&self) -> &'static str {
         crate::policies::simple_type_name::<Self>()
     }

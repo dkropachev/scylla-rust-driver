@@ -56,6 +56,7 @@ pub(crate) type KeyspaceMap = HashMap<String, Arc<Keyspace>, hashbrown::DefaultH
 /// Both collections hold the same set of nodes and are rebuilt together on
 /// every topology change.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct Topology {
     /// All nodes known to be part of the cluster, accessible by their host ID.
     pub(crate) known_nodes: HashMap<Uuid, Arc<Node>>, // Invariant: nonempty after Cluster::new()
@@ -71,6 +72,7 @@ pub(crate) struct Topology {
 }
 
 impl Topology {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(known_nodes: HashMap<Uuid, Arc<Node>>) -> Self {
         Self {
             all_nodes: known_nodes.values().cloned().collect(),
@@ -82,6 +84,7 @@ impl Topology {
     ///
     /// Pointer identity is enough: `ClusterState::calculate_new_topology`
     /// reuses a `Node` object only if nothing about the node changed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn has_same_nodes(&self, known_nodes: &KnownNodes) -> bool {
         self.known_nodes.len() == known_nodes.len()
             && known_nodes.iter().all(|(host_id, node)| {
@@ -92,6 +95,7 @@ impl Topology {
     }
 
     /// Whether some enabled `Node` object is present in both topologies.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn shares_enabled_node_with(&self, other: &Topology) -> bool {
         self.known_nodes.iter().any(|(host_id, node)| {
             node.is_enabled()
@@ -108,6 +112,7 @@ impl Topology {
 /// It is immutable after creation, and is replaced atomically upon a metadata refresh.
 /// Can be accessed through [Session::get_cluster_state()](crate::client::session::Session::get_cluster_state).
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ClusterState {
     /// Shared, not copied, when a new `ClusterState` is derived from this one
     /// without a topology change (e.g. on a tablet update).
@@ -130,10 +135,12 @@ pub struct ClusterState {
 }
 
 impl std::fmt::Debug for ClusterState {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let ring_printer = {
             struct RingSizePrinter(usize);
             impl std::fmt::Debug for RingSizePrinter {
+                #[cpp_contracts_macros::contract(ensures(true))]
                 fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     write!(f, "<size={}>", self.0)
                 }
@@ -151,6 +158,7 @@ impl std::fmt::Debug for ClusterState {
 
 /// Reason why load balancing can't target a preferred node location.
 #[derive(Debug, Error)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum PreferredLocationError<'a> {
     #[error("datacenter \"{0}\" is not present in the cluster")]
     DatacenterAbsent(&'a str),
@@ -168,6 +176,7 @@ type KnownNodes = HashMap<Uuid, Arc<Node>>;
 type Ring = Vec<(Token, Arc<Node>)>;
 
 impl ClusterState {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn wait_until_all_pools_are_initialized(&self) {
         for node in self.locator.unique_nodes_in_global_ring().iter() {
             node.wait_until_pool_initialized().await;
@@ -179,6 +188,7 @@ impl ClusterState {
     /// waiting for the next retry timeout.
     ///
     /// Suitable, among others, for nodes whose client routes were added or updated.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn trigger_pool_refills_for_hosts(&self, host_ids: impl Iterator<Item = Uuid>) {
         for host_id in host_ids {
             if let Some(node) = self.topology.known_nodes.get(&host_id) {
@@ -197,6 +207,7 @@ impl ClusterState {
     /// metadata that is exactly what [`Node::address`] holds
     /// ([`NodeAddr::Translatable`], i.e. before any address translation), so the
     /// comparison is right. In the current implementation, `Node` object always uses this variant.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn node_by_broadcast_address(&self, addr: SocketAddr) -> Option<&Arc<Node>> {
         self.topology
             .known_nodes
@@ -207,6 +218,7 @@ impl ClusterState {
     /// Triggers an immediate pool refill for the node with the given broadcast
     /// address. Used when a `STATUS_CHANGE UP` event hints that a node is back
     /// and its pool (likely in exponential backoff) should retry immediately.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn trigger_pool_refill_for_addr(&self, addr: SocketAddr) {
         let Some(node) = self.node_by_broadcast_address(addr) else {
             debug!(
@@ -231,6 +243,7 @@ impl ClusterState {
     /// next keepalive interval tick. If the probe fails, the connections are closed and
     /// the node stops being targeted by the load balancing policy; if it succeeds, the
     /// node is likely still alive and keeps being targeted.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn trigger_keepalive_for_addr(&self, addr: SocketAddr) {
         let Some(node) = self.node_by_broadcast_address(addr) else {
             debug!(
@@ -247,6 +260,7 @@ impl ClusterState {
         node.trigger_keepalive();
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new(
         metadata: Metadata,
         node_config: &NodeConfig,
@@ -287,6 +301,7 @@ impl ClusterState {
 
     /// Creates new ClusterState using information about topology and schema held
     /// in `metadata`. Uses `self` to reuse data when possible.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new_updated(
         &self,
         metadata: Metadata,
@@ -343,6 +358,7 @@ impl ClusterState {
     /// the peer list, if re-read, describes the topology of `self` exactly.
     /// `self` then stands as it is; building an identical state would only
     /// cost a locator rebuild.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new_with_partial_changes(
         &self,
         peers: Option<Vec<Peer>>,
@@ -401,6 +417,7 @@ impl ClusterState {
     ///
     /// That is what the fetch triggered by a STATUS_CHANGE event usually
     /// yields, as a node going down or up changes nothing about the topology.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn updated_topology(
         &self,
         peers: Vec<Peer>,
@@ -427,6 +444,7 @@ impl ClusterState {
 
     /// Whether `sorted_ring` holds exactly the entries of the ring of `self`:
     /// the same `Node` objects at the same tokens.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn has_same_ring(&self, sorted_ring: &Ring) -> bool {
         let ring = self.locator.ring();
         ring.len() == sorted_ring.len()
@@ -441,6 +459,7 @@ impl ClusterState {
     /// Applies a partial schema update onto the schema metadata of `self`:
     /// replaces the metadata of the re-read keyspaces and removes those that
     /// ceased to exist, keeping every keyspace the update does not mention.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn updated_keyspaces(&self, schema: SchemaUpdate) -> KeyspaceMap {
         let mut new_keyspaces = KeyspaceMap::clone(&self.keyspaces);
 
@@ -468,6 +487,7 @@ impl ClusterState {
     /// and previous topology.
     ///
     /// Previous topology is used to reuse connection pools and `Node` objects when possible.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn calculate_new_topology(
         mut peers: Vec<Peer>,
         known_nodes: &KnownNodes,
@@ -553,6 +573,7 @@ impl ClusterState {
 
     /// Handles single-keyspace errors by reusing old `Keyspace` objects for such
     /// broken keyspaces and warns about it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn resolve_metadata_keyspaces(
         meta_keyspaces: HashMap<String, Result<Arc<Keyspace>, SingleKeyspaceMetadataError>>,
         old_keyspaces: &KeyspaceMap,
@@ -568,6 +589,7 @@ impl ClusterState {
     /// [`resolve_metadata_keyspaces`](Self::resolve_metadata_keyspaces) for a
     /// single keyspace. `None` means there is no metadata to be had for it,
     /// neither fresh nor previous, so it belongs in no `ClusterState`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn resolve_metadata_keyspace(
         ks_name: &str,
         ks: Result<Arc<Keyspace>, SingleKeyspaceMetadataError>,
@@ -596,6 +618,7 @@ impl ClusterState {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn perform_tablets_maintenance(
         tablets: &mut TabletsInfo,
         old_known_nodes: &KnownNodes,
@@ -629,6 +652,7 @@ impl ClusterState {
         tablets.perform_maintenance(keyspaces, &removed_nodes, new_known_nodes, &recreated_nodes)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn calculate_new_locator(
         keyspaces: Arc<KeyspaceMap>,
         ring: Ring,
@@ -649,26 +673,31 @@ impl ClusterState {
     }
 
     /// Returns the name of the cluster, as reported by the `cluster_name` column in `system.local`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn cluster_name(&self) -> &str {
         self.cluster_name.as_deref().unwrap_or("")
     }
 
     /// Access keyspace details collected by the driver.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_keyspace(&self, keyspace: impl AsRef<str>) -> Option<&Keyspace> {
         self.keyspaces.get(keyspace.as_ref()).map(Arc::as_ref)
     }
 
     /// Returns an iterator over keyspaces.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn keyspaces_iter(&self) -> impl Iterator<Item = (&str, &Keyspace)> {
         self.keyspaces.iter().map(|(k, v)| (k.as_str(), v.as_ref()))
     }
 
     /// Access details about nodes known to the driver
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_nodes_info(&self) -> &[Arc<Node>] {
         &self.topology.all_nodes
     }
 
     /// Access details about specific node known to the driver, querying by host id.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_node_by_host_id(&self, host_id: Uuid) -> Option<NodeRef<'_>> {
         self.topology.known_nodes.get(&host_id)
     }
@@ -680,6 +709,7 @@ impl ClusterState {
     /// or named values (e.g. struct that derives `SerializeRow`), as you would
     /// when executing a request. No additional values are allowed besides values
     /// for primary key columns.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn compute_token(
         &self,
         keyspace: &str,
@@ -697,6 +727,7 @@ impl ClusterState {
         self.do_compute_token(table_meta, &values)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn do_compute_token(
         &self,
         table: &Table,
@@ -712,6 +743,7 @@ impl ClusterState {
     }
 
     /// Helper: lookup table metadata or return `UnknownTable` error.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn lookup_table_meta(
         &self,
         keyspace: &str,
@@ -737,6 +769,7 @@ impl ClusterState {
         note = "an empty replica set cannot be told apart from a keyspace whose metadata \
                 the driver does not have; use `try_get_token_endpoints` instead"
     )]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_token_endpoints(
         &self,
         keyspace: &str,
@@ -752,6 +785,7 @@ impl ClusterState {
     /// Fails with [`ClusterStateTokenError::UnknownTable`] if `ClusterState` holds no
     /// metadata for `keyspace`: the replica set is undefined without the keyspace's
     /// replication strategy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn try_get_token_endpoints(
         &self,
         keyspace: &str,
@@ -765,6 +799,7 @@ impl ClusterState {
             .collect())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_token_endpoints_iter(
         &self,
         table_spec: &TableSpec,
@@ -791,6 +826,7 @@ impl ClusterState {
     /// or named values (e.g. struct that derives `SerializeRow`), as you would
     /// when executing a request. No additional values are allowed besides values
     /// for primary key columns.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_endpoints(
         &self,
         keyspace: &str,
@@ -802,6 +838,7 @@ impl ClusterState {
     }
 
     /// Access replica location info
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn replica_locator(&self) -> &ReplicaLocator {
         &self.locator
     }
@@ -811,6 +848,7 @@ impl ClusterState {
     ///
     /// Only token-owning nodes are considered, because load balancing picks nodes
     /// from the token ring.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn check_preferred_location<'a>(
         &self,
         datacenter: &'a str,
@@ -845,6 +883,7 @@ impl ClusterState {
     ///
     /// External iterator iterates over nodes.
     /// Internal iterator iterates over working connections to all shards of given node.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn iter_working_connections_per_node(
         &self,
     ) -> Result<
@@ -889,6 +928,7 @@ impl ClusterState {
     }
 
     /// Returns nonempty iterator of working connections to all shards.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn iter_working_connections_to_shards(
         &self,
     ) -> Result<impl Iterator<Item = Arc<Connection>> + use<'_>, ConnectionPoolError> {
@@ -897,6 +937,7 @@ impl ClusterState {
     }
 
     /// Returns nonempty iterator of working connections to all nodes.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn iter_working_connections_to_nodes(
         &self,
     ) -> Result<impl Iterator<Item = Arc<Connection>> + use<'_>, ConnectionPoolError> {
@@ -943,6 +984,7 @@ impl ClusterState {
     /// times in a row. A repeat is detected on the raw payload, before its
     /// replicas are resolved and before `self` is cloned, so it costs neither
     /// allocation nor a new `ClusterState`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn with_updated_tablets(
         &self,
         raw_tablets: Vec<(Arc<TableSpec<'static>>, RawTablet)>,

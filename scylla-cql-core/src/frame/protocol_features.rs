@@ -35,6 +35,7 @@ const SCYLLA_USE_METADATA_ID_KEY: &str = "SCYLLA_USE_METADATA_ID";
 // When adding new features, remember to adjust `is_to_scylladb` method on `Connection`.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ProtocolFeatures {
     /// The error code to use for rate limit errors, if negotiated.
     pub rate_limit_error: Option<i32>,
@@ -62,6 +63,7 @@ pub struct ProtocolFeatures {
 
 impl ProtocolFeatures {
     /// Parses the supported protocol features from the `supported` map.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn parse_from_supported(supported: &HashMap<String, Vec<String>>) -> Self {
         Self {
             rate_limit_error: Self::maybe_parse_rate_limit_error(supported),
@@ -74,12 +76,14 @@ impl ProtocolFeatures {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_parse_rate_limit_error(supported: &HashMap<String, Vec<String>>) -> Option<i32> {
         let vals = supported.get(RATE_LIMIT_ERROR_EXTENSION)?;
         let code_str = Self::get_cql_extension_field(vals.as_slice(), "ERROR_CODE")?;
         code_str.parse::<i32>().ok()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_parse_lwt_optimization_meta_bit_mask(
         supported: &HashMap<String, Vec<String>>,
     ) -> Option<u32> {
@@ -89,25 +93,30 @@ impl ProtocolFeatures {
         mask_str.parse::<u32>().ok()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn check_tablets_routing_v1_support(supported: &HashMap<String, Vec<String>>) -> bool {
         supported.contains_key(TABLETS_ROUTING_V1_KEY)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn check_tablets_routing_v2_support(supported: &HashMap<String, Vec<String>>) -> bool {
         supported.contains_key(TABLETS_ROUTING_V2_KEY)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn check_scylla_metadata_id_support(supported: &HashMap<String, Vec<String>>) -> bool {
         supported.contains_key(SCYLLA_USE_METADATA_ID_KEY)
     }
 
     // Looks up a field which starts with `key=` and returns the rest
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_cql_extension_field<'a>(vals: &'a [String], key: &str) -> Option<&'a str> {
         vals.iter()
             .find_map(|v| v.as_str().strip_prefix(key)?.strip_prefix('='))
     }
 
     /// Adds the protocol features as STARTUP options.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn add_startup_options(&self, options: &mut HashMap<Cow<'_, str>, Cow<'_, str>>) {
         if self.rate_limit_error.is_some() {
             options.insert(Cow::Borrowed(RATE_LIMIT_ERROR_EXTENSION), Cow::Borrowed(""));
@@ -134,6 +143,7 @@ impl ProtocolFeatures {
     /// Checks if the given flags of a PREPARED response contain the LWT optimization mark.
     ///
     /// If the extension was not negotiated, it conservatively returns `false`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepared_flags_contain_lwt_mark(&self, flags: u32) -> bool {
         self.lwt_optimization_meta_bit_mask
             .map(|mask| (flags & mask) == mask)

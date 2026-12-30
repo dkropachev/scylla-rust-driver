@@ -23,6 +23,7 @@ use crate::utils::parse::ParseErrorCause;
 /// - not enough bytes in the buffer to deserialize a value
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum LowLevelDeserializationError {
     #[error(transparent)]
     IoError(Arc<std::io::Error>),
@@ -43,6 +44,7 @@ pub enum LowLevelDeserializationError {
 }
 
 impl From<std::io::Error> for LowLevelDeserializationError {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: std::io::Error) -> Self {
         Self::IoError(Arc::new(value))
     }
@@ -51,6 +53,7 @@ impl From<std::io::Error> for LowLevelDeserializationError {
 /// An error type returned when serialization of AUTH_RESPONSE request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum AuthResponseSerializationError {
     /// Maximum response's body length exceeded.
     #[error("AUTH_RESPONSE body bytes length too big: {0}")]
@@ -60,6 +63,7 @@ pub enum AuthResponseSerializationError {
 /// An error type returned when serialization of BATCH request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchSerializationError {
     /// Maximum number of batch statements exceeded.
     #[error(
@@ -97,6 +101,7 @@ pub enum BatchSerializationError {
 /// batch statements fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchStatementSerializationError {
     /// Failed to serialize the CQL statement string.
     #[error("Failed to serialize unprepared statement's content: {0}")]
@@ -120,6 +125,7 @@ pub enum BatchStatementSerializationError {
 #[expect(clippy::enum_variant_names)]
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ExecuteSerializationError {
     /// Failed to serialize query parameters.
     #[error("Malformed query parameters: {0}")]
@@ -136,6 +142,7 @@ pub enum ExecuteSerializationError {
 /// An error type returned when serialization of PREPARE request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PrepareSerializationError {
     /// Failed to serialize the CQL statement string.
     #[error("Failed to serialize statement contents: {0}")]
@@ -145,6 +152,7 @@ pub enum PrepareSerializationError {
 /// An error type returned when serialization of QUERY request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum QuerySerializationError {
     /// Failed to serialize query parameters.
     #[error("Invalid query parameters: {0}")]
@@ -158,6 +166,7 @@ pub enum QuerySerializationError {
 /// An error type returned when serialization of query parameters fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum QueryParametersSerializationError {
     /// Failed to serialize paging state.
     #[error("Malformed paging state: {0}")]
@@ -167,6 +176,7 @@ pub enum QueryParametersSerializationError {
 /// An error type returned when serialization of REGISTER request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RegisterSerializationError {
     /// Failed to serialize event types list.
     #[error("Failed to serialize event types list: {0}")]
@@ -176,6 +186,7 @@ pub enum RegisterSerializationError {
 /// An error type returned when serialization of STARTUP request fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum StartupSerializationError {
     /// Failed to serialize startup options.
     #[error("Malformed startup options: {0}")]
@@ -195,6 +206,7 @@ pub enum StartupSerializationError {
 /// - failed to deserialize custom payload map (body ext.)
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum FrameBodyExtensionsParseError {
     /// The advertised decompressed body exceeds the 256 MiB limit.
     #[error("Frame body too large ({0} bytes)")]
@@ -237,6 +249,7 @@ pub enum FrameBodyExtensionsParseError {
 /// An error that occurred during frame header deserialization.
 #[derive(Debug, Error)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum FrameHeaderParseError {
     /// The response body exceeds the 256 MiB limit.
     #[error("Frame body too large ({0} bytes)")]
@@ -277,6 +290,7 @@ pub enum FrameHeaderParseError {
 /// An error that occurred during CQL request serialization.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlRequestSerializationError {
     /// The plain or compressed request body exceeds the 256 MiB limit.
     #[error("Frame body too large ({0} bytes)")]
@@ -326,6 +340,7 @@ pub enum CqlRequestSerializationError {
 // Check triggers because all variants begin with "Cql".
 // TODO(2.0): Remove the "Cql" prefix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlResponseParseError {
     #[error("Failed to deserialize ERROR response: {0}")]
     CqlErrorParseError(#[from] CqlErrorParseError),
@@ -345,6 +360,19 @@ pub enum CqlResponseParseError {
 
 impl CqlResponseParseError {
     /// Retrieves the kind of CQL response that this error corresponds to.
+    #[cpp_contracts_macros::contract(
+        ensures(result != 1 && result == if self.tag == 0 { 0 } else {
+            if self.tag == 1 { 6 } else {
+                if self.tag == 2 { 7 } else {
+                    if self.tag == 3 { 2 } else {
+                        if self.tag == 4 { 3 } else {
+                            if self.tag == 5 { 5 } else { 4 }
+                        }
+                    }
+                }
+            }
+        })
+    )]
     pub fn to_response_kind(&self) -> CqlResponseKind {
         match self {
             CqlResponseParseError::CqlErrorParseError(_) => CqlResponseKind::Error,
@@ -361,6 +389,7 @@ impl CqlResponseParseError {
 /// An error type returned when deserialization of ERROR response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlErrorParseError {
     #[error("Malformed error code: {0}")]
     ErrorCodeParseError(LowLevelDeserializationError),
@@ -377,6 +406,7 @@ pub enum CqlErrorParseError {
 /// An error type returned when deserialization of AUTH_CHALLENGE response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlAuthChallengeParseError {
     #[error("Malformed authenticate message: {0}")]
     AuthMessageParseError(LowLevelDeserializationError),
@@ -385,6 +415,7 @@ pub enum CqlAuthChallengeParseError {
 /// An error type returned when deserialization of AUTH_SUCCESS response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlAuthSuccessParseError {
     #[error("Malformed success message: {0}")]
     SuccessMessageParseError(LowLevelDeserializationError),
@@ -393,6 +424,7 @@ pub enum CqlAuthSuccessParseError {
 /// An error type returned when deserialization of AUTHENTICATE response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlAuthenticateParseError {
     #[error("Malformed authenticator name: {0}")]
     AuthNameParseError(LowLevelDeserializationError),
@@ -401,6 +433,7 @@ pub enum CqlAuthenticateParseError {
 /// An error type returned when deserialization of SUPPORTED response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlSupportedParseError {
     #[error("Malformed options map: {0}")]
     OptionsMapDeserialization(LowLevelDeserializationError),
@@ -409,6 +442,7 @@ pub enum CqlSupportedParseError {
 /// An error type returned when deserialization of RESULT response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlResultParseError {
     #[error("Malformed RESULT response id: {0}")]
     ResultIdParseError(LowLevelDeserializationError),
@@ -431,6 +465,7 @@ pub enum CqlResultParseError {
 
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SetKeyspaceParseError {
     #[error("Malformed keyspace name: {0}")]
     MalformedKeyspaceName(#[from] LowLevelDeserializationError),
@@ -440,6 +475,7 @@ pub enum SetKeyspaceParseError {
 /// `EVENT` response fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlEventParseError {
     #[error("Malformed event type string: {0}")]
     EventTypeParseError(LowLevelDeserializationError),
@@ -459,6 +495,7 @@ pub enum CqlEventParseError {
 /// SchemaChangeEvent fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SchemaChangeEventParseError {
     #[error("Malformed schema change type string: {0}")]
     TypeOfChangeParseError(LowLevelDeserializationError),
@@ -484,6 +521,7 @@ pub enum SchemaChangeEventParseError {
 /// An error type returned when deserialization of [Status/Topology]ChangeEvent fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ClusterChangeEventParseError {
     #[error("Malformed type of change: {0}")]
     TypeOfChangeParseError(LowLevelDeserializationError),
@@ -496,6 +534,7 @@ pub enum ClusterChangeEventParseError {
 /// An error type returned when deserialization of ClientRoutesChangeEvent fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ClientRoutesChangeEventParseError {
     #[error("Malformed type of change: {0}")]
     TypeOfChangeParseError(LowLevelDeserializationError),
@@ -520,6 +559,7 @@ pub enum ClientRoutesChangeEventParseError {
 /// of `RESULT::`Prepared` response fails.
 #[non_exhaustive]
 #[derive(Debug, Error, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PreparedParseError {
     // TODO(2.0): This variant is unused, and should be removed.
     #[error("Malformed prepared statement's id length: {0}")]
@@ -545,6 +585,7 @@ pub enum PreparedParseError {
 #[non_exhaustive]
 #[derive(Debug, Error, Clone)]
 // TODO(2.0): This type is unused, and should be removed.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RawRowsAndPagingStateResponseParseError {
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
@@ -569,6 +610,7 @@ pub enum RawRowsAndPagingStateResponseParseError {
 // Check triggers because all variants end with "ParseError".
 // TODO(2.0): Remove the "ParseError" postfix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PreparedMetadataParseError {
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
@@ -599,6 +641,7 @@ pub enum PreparedMetadataParseError {
 /// result metadata and rows count fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ResultMetadataAndRowsCountParseError {
     /// Failed to deserialize result metadata.
     #[error("Failed to lazily deserialize result metadata: {0}")]
@@ -614,6 +657,7 @@ pub enum ResultMetadataAndRowsCountParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 // TODO(2.0): Remove the "ParseError" postfix from variants.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ResultMetadataParseError {
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
@@ -647,6 +691,7 @@ pub enum ResultMetadataParseError {
 /// of table specification fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TableSpecParseError {
     #[error("Malformed keyspace name: {0}")]
     MalformedKeyspaceName(LowLevelDeserializationError),
@@ -659,6 +704,7 @@ pub enum TableSpecParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[error("Column spec deserialization failed, column index: {column_index}, error: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnSpecParseError {
     pub column_index: usize,
     pub kind: ColumnSpecParseErrorKind,
@@ -666,6 +712,7 @@ pub struct ColumnSpecParseError {
 
 impl ColumnSpecParseError {
     /// Creates a new `ColumnSpecParseError` with the given column index and error kind.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(column_index: usize, kind: ColumnSpecParseErrorKind) -> Self {
         Self { column_index, kind }
     }
@@ -678,6 +725,7 @@ impl ColumnSpecParseError {
 // Check triggers because all variants end with "ParseError".
 // TODO(2.0): Remove the "ParseError" postfix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ColumnSpecParseErrorKind {
     #[error("Invalid table spec: {0}")]
     TableSpecParseError(#[from] TableSpecParseError),
@@ -690,6 +738,7 @@ pub enum ColumnSpecParseErrorKind {
 /// An error type returned when deserialization of Custom CQL type name fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CustomTypeParseError {
     #[error("Malformed simple custom type name: {0}")]
     UnknownSimpleCustomTypeName(String),
@@ -715,6 +764,7 @@ pub enum CustomTypeParseError {
 /// An error type returned when deserialization of CQL type name fails.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlTypeParseError {
     #[error("Malformed type id: {0}")]
     TypeIdParseError(LowLevelDeserializationError),

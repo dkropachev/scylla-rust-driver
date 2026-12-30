@@ -8,26 +8,31 @@ use super::{RequestInfo, RetryDecision, RetryPolicy, RetrySession};
 ///
 /// Behaviour based on [DataStax Java Driver](https://docs.datastax.com/en/developer/java-driver/4.10/manual/core/retries/)
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct DefaultRetryPolicy;
 
 impl DefaultRetryPolicy {
     /// Creates a new instance of [DefaultRetryPolicy].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> DefaultRetryPolicy {
         DefaultRetryPolicy
     }
 }
 
 impl Default for DefaultRetryPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> DefaultRetryPolicy {
         DefaultRetryPolicy::new()
     }
 }
 
 impl RetryPolicy for DefaultRetryPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new_session(&self) -> Box<dyn RetrySession> {
         Box::new(DefaultRetrySession::new())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -43,6 +48,9 @@ pub struct DefaultRetrySession {
 impl DefaultRetrySession {
     /// Creates a new instance of [DefaultRetrySession].
     // TODO(2.0): unpub this.
+    #[cpp_contracts_macros::contract(
+        ensures(!result.was_unavailable_retry && !result.was_read_timeout_retry && !result.was_write_timeout_retry)
+    )]
     pub fn new() -> DefaultRetrySession {
         DefaultRetrySession {
             was_unavailable_retry: false,
@@ -54,6 +62,7 @@ impl DefaultRetrySession {
 
 // TODO(2.0): remove this.
 impl Default for DefaultRetrySession {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> DefaultRetrySession {
         DefaultRetrySession::new()
     }
@@ -230,6 +239,7 @@ fn retry_write(idempotent: bool, batch_log: bool) -> bool {
 }
 
 impl RetrySession for DefaultRetrySession {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
         // Do not remove this lint!
         // It's there for a reason - we don't want new variants

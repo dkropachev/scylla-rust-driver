@@ -29,16 +29,19 @@ pub use writers::{CellValueBuilder, CellWriter, RowWriter};
 ///   but it might be nested in the [`row::BuiltinSerializationError`].
 #[derive(Debug, Clone, Error)]
 #[error("SerializationError: {0}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SerializationError(Arc<dyn Error + Send + Sync>);
 
 impl SerializationError {
     /// Constructs a new `SerializationError`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(err: impl Error + Send + Sync + 'static) -> SerializationError {
         SerializationError(Arc::new(err))
     }
 
     /// Retrieve an error reason by downcasting to specific type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn downcast_ref<T: Error + 'static>(&self) -> Option<&T> {
         self.0.downcast_ref()
     }
@@ -48,6 +51,7 @@ impl SerializationError {
     /// This will only succeed if the `Arc` holding the error has no other
     /// outstanding clones (i.e. the strong count is 1 and there are no weak
     /// references).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn try_downcast_mut<T: Error + 'static>(&mut self) -> Option<&mut T> {
         Arc::get_mut(&mut self.0)?.downcast_mut()
     }

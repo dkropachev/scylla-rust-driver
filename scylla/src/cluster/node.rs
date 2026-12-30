@@ -35,6 +35,7 @@ use crate::cluster::metadata::{PeerEndpoint, UntranslatedEndpoint};
 /// to `AddressTranslator`, so we carried that information using this enum.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NodeAddr {
     /// Fetched in Metadata with `query_peers()` (broadcast by a node itself).
     Translatable(SocketAddr),
@@ -43,11 +44,13 @@ pub enum NodeAddr {
 }
 
 impl NodeAddr {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_inner(self) -> SocketAddr {
         match self {
             NodeAddr::Translatable(addr) | NodeAddr::Untranslatable(addr) => addr,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inner_mut(&mut self) -> &mut SocketAddr {
         match self {
             NodeAddr::Translatable(addr) | NodeAddr::Untranslatable(addr) => addr,
@@ -58,17 +61,20 @@ impl NodeAddr {
     /// Keep in mind that this discards the information about whether the address is translatable or not.
     /// Don't be surprised if you get a `Translatable` address here and won't be able to reach a node using it,
     /// because the node might be reachable through a different address, which must be obtained by translation.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ip(&self) -> IpAddr {
         self.into_inner().ip()
     }
 
     /// Port of the node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn port(&self) -> u16 {
         self.into_inner().port()
     }
 }
 
 impl Display for NodeAddr {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.into_inner())
     }
@@ -80,6 +86,7 @@ impl Display for NodeAddr {
 /// represented by the same instance of Node struct, but instead
 /// a new instance is created (for implementation reasons).
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Node {
     /// Unique identifier of the node.
     pub host_id: Uuid,
@@ -113,6 +120,7 @@ pub type NodeRef<'a> = &'a Arc<Node>;
 
 impl Node {
     /// Creates a new node which starts connecting in the background.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         peer: PeerEndpoint,
         connection_config: &ConnectionConfig,
@@ -149,6 +157,7 @@ impl Node {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_disabled(peer: PeerEndpoint) -> Self {
         let host_id = peer.host_id;
         let address = peer.address;
@@ -174,6 +183,7 @@ impl Node {
     ///
     /// - `node` - previous definition of that node
     /// - `address` - new address to connect to
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inherit_with_ip_changed(node: &Node, endpoint: PeerEndpoint) -> Self {
         let address = endpoint.address;
         if let Some(ref pool) = node.pool {
@@ -196,6 +206,7 @@ impl Node {
     /// [open connections](Self::is_connected), or did not report sharding
     /// information. The last is always the case for a node that is not ScyllaDB,
     /// but also for ScyllaDB with `enable_shard_aware_drivers: false`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn sharder(&self) -> Option<Sharder> {
         self.pool.as_ref()?.sharder()
     }
@@ -206,12 +217,14 @@ impl Node {
     ///
     /// Returns `None` if the node is [disabled](Self::is_enabled) or has no
     /// [open connections](Self::is_connected).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_scylladb(&self) -> Option<bool> {
         self.pool.as_ref()?.is_to_scylladb()
     }
 
     /// Get a connection targetting the given shard
     /// If such connection is broken, get any random connection to this `Node`
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn connection_for_shard(
         &self,
         shard: Shard,
@@ -221,6 +234,7 @@ impl Node {
 
     /// Returns true if the driver has any open connections in the pool for this
     /// node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_connected(&self) -> bool {
         #[cfg(test)]
         if self.enabled_as_connected.load(Ordering::SeqCst) {
@@ -235,6 +249,7 @@ impl Node {
     /// Returns a boolean which indicates whether this node was is enabled.
     /// Only enabled nodes will have connections open. For disabled nodes,
     /// no connections will be opened.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_enabled(&self) -> bool {
         self.pool.is_some()
     }
@@ -243,6 +258,7 @@ impl Node {
     /// resetting its exponential backoff.
     ///
     /// This is a no-op if the node has no pool (disabled by host filter).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_pool_refill(&self) {
         if let Some(pool) = &self.pool {
             pool.trigger_immediate_refill();
@@ -253,12 +269,14 @@ impl Node {
     /// connections immediately, instead of waiting for the next keepalive interval tick.
     ///
     /// This is a no-op if the node has no pool (disabled by host filter).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_keepalive(&self) {
         if let Some(pool) = &self.pool {
             pool.trigger_immediate_keepalive();
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -269,22 +287,26 @@ impl Node {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_working_connections(
         &self,
     ) -> Result<Vec<Arc<Connection>>, ConnectionPoolError> {
         self.get_pool()?.get_working_connections()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_random_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         self.get_pool()?.random_connection()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn wait_until_pool_initialized(&self) {
         if let Some(pool) = &self.pool {
             pool.wait_until_initialized().await;
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_pool(&self) -> Result<&NodeConnectionPool, ConnectionPoolError> {
         self.pool
             .as_ref()
@@ -293,6 +315,7 @@ impl Node {
 }
 
 impl PartialEq for Node {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.host_id == other.host_id
     }
@@ -301,6 +324,7 @@ impl PartialEq for Node {
 impl Eq for Node {}
 
 impl Hash for Node {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.host_id.hash(state);
     }
@@ -311,6 +335,7 @@ impl Hash for Node {
 /// The name derives from SessionBuilder's `known_node()` family of methods.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum KnownNode {
     /// A node identified by its hostname.
     Hostname(String),
@@ -320,11 +345,13 @@ pub enum KnownNode {
 
 /// Describes a database server known on Session startup, with already resolved address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ResolvedContactPoint {
     pub(crate) address: SocketAddr,
 }
 
 /// Performs a DNS lookup with provided optional timeout.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn lookup_host_with_timeout(
     host: impl ToSocketAddrs,
     hostname_resolution_timeout: Option<Duration>,
@@ -345,6 +372,7 @@ async fn lookup_host_with_timeout(
 // Resolve the given hostname using a DNS lookup if necessary.
 // The resolution may return multiple IPs, all of which are returned in the
 // order provided by the resolver (without deduplication or reordering).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn resolve_hostname(
     hostname: &str,
     hostname_resolution_timeout: Option<Duration>,
@@ -385,6 +413,7 @@ pub(crate) async fn resolve_hostname(
 ///
 /// Note that the obtained order (sorted by address) is irrelevant,
 /// because the driver randomizes the order of contact points before trying to connect.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn dedup_contact_points(mut peers: Vec<ResolvedContactPoint>) -> Vec<ResolvedContactPoint> {
     peers.sort_unstable();
     peers.dedup();
@@ -397,6 +426,7 @@ fn dedup_contact_points(mut peers: Vec<ResolvedContactPoint>) -> Vec<ResolvedCon
 /// In case of a hostname, resolves it using a DNS lookup, producing one
 /// [`ResolvedContactPoint`] per resolved address.
 /// In case of a plain IP address, parses it and uses straight.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn resolve_contact_points(
     known_nodes: &[KnownNode],
     hostname_resolution_timeout: Option<Duration>,
@@ -414,6 +444,7 @@ pub(crate) async fn resolve_contact_points(
 /// [`KnownNode::Hostname`] may produce multiple [`ResolvedContactPoint`]s.
 /// The resulting contact points are deduplicated by address
 /// (see [`dedup_contact_points`]).
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn resolve_contact_points_inner(
     known_nodes: &[KnownNode],
     // This is generic only to allow mocking in unit tests; the real resolver is `resolve_hostname`.

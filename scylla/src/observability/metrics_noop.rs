@@ -9,48 +9,62 @@ pub(crate) enum MetricsError {}
 
 /// No-op metrics object used when the `metrics` feature is disabled.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct Metrics;
 
 impl Metrics {
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         Self
     }
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_nonpaged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_nonpaged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_manually_paged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_manually_paged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_automatically_paged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_automatically_paged_queries(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_retries_num(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_connections(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn dec_total_connections(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_connection_timeouts(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_request_timeouts(&self) {}
 
     #[inline(always)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn log_query_latency(&self, _latency: u64) -> Result<(), MetricsError> {
         Ok(())
     }

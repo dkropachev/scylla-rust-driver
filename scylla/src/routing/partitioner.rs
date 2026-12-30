@@ -18,6 +18,7 @@ use crate::statement::prepared::TokenCalculationError;
 /// Name of the partitioner employed by a table to partition its data.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PartitionerName {
     /// See [Murmur3Partitioner].
     #[default]
@@ -33,6 +34,7 @@ pub enum PartitionerName {
 }
 
 impl PartitionerName {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn from_str(name: &str) -> Option<Self> {
         if name.ends_with("Murmur3Partitioner") {
             Some(PartitionerName::Murmur3)
@@ -48,6 +50,7 @@ impl sealed::Sealed for PartitionerName {}
 impl Partitioner for PartitionerName {
     type Hasher = PartitionerHasherAny;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build_hasher(&self) -> Self::Hasher {
         match self {
             PartitionerName::Murmur3 => {
@@ -76,6 +79,7 @@ pub enum PartitionerHasherAny {
 
 impl sealed::Sealed for PartitionerHasherAny {}
 impl PartitionerHasher for PartitionerHasherAny {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn write(&mut self, pk_part: &[u8]) {
         match self {
             PartitionerHasherAny::Murmur3(h) => h.write(pk_part),
@@ -83,6 +87,7 @@ impl PartitionerHasher for PartitionerHasherAny {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn finish(&self) -> Token {
         match self {
             PartitionerHasherAny::Murmur3(h) => h.finish(),
@@ -114,6 +119,7 @@ pub trait Partitioner: sealed::Sealed {
     /// Computes a token for the given data. A convenience method to hash
     /// just a single piece of data without needing to create a hasher instance.
     // Currently, no public API uses this.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash_one(&self, data: &[u8]) -> Token {
         let mut hasher = self.build_hasher();
         hasher.write(data);
@@ -141,6 +147,7 @@ impl sealed::Sealed for Murmur3Partitioner {}
 impl Partitioner for Murmur3Partitioner {
     type Hasher = Murmur3PartitionerHasher;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build_hasher(&self) -> Self::Hasher {
         Self::Hasher {
             total_len: 0,
@@ -165,6 +172,7 @@ impl Murmur3PartitionerHasher {
     const C1: Wrapping<i64> = Wrapping(0x87c3_7b91_1142_53d5_u64 as i64);
     const C2: Wrapping<i64> = Wrapping(0x4cf5_ad43_2745_937f_u64 as i64);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash_16_bytes(&mut self, mut k1: Wrapping<i64>, mut k2: Wrapping<i64>) {
         k1 *= Self::C1;
         k1 = Self::rotl64(k1, 31);
@@ -185,6 +193,7 @@ impl Murmur3PartitionerHasher {
         self.h2 = self.h2 * Wrapping(5) + Wrapping(0x38495ab5);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fetch_16_bytes_from_buf(buf: &[u8; Self::BUF_CAPACITY]) -> (Wrapping<i64>, Wrapping<i64>) {
         let [k1 @ .., _, _, _, _, _, _, _, _] = *buf;
         let [_, _, _, _, _, _, _, _, k2 @ ..] = *buf;
@@ -195,11 +204,16 @@ impl Murmur3PartitionerHasher {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(
+        requires(n >= 1 && n < 64),
+        ensures(result.cast_unsigned() == ((v.0.cast_unsigned() << n) | (v.0.cast_unsigned() >> 64u32.wrapping_sub(n))))
+    )]
     fn rotl64(v: Wrapping<i64>, n: u32) -> Wrapping<i64> {
         Wrapping((v.0 << n) | (v.0 as u64 >> (64 - n)) as i64)
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmix(mut k: Wrapping<i64>) -> Wrapping<i64> {
         k ^= Wrapping((k.0 as u64 >> 33) as i64);
         k *= Wrapping(0xff51afd7ed558ccd_u64 as i64);
@@ -225,6 +239,7 @@ impl sealed::Sealed for Murmur3PartitionerHasher {}
 // point 1. is executed. Points 2. and 3. are exclusively done in `finish()`,
 // so they don't mutate the state.
 impl PartitionerHasher for Murmur3PartitionerHasher {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn write(&mut self, mut pk_part: &[u8]) {
         let mut buf_len = self.total_len % Self::BUF_CAPACITY;
         self.total_len += pk_part.len();
@@ -267,6 +282,7 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
         debug_assert!(buf_len < Self::BUF_CAPACITY);
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn finish(&self) -> Token {
         let mut h1 = self.h1;
         let mut h2 = self.h2;
@@ -334,6 +350,7 @@ impl sealed::Sealed for CDCPartitioner {}
 impl Partitioner for CDCPartitioner {
     type Hasher = CDCPartitionerHasher;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build_hasher(&self) -> Self::Hasher {
         Self::Hasher {
             state: CDCPartitionerHasherState::Feeding {
@@ -350,6 +367,7 @@ impl CDCPartitionerHasher {
 
 impl sealed::Sealed for CDCPartitionerHasher {}
 impl PartitionerHasher for CDCPartitionerHasher {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn write(&mut self, pk_part: &[u8]) {
         match &mut self.state {
             CDCPartitionerHasherState::Feeding { len, buf } => {
@@ -368,6 +386,7 @@ impl PartitionerHasher for CDCPartitionerHasher {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn finish(&self) -> Token {
         match self.state {
             // Looking at ScyllaDB code it seems that here we actually want token with this value.
@@ -394,6 +413,7 @@ impl PartitionerHasher for CDCPartitionerHasher {
 ///
 /// NOTE: the provided values must completely constitute partition key
 /// and be in the order defined in CREATE TABLE statement.
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn calculate_token_for_partition_key(
     serialized_partition_key_values: &SerializedValues,
     partitioner: &PartitionerName,

@@ -17,6 +17,7 @@ use thiserror::Error;
 #[cfg_attr(feature = "serde", derive(serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 #[repr(u16)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Consistency {
     /// **Write-only**. Closest replica, as determined by the
     /// [Snitch](https://docs.scylladb.com/manual/stable/reference/glossary.html#term-Snitch),
@@ -54,6 +55,7 @@ pub enum Consistency {
 impl TryFrom<u16> for Consistency {
     type Error = TryFromPrimitiveError<u16>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: u16) -> Result<Self, Self::Error> {
         match value {
             0x0000 => Ok(Consistency::Any),
@@ -80,6 +82,7 @@ impl TryFrom<u16> for Consistency {
 #[cfg_attr(feature = "serde", derive(serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 #[repr(i16)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SerialConsistency {
     /// Guarantees linearizable semantics across the whole cluster.
     Serial = 0x0008,
@@ -90,6 +93,7 @@ pub enum SerialConsistency {
 impl TryFrom<i16> for SerialConsistency {
     type Error = TryFromPrimitiveError<i16>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: i16) -> Result<Self, Self::Error> {
         match value {
             0x0008 => Ok(Self::Serial),
@@ -127,11 +131,13 @@ fn serial_guard_matches_the_wire_codes() {
 /// Error returned when a serial consistency what expected, yet got another kind of consistency.
 #[derive(Debug, Error)]
 #[error("Expected Consistency Serial or LocalSerial, got: {0}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct NonSerialConsistencyError(Consistency);
 
 impl TryFrom<Consistency> for SerialConsistency {
     type Error = NonSerialConsistencyError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(c: Consistency) -> Result<Self, Self::Error> {
         match c {
             Consistency::Any
@@ -150,28 +156,33 @@ impl TryFrom<Consistency> for SerialConsistency {
 }
 
 impl std::fmt::Display for Consistency {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
 impl std::fmt::Display for SerialConsistency {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_consistency(buf: &mut &[u8]) -> Result<Consistency, LowLevelDeserializationError> {
     let raw = read_short(buf)?;
     Consistency::try_from(raw).map_err(LowLevelDeserializationError::UnknownConsistency)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_short_length(buf: &mut &[u8]) -> Result<usize, std::io::Error> {
     let v = read_short(buf)?;
     let v: usize = v.into();
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_string<'a>(buf: &mut &'a [u8]) -> Result<&'a str, LowLevelDeserializationError> {
     let len = read_short_length(buf)?;
     let raw = read_raw_bytes(len, buf)?;
@@ -179,6 +190,7 @@ pub fn read_string<'a>(buf: &mut &'a [u8]) -> Result<&'a str, LowLevelDeserializ
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_string_list(buf: &mut &[u8]) -> Result<Vec<String>, LowLevelDeserializationError> {
     let len = read_short_length(buf)?;
     let mut v = Vec::with_capacity(len);
@@ -207,6 +219,7 @@ pub(crate) fn read_raw_bytes<'a>(
     Ok(ret)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_short_bytes<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8], LowLevelDeserializationError> {
     let len = read_short_length(buf)?;
     let v = read_raw_bytes(len, buf)?;
@@ -214,6 +227,7 @@ pub fn read_short_bytes<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8], LowLevelDese
 }
 
 /// Reads `N` bytes, advancing the buffer past them.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn read_array<const N: usize>(buf: &mut &[u8]) -> Result<[u8; N], std::io::Error> {
     let (bytes, rest) = buf
         .split_first_chunk()
@@ -222,15 +236,18 @@ fn read_array<const N: usize>(buf: &mut &[u8]) -> Result<[u8; N], std::io::Error
     Ok(*bytes)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn read_byte(buf: &mut &[u8]) -> Result<u8, std::io::Error> {
     let [byte] = read_array(buf)?;
     Ok(byte)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_int(buf: &mut &[u8]) -> Result<i32, std::io::Error> {
     read_array(buf).map(i32::from_be_bytes)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_int_length(buf: &mut &[u8]) -> Result<usize, LowLevelDeserializationError> {
     let v = read_int(buf)?;
     let v: usize = v.try_into()?;
@@ -239,6 +256,7 @@ pub fn read_int_length(buf: &mut &[u8]) -> Result<usize, LowLevelDeserialization
 }
 
 // https://github.com/apache/cassandra/blob/trunk/doc/native_protocol_v4.spec#L208
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_bytes_opt<'a>(
     buf: &mut &'a [u8],
 ) -> Result<Option<&'a [u8]>, LowLevelDeserializationError> {
@@ -251,11 +269,13 @@ pub fn read_bytes_opt<'a>(
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_short(buf: &mut &[u8]) -> Result<u16, std::io::Error> {
     read_array(buf).map(u16::from_be_bytes)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RawValue<'a> {
     Null,
     Unset,
@@ -264,6 +284,7 @@ pub enum RawValue<'a> {
 
 impl<'a> RawValue<'a> {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_value(&self) -> Option<&'a [u8]> {
         match self {
             RawValue::Value(v) => Some(v),
@@ -326,6 +347,7 @@ fn swapped_sentinels(len: i32) -> ValueLength {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_value<'a>(buf: &mut &'a [u8]) -> Result<RawValue<'a>, LowLevelDeserializationError> {
     let len = read_int(buf)?;
     match classify_length(len) {
@@ -413,6 +435,7 @@ fn lost_payload_bit(value: u64, flags: u64) -> u64 {
     vint_payload(vint_pack(value, flags), flags | 1)
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     let width = vint_width(v.leading_zeros());
     if width == 1 {
@@ -426,6 +449,7 @@ pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     buf.put_uint(word, width as usize)
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
     let first = read_byte(buf)?;
     let extra = first.leading_ones();
@@ -439,10 +463,12 @@ pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Erro
     Ok(vint_payload(u64::from_be_bytes(bytes), vint_flags(extra)))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn vint_encode(v: i64, buf: &mut impl BufMut) {
     unsigned_vint_encode(zig_zag_encode(v), buf)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn vint_decode(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
     unsigned_vint_decode(buf).map(zig_zag_decode)
 }

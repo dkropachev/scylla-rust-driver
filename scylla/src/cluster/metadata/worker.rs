@@ -112,6 +112,7 @@ struct CandidateFetcher<'a> {
 impl FetchOnCandidate for CandidateFetcher<'_> {
     type Payload = FetchPlan;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch(
         &mut self,
         cc: &ControlConnection,
@@ -162,6 +163,7 @@ impl FetchPlan {
     /// earlier than now - hence after the events that made the partial work
     /// due - and reads everything a partial fetch would, so it subsumes that
     /// work.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_full_needed(&mut self) {
         *self = FetchPlan::Full;
     }
@@ -170,6 +172,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, the work is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_client_routes(&mut self, request: ClientRoutesFetchRequest) {
         match self {
             FetchPlan::Partial { client_routes, .. } => match client_routes {
@@ -184,6 +187,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, this is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_topology(&mut self) {
         match self {
             FetchPlan::Partial { topology, .. } => *topology = true,
@@ -196,6 +200,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, the work is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_schema(&mut self, keyspace: String, change: LastKeyspaceChange) {
         match self {
             FetchPlan::Partial { schema, .. } => schema
@@ -210,6 +215,7 @@ impl FetchPlan {
     /// It will only insert the keyspace into the fetch plan
     /// if it's not already there. If it's there, then we received an
     /// event after we started the fetch, and it should take precedence.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_keyspace_err(&mut self, keyspace: String) {
         match self {
             FetchPlan::Partial { schema, .. } => schema
@@ -220,6 +226,7 @@ impl FetchPlan {
     }
 
     /// Nothing owed: the state of a plan whose work has all been started.
+    #[cpp_contracts_macros::contract(ensures(true))]
     const fn empty() -> Self {
         Self::Partial {
             client_routes: None,
@@ -240,6 +247,7 @@ struct ClientRoutesFetchRequest {
 
 impl ClientRoutesFetchRequest {
     /// Merges another event's pairs in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge(&mut self, newer: Self) {
         self.pairs.extend(newer.pairs);
     }
@@ -249,6 +257,7 @@ impl ClientRoutesFetchRequest {
     /// Takes `self` by value so that the returned future borrows only the
     /// control connection - it is stored in [`PendingFetches`] across
     /// `select!` iterations.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_on(
         self,
         cc: &ControlConnection,
@@ -266,6 +275,7 @@ impl ClientRoutesFetchRequest {
 /// is of no interest - and a keyspace whose last event dropped it needs no read
 /// at all.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SchemaFetchRequest {
     keyspaces: HashMap<String, LastKeyspaceChange>,
 }
@@ -273,11 +283,13 @@ struct SchemaFetchRequest {
 impl SchemaFetchRequest {
     /// Records what the newest event did to `keyspace`, overriding what an
     /// older one did to it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note(&mut self, keyspace: String, change: LastKeyspaceChange) {
         self.keyspaces.insert(keyspace, change);
     }
 
     /// Records that we failed to process the keyspace.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_error(&mut self, keyspace: String) {
         self.keyspaces
             .entry(keyspace)
@@ -288,6 +300,7 @@ impl SchemaFetchRequest {
     ///
     /// Takes `self` by value for the same reason as
     /// [`ClientRoutesFetchRequest::fetch_on`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_on(self, cc: &ControlConnection) -> Result<Option<SchemaUpdate>, MetadataError> {
         cc.fetch_schema_update(self.keyspaces).await
     }
@@ -355,6 +368,7 @@ impl<'cc> PendingFetches<'cc> {
     /// The starter step of [`MetadataWorker::work_on_cc`]: starts every fetch
     /// that is due per `plan` (or per the periodic refresh schedule) and not
     /// blocked, so that the worker never awaits while startable work is owed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_due_fetches(
         &mut self,
         plan: &mut FetchPlan,
@@ -443,6 +457,7 @@ impl<'cc> PendingFetches<'cc> {
 
     /// Nothing in flight: the state a fetch's completion leaves behind when no
     /// other one is running.
+    #[cpp_contracts_macros::contract(ensures(true))]
     const fn empty() -> Self {
         Self::Partial {
             client_routes_fetch: None,
@@ -465,6 +480,7 @@ enum FetchOutcome {
 ///
 /// Generic over the future type so that both slots of
 /// [`PendingFetches::Partial`] can use it; both are heap-pinned, hence `Unpin`.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn poll_slot<F: Future + Unpin>(slot: &mut Option<F>, cx: &mut Context<'_>) -> Option<F::Output> {
     let fetch = slot.as_mut()?;
     match Pin::new(fetch).poll(cx) {
@@ -479,6 +495,7 @@ fn poll_slot<F: Future + Unpin>(slot: &mut Option<F>, cx: &mut Context<'_>) -> O
 impl Future for PendingFetches<'_> {
     type Output = FetchOutcome;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // `PendingFetches` is `Unpin` (the fetch futures are heap-pinned), so
         // it can be worked on through a plain `&mut`.
@@ -550,6 +567,7 @@ impl Relocation {
     /// Resolves to the result of the attempt in flight, together with whether
     /// it is outdated, or to `None` once an attempt is due. Pends forever when
     /// idle.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn wait(&mut self) -> Option<(RelocationResult<FetchPlan>, bool)> {
         match self {
             Relocation::Idle => std::future::pending().await,
@@ -568,6 +586,7 @@ impl Relocation {
     }
 
     /// An attempt due after [`CONTROL_CONNECTION_REPAIR_INTERVAL`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn due_later() -> Self {
         Relocation::Due(deadline_after(
             Instant::now(),
@@ -577,6 +596,7 @@ impl Relocation {
 
     /// Makes an idle relocation check the known peers again: the topology
     /// changed, so a better-located one may be known now.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_topology_change(&mut self) {
         if let Relocation::Idle = self {
             *self = Relocation::Due(Instant::now());
@@ -590,6 +610,7 @@ impl Relocation {
     /// published anything, and one that started before the attempt may still
     /// have read data after the attempt did. A fetch still running when the
     /// attempt completes is dropped together with the current connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_fetch_completed(&mut self) {
         if let Relocation::InFlight { outdated, .. } = self {
             *outdated = true;
@@ -598,6 +619,7 @@ impl Relocation {
 }
 
 impl MetadataWorker {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(in super::super) fn new(
         cc_establisher: ControlConnectionEstablisher,
         cluster_metadata_refresh_interval: Duration,
@@ -619,6 +641,7 @@ impl MetadataWorker {
     /// see [`ControlConnectionEstablisher::establish_cc_and_fetch_metadata`], to which this
     /// delegates the candidate iteration. Each candidate is fetched on (and
     /// its events drained) by [`fetch_on_candidate`](Self::fetch_on_candidate).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(in super::super) async fn establish(
         &mut self,
         initial: bool,
@@ -665,6 +688,7 @@ impl MetadataWorker {
     /// events would thus let a burst of events deadlock the establishment.
     /// Hence the fetch is awaited only in `select!`, with event draining as
     /// the other branch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_on_candidate(
         mut updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         cc: &ControlConnection,
@@ -728,6 +752,7 @@ impl MetadataWorker {
     ///
     /// `initial_cc` is the control connection that the initial metadata was fetched
     /// on; `None` means none could be kept, in which case one is established first.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(in super::super) async fn work(mut self, initial_cc: Option<EstablishedCc>) {
         let mut next_cc = initial_cc;
 
@@ -759,6 +784,7 @@ impl MetadataWorker {
     /// pending refresh request (through the cluster worker) and publishes an update.
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn work_without_cc(&mut self) -> ControlFlow<(), EstablishedCc> {
         loop {
             debug!("Attempting to establish a new control connection");
@@ -860,6 +886,7 @@ impl MetadataWorker {
     /// replaced: with `None` if it is deemed defunct, or with the new control
     /// connection if one was established on a better-located node. Returns
     /// [`ControlFlow::Break`] if the worker should stop.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn work_on_cc(
         &mut self,
         established: EstablishedCc,
@@ -1099,6 +1126,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn take_over_cc(
         &mut self,
         cc: ControlConnection,
@@ -1148,6 +1176,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn handle_server_event(
         updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         event: Event,
@@ -1262,6 +1291,7 @@ impl MetadataWorker {
         ControlFlow::Continue(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_metadata_keyspace_errors(plan: &mut FetchPlan, metadata: &Metadata) {
         for (name, ks) in metadata.keyspaces.iter() {
             if let Err(_e) = ks {
@@ -1273,6 +1303,7 @@ impl MetadataWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_partial_fetch_keyspace_errors(plan: &mut FetchPlan, schema: &SchemaUpdate) {
         for (name, ks) in schema.keyspaces.iter() {
             if let FetchedKeyspace::Present(Err(_e)) = ks {
@@ -1293,6 +1324,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn publish_metadata(&mut self, metadata: Metadata) -> ControlFlow<()> {
         let response_chan = self
             .pending_request
@@ -1309,6 +1341,7 @@ impl MetadataWorker {
     ///
     /// Upholds the `pending_request` invariant: both loops take the pending request
     /// before awaiting the next one, so there can never be one already stored.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn set_pending_request(&mut self, request: RefreshRequest) {
         debug_assert!(self.pending_request.is_none());
         self.pending_request = Some(request);
@@ -1318,6 +1351,7 @@ impl MetadataWorker {
     ///
     /// An error means that the cluster worker is gone, in which case this worker
     /// has nothing left to work for and should end.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn send_update(
         &mut self,
         f: impl FnOnce(&mut Option<MetadataUpdate>),
@@ -1327,6 +1361,7 @@ impl MetadataWorker {
 
     /// [`send_update`](Self::send_update) for callers that hold the updates
     /// sender rather than the whole worker.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn send_update_on(
         updates: &mut merge_channel::Sender<MetadataUpdate>,
         f: impl FnOnce(&mut Option<MetadataUpdate>),
@@ -1340,6 +1375,7 @@ impl MetadataWorker {
 /// `start + interval`, with `interval` capped at about 30 years, so that a huge
 /// interval means "never" rather than overflowing `Instant` (which would otherwise
 /// have to saturate to "now" and make the worker busy-loop).
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deadline_after(start: Instant, interval: Duration) -> Instant {
     // Same cap as Tokio's `safe_delay` (`tokio::time`), whose `sleep` computes
     // `Instant::now() + safe_delay(duration)` just like this. 30 years is well

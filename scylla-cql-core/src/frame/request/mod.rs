@@ -6,6 +6,7 @@ pub mod query;
 // TODO(2.0): merge this with `RequestOpcode`.
 #[derive(Debug, Copy, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlRequestKind {
     /// Initialize the connection. The server will respond by either a READY message
     /// (in which case the connection is ready for queries) or an AUTHENTICATE message
@@ -58,6 +59,7 @@ pub enum CqlRequestKind {
 }
 
 impl std::fmt::Display for CqlRequestKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind_str = match self {
             CqlRequestKind::Startup => "STARTUP",

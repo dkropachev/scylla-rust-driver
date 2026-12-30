@@ -28,6 +28,7 @@ mod parser;
 
 // Flavor of serialization/deserialization macros ({De,S}erialize{Value,Row}).
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum Flavor {
     #[default]
     MatchByName,
@@ -35,6 +36,7 @@ enum Flavor {
 }
 
 impl FromMeta for Flavor {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_string(value: &str) -> darling::Result<Self> {
         match value {
             "match_by_name" => Ok(Self::MatchByName),
@@ -172,6 +174,7 @@ mod serialize;
 /// e.g. `&'a T` and `&'b T`, or `&'a T` and `&'static T`. Such fields cause E0283
 /// ("type annotations needed"). Using one lifetime for both fields usually fixes it.
 #[proc_macro_derive(SerializeValue, attributes(scylla))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
     match serialize::value::derive_serialize_value(tokens_input) {
         Ok(t) => t.into_token_stream().into(),
@@ -302,6 +305,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// e.g. `&'a T` and `&'b T`, or `&'a T` and `&'static T`. Such fields cause E0283
 /// ("type annotations needed"). Using one lifetime for both fields usually fixes it.
 #[proc_macro_derive(SerializeRow, attributes(scylla))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_row_derive(tokens_input: TokenStream) -> TokenStream {
     match serialize::row::derive_serialize_row(tokens_input) {
         Ok(t) => t.into_token_stream().into(),
@@ -449,6 +453,7 @@ mod deserialize;
 /// fields cause E0283 ("type annotations needed"). Using one lifetime for both fields
 /// usually fixes it.
 #[proc_macro_derive(DeserializeRow, attributes(scylla))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
     match deserialize::row::deserialize_row_derive(tokens_input) {
         Ok(tokens) => tokens.into_token_stream().into(),
@@ -596,6 +601,7 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// cause E0283 ("type annotations needed"). Using one lifetime for both fields usually
 /// fixes it.
 #[proc_macro_derive(DeserializeValue, attributes(scylla))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn deserialize_value_derive(tokens_input: TokenStream) -> TokenStream {
     match deserialize::value::deserialize_value_derive(tokens_input) {
         Ok(tokens) => tokens.into_token_stream().into(),

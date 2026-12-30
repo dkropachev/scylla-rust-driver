@@ -153,6 +153,7 @@ struct PagingExecutor {
 }
 
 impl PagingExecutor {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(session: &Session, statement: &StatementConfig) -> Self {
         let execution_profile = statement
             .execution_profile_handle
@@ -207,6 +208,7 @@ impl PagingExecutor {
     /// The last successful coordinator is preferred for the next page
     /// (coordinator stability), but all other nodes remain available
     /// for retry.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn query_remaining_pages<QueryFunc, QueryFut, SpanCreator>(
         mut self,
         sender: SlotSender<ResultNextPage>,
@@ -256,6 +258,7 @@ impl PagingExecutor {
 
     // Keep admission through result processing under one timer. Receive-side
     // backpressure must hold neither the request token nor an active timer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_next_page<QueryFunc, QueryFut, SpanCreator>(
         &mut self,
         routing_info: &RoutingInfo<'_>,
@@ -289,6 +292,7 @@ impl PagingExecutor {
 
     /// Fetches the first page on the caller task (no spawning).
     /// Returns the first page and whether more pages should be fetched.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn query_first_page<QueryFunc, QueryFut>(
         &mut self,
         request_token: &InFlightGuard,
@@ -338,6 +342,7 @@ impl PagingExecutor {
     /// `self.paging_state` is injected into each attempt.
     /// If `self.stable_coordinator` is set, it is tried first (and filtered out
     /// of the fresh load balancing plan so it is not attempted twice).
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_one_page<PageQuery, QueryFut>(
         &self,
         _request_token: &InFlightGuard,
@@ -414,6 +419,7 @@ impl PagingExecutor {
         request.run_request_no_side_effects(&mut plan).await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_first_page(
         &mut self,
         coordinator: Coordinator,
@@ -495,6 +501,7 @@ impl PagingExecutor {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_next_page(
         &mut self,
         coordinator: Coordinator,
@@ -534,8 +541,10 @@ impl PagingExecutor {
 /// No-op LBP implementation, whose sole purpose is to enable plugging [SingleConnectionPagingExecutor]
 /// into the unified execution core.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NoopLBP;
 impl LoadBalancingPolicy for NoopLBP {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -544,6 +553,7 @@ impl LoadBalancingPolicy for NoopLBP {
         None
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -552,6 +562,7 @@ impl LoadBalancingPolicy for NoopLBP {
         Box::new(std::iter::empty())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "NoopLBP".into()
     }
@@ -582,6 +593,7 @@ struct SingleConnectionPagingExecutor {
 impl SingleConnectionPagingExecutor {
     /// Fetches exactly one page from the fixed connection by delegating to
     /// [`run_request_no_side_effects`] with a single-connection plan.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_one_page(
         &self,
         paging_state: &PagingState,
@@ -646,6 +658,7 @@ impl SingleConnectionPagingExecutor {
     }
 
     /// Interprets a page outcome. Only Rows responses are valid here.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn page_from_outcome(
         outcome: RequestExecutionOutcome<()>,
     ) -> Result<(NextReceivedPage, PagingStateResponse), NextPageError> {
@@ -676,11 +689,13 @@ impl SingleConnectionPagingExecutor {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn make_span(&self) -> RequestSpan {
         RequestSpan::new_cc_query(self.prepared.get_statement(), self.values.buffer_size())
     }
 
     /// Fetches remaining pages (pages 2+) and sends them through the channel.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_remaining_pages(
         self,
         mut paging_state: PagingState,
@@ -735,12 +750,14 @@ impl SingleConnectionPagingExecutor {
 /// receiver when sending a page, so a worker awaiting a page response
 /// (possibly without a timeout) would otherwise keep running.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PageReceiver {
     receiver: SlotReceiver<ResultNextPage>,
     _worker: TaskHandle,
 }
 
 impl PageReceiver {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(receiver: SlotReceiver<ResultNextPage>, worker: TaskHandle) -> Self {
         Self {
             receiver,
@@ -759,6 +776,7 @@ mod slot_channel {
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll, Waker};
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn slot_channel<T>() -> (SlotSender<T>, SlotReceiver<T>) {
         let shared = Arc::new(Mutex::new(SlotState {
             item: None,
@@ -785,6 +803,7 @@ mod slot_channel {
         receiver_dropped: bool,
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn register(waker: &mut Option<Waker>, cx: &Context<'_>) {
         match waker {
             Some(waker) => waker.clone_from(cx.waker()),
@@ -794,6 +813,7 @@ mod slot_channel {
 
     /// The receiver was dropped, so no more items can be sent.
     #[derive(Debug)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub(super) struct ReceiverDropped;
 
     pub(super) struct SlotSender<T> {
@@ -802,6 +822,7 @@ mod slot_channel {
 
     impl<T> SlotSender<T> {
         /// Waits until the slot is empty, and puts `item` in it.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) async fn send(&self, item: T) -> Result<(), ReceiverDropped> {
             // `poll_fn` calls the closure on every poll, so the closure can't move
             // `item` out. It takes it from the `Option` on the poll that succeeds.
@@ -829,6 +850,7 @@ mod slot_channel {
     }
 
     impl<T> Drop for SlotSender<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let receiver_waker = {
                 let mut state = self.shared.lock().unwrap();
@@ -848,6 +870,7 @@ mod slot_channel {
     impl<T> SlotReceiver<T> {
         /// Takes the item from the slot. Returns `None` once the sender is dropped
         /// and the slot is empty.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn poll_recv(&mut self, cx: &Context<'_>) -> Poll<Option<T>> {
             let (item, sender_waker) = {
                 let mut state = self.shared.lock().unwrap();
@@ -868,6 +891,7 @@ mod slot_channel {
     }
 
     impl<T> Drop for SlotReceiver<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let sender_waker = {
                 let mut state = self.shared.lock().unwrap();
@@ -881,6 +905,7 @@ mod slot_channel {
     }
 
     impl<T> fmt::Debug for SlotReceiver<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_struct("SlotReceiver").finish_non_exhaustive()
         }
@@ -971,6 +996,7 @@ mod slot_channel {
 ///
 /// When more pages follow, room for several is reserved, to spare most of
 /// the reallocations of a list growing by one coordinator per page.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn first_page_coordinators(first: Option<Coordinator>, more_pages: bool) -> Vec<Coordinator> {
     const MULTI_PAGE_INITIAL_CAPACITY: usize = 8;
 
@@ -992,6 +1018,7 @@ fn first_page_coordinators(first: Option<Coordinator>, more_pages: bool) -> Vec<
 /// As the method is generic over the target type, the turbofish syntax
 /// can come in handy there, e.g. `query_pager.rows_stream::<(i32, String, Uuid)>()`.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct QueryPager {
     current_page: RawRowLendingIterator,
     // `None` if the first page was the only one.
@@ -1016,6 +1043,7 @@ impl QueryPager {
     /// borrows from self.
     ///
     /// This is cancel-safe.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn next(&mut self) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {
         let res = std::future::poll_fn(|cx| Pin::new(&mut *self).poll_fill_page(cx)).await;
         let fresh_page = match res {
@@ -1048,6 +1076,7 @@ impl QueryPager {
 
     /// Tries to acquire a non-empty page, if current page is exhausted.
     /// Boolean value in `Some(Ok(r))` is true if a new page was fetched.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_fill_page(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1071,6 +1100,7 @@ impl QueryPager {
     /// On success, returns Some(Ok()).
     /// On failure, returns Some(Err()).
     /// If there are no more pages, returns None.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_next_page(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1105,6 +1135,7 @@ impl QueryPager {
 Also, the only thing user can do (rows_stream) will take care of type check anyway.
 If you are using this API, you are probably doing something wrong."
     )]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn type_check<'frame, 'metadata, RowT: DeserializeRow<'frame, 'metadata>>(
         &self,
     ) -> Result<(), TypeCheckError> {
@@ -1116,12 +1147,14 @@ If you are using this API, you are probably doing something wrong."
     /// It only allows deserializing owned types, because [Stream] is not lending.
     /// Begins with performing type check.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rows_stream<RowT: for<'frame, 'metadata> DeserializeRow<'frame, 'metadata>>(
         self,
     ) -> Result<TypedRowStream<RowT>, TypeCheckError> {
         TypedRowStream::<RowT>::new(self)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new_for_unprepared_statement_without_values(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1131,6 +1164,7 @@ If you are using this API, you are probably doing something wrong."
         let consistency = executor.consistency;
         let serial_consistency = executor.serial_consistency;
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn create_span(statement_contents: &str) -> RequestSpan {
             let span = RequestSpan::new_query(statement_contents);
             span.record_request_size(0);
@@ -1231,6 +1265,7 @@ If you are using this API, you are probably doing something wrong."
     ///
     /// The values are not checked to match the statement, so this must not be
     /// exposed to end users. It isn't generic, to reduce code bloat.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new_for_prepared_statement(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1246,6 +1281,7 @@ If you are using this API, you are probably doing something wrong."
         // a `SmallVec` would make the pager's futures bigger.
         type Replicas = Vec<(Arc<Node>, Shard)>;
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn create_span(
             partition_key: &Option<PartitionKey>,
             token: Option<Token>,
@@ -1435,6 +1471,7 @@ If you are using this API, you are probably doing something wrong."
         Self::new_from_first_page(request_token, first_page, receiver, session).await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn new_for_connection_execute_iter(
         prepared: PreparedStatement,
         values: SerializedValues,
@@ -1512,6 +1549,7 @@ If you are using this API, you are probably doing something wrong."
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn new_from_first_page(
         request_token: &InFlightGuard,
         first_page: FirstReceivedPage,
@@ -1578,22 +1616,26 @@ If you are using this API, you are probably doing something wrong."
 
     /// If tracing was enabled, returns tracing ids of all finished page queries.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tracing_ids(&self) -> &[Uuid] {
         &self.tracing_ids
     }
 
     /// Returns the targets that served finished page queries, in query order.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_coordinators(&self) -> impl Iterator<Item = &Coordinator> {
         self.request_coordinators.iter()
     }
 
     /// Returns specification of row columns
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn column_specs(&self) -> ColumnSpecs<'_, '_> {
         ColumnSpecs::new(self.current_page.metadata().col_specs())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_current_page_exhausted(&self) -> bool {
         self.current_page.rows_remaining() == 0
     }
@@ -1613,6 +1655,7 @@ pub struct TypedRowStream<RowT> {
 // Explanation: automatic derive of Debug would impose the RowT: Debug
 // constaint for the Debug impl.
 impl<T> std::fmt::Debug for TypedRowStream<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TypedRowStream")
             .field("raw_row_lending_stream", &self.raw_row_lending_stream)
@@ -1626,6 +1669,7 @@ impl<RowT> TypedRowStream<RowT>
 where
     RowT: for<'frame, 'metadata> DeserializeRow<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(raw_stream: QueryPager) -> Result<Self, TypeCheckError> {
         #[expect(deprecated)] // In TypedRowStream we take care to type check each page.
         raw_stream.type_check::<RowT>()?;
@@ -1641,18 +1685,21 @@ where
 impl<RowT> TypedRowStream<RowT> {
     /// If tracing was enabled, returns tracing ids of all finished page queries.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tracing_ids(&self) -> &[Uuid] {
         self.raw_row_lending_stream.tracing_ids()
     }
 
     /// Returns the targets that served finished page queries, in query order.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_coordinators(&self) -> impl Iterator<Item = &Coordinator> {
         self.raw_row_lending_stream.request_coordinators()
     }
 
     /// Returns specification of row columns
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn column_specs(&self) -> ColumnSpecs<'_, '_> {
         self.raw_row_lending_stream.column_specs()
     }
@@ -1667,6 +1714,7 @@ where
 {
     type Item = Result<RowT, NextRowError>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let next_fut = async {
             let real_self: &mut Self = &mut self; // Self is Unpin, and this lets us perform partial borrows.
@@ -1696,6 +1744,7 @@ where
 /// An error returned that occurred during next page fetch.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NextPageError {
     /// PK extraction and/or token calculation error. Applies only for prepared statements.
     #[error("Failed to extract PK and compute token required for routing: {0}")]
@@ -1722,6 +1771,7 @@ pub enum NextPageError {
 /// An error returned by async pager API.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NextRowError {
     /// Failed to fetch next page of result.
     #[error("Failed to fetch next page of result: {0}")]

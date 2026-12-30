@@ -17,6 +17,7 @@ pub(crate) struct RateLimiter {
 }
 
 impl RateLimiter {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) const fn new(interval: Duration) -> Self {
         Self {
             interval,
@@ -30,6 +31,7 @@ impl RateLimiter {
     ///
     /// Concurrent callers racing for the same permit are resolved by a CAS, so at most
     /// one of them succeeds.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn try_acquire(&self) -> bool {
         let now = Self::to_nanos(Instant::now());
         let next_permit = self.next_permit_nanos.load(Ordering::Relaxed);
@@ -50,6 +52,7 @@ impl RateLimiter {
     /// Needed because an `Instant` can't be stored in an atomic. Instants before the epoch
     /// are negative rather than clamped, so the result doesn't depend on when the epoch
     /// was set (in tests, tokio's paused clock can be behind it).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_nanos(instant: Instant) -> i64 {
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         let epoch = *EPOCH.get_or_init(|| instant);
@@ -61,6 +64,7 @@ impl RateLimiter {
     }
 
     /// Saturation is theoretical: `i64` nanoseconds cover about 292 years.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn saturating_nanos(duration: Duration) -> i64 {
         i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX)
     }

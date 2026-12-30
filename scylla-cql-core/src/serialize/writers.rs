@@ -22,6 +22,7 @@ impl<'buf> RowWriter<'buf> {
     ///
     /// The newly created row writer will append data to the end of the vec.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(buf: &'buf mut Vec<u8>) -> Self {
         Self {
             buf,
@@ -34,6 +35,7 @@ impl<'buf> RowWriter<'buf> {
     /// Note that the protocol allows at most u16::MAX to be written into a query,
     /// but the writer's interface allows more to be written.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.value_count))]
     pub fn value_count(&self) -> usize {
         self.value_count
     }
@@ -41,6 +43,7 @@ impl<'buf> RowWriter<'buf> {
     /// Appends a new value to the sequence and returns an object that allows
     /// to fill it in.
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn make_cell_writer(&mut self) -> CellWriter<'_> {
         self.value_count += 1;
         CellWriter::new(self.buf)
@@ -49,6 +52,7 @@ impl<'buf> RowWriter<'buf> {
     /// Appends the values from an existing [`SerializedValues`] object to the
     /// current `RowWriter`.
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn append_serialize_row(&mut self, sv: &SerializedValues) {
         self.value_count += sv.element_count() as usize;
         self.buf.extend_from_slice(sv.get_contents())
@@ -80,6 +84,7 @@ pub struct CellWriter<'buf> {
 
 /// How the size of a value is written before its contents.
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum SizePrefix {
     /// An `[int]`, as for values of a row or elements of a collection.
     Int,
@@ -94,6 +99,7 @@ impl<'buf> CellWriter<'buf> {
     ///
     /// The newly created row writer will append data to the end of the vec.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(buf: &'buf mut Vec<u8>) -> Self {
         Self {
             buf,
@@ -105,6 +111,7 @@ impl<'buf> CellWriter<'buf> {
     ///
     /// The newly created row writer will append data to the end of the vec.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_without_size(buf: &'buf mut Vec<u8>) -> Self {
         Self {
             buf,
@@ -115,6 +122,7 @@ impl<'buf> CellWriter<'buf> {
     // Not public: a value with a vint size is only ever an element of a vector,
     // written with `CellValueBuilder::make_sub_writer_with_vint_size`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new_with_vint_size(buf: &'buf mut Vec<u8>) -> Self {
         Self {
             buf,
@@ -124,6 +132,7 @@ impl<'buf> CellWriter<'buf> {
 
     /// Sets this value to be null, consuming this object.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_null(self) -> WrittenCellProof<'buf> {
         self.buf.extend_from_slice(&(-1i32).to_be_bytes());
         WrittenCellProof::new()
@@ -131,6 +140,7 @@ impl<'buf> CellWriter<'buf> {
 
     /// Sets this value to represent an unset value, consuming this object.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_unset(self) -> WrittenCellProof<'buf> {
         self.buf.extend_from_slice(&(-2i32).to_be_bytes());
         WrittenCellProof::new()
@@ -145,6 +155,7 @@ impl<'buf> CellWriter<'buf> {
     /// Fails if the contents size overflows the maximum allowed CQL cell size
     /// (which is i32::MAX).
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_value(self, contents: &[u8]) -> Result<WrittenCellProof<'buf>, CellOverflowError> {
         let value_len: i32 = contents.len().try_into().map_err(|_| CellOverflowError)?;
         match self.size_prefix {
@@ -163,6 +174,7 @@ impl<'buf> CellWriter<'buf> {
     /// up front, e.g. when serializing compound types such as collections
     /// or UDTs.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_value_builder(self) -> CellValueBuilder<'buf> {
         CellValueBuilder::new(self.buf, self.size_prefix)
     }
@@ -187,6 +199,7 @@ pub struct CellValueBuilder<'buf> {
 
 impl<'buf> CellValueBuilder<'buf> {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(buf: &'buf mut Vec<u8>, size_prefix: SizePrefix) -> Self {
         let starting_pos = buf.len();
         match size_prefix {
@@ -213,6 +226,7 @@ impl<'buf> CellValueBuilder<'buf> {
 
     /// Appends raw bytes to this cell.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
         self.buf.extend_from_slice(bytes);
     }
@@ -220,6 +234,7 @@ impl<'buf> CellValueBuilder<'buf> {
     /// Appends a sub-value to the end of the current contents of the cell
     /// and returns an object that allows to fill it in.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make_sub_writer(&mut self) -> CellWriter<'_> {
         CellWriter::new(self.buf)
     }
@@ -227,6 +242,7 @@ impl<'buf> CellValueBuilder<'buf> {
     /// Appends a sub-value to the end of the current contents of the cell
     /// and returns an object that allows to fill it in, without writing size.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make_sub_writer_without_size(&mut self) -> CellWriter<'_> {
         CellWriter::new_without_size(self.buf)
     }
@@ -238,6 +254,7 @@ impl<'buf> CellValueBuilder<'buf> {
     ///
     /// [unsigned vint]: https://github.com/scylladb/scylladb/blob/master/vint-serialization.hh
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make_sub_writer_with_vint_size(&mut self) -> CellWriter<'_> {
         CellWriter::new_with_vint_size(self.buf)
     }
@@ -247,6 +264,7 @@ impl<'buf> CellValueBuilder<'buf> {
     /// Fails if the constructed cell size overflows the maximum allowed
     /// CQL cell size (which is i32::MAX).
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn finish(self) -> Result<WrittenCellProof<'buf>, CellOverflowError> {
         match self.size_prefix {
             SizePrefix::Int => {
@@ -275,6 +293,7 @@ impl<'buf> CellValueBuilder<'buf> {
     //   passing the buffer to `Vec::push`'s growth path in the standard library.
     #[cold]
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn write_vint_size(buf: &mut Vec<u8>, starting_pos: usize) -> Result<(), CellOverflowError> {
         // `new` set aside one byte at `starting_pos` for the size, and the
         // contents follow it.
@@ -324,6 +343,7 @@ impl<'buf> CellValueBuilder<'buf> {
 /// the method succeeds and returns a proof that it serialized itself
 /// into the given value, or it fails and returns an error or panics.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct WrittenCellProof<'buf> {
     /// Using *mut &'buf () is deliberate and makes WrittenCellProof invariant
     /// on the 'buf lifetime parameter.
@@ -337,6 +357,7 @@ impl WrittenCellProof<'_> {
     /// Do not make it public! It's important that only the row writer defined
     /// in this module is able to create a proof.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         WrittenCellProof {
             _phantom: std::marker::PhantomData,
@@ -347,6 +368,7 @@ impl WrittenCellProof<'_> {
 /// There was an attempt to produce a CQL value over the maximum size limit (i32::MAX)
 #[derive(Debug, Clone, Copy, Error)]
 #[error("CQL cell overflowed the maximum allowed size of 2^31 - 1")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CellOverflowError;
 
 #[cfg(test)]

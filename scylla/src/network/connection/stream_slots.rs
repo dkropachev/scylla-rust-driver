@@ -104,6 +104,7 @@ impl KeyspaceOrder {
     // Leave room to observe stream exhaustion even if every ID is preparing.
     const CAPACITY: usize = MAX_IN_FLIGHT_REQUESTS + 1;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         Self {
             permits: Arc::new(Semaphore::new(Self::CAPACITY)),
@@ -111,6 +112,7 @@ impl KeyspaceOrder {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) async fn acquire(
         &self,
         kind: KeyspaceRequest,
@@ -122,6 +124,7 @@ impl KeyspaceOrder {
         Arc::clone(&self.permits).acquire_many_owned(count).await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn register(&self, id: i16, access: OwnedSemaphorePermit) {
         let mut in_flight = self.in_flight.lock().unwrap();
         // fail_all can race a sender that already reserved channel capacity.
@@ -133,6 +136,7 @@ impl KeyspaceOrder {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn received(&self, id: i16) {
         // The writer receives the frame after registration. The same router
         // task polls writer and reader, and a matching peer response follows
@@ -146,6 +150,7 @@ impl KeyspaceOrder {
         drop(access);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn close(&self) {
         self.permits.close();
         let in_flight = std::mem::take(&mut *self.in_flight.lock().unwrap());
@@ -178,6 +183,7 @@ pub(super) struct StreamSlots {
 }
 
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum SlotState {
     /// The stream id is not allocated.
     #[default]
@@ -206,6 +212,7 @@ fn premature_release(state: &SlotState) -> bool {
 }
 
 impl StreamSlots {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn new() -> Self {
         Self {
             used: (0..MAX_IN_FLIGHT_REQUESTS / BLOCK_BITS)
@@ -224,6 +231,7 @@ impl StreamSlots {
     // `#[inline]`, like `ResponseFuture::poll`, so that the request path in
     // `connection` can inline it from another codegen unit.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn submit<'a>(
         &'a self,
         permit: mpsc::Permit<'_, SerializedRequest>,
@@ -239,6 +247,7 @@ impl StreamSlots {
 
     /// Install the permit under the allocated ID before the writer can
     /// receive the frame. No suspension separates allocation and submission.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn submit_keyspace<'a>(
         &'a self,
         permit: mpsc::Permit<'_, SerializedRequest>,
@@ -256,6 +265,7 @@ impl StreamSlots {
 
     /// Allocates a stream id in one pass. A concurrent release can make an
     /// id available after the scan has already ruled it out.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn allocate(&self) -> Option<AllocatedStream<'_>> {
         for (block_index, block) in self.used.iter().enumerate() {
             let mut used = block.load(atomic::Ordering::Relaxed);
@@ -296,6 +306,7 @@ impl StreamSlots {
     }
 
     /// Frees stream `id`. Its slot must already be `Free`.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn release(&self, id: i16) {
         let id = id as usize;
         // `Release` makes the slot's reset to `Free` visible to the next owner of
@@ -307,6 +318,7 @@ impl StreamSlots {
     }
 
     /// Returns the segment holding the slot of stream `id`, and the slot's index in it.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn locate(id: i16) -> (usize, usize) {
         let id = id as usize;
         match (id / FIRST_SEGMENT_SIZE).checked_ilog2() {
@@ -315,6 +327,7 @@ impl StreamSlots {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn slot(&self, id: i16) -> &StdMutex<SlotState> {
         let (segment, index) = Self::locate(id);
         let segment_size = if segment == 0 {
@@ -328,6 +341,7 @@ impl StreamSlots {
 
     /// Hands the response over to the request that was sent on stream `id`.
     /// Returns `false` if there is no such request.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn complete(&self, id: i16, response: TaskResponse) -> bool {
         let (segment, index) = Self::locate(id);
         let Some(slot) = self.segments[segment].get().map(|slots| &slots[index]) else {
@@ -358,6 +372,7 @@ impl StreamSlots {
 
     /// Returns the error that [`fail_all`](Self::fail_all) set, or `None` if
     /// it did not run yet.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn closed_error(&self) -> Option<BrokenConnectionError> {
         self.closed.get().cloned()
     }
@@ -369,6 +384,7 @@ impl StreamSlots {
     ///
     /// This does not wait, so a `Drop` can call it. Thus, the requests also
     /// fail when the router is aborted.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn fail_all(&self, error: &BrokenConnectionError) {
         let error = self.closed.get_or_init(|| error.clone());
         // Do not miss a request that allocates a stream id while this runs.
@@ -408,12 +424,14 @@ impl StreamSlots {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn notify_orphan(&self) {
         if let Some(signal) = self.orphan_inserted.get() {
             signal.notify_one();
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn remaining_lifetime(&self, limit: Duration) -> Option<Duration> {
         let tracker = self.orphans.lock().unwrap();
         let (since, _) = tracker.by_orphaning_times.first()?;
@@ -424,6 +442,7 @@ impl StreamSlots {
     /// is visible under the mutex. Later inserts see the initialized signal.
     /// A notification between the empty snapshot and the wait leaves a
     /// permit, so even a single orphan can never lose its wake.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) async fn expire_orphan(&self, limit: Duration) -> Result<(), BrokenConnectionError> {
         let signal = self.orphan_inserted.get_or_init(Notify::new);
         loop {
@@ -442,6 +461,7 @@ impl StreamSlots {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn old_orphans_count(&self) -> usize {
         self.orphans
             .lock()
@@ -465,6 +485,7 @@ impl Future for ResponseFuture<'_> {
     type Output = Result<TaskResponse, BrokenConnectionError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let stream = self
             .stream
@@ -491,6 +512,17 @@ struct AllocatedStream<'a> {
 
 impl AllocatedStream<'_> {
     /// Takes the response if it arrived. Otherwise, the response wakes `cx`.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     fn poll_response(
         &self,
         cx: &mut Context<'_>,
@@ -512,6 +544,7 @@ impl AllocatedStream<'_> {
     }
 
     /// Releases the stream id once its response is taken.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn release(self) {
         let (streams, id) = (self.streams, self.id);
         // The slot is `Free` already, so `Drop` doesn't need to lock it.
@@ -521,6 +554,7 @@ impl AllocatedStream<'_> {
 }
 
 impl Drop for AllocatedStream<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         let mut state = self.streams.slot(self.id).lock().unwrap();
         if needs_orphan_tracking(&state) {
@@ -544,6 +578,7 @@ struct OrphanageTracker {
 }
 
 impl OrphanageTracker {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         Self {
             orphans: HashMap::new(),
@@ -551,18 +586,21 @@ impl OrphanageTracker {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn insert(&mut self, stream_id: i16) {
         let now = Instant::now();
         self.orphans.insert(stream_id, now);
         self.by_orphaning_times.insert((now, stream_id));
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn remove(&mut self, stream_id: i16) {
         if let Some(time) = self.orphans.remove(&stream_id) {
             self.by_orphaning_times.remove(&(time, stream_id));
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn orphans_older_than(&self, age: std::time::Duration) -> usize {
         let minimal_age = Instant::now() - age;
         self.by_orphaning_times

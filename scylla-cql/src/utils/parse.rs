@@ -6,6 +6,7 @@ pub use scylla_cql_core::utils::parse::ParseErrorCause;
 /// An error that can occur during parsing.
 #[derive(Copy, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ParseError {
     remaining: usize,
     cause: ParseErrorCause,
@@ -15,11 +16,13 @@ impl ParseError {
     /// Given the original string, returns the 1-based position
     /// of the error in characters.
     /// If an incorrect string was given, the function may return 0.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_position(&self, original: &str) -> Option<usize> {
         calculate_position(original, self.remaining)
     }
 
     /// Returns the error cause.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_cause(&self) -> ParseErrorCause {
         self.cause
     }
@@ -33,18 +36,21 @@ pub type ParseResult<T> = Result<T, ParseError>;
 /// Basically, a wrapper over &str with nice methods that help with parsing.
 #[derive(Clone, Copy)]
 #[must_use]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ParserState<'s> {
     pub(crate) s: &'s str,
 }
 
 impl<'s> ParserState<'s> {
     /// Creates a new parser from given input string.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(s: &'s str) -> Self {
         Self { s }
     }
 
     /// Applies given parsing function until it returns false
     /// and returns the final parser state.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn parse_while(
         self,
         mut parser: impl FnMut(Self) -> ParseResult<(bool, Self)>,
@@ -62,6 +68,7 @@ impl<'s> ParserState<'s> {
     /// If the input string contains given string at the beginning,
     /// returns a new parser state with given string skipped.
     /// Otherwise, returns an error.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn accept(self, part: &'static str) -> ParseResult<Self> {
         match self.s.strip_prefix(part) {
             Some(s) => Ok(Self { s }),
@@ -70,6 +77,7 @@ impl<'s> ParserState<'s> {
     }
 
     /// Returns new parser state with whitespace skipped from the beginning.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn skip_white(self) -> Self {
         let (_, me) = self.take_while(char::is_whitespace);
         me
@@ -81,6 +89,7 @@ impl<'s> ParserState<'s> {
     /// An error is returned if:
     /// * The first character is not a digit
     /// * The integer is larger than u16
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn parse_u16(self) -> ParseResult<(u16, Self)> {
         let (digits, p) = self.take_while(|c| c.is_ascii_digit());
         if let Ok(value) = digits.parse() {
@@ -92,6 +101,7 @@ impl<'s> ParserState<'s> {
 
     /// Skips characters from the beginning while they satisfy given predicate
     /// and returns new parser state which
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn take_while(self, mut pred: impl FnMut(char) -> bool) -> (&'s str, Self) {
         let idx = self.s.find(move |c| !pred(c)).unwrap_or(self.s.len());
         let new = Self { s: &self.s[idx..] };
@@ -99,16 +109,19 @@ impl<'s> ParserState<'s> {
     }
 
     /// Returns the number of remaining bytes to parse.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_remaining(self) -> usize {
         self.s.len()
     }
 
     /// Returns true if the input string was parsed completely.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_at_eof(self) -> bool {
         self.s.is_empty()
     }
 
     /// Returns an error with given cause, associated with given position.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn error(self, cause: ParseErrorCause) -> ParseError {
         ParseError {
             remaining: self.get_remaining(),
@@ -119,11 +132,13 @@ impl<'s> ParserState<'s> {
     /// Given the original string, returns the 1-based position
     /// of the error in characters.
     /// If an incorrect string was given, the function may return None.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_position(self, original: &str) -> Option<usize> {
         calculate_position(original, self.get_remaining())
     }
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn calculate_position(original: &str, remaining: usize) -> Option<usize> {
     let prefix_len = original.len().checked_sub(remaining)?;
     let prefix = original.get(..prefix_len)?;
