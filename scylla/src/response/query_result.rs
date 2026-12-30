@@ -141,6 +141,7 @@ impl QueryResult {
     /// Returns the deserialized metadata and raw rows.
     /// Public only when the `unstable-python-rs` feature is enabled.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialized_metadata_and_rows(&self) -> Option<&DeserializedMetadataAndRawRows> {
         self.deserialized_metadata_and_rows.as_ref()
     }
@@ -422,6 +423,7 @@ impl QueryRowsResult {
     /// Deconstructs the `QueryRowsResult` into its components, which can be used by the caller
     /// directly. Intended for use in CPP-Rust Driver only.
     #[cfg(all(scylla_unstable, feature = "unstable-cpp-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_inner(
         self,
     ) -> (
@@ -448,6 +450,7 @@ impl QueryRowsResult {
     /// Allows to obtain reference to `DeserializedMetadataAndRawRows`, without the need for owned object deconstruction.
     /// Intended to be used only in nodejs-rs driver only.
     #[cfg(all(scylla_unstable, feature = "unstable-nodejs-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn raw_rows_with_metadata(&self) -> &DeserializedMetadataAndRawRows {
         &self.raw_rows_with_metadata
     }

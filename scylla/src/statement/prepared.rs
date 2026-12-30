@@ -816,6 +816,7 @@ impl PreparedStatement {
     ///
     /// This method is made public for use by the python-rs driver for serialization.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn serialize_values_unstable(
         &self,
         values: &impl SerializeRow,

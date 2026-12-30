@@ -75,6 +75,7 @@ impl<'a> UntranslatedPeer<'a> {
     /// inside the Python wrapper, so the wrapper stores its fields instead and
     /// uses this constructor to rebuild the Rust value when needed.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_fields(
         host_id: Uuid,
         untranslated_address: SocketAddr,
@@ -92,6 +93,7 @@ impl<'a> UntranslatedPeer<'a> {
     /// Creates a new untranslated peer. Intended to be used only in nodejs-rs driver only.
     /// This specific constructor is intended for unit tests only.
     #[cfg(all(scylla_unstable, feature = "unstable-nodejs-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(address: SocketAddr) -> Self {
         UntranslatedPeer {
             host_id: Uuid::nil(),

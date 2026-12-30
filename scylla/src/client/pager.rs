@@ -1068,6 +1068,7 @@ impl QueryPager {
     /// that is conditionally compiled and is public.
     #[cfg(all(scylla_unstable, feature = "unstable-csharp-rs"))]
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn next_column_iterator(
         &mut self,
     ) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {

@@ -1060,6 +1060,7 @@ fn serialize_sequence<'t, 'b, T: SerializeValue + 't>(
 
 /// Serializes an element with constant-length encoding
 #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_next_constant_length_elem_unstable<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
@@ -1095,6 +1096,7 @@ pub(crate) fn serialize_next_constant_length_elem<'t, T: SerializeValue + 't>(
 
 /// Serializes an element with variable-length encoding (vint length prefix + data).
 #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_next_variable_length_elem_unstable<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
