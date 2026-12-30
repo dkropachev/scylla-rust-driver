@@ -39,7 +39,7 @@ jobs:
     name: Full Scylla driver verification and M2 matrix
     needs: revision
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,34 +108,36 @@ jobs:
               "$CLI" --root /driver inventory \
                 --driver /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
                 --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
-              for pkg in scylla-cql-core scylla-cql scylla; do
+              mkdir -p /driver/build/contracts-cache
+              for prof in rust-dev rust-release; do
                 "$CLI" --container never --root /driver \
-                  --output "/driver/build/verify/verify-$pkg-dev.json" \
+                  --output "/driver/build/verify/verify-workspace-$prof.json" \
                   verify --manifest-path /driver/Cargo.toml \
-                  --package "$pkg" --profile rust-dev \
+                  --all-targets --profile "$prof" \
+                  --target-dir /driver/build/cargo-target \
+                  --cache-dir /driver/build/contracts-cache \
                   --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                  --json
+                  --json > /dev/null
               done
               "$CLI" --container never --root /driver \
-                --output "/driver/build/verify/verify-scylla-macros-dev.json" \
+                --output /driver/build/verify/verify-feature-plan.json \
                 verify --manifest-path /driver/Cargo.toml \
-                --package scylla-macros --include-proc-macros --profile rust-dev \
+                --feature-plan \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --budget-report /driver/build/verify/feature-plan-budget.json \
                 --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --json
-              "$CLI" --container never --root /driver \
-                --output "/driver/build/verify/verify-scylla-openssl-dev.json" \
-                verify --manifest-path /driver/Cargo.toml \
-                --package scylla --features openssl-010 --target tls::openssl --profile rust-dev \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --json
+                --json > /dev/null
               "$CLI" --container never --root /driver \
                 --output /driver/build/verify/exec-scylla-cql.json \
                 exec rust --manifest-path /driver/Cargo.toml \
                 --package scylla-cql --profiles rust-dev,rust-release \
                 --json > /dev/null
               # Fail the job if any target is unproved, unsupported, violated, or errored.
-              for pkg in scylla-cql-core scylla-cql scylla scylla-macros scylla-openssl; do
-                rpt="/driver/build/verify/verify-$pkg-dev.json"
+              for rpt in \
+                /driver/build/verify/verify-workspace-rust-dev.json \
+                /driver/build/verify/verify-workspace-rust-release.json \
+                /driver/build/verify/verify-feature-plan.json; do
                 test -f "$rpt"
                 test "$(jq -r ".unproved_count" "$rpt")" = "0"
                 test "$(jq -r ".unsupported_count" "$rpt")" = "0"
@@ -149,14 +151,19 @@ jobs:
           {
             echo "## ScyllaDB Rust Driver Source-Linked Verification Summary"
             echo ""
-            for pkg in scylla-cql-core scylla-cql scylla; do
-              rpt="driver/build/verify/verify-$pkg-dev.json"
+            for label in workspace-rust-dev workspace-rust-release feature-plan; do
+              rpt="driver/build/verify/verify-$label.json"
               if [ -f "$rpt" ]; then
-                jq -r --arg pkg "$pkg" '
-                  "- **\($pkg)** (`\(.profile)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)`"
+                jq -r --arg label "$label" '
+                  "- **\($label)** (`\(.profile)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)`"
                 ' "$rpt"
               fi
             done
+            if [ -f driver/build/verify/feature-plan-budget.json ]; then
+              jq -r '
+                "- **FIM Incremental Cache Telemetry**: hit_rate=`\(.summary.incremental_cache_hit_rate)` | reverified_ratio=`\(.summary.incremental_reverified_ratio)` | elapsed_ms=`\(.summary.incremental_elapsed_ms)`"
+              ' driver/build/verify/feature-plan-budget.json
+            fi
             if [ -f driver/build/verify/rust-workspace-coverage.json ]; then
               jq -r '
                 "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
@@ -191,7 +198,7 @@ jobs:
       - name: Run stable library test suite
         run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable test --locked -p scylla-cql-core -p scylla-cql -p scylla --lib
+          RUSTFLAGS="--cfg scylla_unstable" cargo +stable test --locked --all-features -p scylla-cql-core -p scylla-cql -p scylla -p scylla-proxy -p scylla-ccm-bridge --lib
       - name: Run Miri concurrency checks on stream_slots and stale_responses
         run: |
           rustup toolchain install nightly-2026-08-20 --profile minimal --component miri --component rust-src

@@ -141,12 +141,12 @@ fn route_port(port: u16, count: u16) -> u16 {
 )]
 fn first_candidate(start: u16, shard: u16, count: u16) -> u32 {
     let current = route_port(start, count);
-    let offset = if current <= shard {
-        shard as u32 - current as u32
+    let base = (start - current) as u32;
+    if current <= shard {
+        base + shard as u32
     } else {
-        count as u32 - current as u32 + shard as u32
-    };
-    start as u32 + offset
+        base + count as u32 + shard as u32
+    }
 }
 
 #[cpp_contracts_macros::contract(ensures(result == (candidate <= end)))]
