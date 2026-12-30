@@ -22,7 +22,7 @@ pub trait HostFilter: Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -98,7 +98,7 @@ impl HostFilter for DcHostFilter {
         peer.datacenter.as_ref() == Some(&self.local_dc)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

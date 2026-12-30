@@ -29,7 +29,7 @@ impl RetryPolicy for FallthroughRetryPolicy {
         Box::new(FallthroughRetrySession)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

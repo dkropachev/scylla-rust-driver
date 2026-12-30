@@ -567,7 +567,7 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
         "DefaultPolicy".to_string()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -1220,7 +1220,7 @@ impl DefaultPolicyBuilder {
     /// of applications built on Scylla. By using token awareness, users can ensure
     /// that data is accessed locally as much as possible, reducing network overhead
     /// and improving throughput.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_token_aware == is_token_aware))]
     pub fn token_aware(mut self, is_token_aware: bool) -> Self {
         self.is_token_aware = is_token_aware;
         self
@@ -1238,7 +1238,7 @@ impl DefaultPolicyBuilder {
     /// Datacenter failover can be enabled in `DefaultPolicy` setting this flag.
     /// When it is set, the policy will prefer to return alive remote replicas
     /// if datacenter failover is permitted.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.permit_dc_failover == permit))]
     pub fn permit_dc_failover(mut self, permit: bool) -> Self {
         self.permit_dc_failover = permit;
         self
@@ -1272,7 +1272,7 @@ impl DefaultPolicyBuilder {
     /// This option is enabled by default. If disabled, replicas will be chosen
     /// in some random order that is chosen when the load balancing policy
     /// is created and will not change over its lifetime.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.enable_replica_shuffle == enable))]
     pub fn enable_shuffling_replicas(mut self, enable: bool) -> Self {
         self.enable_replica_shuffle = enable;
         self

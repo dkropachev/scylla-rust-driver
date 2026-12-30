@@ -49,7 +49,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -105,7 +105,7 @@ impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
         self.retry_interval
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -134,7 +134,7 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
         Duration::from_millis(ms)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

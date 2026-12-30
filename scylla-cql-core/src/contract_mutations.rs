@@ -90,3 +90,20 @@ fn lost_flags(value: u64, flags: u64) -> u64 {
 fn kept_flags(word: u64, flags: u64) -> u64 {
     word & flags
 }
+
+#[cpp_contracts_macros::contract(
+    ensures(result == (mask.tag == 1 && (flags & mask.Some) == mask.Some))
+)]
+fn wrong_lwt_mark(mask: Option<u32>, flags: u32) -> bool {
+    match mask {
+        Some(m) => (flags & m) != 0,
+        None => false,
+    }
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(if n > 268435456usize { result.tag == 0 } else { result.tag == 1 && result.Some == n })
+)]
+fn wrong_request_size_limit(n: usize) -> Option<u32> {
+    if n >= 268435456 { None } else { Some(n as u32) }
+}

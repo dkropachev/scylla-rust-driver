@@ -199,7 +199,7 @@ pub(crate) mod defaults {
     pub(crate) fn retry_policy() -> Arc<dyn RetryPolicy> {
         Arc::new(DefaultRetryPolicy::new())
     }
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     pub(crate) fn speculative_execution_policy() -> Option<Arc<dyn SpeculativeExecutionPolicy>> {
         None
     }

@@ -89,6 +89,11 @@ impl std::str::FromStr for Token {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(result == (shard < nr_shards)))]
+fn is_valid_shard_id(shard: u16, nr_shards: u16) -> bool {
+    shard < nr_shards
+}
+
 impl ShardInfo {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
@@ -96,7 +101,7 @@ impl ShardInfo {
         nr_shards: ShardCount,
         msb_ignore: u8,
     ) -> Result<Self, ShardingError> {
-        if shard >= nr_shards.get() {
+        if !is_valid_shard_id(shard, nr_shards.get()) {
             return Err(ShardingError::ShardIdOutOfRange {
                 shard,
                 nr_shards: nr_shards.get(),
@@ -110,9 +115,14 @@ impl ShardInfo {
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.nr_shards == self.nr_shards && result.msb_ignore == self.msb_ignore)
+    )]
     pub(crate) fn get_sharder(&self) -> Sharder {
-        Sharder::new(self.nr_shards, self.msb_ignore)
+        Sharder {
+            nr_shards: self.nr_shards,
+            msb_ignore: self.msb_ignore,
+        }
     }
 }
 
@@ -157,7 +167,9 @@ fn within_range(candidate: u32, end: u16) -> bool {
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
     // TODO(2.0): Make this crate-private.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.nr_shards == nr_shards && result.msb_ignore == msb_ignore)
+    )]
     pub fn new(nr_shards: ShardCount, msb_ignore: u8) -> Self {
         Sharder {
             nr_shards,
