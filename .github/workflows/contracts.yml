@@ -228,33 +228,33 @@ jobs:
                 "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
               ' driver/build/verify/rust-workspace-coverage.json
             fi
-            python3 - <<'PY'
-            import glob, re, sys
-            func = exit_only = unwind = derives = rt_unwind = rt_derives_unwind = 0
-            for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
-                if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
-                    continue
-                rel = p[len("driver/"):]
-                is_rt = rel.startswith(("scylla-cql-core/src/", "scylla-cql/src/", "scylla/src/"))
-                text = open(p).read()
-                for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
-                    body = re.sub(r"\s+", "", m.group(1))
-                    if body == "ensures(true)":
-                        exit_only += 1
-                    elif body == "exits(unwind)":
-                        unwind += 1
-                        if is_rt:
-                            rt_unwind += 1
-                    else:
-                        func += 1
-                for m in re.finditer(r"#\[cpp_contracts_macros::contract_derives\((.*?)\)\]", text, re.S):
-                    derives += 1
-                    if is_rt and "exits(unwind)" in m.group(1):
-                        rt_derives_unwind += 1
-            print(f"- **Contract strength breakdown**: functional=`{func}` | exit-only `ensures(true)`=`{exit_only}` | `exits(unwind)`=`{unwind}` (runtime-crate floor: `{rt_unwind}` fns + `{rt_derives_unwind}` derives) | `contract_derives`=`{derives}`")
-            PY
-            echo "- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`"
           } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, re
+          func = exit_only = unwind = derives = rt_unwind = rt_derives_unwind = 0
+          for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
+              if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
+                  continue
+              rel = p[len("driver/"):]
+              is_rt = rel.startswith(("scylla-cql-core/src/", "scylla-cql/src/", "scylla/src/"))
+              text = open(p).read()
+              for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
+                  body = re.sub(r"\s+", "", m.group(1))
+                  if body == "ensures(true)":
+                      exit_only += 1
+                  elif body == "exits(unwind)":
+                      unwind += 1
+                      if is_rt:
+                          rt_unwind += 1
+                  else:
+                      func += 1
+              for m in re.finditer(r"#\[cpp_contracts_macros::contract_derives\((.*?)\)\]", text, re.S):
+                  derives += 1
+                  if is_rt and "exits(unwind)" in m.group(1):
+                      rt_derives_unwind += 1
+          print(f"- **Contract strength breakdown**: functional=`{func}` | exit-only `ensures(true)`=`{exit_only}` | `exits(unwind)`=`{unwind}` (runtime-crate floor: `{rt_unwind}` fns + `{rt_derives_unwind}` derives) | `contract_derives`=`{derives}`")
+          print("- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`")
+          PY
       - name: Enforce exits(unwind) non-regression ceiling
         run: |
           python3 - <<'PY'
