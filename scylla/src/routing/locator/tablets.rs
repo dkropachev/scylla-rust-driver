@@ -1003,7 +1003,6 @@ impl TabletsInfo {
         Arc::make_mut(table_tablets).add_tablet(tablet)
     }
 
-    #[expect(clippy::doc_overindented_list_items)]
     /// This method is supposed to be called when topology is updated.
     /// It goes through tablet info and adjusts it to topology changes, to prevent
     /// a situation where local tablet info and a real one are permanently different.

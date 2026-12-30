@@ -590,6 +590,10 @@ impl HostConnectionConfig {
         any(feature = "openssl-010", feature = "rustls-023"),
         cpp_contracts_macros::contract(ensures(true))
     )]
+    #[expect(
+        clippy::redundant_pattern_matching,
+        reason = "The TLS contract needs an explicit Option discriminant in the extracted MIR"
+    )]
     fn is_tls(&self) -> bool {
         matches!(self.tls_config, Some(_))
     }
