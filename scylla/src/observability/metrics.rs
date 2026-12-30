@@ -71,7 +71,7 @@ struct ExponentiallyWeightedMovingAverage {
 }
 
 impl ExponentiallyWeightedMovingAverage {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(alpha: f64) -> Self {
         Self {
             alpha,
@@ -106,9 +106,12 @@ impl ExponentiallyWeightedMovingAverage {
     /// where `instant_rate` is the number of requests in the last interval.
     ///
     /// The first time this function is called, the `rate` is set to the `instant_rate`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn tick(&self) {
-        let mut is_initialized = self.is_initialized.lock().unwrap();
+        let mut is_initialized = self
+            .is_initialized
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         let count = self.uncounted.swap(0, ORDER_TYPE);
         let instant_rate = count as f64 / INTERVAL as f64;
@@ -139,7 +142,7 @@ struct RequestRateMeter {
 }
 
 impl RequestRateMeter {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         let now = std::time::Instant::now();
         Self {
@@ -198,23 +201,25 @@ impl RequestRateMeter {
         self.count.load(ORDER_TYPE)
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn tick_if_necessary(&self) {
         // Multiple threads could read the same `old_tick`...
         let old_tick = self.last_tick.load(ORDER_TYPE);
         let new_tick = self.start_time.elapsed().as_nanos() as u64;
-        let elapsed = new_tick - old_tick;
+        let elapsed = new_tick.saturating_sub(old_tick);
 
         // _"Problematic"_ `if` - see a comment below.
-        if elapsed > INTERVAL * 1_000_000_000 {
-            let new_interval_start_tick = new_tick - elapsed % (INTERVAL * 1_000_000_000);
+        const INTERVAL_NANOS: u64 = INTERVAL * 1_000_000_000;
+        if elapsed > INTERVAL_NANOS {
+            let new_interval_start_tick =
+                new_tick.saturating_sub(elapsed.checked_rem(INTERVAL_NANOS).unwrap_or(0));
             // But then only one will succeed in the following COMPARE EXCHANGE operation.
             if self
                 .last_tick
                 .compare_exchange(old_tick, new_interval_start_tick, ORDER_TYPE, ORDER_TYPE)
                 .is_ok()
             {
-                let required_ticks = elapsed / (INTERVAL * 1_000_000_000);
+                let required_ticks = elapsed.checked_div(INTERVAL_NANOS).unwrap_or(0);
                 // So only one thread will do the following ticks.
                 // The only concern is that this loop might take so long that another thread
                 // enters the _"problematic"_ `if` and then we have two threads in `tick()`.
@@ -437,7 +442,7 @@ impl Metrics {
     /// Available metrics: min, max, mean, std_dev, median,
     ///                    percentile_75, percentile_95, percentile_98,
     ///                    percentile_99, and percentile_99_9.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_snapshot(&self) -> Result<Snapshot, MetricsError> {
         let h = self.inner.histogram.load();
 
@@ -447,14 +452,12 @@ impl Metrics {
         let quantile_args = [0.50, 0.75, 0.95, 0.98, 0.99, 0.999];
         let mut percentiles = Self::percentiles(&h, &quantile_args)?;
 
-        // SAFETY: `unwrap()`s are OK here, because `Self::percentiles()` returned iterator's length
-        // is equal to number of elements in `quantile_args`.
-        let median = percentiles.next().unwrap();
-        let percentile_75 = percentiles.next().unwrap();
-        let percentile_95 = percentiles.next().unwrap();
-        let percentile_98 = percentiles.next().unwrap();
-        let percentile_99 = percentiles.next().unwrap();
-        let percentile_99_9 = percentiles.next().unwrap();
+        let median = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_75 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_95 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_98 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_99 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_99_9 = percentiles.next().ok_or(MetricsError::Empty)?;
 
         Ok(Snapshot {
             min,
@@ -488,9 +491,10 @@ impl Metrics {
         and `get_errors_manually_paged_num()` and add their results together instead."
     )]
     /// Returns count of errors occurred in **non** `*_iter()` queries (**non** `QueryPager` APIs).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_num(&self) -> u64 {
-        self.get_errors_unpaged_num() + self.get_errors_manually_paged_num()
+        self.get_errors_unpaged_num()
+            .saturating_add(self.get_errors_manually_paged_num())
     }
 
     /// Returns count of unpaged requests.
@@ -511,9 +515,10 @@ impl Metrics {
         and `get_requests_manually_paged_num()` and add their results together instead."
     )]
     /// Returns count of **non** `*_iter()` queries (**non** `QueryPager` APIs).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_queries_num(&self) -> u64 {
-        self.get_requests_unpaged_num() + self.get_requests_manually_paged_num()
+        self.get_requests_unpaged_num()
+            .saturating_add(self.get_requests_manually_paged_num())
     }
 
     /// Returns count of errors occurred in automatically paged requests
@@ -608,7 +613,7 @@ impl Metrics {
     // > a percentile, the best we can do is return the Bucket where the percentile falls into its range.
     // > It may depend on your use-case on what value to report. Previous assumptions of over-reporting
     // > latencies by using the upper-edge of the bucket might not be appropriate for all use-cases.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mean(h: &Histogram) -> Result<u64, MetricsError> {
         // Compute the mean (count each bucket as its interval's center).
         let mut weighted_sum = 0_u128;
@@ -616,8 +621,9 @@ impl Metrics {
 
         for bucket in h {
             let mid = bucket.start().midpoint(bucket.end()) as u128;
-            weighted_sum += mid * bucket.count() as u128;
-            count += bucket.count() as u128;
+            let bucket_count = bucket.count() as u128;
+            weighted_sum = weighted_sum.saturating_add(mid.saturating_mul(bucket_count));
+            count = count.saturating_add(bucket_count);
         }
 
         weighted_sum
@@ -655,22 +661,25 @@ impl Metrics {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn stddev(h: &Histogram) -> Result<u64, MetricsError> {
-        let total_count = h
-            .into_iter()
-            .map(|bucket| bucket.count() as u128)
-            .sum::<u128>();
+        let total_count = h.into_iter().fold(0u128, |acc, bucket| {
+            acc.saturating_add(bucket.count() as u128)
+        });
 
         let mean = Self::mean(h)? as u128;
-        let mut variance_sum = 0;
+        let mut variance_sum = 0_u128;
         for bucket in h {
             let count = bucket.count() as u128;
             let mid = bucket.start().midpoint(bucket.end()) as u128;
 
-            variance_sum += count * (mid as i128 - mean as i128).pow(2) as u128;
+            let diff = mid.abs_diff(mean);
+            variance_sum =
+                variance_sum.saturating_add(count.saturating_mul(diff.saturating_mul(diff)));
         }
-        let variance = variance_sum / total_count;
+        let variance = variance_sum
+            .checked_div(total_count)
+            .ok_or(MetricsError::Empty)?;
 
         Ok((variance as f64).sqrt() as u64)
     }

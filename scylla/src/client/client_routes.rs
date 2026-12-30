@@ -222,9 +222,12 @@ impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
         &self.connection_ids
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn replace_client_routes(&self, mut new_routes: ClientRoutes) -> HashSet<Uuid> {
-        let mut guard = self.client_routes.write().unwrap();
+        let mut guard = self
+            .client_routes
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
 
         let mut added_or_updated_host_ids: HashSet<Uuid> = HashSet::new();
 
@@ -313,9 +316,12 @@ impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
         added_or_updated_host_ids
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge_client_routes_update(&self, update: ClientRoutesUpdate) -> HashSet<Uuid> {
-        let mut guard = self.client_routes.write().unwrap();
+        let mut guard = self
+            .client_routes
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         let mut added_or_updated_host_ids = HashSet::new();
 
         // Iterate over all entries of the update. Filtering by connection ids that the

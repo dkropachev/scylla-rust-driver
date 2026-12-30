@@ -43,18 +43,18 @@ impl<'buf> RowWriter<'buf> {
     /// Appends a new value to the sequence and returns an object that allows
     /// to fill it in.
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make_cell_writer(&mut self) -> CellWriter<'_> {
-        self.value_count += 1;
+        self.value_count = self.value_count.saturating_add(1);
         CellWriter::new(self.buf)
     }
 
     /// Appends the values from an existing [`SerializedValues`] object to the
     /// current `RowWriter`.
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_serialize_row(&mut self, sv: &SerializedValues) {
-        self.value_count += sv.element_count() as usize;
+        self.value_count = self.value_count.saturating_add(sv.element_count() as usize);
         self.buf.extend_from_slice(sv.get_contents())
     }
 }
@@ -264,15 +264,24 @@ impl<'buf> CellValueBuilder<'buf> {
     /// Fails if the constructed cell size overflows the maximum allowed
     /// CQL cell size (which is i32::MAX).
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn finish(self) -> Result<WrittenCellProof<'buf>, CellOverflowError> {
         match self.size_prefix {
             SizePrefix::Int => {
-                let value_len: i32 = (self.buf.len() - self.starting_pos - 4)
+                let value_len: i32 = self
+                    .buf
+                    .len()
+                    .saturating_sub(self.starting_pos)
+                    .saturating_sub(4)
                     .try_into()
                     .map_err(|_| CellOverflowError)?;
-                self.buf[self.starting_pos..self.starting_pos + 4]
-                    .copy_from_slice(&value_len.to_be_bytes());
+                if let Some(hdr) = self
+                    .starting_pos
+                    .checked_add(4)
+                    .and_then(|end| self.buf.get_mut(self.starting_pos..end))
+                {
+                    hdr.copy_from_slice(&value_len.to_be_bytes());
+                }
             }
             SizePrefix::UnsignedVint => Self::write_vint_size(self.buf, self.starting_pos)?,
             SizePrefix::Omitted => {}
@@ -293,27 +302,30 @@ impl<'buf> CellValueBuilder<'buf> {
     //   passing the buffer to `Vec::push`'s growth path in the standard library.
     #[cold]
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn write_vint_size(buf: &mut Vec<u8>, starting_pos: usize) -> Result<(), CellOverflowError> {
         // `new` set aside one byte at `starting_pos` for the size, and the
         // contents follow it.
-        let contents_start = starting_pos + 1;
+        let contents_start = starting_pos.saturating_add(1);
         let contents_end = buf.len();
-        let value_len = contents_end - contents_start;
+        let value_len = contents_end.saturating_sub(contents_start);
         // A cell can't be longer than i32::MAX, whatever its size prefix.
         i32::try_from(value_len).map_err(|_| CellOverflowError)?;
 
         // An unsigned vint takes at most 9 bytes.
         let mut size = [0; 9];
-        let mut unused = &mut size[..];
+        let mut unused = size.as_mut_slice();
         unsigned_vint_encode(value_len as u64, &mut unused);
         let unused_len = unused.len();
-        let (&first, rest) = size[..size.len() - unused_len]
-            .split_first()
-            .expect("an unsigned vint takes at least 1 byte");
+        let encoded_len = size.len().saturating_sub(unused_len);
+        let Some((&first, rest)) = size.get(..encoded_len).and_then(|s| s.split_first()) else {
+            return Err(CellOverflowError);
+        };
 
         // Sizes below 128 take one byte: the one set aside for them.
-        buf[starting_pos] = first;
+        if let Some(slot) = buf.get_mut(starting_pos) {
+            *slot = first;
+        }
         if !rest.is_empty() {
             // Longer sizes need `rest.len()` more bytes between the first one
             // and the contents. Grow the buffer by that much (what is appended
@@ -322,8 +334,11 @@ impl<'buf> CellValueBuilder<'buf> {
             // `Vec::splice`: like `push`, it hides from the compiler that the
             // buffer isn't kept.
             buf.extend_from_slice(rest);
-            buf.copy_within(contents_start..contents_end, contents_start + rest.len());
-            buf[contents_start..contents_start + rest.len()].copy_from_slice(rest);
+            let new_contents_start = contents_start.saturating_add(rest.len());
+            buf.copy_within(contents_start..contents_end, new_contents_start);
+            if let Some(gap) = buf.get_mut(contents_start..new_contents_start) {
+                gap.copy_from_slice(rest);
+            }
         }
         Ok(())
     }

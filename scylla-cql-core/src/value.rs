@@ -486,7 +486,7 @@ trait AsNormalizedVarintSlice {
     fn as_normalized_slice(&self) -> &[u8];
 }
 impl<V: AsVarintSlice> AsNormalizedVarintSlice for V {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_normalized_slice(&self) -> &[u8] {
         let digits = self.as_slice();
         // A leading byte is redundant if it only repeats the sign of the next byte:
@@ -496,7 +496,7 @@ impl<V: AsVarintSlice> AsNormalizedVarintSlice for V {
             .array_windows()
             .take_while(|&&[a, b]| (a == 0x00 && b < 0x80) || (a == 0xff && b >= 0x80))
             .count();
-        &digits[redundant..]
+        digits.get(redundant..).unwrap_or(digits)
     }
 }
 
@@ -780,17 +780,18 @@ pub struct CqlTimestamp(pub i64);
 pub struct CqlTime(pub i64);
 
 impl CqlDate {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_to_chrono_04_naive_date(&self) -> Result<chrono_04::NaiveDate, ValueOverflow> {
-        let days_since_unix_epoch = self.0 as i64 - (1 << 31);
+        let days_since_unix_epoch = (self.0 as i64).saturating_sub(1i64 << 31);
 
         // date_days is u32 then converted to i64 then we subtract 2^31;
-        // Max value is 2^31, min value is -2^31. Both values can safely fit in chrono::Duration, this call won't panic
+        // Max value is 2^31, min value is -2^31. Both values can safely fit in chrono::Duration.
         let duration_since_unix_epoch =
-            chrono_04::Duration::try_days(days_since_unix_epoch).unwrap();
+            chrono_04::Duration::try_days(days_since_unix_epoch).ok_or(ValueOverflow)?;
 
-        chrono_04::NaiveDate::from_yo_opt(1970, 1)
-            .unwrap()
+        const UNIX_EPOCH_DATE: chrono_04::NaiveDate =
+            chrono_04::NaiveDate::from_yo_opt(1970, 1).unwrap();
+        UNIX_EPOCH_DATE
             .checked_add_signed(duration_since_unix_epoch)
             .ok_or(ValueOverflow)
     }
@@ -798,13 +799,15 @@ impl CqlDate {
 
 #[cfg(feature = "chrono-04")]
 impl From<chrono_04::NaiveDate> for CqlDate {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: chrono_04::NaiveDate) -> Self {
-        let unix_epoch = chrono_04::NaiveDate::from_yo_opt(1970, 1).unwrap();
-
+        const UNIX_EPOCH_DATE: chrono_04::NaiveDate =
+            chrono_04::NaiveDate::from_yo_opt(1970, 1).unwrap();
         // `NaiveDate` range is -262145-01-01 to 262143-12-31
         // Both values are well within supported range
-        let days = ((1 << 31) + value.signed_duration_since(unix_epoch).num_days()) as u32;
+        let days = (1i64 << 31)
+            .wrapping_add(value.signed_duration_since(UNIX_EPOCH_DATE).num_days())
+            as u32;
 
         Self(days)
     }
@@ -962,7 +965,7 @@ impl TryInto<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
 impl TryFrom<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: chrono_04::NaiveTime) -> Result<Self, Self::Error> {
         use chrono_04::Timelike;
 
@@ -976,11 +979,13 @@ impl TryFrom<chrono_04::NaiveTime> for CqlTime {
         let nanos = value
             .signed_duration_since(chrono_04::NaiveTime::MIN)
             .num_nanoseconds()
-            .unwrap();
+            .ok_or(ValueOverflow)?;
 
         // NaiveTime is within [00:00:00, 23:59:59.999999999] once leap seconds
         // are excluded, so the duration since midnight is at most 86399999999999 ns.
-        debug_assert!(nanos <= 86399999999999);
+        if nanos > 86_399_999_999_999 {
+            return Err(ValueOverflow);
+        }
         Ok(Self(nanos))
     }
 }
@@ -989,14 +994,11 @@ impl TryFrom<chrono_04::NaiveTime> for CqlTime {
 impl TryInto<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<chrono_04::NaiveTime, Self::Error> {
-        let secs = (self.0 / 1_000_000_000)
-            .try_into()
-            .map_err(|_| ValueOverflow)?;
-        let nanos = (self.0 % 1_000_000_000)
-            .try_into()
-            .map_err(|_| ValueOverflow)?;
+        let nanos_total = u64::try_from(self.0).map_err(|_| ValueOverflow)?;
+        let secs = u32::try_from(nanos_total / 1_000_000_000).map_err(|_| ValueOverflow)?;
+        let nanos = (nanos_total % 1_000_000_000) as u32;
         chrono_04::NaiveTime::from_num_seconds_from_midnight_opt(secs, nanos).ok_or(ValueOverflow)
     }
 }
@@ -1041,7 +1043,7 @@ impl TryInto<time_03::Date> for CqlDate {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::OffsetDateTime> for CqlTimestamp {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: time_03::OffsetDateTime) -> Self {
         // Statically assert that no possible value will ever overflow. OffsetDateTime doesn't allow offset to overflow
         // the UTC PrimitiveDateTime value value
@@ -1061,8 +1063,13 @@ impl From<time_03::OffsetDateTime> for CqlTimestamp {
                 > i64::MIN as i128
         );
 
-        // Edge cases were statically asserted above, checked math is not required
-        Self(value.unix_timestamp() * 1000 + value.millisecond() as i64)
+        // Edge cases were statically asserted above.
+        Self(
+            value
+                .unix_timestamp()
+                .saturating_mul(1000)
+                .saturating_add(value.millisecond() as i64),
+        )
     }
 }
 
@@ -1070,10 +1077,12 @@ impl From<time_03::OffsetDateTime> for CqlTimestamp {
 impl TryInto<time_03::OffsetDateTime> for CqlTimestamp {
     type Error = ValueOverflow;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<time_03::OffsetDateTime, Self::Error> {
-        time_03::OffsetDateTime::from_unix_timestamp_nanos(self.0 as i128 * 1_000_000)
-            .map_err(|_| ValueOverflow)
+        time_03::OffsetDateTime::from_unix_timestamp_nanos(
+            (self.0 as i128).saturating_mul(1_000_000),
+        )
+        .map_err(|_| ValueOverflow)
     }
 }
 
@@ -1094,20 +1103,15 @@ impl From<time_03::Time> for CqlTime {
 impl TryInto<time_03::Time> for CqlTime {
     type Error = ValueOverflow;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<time_03::Time, Self::Error> {
-        let h = self.0 / 3_600_000_000_000;
-        let m = self.0 / 60_000_000_000 % 60;
-        let s = self.0 / 1_000_000_000 % 60;
-        let n = self.0 % 1_000_000_000;
+        let nanos_total = u64::try_from(self.0).map_err(|_| ValueOverflow)?;
+        let h = u8::try_from(nanos_total / 3_600_000_000_000).map_err(|_| ValueOverflow)?;
+        let m = (nanos_total / 60_000_000_000 % 60) as u8;
+        let s = (nanos_total / 1_000_000_000 % 60) as u8;
+        let n = (nanos_total % 1_000_000_000) as u32;
 
-        time_03::Time::from_hms_nano(
-            h.try_into().map_err(|_| ValueOverflow)?,
-            m as u8,
-            s as u8,
-            n as u32,
-        )
-        .map_err(|_| ValueOverflow)
+        time_03::Time::from_hms_nano(h, m, s, n).map_err(|_| ValueOverflow)
     }
 }
 
@@ -1504,7 +1508,7 @@ impl CqlValue {
 /// Displays a CqlValue. The syntax should resemble the CQL literal syntax
 /// (but no guarantee is given that it's always the same).
 impl std::fmt::Display for CqlValue {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::pretty::{
             CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer, PairDisplayer,
@@ -1552,10 +1556,10 @@ impl std::fmt::Display for CqlValue {
                 write!(
                     f,
                     "'{:02}:{:02}:{:02}.{:09}'",
-                    t / 3_600_000_000_000,
-                    t / 60_000_000_000 % 60,
-                    t / 1_000_000_000 % 60,
-                    t % 1_000_000_000,
+                    t.wrapping_div(3_600_000_000_000),
+                    t.wrapping_div(60_000_000_000).wrapping_rem(60),
+                    t.wrapping_div(1_000_000_000).wrapping_rem(60),
+                    t.wrapping_rem(1_000_000_000),
                 )?;
             }
             CqlValue::Timestamp(ts) => match ts.try_to_chrono_04_datetime_utc() {

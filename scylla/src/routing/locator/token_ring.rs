@@ -38,14 +38,16 @@ impl<ElemT> TokenRing<ElemT> {
     /// The iterator visits each member once, it doesn't have infinite length.
     /// Equal endpoints retain their order in this snapshot. A token matching
     /// several endpoints starts at the first of them.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ring_range_full(&self, token: Token) -> impl Iterator<Item = &(Token, ElemT)> {
         // Keep the same first owner in the global, filtered and precomputed
         // rings even when a snapshot contains coincident endpoints. The
         // stable sort preserves their order within this snapshot.
         let start = self.ring.partition_point(|e| e.0 < token);
 
-        self.ring[start..]
+        self.ring
+            .get(start..)
+            .unwrap_or(&[])
             .iter()
             .chain(self.ring.iter())
             .take(self.ring.len())

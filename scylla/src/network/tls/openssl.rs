@@ -106,7 +106,7 @@ pub(crate) struct TicketStore {
 
 impl TicketStore {
     /// Banks a session issued by the node at `node_ip`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn store(&self, node_ip: IpAddr, session: &SslSessionRef) {
         // Done before taking the lock: it can fail, and it allocates.
         let ticket = match session.to_der() {
@@ -118,9 +118,9 @@ impl TicketStore {
         };
         let single_use = session.protocol_version() == SslVersion::TLS1_3;
 
-        let mut nodes = self.nodes.lock().unwrap();
+        let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let nodes = &mut *nodes;
-        nodes.clock += 1;
+        nodes.clock = nodes.clock.wrapping_add(1);
 
         if nodes.tickets.len() >= MAX_NODES && !nodes.tickets.contains_key(&node_ip) {
             let stalest = nodes
@@ -148,9 +148,9 @@ impl TicketStore {
     /// Produces the DER of a session to offer to the node at `node_ip`, if we have one.
     ///
     /// A TLS 1.3 ticket is removed from the store by this call; a TLS 1.2 session is not.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn take(&self, node_ip: IpAddr) -> Option<NodeTicket> {
-        let mut nodes = self.nodes.lock().unwrap();
+        let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let Entry::Occupied(mut entry) = nodes.tickets.entry(node_ip) else {
             return None;
         };

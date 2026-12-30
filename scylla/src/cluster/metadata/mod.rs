@@ -485,15 +485,16 @@ impl Metadata {
     ///
     /// It can be used as a replacement for real metadata when initial
     /// metadata read fails.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_dummy(initial_peers: &[UntranslatedEndpoint]) -> Self {
+        let len = initial_peers.len() as u128;
         let peers = initial_peers
             .iter()
             .enumerate()
             .map(|(id, endpoint)| {
                 // Given N nodes, divide the ring into N roughly equal parts
                 // and assign them to each node.
-                let token = ((id as u128) << 64) / initial_peers.len() as u128;
+                let token = ((id as u128) << 64).checked_div(len).unwrap_or(0);
 
                 Peer {
                     address: endpoint.address(),
