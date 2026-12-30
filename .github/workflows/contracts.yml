@@ -202,7 +202,7 @@ jobs:
                   > /driver/build/verify/progress-rust-dev.json
               fi
             '
-      - name: Enforce exits(unwind) non-regression ceiling
+      - name: Enforce contract strength non-regression bounds (functional floor & exits(unwind) ceiling)
         if: matrix.profile == 'rust-dev'
         run: |
           python3 - <<'PY'
@@ -210,7 +210,8 @@ jobs:
           MAX_WORKSPACE_UNWIND = 114
           MAX_RUNTIME_FN_UNWIND = 47
           MAX_RUNTIME_DERIVE_UNWIND = 6
-          unwind = rt_unwind = rt_derives_unwind = 0
+          MIN_WORKSPACE_FUNCTIONAL = 274
+          func = unwind = rt_unwind = rt_derives_unwind = 0
           for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
               if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
                   continue
@@ -218,16 +219,21 @@ jobs:
               is_rt = rel.startswith(("scylla-cql-core/src/", "scylla-cql/src/", "scylla/src/"))
               text = open(p).read()
               for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
-                  if re.sub(r"\s+", "", m.group(1)) == "exits(unwind)":
+                  body = re.sub(r"\s+", "", m.group(1))
+                  if body == "exits(unwind)":
                       unwind += 1
                       if is_rt:
                           rt_unwind += 1
+                  elif body != "ensures(true)":
+                      func += 1
               for m in re.finditer(r"#\[cpp_contracts_macros::contract_derives\((.*?)\)\]", text, re.S):
                   if is_rt and "exits(unwind)" in m.group(1):
                       rt_derives_unwind += 1
-          print(f"exits(unwind) audit: workspace={unwind}/{MAX_WORKSPACE_UNWIND}, runtime_fn={rt_unwind}/{MAX_RUNTIME_FN_UNWIND}, runtime_derives={rt_derives_unwind}/{MAX_RUNTIME_DERIVE_UNWIND}")
+          print(f"contract audit: functional={func} (min {MIN_WORKSPACE_FUNCTIONAL}), unwind={unwind}/{MAX_WORKSPACE_UNWIND}, runtime_fn={rt_unwind}/{MAX_RUNTIME_FN_UNWIND}, runtime_derives={rt_derives_unwind}/{MAX_RUNTIME_DERIVE_UNWIND}")
           if unwind > MAX_WORKSPACE_UNWIND or rt_unwind > MAX_RUNTIME_FN_UNWIND or rt_derives_unwind > MAX_RUNTIME_DERIVE_UNWIND:
               sys.exit("FAIL: exits(unwind) count exceeded audited non-regression ceiling!")
+          if func < MIN_WORKSPACE_FUNCTIONAL:
+              sys.exit(f"FAIL: functional contract count {func} regressed below floor {MIN_WORKSPACE_FUNCTIONAL}!")
           PY
       - name: Upload sealed workspace verification reports
         if: always()
@@ -484,9 +490,9 @@ jobs:
               test "$(jq -r "[.verdicts[] | select(.qualified_name | startswith(\"scylla::contract_mutations::\")) | select(.qualified_name != \"scylla::contract_mutations::non_decreasing_loop\") | select(.proof_status != \"violated\")] | length" /driver/build/verify/neg-scylla-mutations.json)" = "0"
               # non_decreasing_loop must fail progress (never discharged_by_safety)
               test "$(jq -r "[.verdicts[] | select(.qualified_name == \"scylla::contract_mutations::non_decreasing_loop\" and .progress.outcome == \"violated\" and .progress.discharged_by_safety == false)] | length" /driver/build/verify/neg-scylla-mutations.json)" = "1"
-              # At least 30 functional mutations refuted across scylla (20 in contract_mutations + 10 inline)
+              # At least 33 functional mutations refuted across scylla (23 in contract_mutations + 10 inline)
               func_refuted=$(jq -r ".violated_count" /driver/build/verify/neg-scylla-mutations.json)
-              test "$func_refuted" -ge 30
+              test "$func_refuted" -ge 33
 
               jq -n \
                 --argjson extern_refuted "$(jq ".violated_count" /driver/build/verify/neg-extern-contract.json)" \

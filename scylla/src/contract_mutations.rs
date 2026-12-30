@@ -169,3 +169,30 @@ fn non_decreasing_loop(mut remaining: u64) -> u64 {
     }
     remaining
 }
+
+/// Negative control for `TabletReplicas::mask_words` (#91 / D-11):
+/// returns 0 for `len == 0`, violating `result >= 1`.
+#[cpp_contracts_macros::contract(
+    ensures(result >= 1 && if len == 0 { result == 1 } else { result == (len - 1) / 64 + 1 })
+)]
+fn wrong_mask_words(len: usize) -> usize {
+    if len == 0 {
+        0
+    } else {
+        (len - 1) / 64 + 1
+    }
+}
+
+/// Negative control for `ensures(result.is_ok())` (#91 / D-11):
+/// claims `result.is_ok()` while returning `Err(())`.
+#[cpp_contracts_macros::contract(ensures(result.is_ok()))]
+fn wrong_tagged_ok_returns_err() -> Result<(), ()> {
+    Err(())
+}
+
+/// Negative control for `ensures(result.is_err())` (#91 / D-11):
+/// claims `result.is_err()` while returning `Ok(())`.
+#[cpp_contracts_macros::contract(ensures(result.is_err()))]
+fn wrong_tagged_err_returns_ok() -> Result<(), ()> {
+    Ok(())
+}

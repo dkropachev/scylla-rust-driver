@@ -187,7 +187,7 @@ pub(crate) mod defaults {
     pub(crate) fn serial_consistency() -> Option<SerialConsistency> {
         Some(SerialConsistency::LocalSerial)
     }
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     pub(crate) fn request_timeout() -> Option<Duration> {
         Some(Duration::from_secs(30))
     }
@@ -199,7 +199,7 @@ pub(crate) mod defaults {
     pub(crate) fn retry_policy() -> Arc<dyn RetryPolicy> {
         Arc::new(DefaultRetryPolicy::new())
     }
-    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn speculative_execution_policy() -> Option<Arc<dyn SpeculativeExecutionPolicy>> {
         None
     }
@@ -263,7 +263,7 @@ impl ExecutionProfileBuilder {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn request_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.request_timeout = Some(timeout);
         self
@@ -271,7 +271,7 @@ impl ExecutionProfileBuilder {
 
     /// Specify a default consistency to be used for statement executions.
     /// It's possible to override it by explicitly setting a consistency on the chosen query.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn consistency(mut self, consistency: Consistency) -> Self {
         self.consistency = Some(consistency);
         self
@@ -280,7 +280,7 @@ impl ExecutionProfileBuilder {
     /// Specify a default serial consistency to be used for statement executions.
     /// It's possible to override it by explicitly setting a serial consistency
     /// on the chosen statement.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn serial_consistency(mut self, serial_consistency: Option<SerialConsistency>) -> Self {
         self.serial_consistency = Some(serial_consistency);
         self

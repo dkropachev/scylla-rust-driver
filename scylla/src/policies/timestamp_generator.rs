@@ -83,7 +83,7 @@ impl MonotonicTimestampGenerator {
     /// Configures the generator to warn the user if clock skew is detected.
     /// Warnings will be issued if the clock skew is bigger than `warning_threshold`
     /// and will be repeated no more than once per `warning_interval`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn with_warning_times(
         mut self,
         warning_threshold: Duration,
@@ -97,7 +97,7 @@ impl MonotonicTimestampGenerator {
     }
 
     /// Configures the generator to not warn the user if clock skew is detected.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn without_warnings(mut self) -> Self {
         self.config = None;
         self

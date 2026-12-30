@@ -452,9 +452,15 @@ impl TabletReplicas {
     ///
     /// At least one, so that an empty list still has a well-defined (and
     /// non-zero) stride for `chunks_exact`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result >= 1 && if len == 0 { result == 1 } else { result == (len - 1) / 64 + 1 })
+    )]
     fn mask_words(len: usize) -> usize {
-        len.div_ceil(u64::BITS as usize).max(1)
+        if len == 0 {
+            1
+        } else {
+            (len - 1) / (u64::BITS as usize) + 1
+        }
     }
 
     /// The datacenter a mask of `dc_masks` stands for: that of its first replica.

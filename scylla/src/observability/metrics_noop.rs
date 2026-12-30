@@ -64,7 +64,7 @@ impl Metrics {
     pub(crate) fn inc_request_timeouts(&self) {}
 
     #[inline(always)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     pub(crate) fn log_query_latency(&self, _latency: u64) -> Result<(), MetricsError> {
         Ok(())
     }

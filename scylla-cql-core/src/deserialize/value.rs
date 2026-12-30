@@ -1759,7 +1759,7 @@ pub struct FrameSliceWithMetadata<'frame, 'metadata> {
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata>
     for FrameSliceWithMetadata<'frame, 'metadata>
 {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn type_check(_typ: &ColumnType) -> Result<(), TypeCheckError> {
         Ok(())
     }

@@ -43,7 +43,7 @@ pub trait ReconnectPolicy: Send + Sync + std::fmt::Debug {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -182,7 +182,7 @@ impl ReconnectPolicy for ExponentialReconnectPolicy {
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -242,7 +242,7 @@ impl ReconnectPolicy for ConstantReconnectPolicy {
         Box::new(self.clone())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

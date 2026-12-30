@@ -367,7 +367,7 @@ where
     /// of this functionality.
     ///
     /// This option is false by default.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn use_cached_result_metadata(mut self, use_cached_metadata: bool) -> Self {
         self.use_cached_metadata = use_cached_metadata;
         self

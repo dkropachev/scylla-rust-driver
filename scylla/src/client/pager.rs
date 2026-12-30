@@ -586,7 +586,7 @@ impl PagingExecutor {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NoopLBP;
 impl LoadBalancingPolicy for NoopLBP {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn pick<'a>(
         &'a self,
         _request: &'a RoutingInfo,
