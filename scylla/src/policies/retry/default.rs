@@ -32,7 +32,7 @@ impl RetryPolicy for DefaultRetryPolicy {
         Box::new(DefaultRetrySession::new())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -62,9 +62,15 @@ impl DefaultRetrySession {
 
 // TODO(2.0): remove this.
 impl Default for DefaultRetrySession {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(!result.was_unavailable_retry && !result.was_read_timeout_retry && !result.was_write_timeout_retry)
+    )]
     fn default() -> DefaultRetrySession {
-        DefaultRetrySession::new()
+        DefaultRetrySession {
+            was_unavailable_retry: false,
+            was_read_timeout_retry: false,
+            was_write_timeout_retry: false,
+        }
     }
 }
 

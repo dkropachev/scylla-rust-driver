@@ -143,11 +143,36 @@ impl ProtocolFeatures {
     /// Checks if the given flags of a PREPARED response contain the LWT optimization mark.
     ///
     /// If the extension was not negotiated, it conservatively returns `false`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result == (self.lwt_optimization_meta_bit_mask.tag == 1
+                && (flags & self.lwt_optimization_meta_bit_mask.Some)
+                    == self.lwt_optimization_meta_bit_mask.Some)
+        )
+    )]
     pub fn prepared_flags_contain_lwt_mark(&self, flags: u32) -> bool {
-        self.lwt_optimization_meta_bit_mask
-            .map(|mask| (flags & mask) == mask)
-            .unwrap_or(false)
+        match self.lwt_optimization_meta_bit_mask {
+            Some(mask) => (flags & mask) == mask,
+            None => false,
+        }
+    }
+
+    /// Returns whether TABLETS_ROUTING_V2 extension was negotiated.
+    #[cpp_contracts_macros::contract(ensures(result == self.tablets_v2_supported))]
+    pub fn is_tablets_v2_supported(&self) -> bool {
+        self.tablets_v2_supported
+    }
+
+    /// Returns whether TABLETS_ROUTING_V1 extension was negotiated.
+    #[cpp_contracts_macros::contract(ensures(result == self.tablets_v1_supported))]
+    pub fn is_tablets_v1_supported(&self) -> bool {
+        self.tablets_v1_supported
+    }
+
+    /// Returns whether SCYLLA_USE_METADATA_ID extension was negotiated.
+    #[cpp_contracts_macros::contract(ensures(result == self.scylla_metadata_id_supported))]
+    pub fn is_scylla_metadata_id_supported(&self) -> bool {
+        self.scylla_metadata_id_supported
     }
 }
 

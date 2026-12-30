@@ -35,12 +35,20 @@ const HEADER_SIZE: usize = 9;
 // decoder never reserves an unbounded amount based on the codec prefix.
 const MAX_BODY_SIZE: usize = 256 * 1024 * 1024;
 
+#[cpp_contracts_macros::contract(
+    ensures(if n > 268435456usize { result.tag == 0 } else { result.tag == 1 && result.Some == n })
+)]
+fn checked_request_body_size(n: usize) -> Option<u32> {
+    if n > MAX_BODY_SIZE {
+        None
+    } else {
+        Some(n as u32)
+    }
+}
+
 #[cpp_contracts_macros::contract(ensures(true))]
 fn request_size(n: usize) -> Result<u32, CqlRequestSerializationError> {
-    if n > MAX_BODY_SIZE {
-        return Err(CqlRequestSerializationError::BodyTooLarge(n));
-    }
-    Ok(n as u32)
+    checked_request_body_size(n).ok_or(CqlRequestSerializationError::BodyTooLarge(n))
 }
 
 pub mod flag {

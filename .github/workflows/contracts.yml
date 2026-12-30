@@ -169,6 +169,24 @@ jobs:
                 "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
               ' driver/build/verify/rust-workspace-coverage.json
             fi
+            python3 - <<'PY'
+            import glob, re
+            func = exit_only = unwind = derives = 0
+            for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
+                if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
+                    continue
+                text = open(p).read()
+                for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
+                    body = re.sub(r"\s+", "", m.group(1))
+                    if body == "ensures(true)":
+                        exit_only += 1
+                    elif body == "exits(unwind)":
+                        unwind += 1
+                    else:
+                        func += 1
+                derives += len(re.findall(r"#\[cpp_contracts_macros::contract_derives\(", text))
+            print(f"- **Contract strength breakdown**: functional=`{func}` | exit-only `ensures(true)`=`{exit_only}` | `exits(unwind)`=`{unwind}` | `contract_derives`=`{derives}`")
+            PY
             echo "- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload sealed verification reports

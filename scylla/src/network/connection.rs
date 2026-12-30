@@ -2297,7 +2297,7 @@ impl Connection {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablets_v2_supported(&self) -> bool {
-        self.features.protocol_features.tablets_v2_supported
+        self.features.protocol_features.is_tablets_v2_supported()
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]

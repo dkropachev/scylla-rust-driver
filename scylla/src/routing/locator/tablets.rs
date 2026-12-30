@@ -198,6 +198,25 @@ const CUSTOM_PAYLOAD_TABLETS_V2_KEY: &str = "tablets-routing-v2";
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TabletVersion([u8; 8]);
 
+#[cpp_contracts_macros::contract(
+    requires(index < 16),
+    ensures(
+        (if index % 2 == 0 {
+            result == ((index << 4u8) | (byte & 15u8))
+        } else {
+            result == ((index << 4u8) | (byte >> 4u8))
+        }) && (result >> 4u8) == index
+    )
+)]
+fn pack_tablet_version_block(index: u8, byte: u8) -> u8 {
+    let nibble = if index % 2 == 0 {
+        byte & 0xF
+    } else {
+        byte >> 4
+    };
+    (index << 4) | nibble
+}
+
 impl TabletVersion {
     /// Builds a version from the signed `bigint` the server sends in a TABLETS_ROUTING_V2
     /// payload. Only the bit pattern matters.
@@ -218,12 +237,7 @@ impl TabletVersion {
         // lives in byte `7 - index / 2`: its low half for an even index, its high half for an
         // odd one.
         let byte = self.0[7 - (index / 2) as usize];
-        let nibble = if index.is_multiple_of(2) {
-            byte & 0xF
-        } else {
-            byte >> 4
-        };
-        (index << 4) | nibble
+        pack_tablet_version_block(index, byte)
     }
 
     /// Returns a random tablet-version block byte, used when no tablet version

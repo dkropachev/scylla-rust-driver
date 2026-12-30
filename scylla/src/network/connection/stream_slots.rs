@@ -327,14 +327,26 @@ impl StreamSlots {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn slot(&self, id: i16) -> &StdMutex<SlotState> {
-        let (segment, index) = Self::locate(id);
-        let segment_size = if segment == 0 {
+    /// Returns the number of slots in segment `segment`.
+    #[cpp_contracts_macros::contract(
+        requires(segment < 10),
+        ensures(
+            result >= 64
+                && result == if segment == 0 { 64usize } else { 64usize << segment.wrapping_sub(1usize) }
+        )
+    )]
+    fn segment_size(segment: usize) -> usize {
+        if segment == 0 {
             FIRST_SEGMENT_SIZE
         } else {
             FIRST_SEGMENT_SIZE << (segment - 1)
-        };
+        }
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn slot(&self, id: i16) -> &StdMutex<SlotState> {
+        let (segment, index) = Self::locate(id);
+        let segment_size = Self::segment_size(segment);
         &self.segments[segment]
             .get_or_init(|| (0..segment_size).map(|_| Default::default()).collect())[index]
     }

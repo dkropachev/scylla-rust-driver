@@ -45,7 +45,7 @@ impl RetryPolicy for DowngradingConsistencyRetryPolicy {
         Box::new(DowngradingConsistencyRetrySession::new())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

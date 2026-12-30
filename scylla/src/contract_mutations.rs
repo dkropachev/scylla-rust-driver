@@ -114,3 +114,48 @@ fn overlapping_blocks(block: usize, offset: u32) -> i16 {
 fn wrong_stream_mask(offset: u32) -> u64 {
     2u64 << offset
 }
+
+#[cpp_contracts_macros::contract(
+    requires(index < 16),
+    ensures(
+        (if index % 2 == 0 {
+            result == ((index << 4u8) | (byte & 15u8))
+        } else {
+            result == ((index << 4u8) | (byte >> 4u8))
+        }) && (result >> 4u8) == index
+    )
+)]
+fn wrong_tablet_version_block(index: u8, byte: u8) -> u8 {
+    let nibble = if index % 2 == 0 {
+        byte >> 4
+    } else {
+        byte & 0xF
+    };
+    (index << 4) | nibble
+}
+
+#[cpp_contracts_macros::contract(
+    requires(segment < 10),
+    ensures(
+        result >= 64
+            && result == if segment == 0 { 64usize } else { 64usize << segment.wrapping_sub(1usize) }
+    )
+)]
+fn wrong_segment_size(segment: usize) -> usize {
+    if segment == 0 { 64 } else { 64 << segment }
+}
+
+#[cpp_contracts_macros::contract(ensures(result.is_some()))]
+fn wrong_policy_as_any_none() -> Option<&'static dyn std::any::Any> {
+    None
+}
+
+#[cpp_contracts_macros::contract(ensures(result.is_none()))]
+fn wrong_policy_as_any_some(v: &'static u8) -> Option<&'static dyn std::any::Any> {
+    Some(v)
+}
+
+#[cpp_contracts_macros::contract(ensures(result == (shard < nr_shards)))]
+fn wrong_valid_shard_id(shard: u16, nr_shards: u16) -> bool {
+    shard <= nr_shards
+}
