@@ -22,11 +22,15 @@ pub mod utils;
 #[doc(hidden)]
 pub use scylla_cql_core::_macro_internal;
 
+#[cfg(not(scylla_contract_mutations))]
+cpp_contracts_macros::extern_contract! {
+    #[boundary(id = "ffi/compression-lz4-and-snap", safety = "LZ4 frame compression/decompression")]
+    extern crate lz4_flex;
+}
+
 cpp_contracts_macros::extern_contract! {
     #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql-core")]
     extern crate scylla_cql_core;
-    #[boundary(id = "ffi/compression-lz4-and-snap", safety = "LZ4 frame compression/decompression")]
-    extern crate lz4_flex;
     #[boundary(id = "ffi/compression-lz4-and-snap", safety = "Snappy frame compression/decompression")]
     extern crate snap;
     #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "CQL byte buffer utilities")]
