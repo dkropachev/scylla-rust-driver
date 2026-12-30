@@ -406,7 +406,7 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// Replace all optional request and cleanup limits for the session.
     /// See [`ExecutionLimits`] for the scope and ordering of each limit.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn execution_limits(mut self, limits: ExecutionLimits) -> Self {
         self.config.execution_limits = limits;
         self
@@ -542,7 +542,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn shard_aware_local_port_range(mut self, port_range: ShardAwarePortRange) -> Self {
         self.config.shard_aware_local_port_range = port_range;
         self
@@ -566,7 +566,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn compression(mut self, compression: Option<Compression>) -> Self {
         self.config.compression = compression;
         self
@@ -627,7 +627,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn schema_agreement_interval(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_interval = timeout;
         self
@@ -680,7 +680,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_nodelay(mut self, nodelay: bool) -> Self {
         self.config.tcp_nodelay = nodelay;
         self
@@ -734,7 +734,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_recv_buffer_size(mut self, size: usize) -> Self {
         self.config.tcp_recv_buffer_size = Some(size);
         self
@@ -756,7 +756,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_send_buffer_size(mut self, size: usize) -> Self {
         self.config.tcp_send_buffer_size = Some(size);
         self
@@ -778,7 +778,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_reuse_address(mut self, reuse: bool) -> Self {
         self.config.tcp_reuse_address = Some(reuse);
         self
@@ -813,7 +813,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
         as it leads to blocking the thread when the socket is closed.
         See https://docs.rs/tokio/latest/tokio/net/struct.TcpSocket.html#method.set_linger for more information."
     )]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_linger(mut self, duration: Duration) -> Self {
         self.config.tcp_linger = Some(duration);
         self
@@ -841,7 +841,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_zero_linger(mut self) -> Self {
         self.config.tcp_linger = Some(Duration::ZERO);
         self
@@ -913,7 +913,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn connection_timeout(mut self, duration: Duration) -> Self {
         self.config.connect_timeout = duration;
         self
@@ -940,7 +940,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn pool_size(mut self, size: PoolSize) -> Self {
         self.config.connection_pool_size = size;
         self
@@ -986,7 +986,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn disallow_shard_aware_port(mut self, disallow: bool) -> Self {
         self.config.disallow_shard_aware_port = disallow;
         self
@@ -1065,7 +1065,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn fetch_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_schema_metadata = fetch;
         self
@@ -1102,7 +1102,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn fetch_full_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_full_schema_metadata = fetch;
         self
@@ -1136,7 +1136,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn metadata_request_serverside_timeout(mut self, timeout: Duration) -> Self {
         self.config.metadata_request_serverside_timeout = Some(timeout);
         self
@@ -1169,7 +1169,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn metadata_request_clientside_timeout(mut self, timeout: Duration) -> Self {
         self.config.metadata_request_clientside_timeout = Some(timeout);
         self
@@ -1261,7 +1261,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn schema_agreement_timeout(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_timeout = timeout;
         self
@@ -1283,7 +1283,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn auto_await_schema_agreement(mut self, enabled: bool) -> Self {
         self.config.schema_agreement_automatic_waiting = enabled;
         self
@@ -1307,7 +1307,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn hostname_resolution_timeout(mut self, duration: Option<Duration>) -> Self {
         self.config.hostname_resolution_timeout = duration;
         self
@@ -1364,7 +1364,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn refresh_metadata_on_auto_schema_agreement(mut self, refresh_metadata: bool) -> Self {
         self.config.refresh_metadata_on_auto_schema_agreement = refresh_metadata;
         self
@@ -1395,7 +1395,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_attempts(mut self, attempts: NonZeroU32) -> Self {
         self.config.tracing_info_fetch_attempts = attempts;
         self
@@ -1426,7 +1426,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_interval(mut self, interval: Duration) -> Self {
         self.config.tracing_info_fetch_interval = interval;
         self
@@ -1450,7 +1450,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_consistency(mut self, consistency: Consistency) -> Self {
         self.config.tracing_info_fetch_consistency = consistency;
         self
@@ -1484,7 +1484,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn write_coalescing(mut self, enable: bool) -> Self {
         self.config.enable_write_coalescing = enable;
         self
@@ -1510,7 +1510,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn write_coalescing_delay(mut self, delay: WriteCoalescingDelay) -> Self {
         self.config.write_coalescing_delay = delay;
         self
@@ -1541,7 +1541,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn cluster_metadata_refresh_interval(mut self, interval: Duration) -> Self {
         self.config.cluster_metadata_refresh_interval = interval;
         self
@@ -1572,7 +1572,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn periodic_metadata_fetch_mode(mut self, mode: PeriodicFetchMode) -> Self {
         self.config.periodic_metadata_fetch_mode = mode;
         self
@@ -1640,7 +1640,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn driver_config_reporting(mut self, report: bool) -> Self {
         self.config.driver_config_reporting = report;
         self

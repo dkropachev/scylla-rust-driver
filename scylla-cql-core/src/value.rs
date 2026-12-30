@@ -338,7 +338,7 @@ impl Ord for CqlTimeuuid {
 }
 
 impl PartialOrd for CqlTimeuuid {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }

@@ -292,12 +292,12 @@ impl<'frame> FrameSlice<'frame> {
 // Sometimes users might be interested in operating on Option<FrameSlice<'_>> directly.
 // Implementing DeserializeValue for it allows us to simplify our interface.
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Option<FrameSlice<'frame>> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn type_check(_typ: &ColumnType) -> Result<(), TypeCheckError> {
         Ok(())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn deserialize(
         _typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,

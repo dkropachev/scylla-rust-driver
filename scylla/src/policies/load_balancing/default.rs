@@ -1254,7 +1254,7 @@ impl DefaultPolicyBuilder {
     /// ATTENTION: using latency awareness is NOT recommended, unless prior
     /// benchmarks prove its beneficial impact on the specific workload's
     /// performance. Use with caution.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn latency_awareness(mut self, latency_awareness_builder: LatencyAwarenessBuilder) -> Self {
         self.latency_awareness = Some(latency_awareness_builder);
         self
