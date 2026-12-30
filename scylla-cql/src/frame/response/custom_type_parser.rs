@@ -215,7 +215,7 @@ impl<'result> CustomTypeParser<'result> {
     }
 
     /// Parse a string of hexadecimal representation of bytes into a byte vector.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_hex(s: &'result str) -> Result<Vec<u8>, CustomTypeParseError> {
         for c in s.chars() {
             if !c.is_ascii_hexdigit() {
@@ -229,12 +229,12 @@ impl<'result> CustomTypeParser<'result> {
         let bytes: Vec<_> = chunks
             .iter()
             .map(|chunk| {
-                // Safety: All characters were checked to be valid ASCII hexdigits,
-                // so two-byte chunks are valid ASCII strings, too.
-                u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16)
+                std::str::from_utf8(chunk)
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                    .ok_or_else(|| CustomTypeParseError::BadHexString(s.to_owned()))
             })
-            .collect::<Result<_, _>>()
-            .map_err(|_| CustomTypeParseError::BadHexString(s.to_owned()))?;
+            .collect::<Result<_, _>>()?;
         Ok(bytes)
     }
 
@@ -284,7 +284,7 @@ impl<'result> CustomTypeParser<'result> {
     /// If any fails to parse, this error is returned.
     /// `InvalidParameterCount` is returned if all parameters parsed successfully,
     /// but there is a wrong number of them.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_n_type_parameters<const N: usize>(
         &mut self,
     ) -> Result<[ColumnType<'result>; N], CustomTypeParseError> {
@@ -301,14 +301,14 @@ impl<'result> CustomTypeParser<'result> {
 
         collected.ok_or_else(|| {
             // Wrong count. Re-parse to count (error path only).
-            // unwrap(): get_type_parameters() already worked above, so it will work here as well.
-            let actual_result =
-                itertools::process_results(backup.get_type_parameters().unwrap(), |p| p.count());
-            match actual_result {
+            match backup.get_type_parameters() {
                 Err(e) => e,
-                Ok(actual) => CustomTypeParseError::InvalidParameterCount {
-                    actual,
-                    expected: N,
+                Ok(params) => match itertools::process_results(params, |p| p.count()) {
+                    Err(e) => e,
+                    Ok(actual) => CustomTypeParseError::InvalidParameterCount {
+                        actual,
+                        expected: N,
+                    },
                 },
             }
         })

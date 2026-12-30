@@ -101,11 +101,11 @@ impl<'s> ParserState<'s> {
 
     /// Skips characters from the beginning while they satisfy given predicate
     /// and returns new parser state which
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn take_while(self, mut pred: impl FnMut(char) -> bool) -> (&'s str, Self) {
         let idx = self.s.find(move |c| !pred(c)).unwrap_or(self.s.len());
-        let new = Self { s: &self.s[idx..] };
-        (&self.s[..idx], new)
+        let (taken, rest) = self.s.split_at_checked(idx).unwrap_or((self.s, ""));
+        (taken, Self { s: rest })
     }
 
     /// Returns the number of remaining bytes to parse.
@@ -138,9 +138,9 @@ impl<'s> ParserState<'s> {
     }
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn calculate_position(original: &str, remaining: usize) -> Option<usize> {
     let prefix_len = original.len().checked_sub(remaining)?;
     let prefix = original.get(..prefix_len)?;
-    Some(prefix.chars().count() + 1)
+    prefix.chars().count().checked_add(1)
 }

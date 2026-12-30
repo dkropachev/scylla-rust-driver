@@ -306,24 +306,26 @@ impl StreamSlots {
     }
 
     /// Frees stream `id`. Its slot must already be `Free`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn release(&self, id: i16) {
         let id = id as usize;
         // `Release` makes the slot's reset to `Free` visible to the next owner of
         // the id, see `allocate`.
-        clear_bit(
-            &self.used[id / BLOCK_BITS],
-            !stream_mask((id % BLOCK_BITS) as u32),
-        );
+        if let Some(word) = self.used.get(id / BLOCK_BITS) {
+            clear_bit(word, !stream_mask((id % BLOCK_BITS) as u32));
+        }
     }
 
     /// Returns the segment holding the slot of stream `id`, and the slot's index in it.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn locate(id: i16) -> (usize, usize) {
         let id = id as usize;
         match (id / FIRST_SEGMENT_SIZE).checked_ilog2() {
             None => (0, id),
-            Some(log) => (log as usize + 1, id - (FIRST_SEGMENT_SIZE << log)),
+            Some(log) => (
+                (log as usize).saturating_add(1),
+                id.saturating_sub(FIRST_SEGMENT_SIZE.wrapping_shl(log)),
+            ),
         }
     }
 

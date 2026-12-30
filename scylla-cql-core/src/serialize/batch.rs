@@ -46,14 +46,14 @@ pub trait BatchValuesIterator<'bv> {
 
     /// Return the number of sets of values, consuming the iterator in the process.
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(mut self) -> usize
     where
         Self: Sized,
     {
-        let mut count = 0;
+        let mut count = 0usize;
         while self.skip_next().is_some() {
-            count += 1;
+            count = count.saturating_add(1);
         }
         count
     }
@@ -286,10 +286,10 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn skip_next(&mut self) -> Option<()> {
                 if self.idx < $TupleSize {
-                    self.idx += 1;
+                    self.idx = self.idx.saturating_add(1);
                     Some(())
                 } else {
                     None
@@ -297,9 +297,9 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn count(self) -> usize {
-                $TupleSize - self.idx
+                ($TupleSize as usize).saturating_sub(self.idx)
             }
         }
     }

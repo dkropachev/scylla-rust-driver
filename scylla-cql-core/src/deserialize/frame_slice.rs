@@ -152,6 +152,24 @@ impl<'frame> FrameSlice<'frame> {
         self.original_frame.slice_ref(self.frame_subslice)
     }
 
+    /// Splits this slice in two at `mid` bytes, returning `None` if `mid` is
+    /// greater than the slice's length.
+    #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn split_at_checked(self, mid: usize) -> Option<(Self, Self)> {
+        let (left, right) = self.frame_subslice.split_at_checked(mid)?;
+        Some((
+            Self {
+                frame_subslice: left,
+                original_frame: self.original_frame,
+            },
+            Self {
+                frame_subslice: right,
+                original_frame: self.original_frame,
+            },
+        ))
+    }
+
     /// Splits this slice in two at `mid` bytes, both over the same original frame.
     ///
     /// # Panics

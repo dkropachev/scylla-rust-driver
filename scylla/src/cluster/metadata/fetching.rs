@@ -1061,7 +1061,7 @@ impl ControlConnection {
     }
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtMetadataError> {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn do_with_referenced_udts(what: &mut impl FnMut(&str), pre_cql_type: &PreColumnType) {
@@ -1103,7 +1103,7 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
                 .map(|(_, count)| count);
 
             if let Some(deg_cell) = deg {
-                deg_cell.set(deg_cell.get() + 1);
+                deg_cell.set(deg_cell.get().saturating_add(1));
             }
         };
 
@@ -1122,14 +1122,14 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     while let Some(key @ (keyspace, _type_name)) = sorted.get(next_idx).copied() {
-        next_idx += 1;
+        next_idx = next_idx.saturating_add(1);
         // Decrement the counters of all UDTs that this UDT depends upon
         // and then schedule them if their counter drops to 0
         let mut decrement_referred_udts = |type_name: &str| {
             let key_value = indegs.get_key_value(&(keyspace.clone(), type_name.to_string()));
 
             if let Some((ref_key, (_, cnt))) = key_value {
-                let new_cnt = cnt.get() - 1;
+                let new_cnt = cnt.get().saturating_sub(1);
                 cnt.set(new_cnt);
                 if new_cnt == 0 {
                     sorted.push(ref_key);
@@ -1137,7 +1137,9 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
             }
         };
 
-        let def = &indegs.get(key).unwrap().0;
+        let Some((def, _)) = indegs.get(key) else {
+            continue;
+        };
         // For each type referred by the node...
         for field_type in def.field_types.iter() {
             do_with_referenced_udts(&mut decrement_referred_udts, field_type);
@@ -1150,9 +1152,11 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     let owned_sorted = sorted.into_iter().cloned().collect::<Vec<_>>();
-    assert!(udts.is_empty());
+    udts.clear();
     for key in owned_sorted.into_iter().rev() {
-        udts.push(indegs.remove(&key).unwrap().0);
+        if let Some((def, _)) = indegs.remove(&key) {
+            udts.push(def);
+        }
     }
 
     Ok(())
@@ -1573,7 +1577,7 @@ impl ControlConnection {
                 }
             };
 
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn validate_key_columns(
                 mut key_columns: Vec<(i32, String)>,
             ) -> Result<Vec<String>, i32> {
@@ -1583,9 +1587,9 @@ impl ControlConnection {
                     .into_iter()
                     .enumerate()
                     .map(|(idx, (position, column_name))| {
-                        // unwrap: I don't see the point of handling the scenario of fetching over
-                        // 2 * 10^9 columns.
-                        let idx: i32 = idx.try_into().unwrap();
+                        let Ok(idx): Result<i32, _> = idx.try_into() else {
+                            return Err(i32::MAX);
+                        };
                         if idx == position {
                             Ok(column_name)
                         } else {

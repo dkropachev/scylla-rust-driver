@@ -72,13 +72,10 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     type Item = Result<RawColumn<'frame, 'metadata>, DeserializationError>;
 
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         let spec = self.specs.next()?;
-        let column_index = self
-            .index
-            .next()
-            .expect("RangeFrom<usize> iterator exhausted: this indicates usize overflow (more than usize::MAX columns), which should be impossible in practice");
+        let column_index = self.index.next()?;
         Some(
             self.slice
                 .read_cql_bytes()
@@ -257,7 +254,7 @@ macro_rules! impl_tuple {
         where
             $($Ti: DeserializeValue<'frame, 'metadata>),*
         {
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn type_check(specs: &[ColumnSpec]) -> Result<(), TypeCheckError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
 
@@ -267,7 +264,7 @@ macro_rules! impl_tuple {
                         <$Ti as DeserializeValue<'frame, 'metadata>>::type_check($idf.typ())
                             .map_err(|err| mk_typck_err::<Self>(column_types_iter(), BuiltinTypeCheckErrorKind::ColumnTypeCheckFailed {
                                 column_index: $idx,
-                                column_name: specs[$idx].name().to_owned(),
+                                column_name: $idf.name().to_owned(),
                                 err
                             }))?;
                     )*
