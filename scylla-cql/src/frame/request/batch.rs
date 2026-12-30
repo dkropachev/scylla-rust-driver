@@ -146,7 +146,7 @@ where
     Statement: Clone,
     Values: RawBatchValues,
 {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn do_serialize(&self, buf: &mut Vec<u8>) -> Result<(), BatchSerializationError> {
         // Serializing type of batch
         buf.put_u8(self.batch_type as u8);

@@ -947,7 +947,7 @@ pub(crate) struct PartitionKey<'ps> {
 impl<'ps> PartitionKey<'ps> {
     const SMALLVEC_ON_STACK_SIZE: usize = 8;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn new(
         prepared_metadata: &'ps PreparedMetadata,
         bound_values: &'ps SerializedValues,

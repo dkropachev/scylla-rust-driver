@@ -190,7 +190,7 @@ pub fn read_string<'a>(buf: &mut &'a [u8]) -> Result<&'a str, LowLevelDeserializ
     Ok(v)
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn read_string_list(buf: &mut &[u8]) -> Result<Vec<String>, LowLevelDeserializationError> {
     let len = read_short_length(buf)?;
     let mut v = Vec::with_capacity(len);
@@ -449,7 +449,7 @@ pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     buf.put_uint(word, width as usize)
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
     let first = read_byte(buf)?;
     let extra = first.leading_ones();

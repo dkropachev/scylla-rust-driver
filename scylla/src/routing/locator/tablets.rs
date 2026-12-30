@@ -415,7 +415,7 @@ impl TabletReplicas {
     }
 
     /// Builds the `dc_masks` of `all`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn index(all: &[(Arc<Node>, Shard)]) -> SmallVec<[u64; 3]> {
         let words = Self::mask_words(all.len());
         let mut dc_masks: SmallVec<[u64; 3]> = SmallVec::new();

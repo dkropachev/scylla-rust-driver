@@ -201,7 +201,7 @@ impl RequestRateMeter {
         self.count.load(ORDER_TYPE)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn tick_if_necessary(&self) {
         // Multiple threads could read the same `old_tick`...
         let old_tick = self.last_tick.load(ORDER_TYPE);
@@ -613,7 +613,7 @@ impl Metrics {
     // > a percentile, the best we can do is return the Bucket where the percentile falls into its range.
     // > It may depend on your use-case on what value to report. Previous assumptions of over-reporting
     // > latencies by using the upper-edge of the bucket might not be appropriate for all use-cases.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn mean(h: &Histogram) -> Result<u64, MetricsError> {
         // Compute the mean (count each bucket as its interval's center).
         let mut weighted_sum = 0_u128;
@@ -661,7 +661,7 @@ impl Metrics {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn stddev(h: &Histogram) -> Result<u64, MetricsError> {
         let total_count = h.into_iter().fold(0u128, |acc, bucket| {
             acc.saturating_add(bucket.count() as u128)

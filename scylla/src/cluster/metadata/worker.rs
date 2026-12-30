@@ -641,7 +641,18 @@ impl MetadataWorker {
     /// see [`ControlConnectionEstablisher::establish_cc_and_fetch_metadata`], to which this
     /// delegates the candidate iteration. Each candidate is fetched on (and
     /// its events drained) by [`fetch_on_candidate`](Self::fetch_on_candidate).
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(in super::super) async fn establish(
         &mut self,
         initial: bool,
@@ -752,7 +763,19 @@ impl MetadataWorker {
     ///
     /// `initial_cc` is the control connection that the initial metadata was fetched
     /// on; `None` means none could be kept, in which case one is established first.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Stopped)
+        )
+    )]
     pub(in super::super) async fn work(mut self, initial_cc: Option<EstablishedCc>) {
         let mut next_cc = initial_cc;
 
@@ -784,7 +807,19 @@ impl MetadataWorker {
     /// pending refresh request (through the cluster worker) and publishes an update.
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(EstablishedOrStopped)
+        )
+    )]
     async fn work_without_cc(&mut self) -> ControlFlow<(), EstablishedCc> {
         loop {
             debug!("Attempting to establish a new control connection");
@@ -886,7 +921,19 @@ impl MetadataWorker {
     /// replaced: with `None` if it is deemed defunct, or with the new control
     /// connection if one was established on a better-located node. Returns
     /// [`ControlFlow::Break`] if the worker should stop.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ReplacedOrStopped)
+        )
+    )]
     async fn work_on_cc(
         &mut self,
         established: EstablishedCc,

@@ -2633,7 +2633,18 @@ impl Session {
     ///
     /// Normally this is not needed, the driver should automatically detect
     /// all metadata changes in the cluster.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(RefreshedOrFailed)
+        )
+    )]
     pub async fn refresh_metadata(&self) -> Result<(), MetadataError> {
         let request_token = self.enter_request()?;
         self.do_refresh_metadata(&request_token).await
@@ -2686,7 +2697,17 @@ impl Session {
     /// To complete the shutdown, call a shutdown method again.
     ///
     /// You can call this method more than once, also concurrently.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown(&self) {
         debug!("Session: shutdown started, rejecting new requests");
         self.in_flight.close();
@@ -2726,7 +2747,18 @@ impl Session {
     ///
     /// This method is cancel safe, as [`shutdown`](Self::shutdown) is.
     /// To complete the shutdown after a cancel, call a shutdown method again.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown_timeout(&self, timeout: Duration) -> bool {
         if tokio::time::timeout(timeout, self.shutdown()).await.is_ok() {
             return true;
@@ -2758,7 +2790,17 @@ impl Session {
     ///
     /// Dropping the session does the same, but does not wait until the
     /// connections are closed.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown_forced(&self) {
         debug!("Session: forced shutdown, rejecting new requests and stopping background tasks");
         self.in_flight.close();
@@ -2955,7 +2997,18 @@ impl Session {
     // borrow the connection. An `AsyncFn` bound would allow it, but rustc then
     // can't prove that the request futures are `Send` ("implementation of
     // `Send` is not general enough"), even for closures that don't borrow.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn run_request<F, QueryFut>(
         &self,
         request_token: &InFlightGuard,
@@ -3025,7 +3078,18 @@ impl Session {
     /// Issues an agreement check each `Session::schema_agreement_interval`.
     /// If agreement is not reached in `Session::schema_agreement_timeout`,
     /// `SchemaAgreementError::Timeout` is returned.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(AgreedOrTimedOut)
+        )
+    )]
     pub async fn await_schema_agreement(&self) -> Result<Uuid, SchemaAgreementError> {
         let request_token = self.enter_request()?;
         self.await_schema_agreement_with_required_node(&request_token, None)
@@ -3183,7 +3247,18 @@ impl Session {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(AgreedOrTimedOut)
+        )
+    )]
     async fn retry_schema_agreement<Check, Delay>(
         mut check: impl FnMut() -> Check,
         mut delay: impl FnMut() -> Delay,

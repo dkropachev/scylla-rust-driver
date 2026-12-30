@@ -133,7 +133,8 @@ jobs:
                 exec rust --manifest-path /driver/Cargo.toml \
                 --package scylla-cql --profiles rust-dev,rust-release \
                 --json > /dev/null
-              # Fail the job if any target is unproved, unsupported, violated, or errored.
+              # Fail the job if any target is unproved, unsupported, violated, errored,
+              # has violated progress, or conflated safety with progress.
               for rpt in \
                 /driver/build/verify/verify-workspace-rust-dev.json \
                 /driver/build/verify/verify-workspace-rust-release.json \
@@ -143,6 +144,7 @@ jobs:
                 test "$(jq -r ".unsupported_count" "$rpt")" = "0"
                 test "$(jq -r ".violated_count" "$rpt")" = "0"
                 test "$(jq -r ".tool_error_count" "$rpt")" = "0"
+                test "$(jq -r "[.verdicts[] | select(.progress.outcome == \"violated\" or .progress.discharged_by_safety == true)] | length" "$rpt")" = "0"
               done
             '
       - name: Publish verification summary
@@ -163,6 +165,17 @@ jobs:
               jq -r '
                 "- **FIM Incremental Cache Telemetry**: hit_rate=`\(.summary.incremental_cache_hit_rate)` | reverified_ratio=`\(.summary.incremental_reverified_ratio)` | elapsed_ms=`\(.summary.incremental_elapsed_ms)`"
               ' driver/build/verify/feature-plan-budget.json
+            fi
+            if [ -f driver/build/verify/verify-workspace-rust-dev.json ]; then
+              jq -r '
+                (.verdicts) as $v |
+                ([ $v[] | select(.progress.outcome == "proved") ] | length) as $t0 |
+                ([ $v[] | select(.progress.outcome == "conditional" and ((.progress.premises | all(. == "runnable_eventually_polled" or . == "wake_eventually_delivered")))) ] | length) as $t1 |
+                ([ $v[] | select(.progress.outcome == "conditional" and ((.progress.premises | any(. != "runnable_eventually_polled" and . != "wake_eventually_delivered")))) ] | length) as $t2 |
+                ([ $v[] | select(.progress.outcome == "unproved") ] | length) as $unp |
+                ([ $v[] | select(.progress.outcome == "violated") ] | length) as $vio |
+                "- **Three-tier progress breakdown (`rust-dev`, `discharged_by_safety=false`)**: Tier-0 `proved`=`\($t0)` | Tier-1 `conditional`=`\($t1)` | Tier-2 explicit `progress(...)`=`\($t2)` | `unproved`=`\($unp)` | `violated`=`\($vio)`"
+              ' driver/build/verify/verify-workspace-rust-dev.json
             fi
             if [ -f driver/build/verify/rust-workspace-coverage.json ]; then
               jq -r '
