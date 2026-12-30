@@ -92,15 +92,19 @@ jobs:
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
       - &prepare-driver
-        name: Prepare locked driver and pinned compiler
+        name: Pull proof image while preparing locked driver and pinned compiler
         working-directory: driver
         run: |
           cp contracts/baseline.lock Cargo.lock
           git apply contracts/experiment.patch
           mkdir -p build/verify build/cargo-target build/contracts-cache
+          docker pull "$PROOF_IMAGE" &
+          pull_pid=$!
           rustup toolchain install stable --profile minimal
           cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
+          wait "$pull_pid"
+          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
       - *checkout-verifier
       - &download-tools
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -117,8 +121,6 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          docker pull "$PROOF_IMAGE"
-          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
           mkdir -p "$HOME/.cargo/git"
           docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
@@ -187,12 +189,7 @@ jobs:
                 reports="$reports /driver/build/verify/verify-dep-lz4-flex.json /driver/build/verify/verify-dep-rand-pcg.json"
               fi
               for rpt in $reports; do
-                test -f "$rpt"
-                test "$(jq -r ".unproved_count" "$rpt")" = "0"
-                test "$(jq -r ".unsupported_count" "$rpt")" = "0"
-                test "$(jq -r ".violated_count" "$rpt")" = "0"
-                test "$(jq -r ".tool_error_count" "$rpt")" = "0"
-                test "$(jq -r "[.verdicts[] | select(.progress.outcome == \"violated\" or .progress.discharged_by_safety == true)] | length" "$rpt")" = "0"
+                jq -se -f /driver/contracts/check-report.jq "$rpt" > /dev/null
               done
               if [ "$PROFILE" = "rust-dev" ]; then
                 jq "(.verdicts) as \$v | {
@@ -285,8 +282,6 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SLUG: ${{ matrix.slug }}
         run: |
-          docker pull "$PROOF_IMAGE"
-          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
           mkdir -p "$HOME/.cargo/git"
           docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
@@ -325,14 +320,7 @@ jobs:
                 --budget-report "$BUDGET" \
                 --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                 --json > /dev/null
-              test -f "$RAW"
-              test "$(jq -r ".unproved_count" "$RAW")" = "0"
-              test "$(jq -r ".unsupported_count" "$RAW")" = "0"
-              test "$(jq -r ".violated_count" "$RAW")" = "0"
-              test "$(jq -r ".tool_error_count" "$RAW")" = "0"
-              test "$(jq -r "[.verdicts[] | select(.progress.outcome == \"violated\" or .progress.discharged_by_safety == true)] | length" "$RAW")" = "0"
-              jq "{suite, profile, overall_status, target_count, proved_count, conditional_count, unsupported_count, unproved_count, violated_count, tool_error_count, receipt_sha256}" \
-                "$RAW" > "$SUMMARY"
+              jq -se -f /driver/contracts/check-report.jq "$RAW" > "$SUMMARY"
               rm -f "$RAW"
             '
       - name: Upload sealed FIM shard summary and budget
@@ -374,8 +362,6 @@ jobs:
         env:
           M2_PKG: ${{ matrix.pkg }}
         run: |
-          docker pull "$PROOF_IMAGE"
-          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
           mkdir -p "$HOME/.cargo/git"
           docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
             -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
