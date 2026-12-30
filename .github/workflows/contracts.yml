@@ -408,6 +408,104 @@ jobs:
           path: |
             driver/build/verify/exec-${{ matrix.pkg }}.json
 
+  negative-controls:
+    name: Anti-vacuity negative mutation controls
+    needs: [revision, build-verifier]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: driver
+          ref: ${{ needs.revision.outputs.sha }}
+      - *prepare-driver
+      - *checkout-verifier
+      - *download-tools
+      - *check-tools
+      - name: Run offline negative controls (functional, progress, extern_contract!)
+        run: |
+          mkdir -p "$HOME/.cargo/git"
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
+            -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
+            -v "$GITHUB_WORKSPACE/driver:/driver:ro" \
+            -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
+            -v "$HOME/.rustup:/host-rustup:ro" \
+            -v "$HOME/.cargo/bin:/host-cargo/bin:ro" \
+            -v "$HOME/.cargo/registry:/host-cargo/registry:ro" \
+            -v "$HOME/.cargo/git:/host-cargo/git:ro" \
+            -e HOME=/tmp \
+            -e TMPDIR=/tmp \
+            -e RUSTUP_HOME=/host-rustup \
+            -e CARGO_HOME=/host-cargo \
+            -e CARGO_NET_OFFLINE=true \
+            -e CARGO_TARGET_DIR=/driver/build/cargo-target \
+            -e CPP_CONTRACTS_DRIVER_BIN=/workspace/rust/target/release/cpp-contracts-rustc-driver \
+            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
+            -e CARGO_BUILD_JOBS \
+            -e CARGO_PROFILE_DEV_DEBUG \
+            -e CARGO_PROFILE_RELEASE_DEBUG \
+            -e GIT_OPTIONAL_LOCKS=0 \
+            "$PROOF_IMAGE" sh -eu -c '
+              CLI=/workspace/rust/target/release/contracts
+              # 1. Fail-closed extern_contract! omission control (lz4_flex omitted under scylla_contract_mutations)
+              rc=0
+              "$CLI" --container never --root /driver \
+                --output /driver/build/verify/neg-extern-contract.json \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla-cql --profile rust-dev \
+                --cfg scylla_contract_mutations \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
+                --json > /dev/null || rc=$?
+              test "$rc" = "1"
+              test "$(jq -r ".unproved_count" /driver/build/verify/neg-extern-contract.json)" = "0"
+              test "$(jq -r ".unsupported_count" /driver/build/verify/neg-extern-contract.json)" = "0"
+              test "$(jq -r ".tool_error_count" /driver/build/verify/neg-extern-contract.json)" = "0"
+              test "$(jq -r "[.verdicts[] | select(.proof_status == \"violated\" and (.qualified_name == \"scylla_cql::frame::compress_append\" or .qualified_name == \"scylla_cql::frame::decompress\") and (.diagnostic | contains(\"undeclared external crate call\")) )] | length" /driver/build/verify/neg-extern-contract.json)" = "2"
+
+              # 2. Functional + progress negative controls (scylla_contract_mutations)
+              rc=0
+              "$CLI" --container never --root /driver \
+                --output /driver/build/verify/neg-scylla-mutations.json \
+                verify --manifest-path /driver/Cargo.toml \
+                --package scylla --profile rust-dev \
+                --cfg scylla_contract_mutations \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
+                --json > /dev/null || rc=$?
+              test "$rc" = "1"
+              test "$(jq -r ".unproved_count" /driver/build/verify/neg-scylla-mutations.json)" = "0"
+              test "$(jq -r ".unsupported_count" /driver/build/verify/neg-scylla-mutations.json)" = "0"
+              test "$(jq -r ".tool_error_count" /driver/build/verify/neg-scylla-mutations.json)" = "0"
+              # Every functional mutation in contract_mutations (except non_decreasing_loop, which fails progress) must be proof_status == violated
+              test "$(jq -r "[.verdicts[] | select(.qualified_name | startswith(\"scylla::contract_mutations::\")) | select(.qualified_name != \"scylla::contract_mutations::non_decreasing_loop\") | select(.proof_status != \"violated\")] | length" /driver/build/verify/neg-scylla-mutations.json)" = "0"
+              # non_decreasing_loop must fail progress (never discharged_by_safety)
+              test "$(jq -r "[.verdicts[] | select(.qualified_name == \"scylla::contract_mutations::non_decreasing_loop\" and .progress.outcome == \"violated\" and .progress.discharged_by_safety == false)] | length" /driver/build/verify/neg-scylla-mutations.json)" = "1"
+              # At least 30 functional mutations refuted across scylla (20 in contract_mutations + 10 inline)
+              func_refuted=$(jq -r ".violated_count" /driver/build/verify/neg-scylla-mutations.json)
+              test "$func_refuted" -ge 30
+
+              jq -n \
+                --argjson extern_refuted "$(jq ".violated_count" /driver/build/verify/neg-extern-contract.json)" \
+                --argjson func_refuted "$func_refuted" \
+                --argjson progress_refuted "$(jq "[.verdicts[] | select(.progress.outcome == \"violated\")] | length" /driver/build/verify/neg-scylla-mutations.json)" \
+                "{extern_contract_refuted: \$extern_refuted, functional_mutations_refuted: \$func_refuted, progress_mutations_refuted: \$progress_refuted}" \
+                > /driver/build/verify/neg-controls-summary.json
+              rm -f /driver/build/verify/neg-extern-contract.json /driver/build/verify/neg-scylla-mutations.json
+            '
+      - name: Upload negative controls summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scylla-contracts-neg-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            driver/build/verify/neg-controls-summary.json
+
   runtime:
     name: Stable unit tests and Miri concurrency controls
     needs: revision
@@ -433,7 +531,7 @@ jobs:
 
   summary:
     name: Publish combined verification summary
-    needs: [revision, runtime, verify-workspace, verify-feature-plan, exec-m2]
+    needs: [revision, runtime, verify-workspace, verify-feature-plan, exec-m2, negative-controls]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -502,6 +600,11 @@ jobs:
                 "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
               ' reports/rust-workspace-coverage-summary.json
             fi
+            if [ -f reports/neg-controls-summary.json ]; then
+              jq -r '
+                "- **Anti-vacuity negative controls**: functional refuted=`\(.functional_mutations_refuted)` | progress refuted=`\(.progress_mutations_refuted)` | `extern_contract!` refuted=`\(.extern_contract_refuted)` (`0` accidental passes)"
+              ' reports/neg-controls-summary.json
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, re
@@ -535,9 +638,11 @@ jobs:
           WORKSPACE_RESULT: ${{ needs.verify-workspace.result }}
           FIM_RESULT: ${{ needs.verify-feature-plan.result }}
           M2_RESULT: ${{ needs.exec-m2.result }}
+          NEG_RESULT: ${{ needs.negative-controls.result }}
         run: |
-          echo "Job results: runtime=$RUNTIME_RESULT verify-workspace=$WORKSPACE_RESULT verify-feature-plan=$FIM_RESULT exec-m2=$M2_RESULT"
+          echo "Job results: runtime=$RUNTIME_RESULT verify-workspace=$WORKSPACE_RESULT verify-feature-plan=$FIM_RESULT exec-m2=$M2_RESULT negative-controls=$NEG_RESULT"
           test "$RUNTIME_RESULT" = "success"
           test "$WORKSPACE_RESULT" = "success"
           test "$FIM_RESULT" = "success"
           test "$M2_RESULT" = "success"
+          test "$NEG_RESULT" = "success"
