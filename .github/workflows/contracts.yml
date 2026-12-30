@@ -27,17 +27,54 @@ jobs:
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
+      verifier: ${{ steps.pin.outputs.verifier }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'schedule' && 'experiments/cpp-contracts' || github.sha }}
       - id: pin
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          rev=$(cat contracts/verifier.rev)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "verifier=$rev" >> "$GITHUB_OUTPUT"
+
+  build-verifier:
+    needs: revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact }}
+    steps:
+      - &checkout-verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dkropachev/cpp-contracts
+          ref: ${{ needs.revision.outputs.verifier }}
+          path: verifier
+          persist-credentials: false
+      - name: Build pinned contracts CLI and nightly rustc_driver extractor
+        id: package
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev
+          cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
+          mkdir tools
+          cp verifier/rust/target/release/contracts verifier/rust/driver/target/debug/cpp-contracts-rustc-driver tools/
+          cd tools
+          sha256sum contracts cpp-contracts-rustc-driver > SHA256SUMS
+          echo "artifact=verifier-tools-$ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: tools/
+          if-no-files-found: error
 
   verify-workspace:
     name: Workspace verification (${{ matrix.profile }})
-    needs: revision
+    needs: [revision, build-verifier]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -50,30 +87,28 @@ jobs:
           persist-credentials: false
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
-      - id: verifier
-        name: Prepare driver lock and select pinned verifier revision
+      - &prepare-driver
+        name: Prepare locked driver and pinned compiler
         working-directory: driver
         run: |
-          rev=$(cat contracts/verifier.rev)
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
           cp contracts/baseline.lock Cargo.lock
           git apply contracts/experiment.patch
-          mkdir -p build/verify build/cargo-target build/proof-driver build/contracts-cache
+          mkdir -p build/verify build/cargo-target build/contracts-cache
           rustup toolchain install stable --profile minimal
           cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: dkropachev/cpp-contracts
-          ref: ${{ steps.verifier.outputs.rev }}
-          path: verifier
-          persist-credentials: false
-      - name: Build pinned contracts CLI and nightly rustc_driver extractor
-        run: |
-          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/driver/build/proof-driver" \
-            cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
+      - *checkout-verifier
+      - &download-tools
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build-verifier.outputs.artifact }}
+          path: verifier/rust/target/release
+      - &check-tools
+        name: Check verifier binaries and restore execute permissions
+        working-directory: verifier/rust/target/release
+        run: |
+          sha256sum --check SHA256SUMS
+          chmod +x contracts cpp-contracts-rustc-driver
       - name: Run offline dual-kernel AnTT workspace verification (${{ matrix.profile }})
         env:
           PROFILE: ${{ matrix.profile }}
@@ -95,7 +130,7 @@ jobs:
             -e CARGO_HOME=/host-cargo \
             -e CARGO_NET_OFFLINE=true \
             -e CARGO_TARGET_DIR=/driver/build/cargo-target \
-            -e CPP_CONTRACTS_DRIVER_BIN=/driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+            -e CPP_CONTRACTS_DRIVER_BIN=/workspace/rust/target/release/cpp-contracts-rustc-driver \
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
             -e CARGO_BUILD_JOBS \
             -e CARGO_PROFILE_DEV_DEBUG \
@@ -112,7 +147,7 @@ jobs:
                 "$CLI" --root /driver features plan --profile release --format json \
                   > /driver/build/verify/features-plan-release.json
                 "$CLI" --root /driver inventory \
-                  --driver /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                  --driver "$CPP_CONTRACTS_DRIVER_BIN" \
                   --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
                 jq "{whole_driver, fingerprint, profiles: [.profiles[] | {id, status, reachable_nodes, reachable_boundaries, edges}]}" \
                   /driver/build/verify/rust-workspace-coverage.json \
@@ -125,7 +160,7 @@ jobs:
                 --all-targets --profile "$PROFILE" \
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                 --json > /dev/null
               reports="/driver/build/verify/verify-workspace-${PROFILE}.json"
               if [ "$PROFILE" = "rust-dev" ]; then
@@ -135,7 +170,7 @@ jobs:
                   --package scylla-cql --verify-dep lz4_flex --profile rust-dev \
                   --target-dir /driver/build/cargo-target \
                   --cache-dir /driver/build/contracts-cache \
-                  --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                  --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                   --json > /dev/null
                 "$CLI" --container never --root /driver \
                   --output /driver/build/verify/verify-dep-rand-pcg.json \
@@ -143,7 +178,7 @@ jobs:
                   --package scylla --verify-dep rand_pcg --profile rust-dev \
                   --target-dir /driver/build/cargo-target \
                   --cache-dir /driver/build/contracts-cache \
-                  --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                  --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                   --json > /dev/null
                 reports="$reports /driver/build/verify/verify-dep-lz4-flex.json /driver/build/verify/verify-dep-rand-pcg.json"
               fi
@@ -205,7 +240,7 @@ jobs:
 
   verify-feature-plan:
     name: FIM feature-plan (${{ matrix.profile }} shard ${{ matrix.shard }})
-    needs: revision
+    needs: [revision, build-verifier]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -236,30 +271,10 @@ jobs:
           persist-credentials: false
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
-      - id: verifier
-        name: Prepare driver lock and select pinned verifier revision
-        working-directory: driver
-        run: |
-          rev=$(cat contracts/verifier.rev)
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
-          cp contracts/baseline.lock Cargo.lock
-          git apply contracts/experiment.patch
-          mkdir -p build/verify build/cargo-target build/proof-driver build/contracts-cache
-          rustup toolchain install stable --profile minimal
-          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: dkropachev/cpp-contracts
-          ref: ${{ steps.verifier.outputs.rev }}
-          path: verifier
-          persist-credentials: false
-      - name: Build pinned contracts CLI and nightly rustc_driver extractor
-        run: |
-          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
-          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/driver/build/proof-driver" \
-            cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
+      - *prepare-driver
+      - *checkout-verifier
+      - *download-tools
+      - *check-tools
       - name: Run offline FIM feature-plan shard (${{ matrix.profile }} ${{ matrix.shard }})
         env:
           PROFILE: ${{ matrix.profile }}
@@ -283,7 +298,7 @@ jobs:
             -e CARGO_HOME=/host-cargo \
             -e CARGO_NET_OFFLINE=true \
             -e CARGO_TARGET_DIR=/driver/build/cargo-target \
-            -e CPP_CONTRACTS_DRIVER_BIN=/driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+            -e CPP_CONTRACTS_DRIVER_BIN=/workspace/rust/target/release/cpp-contracts-rustc-driver \
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
             -e CARGO_BUILD_JOBS \
             -e CARGO_PROFILE_DEV_DEBUG \
@@ -304,7 +319,7 @@ jobs:
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
                 --budget-report "$BUDGET" \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                 --json > /dev/null
               test -f "$RAW"
               test "$(jq -r ".unproved_count" "$RAW")" = "0"
@@ -329,7 +344,7 @@ jobs:
 
   exec-m2:
     name: M2 exec rust (${{ matrix.pkg }})
-    needs: revision
+    needs: [revision, build-verifier]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -347,28 +362,10 @@ jobs:
           persist-credentials: false
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
-      - id: verifier
-        name: Prepare driver lock and select pinned verifier revision
-        working-directory: driver
-        run: |
-          rev=$(cat contracts/verifier.rev)
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
-          cp contracts/baseline.lock Cargo.lock
-          git apply contracts/experiment.patch
-          mkdir -p build/verify build/cargo-target
-          rustup toolchain install stable --profile minimal
-          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: dkropachev/cpp-contracts
-          ref: ${{ steps.verifier.outputs.rev }}
-          path: verifier
-          persist-credentials: false
-      - name: Build pinned contracts CLI
-        run: |
-          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
-          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
+      - *prepare-driver
+      - *checkout-verifier
+      - *download-tools
+      - *check-tools
       - name: Run offline M2 exec rust (${{ matrix.pkg }}, rust-dev + rust-release)
         env:
           M2_PKG: ${{ matrix.pkg }}
@@ -390,6 +387,7 @@ jobs:
             -e CARGO_HOME=/host-cargo \
             -e CARGO_NET_OFFLINE=true \
             -e CARGO_TARGET_DIR=/driver/build/cargo-target \
+            -e CPP_CONTRACTS_DRIVER_BIN=/workspace/rust/target/release/cpp-contracts-rustc-driver \
             -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
             -e CARGO_BUILD_JOBS \
             -e CARGO_PROFILE_DEV_DEBUG \

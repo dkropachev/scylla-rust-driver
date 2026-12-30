@@ -14,6 +14,12 @@ invoked through generic `contracts` CLI commands only.
 - [`baseline.lock`](baseline.lock) & [`experiment.patch`](experiment.patch) — reproducible Cargo lockfile reconstruction for CI.
 - [`vendor/cpp-contracts-macros/`](vendor/cpp-contracts-macros/) — stable proc-macro crate enabling standalone `cargo check` / `cargo test` builds without a sibling verifier checkout.
 
+The [contracts workflow](../.github/workflows/contracts.yml) builds the CLI and
+nightly extractor once from `verifier.rev`. The workspace, feature-plan and M2
+jobs check the downloaded binaries against the build's SHA-256 manifest and
+mount them read-only. Each job extracts its own evidence from the pinned driver
+checkout. No proof reports or MIR caches travel with the tools.
+
 ## Running generic source-linked verification
 
 Build the generic verifier CLI (`contracts-cli`) and `cpp-contracts-rustc-driver`
