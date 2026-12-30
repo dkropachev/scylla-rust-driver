@@ -83,6 +83,7 @@ pub struct SimpleSpeculativeExecutionPolicy {
 /// target is above a given percentile.
 #[cfg(feature = "metrics")]
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PercentileSpeculativeExecutionPolicy {
     /// The maximum number of speculative executions that will be triggered
     /// for a given request (does not include the initial request)
@@ -112,10 +113,12 @@ impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
 
 #[cfg(feature = "metrics")]
 impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
+    #[cpp_contracts_macros::contract(ensures(result == self.max_retry_count))]
     fn max_retry_count(&self, _: &Context) -> usize {
         self.max_retry_count
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn retry_interval(&self, context: &Context) -> Duration {
         let interval = context.metrics.get_latency_percentile_ms(self.percentile);
         let ms = match interval {
@@ -131,6 +134,7 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
         Duration::from_millis(ms)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

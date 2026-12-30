@@ -226,6 +226,7 @@ pub use crate::network::tls::openssl::OpenSsl010Config;
 // method inside one, so this conversion cannot warn at the call site.
 #[cfg(feature = "openssl-010")]
 impl From<openssl::ssl::SslContext> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: openssl::ssl::SslContext) -> Self {
         #[expect(deprecated)] // This is the deprecated variant we still have to support.
         TlsContext::OpenSsl010(value)
@@ -234,6 +235,7 @@ impl From<openssl::ssl::SslContext> for TlsContext {
 
 #[cfg(feature = "rustls-023")]
 impl From<Arc<rustls::ClientConfig>> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: Arc<rustls::ClientConfig>) -> Self {
         TlsContext::Rustls023(value)
     }
@@ -2780,6 +2782,7 @@ impl Session {
     /// Driver collects various metrics like number of queries or query latencies.
     /// They can be read using this method.
     #[cfg(feature = "metrics")]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_metrics(&self) -> Arc<Metrics> {
         self.get_metrics_priv()
     }

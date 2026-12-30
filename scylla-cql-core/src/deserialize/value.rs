@@ -630,6 +630,7 @@ impl_strict_type!(
 );
 
 #[cfg(any(feature = "chrono-04", feature = "time-03"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn get_days_since_epoch_from_date_column<T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'_>>,
@@ -637,7 +638,7 @@ fn get_days_since_epoch_from_date_column<T>(
     let val = ensure_not_null_slice::<T>(typ, v)?;
     let arr = ensure_exact_length::<T, 4>(typ, val)?;
     let days = u32::from_be_bytes(*arr);
-    let days_since_epoch = days as i64 - (1i64 << 31);
+    let days_since_epoch = (days as i64).wrapping_sub(1i64 << 31);
     Ok(days_since_epoch)
 }
 
@@ -653,7 +654,7 @@ impl_strict_type!(chrono_04::NaiveDate, Date, |typ: &'metadata ColumnType<
         chrono_04::Duration::try_days(get_days_since_epoch_from_date_column::<Self>(typ, v)?)
             .ok_or_else(fail)?;
     chrono_04::NaiveDate::from_ymd_opt(1970, 1, 1)
-        .unwrap()
+        .ok_or_else(fail)?
         .checked_add_signed(days_since_epoch)
         .ok_or_else(fail)
 });
@@ -666,7 +667,7 @@ impl_strict_type!(
         let days_since_epoch =
             time_03::Duration::days(get_days_since_epoch_from_date_column::<Self>(typ, v)?);
         time_03::Date::from_calendar_date(1970, time_03::Month::January, 1)
-            .unwrap()
+            .map_err(|_| mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow))?
             .checked_add(days_since_epoch)
             .ok_or_else(|| {
                 mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
@@ -778,7 +779,7 @@ impl_strict_type!(
     Timestamp,
     |typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>| {
         let millis = get_millis_from_timestamp_column::<Self>(typ, v)?;
-        time_03::OffsetDateTime::from_unix_timestamp_nanos(millis as i128 * 1_000_000)
+        time_03::OffsetDateTime::from_unix_timestamp_nanos((millis as i128).wrapping_mul(1_000_000))
             .map_err(|_| mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow))
     }
 );
@@ -833,11 +834,13 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for secrecy_08::S
 where
     T: DeserializeValue<'frame, 'metadata> + secrecy_08::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <T as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -853,11 +856,13 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for secrecy_10::S
 where
     T: DeserializeValue<'frame, 'metadata> + secrecy_10::zeroize::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <T as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -871,11 +876,13 @@ where
 // Special implementation for SecretString (SecretBox<str>)
 #[cfg(feature = "secrecy-10")]
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for secrecy_10::SecretString {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <String as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -893,11 +900,13 @@ where
     S: DeserializeValue<'frame, 'metadata> + secrecy_10::zeroize::Zeroize,
     [S]: secrecy_10::zeroize::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <Vec<S> as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
