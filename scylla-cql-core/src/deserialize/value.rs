@@ -667,9 +667,7 @@ impl_strict_type!(
         let days_since_epoch =
             time_03::Duration::days(get_days_since_epoch_from_date_column::<Self>(typ, v)?);
         time_03::Date::from_calendar_date(1970, time_03::Month::January, 1)
-            .map_err(|_| {
-                mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
-            })?
+            .map_err(|_| mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow))?
             .checked_add(days_since_epoch)
             .ok_or_else(|| {
                 mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
