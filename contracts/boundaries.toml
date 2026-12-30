@@ -330,6 +330,39 @@ requires_separate_progress_premises = false
 note = "Macro expansion checks do not discharge runtime progress."
 
 [[entries]]
+id = "generated/workspace-sibling-crate-abi"
+category = "generated_and_unexamined"
+title = "Cross-crate calls to verified workspace sibling crates (scylla-cql-core, scylla-cql)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "workspace_sibling_crate_abi",
+]
+rationale = "Each workspace crate compiles and extracts MIR independently; cross-crate calls from scylla-cql or scylla into sibling workspace crates are verified separately in the same workspace run."
+strongest_achievable_guarantee = "Conditional per-crate verification paired with full-workspace verification of scylla-cql-core and scylla-cql under rust-dev and rust-release."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#503",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts.toml"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "workspace_sibling_crate_contracts"
+category = "external_ffi_abi"
+description = "Sibling workspace crates (scylla-cql-core, scylla-cql) uphold their verified contracts under the same profile."
+discharge_path = "Verify all workspace crates together in the same offline dual-kernel AnTT CI run."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Cross-crate safety assumptions do not establish async runtime or peer progress."
+
+[[entries]]
 id = "impossibility/ambiguous-writes-and-server-durability"
 category = "impossibility"
 title = "Exactly-once execution after ambiguous network failure and server durability/consistency"
