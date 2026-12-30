@@ -35,11 +35,15 @@ jobs:
       - id: pin
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  verify:
-    name: Full Scylla driver verification and M2 matrix
+  verify-workspace:
+    name: Workspace verification (${{ matrix.profile }})
     needs: revision
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [rust-dev, rust-release]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +59,7 @@ jobs:
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
           cp contracts/baseline.lock Cargo.lock
           git apply contracts/experiment.patch
-          mkdir -p build/verify build/matrix build/cargo-target build/proof-driver
+          mkdir -p build/verify build/cargo-target build/proof-driver build/contracts-cache
           rustup toolchain install stable --profile minimal
           cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,9 +74,9 @@ jobs:
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/driver/build/proof-driver" \
             cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
-      - name: Run offline generic dual-kernel AnTT verification, feature plan, and coverage inventory
+      - name: Run offline dual-kernel AnTT workspace verification (${{ matrix.profile }})
         env:
-          DRIVER_SHA: ${{ needs.revision.outputs.sha }}
+          PROFILE: ${{ matrix.profile }}
         run: |
           docker pull "$PROOF_IMAGE"
           test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
@@ -97,73 +101,53 @@ jobs:
             -e CARGO_PROFILE_DEV_DEBUG \
             -e CARGO_PROFILE_RELEASE_DEBUG \
             -e GIT_OPTIONAL_LOCKS=0 \
+            -e PROFILE \
             "$PROOF_IMAGE" sh -eu -c '
               CLI=/workspace/rust/target/release/contracts
-              "$CLI" --root /driver boundaries validate --format json \
-                > /driver/build/verify/boundaries-report.json
-              "$CLI" --root /driver features plan --profile dev --format json \
-                > /driver/build/verify/features-plan-dev.json
-              "$CLI" --root /driver features plan --profile release --format json \
-                > /driver/build/verify/features-plan-release.json
-              "$CLI" --root /driver inventory \
-                --driver /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
-              mkdir -p /driver/build/contracts-cache
-              for prof in rust-dev rust-release; do
+              if [ "$PROFILE" = "rust-dev" ]; then
+                "$CLI" --root /driver boundaries validate --format json \
+                  > /driver/build/verify/boundaries-report.json
+                "$CLI" --root /driver features plan --profile dev --format json \
+                  > /driver/build/verify/features-plan-dev.json
+                "$CLI" --root /driver features plan --profile release --format json \
+                  > /driver/build/verify/features-plan-release.json
+                "$CLI" --root /driver inventory \
+                  --driver /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                  --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
+                jq "{whole_driver, fingerprint, profiles: [.profiles[] | {id, status, reachable_nodes, reachable_boundaries, edges}]}" \
+                  /driver/build/verify/rust-workspace-coverage.json \
+                  > /driver/build/verify/rust-workspace-coverage-summary.json
+                rm -f /driver/build/verify/rust-workspace-coverage.json
+              fi
+              "$CLI" --container never --root /driver \
+                --output "/driver/build/verify/verify-workspace-${PROFILE}.json" \
+                verify --manifest-path /driver/Cargo.toml \
+                --all-targets --profile "$PROFILE" \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --json > /dev/null
+              reports="/driver/build/verify/verify-workspace-${PROFILE}.json"
+              if [ "$PROFILE" = "rust-dev" ]; then
                 "$CLI" --container never --root /driver \
-                  --output "/driver/build/verify/verify-workspace-$prof.json" \
+                  --output /driver/build/verify/verify-dep-lz4-flex.json \
                   verify --manifest-path /driver/Cargo.toml \
-                  --all-targets --profile "$prof" \
+                  --package scylla-cql --verify-dep lz4_flex --profile rust-dev \
                   --target-dir /driver/build/cargo-target \
                   --cache-dir /driver/build/contracts-cache \
                   --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
                   --json > /dev/null
-              done
-              "$CLI" --container never --root /driver \
-                --output /driver/build/verify/verify-feature-plan.json \
-                verify --manifest-path /driver/Cargo.toml \
-                --feature-plan \
-                --target-dir /driver/build/cargo-target \
-                --cache-dir /driver/build/contracts-cache \
-                --budget-report /driver/build/verify/feature-plan-budget.json \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --json > /dev/null
-              "$CLI" --container never --root /driver \
-                --output /driver/build/verify/verify-dep-lz4-flex.json \
-                verify --manifest-path /driver/Cargo.toml \
-                --package scylla-cql --verify-dep lz4_flex --profile rust-dev \
-                --target-dir /driver/build/cargo-target \
-                --cache-dir /driver/build/contracts-cache \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --json > /dev/null
-              "$CLI" --container never --root /driver \
-                --output /driver/build/verify/verify-dep-rand-pcg.json \
-                verify --manifest-path /driver/Cargo.toml \
-                --package scylla --verify-dep rand_pcg --profile rust-dev \
-                --target-dir /driver/build/cargo-target \
-                --cache-dir /driver/build/contracts-cache \
-                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
-                --json > /dev/null
-              for m2_pkg in scylla-cql-core scylla-cql scylla scylla-proxy scylla-ccm-bridge; do
                 "$CLI" --container never --root /driver \
-                  --output "/driver/build/verify/exec-${m2_pkg}.json" \
-                  exec rust --manifest-path /driver/Cargo.toml \
-                  --package "$m2_pkg" --profiles rust-dev,rust-release \
+                  --output /driver/build/verify/verify-dep-rand-pcg.json \
+                  verify --manifest-path /driver/Cargo.toml \
+                  --package scylla --verify-dep rand_pcg --profile rust-dev \
+                  --target-dir /driver/build/cargo-target \
+                  --cache-dir /driver/build/contracts-cache \
+                  --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
                   --json > /dev/null
-                test -f "/driver/build/verify/exec-${m2_pkg}.json"
-                test "$(jq -r ".antt_receipt.verdict" "/driver/build/verify/exec-${m2_pkg}.json")" = "passed"
-                test "$(jq -r ".antt_receipt.allow_axioms_used" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
-                test "$(jq -r ".antt_receipt.allow_holes_used" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
-                test "$(jq -r ".progress_discharged_by_safety" "/driver/build/verify/exec-${m2_pkg}.json")" = "false"
-              done
-              # Fail the job if any target is unproved, unsupported, violated, errored,
-              # has violated progress, or conflated safety with progress.
-              for rpt in \
-                /driver/build/verify/verify-workspace-rust-dev.json \
-                /driver/build/verify/verify-workspace-rust-release.json \
-                /driver/build/verify/verify-feature-plan.json \
-                /driver/build/verify/verify-dep-lz4-flex.json \
-                /driver/build/verify/verify-dep-rand-pcg.json; do
+                reports="$reports /driver/build/verify/verify-dep-lz4-flex.json /driver/build/verify/verify-dep-rand-pcg.json"
+              fi
+              for rpt in $reports; do
                 test -f "$rpt"
                 test "$(jq -r ".unproved_count" "$rpt")" = "0"
                 test "$(jq -r ".unsupported_count" "$rpt")" = "0"
@@ -171,25 +155,338 @@ jobs:
                 test "$(jq -r ".tool_error_count" "$rpt")" = "0"
                 test "$(jq -r "[.verdicts[] | select(.progress.outcome == \"violated\" or .progress.discharged_by_safety == true)] | length" "$rpt")" = "0"
               done
+              if [ "$PROFILE" = "rust-dev" ]; then
+                jq "(.verdicts) as \$v | {
+                  tier0_proved: ([ \$v[] | select(.progress.outcome == \"proved\") ] | length),
+                  tier1_conditional: ([ \$v[] | select(.progress.outcome == \"conditional\" and ((.progress.premises | all(. == \"runnable_eventually_polled\" or . == \"wake_eventually_delivered\")))) ] | length),
+                  tier2_explicit: ([ \$v[] | select(.progress.outcome == \"conditional\" and ((.progress.premises | any(. != \"runnable_eventually_polled\" and . != \"wake_eventually_delivered\")))) ] | length),
+                  unproved: ([ \$v[] | select(.progress.outcome == \"unproved\") ] | length),
+                  violated: ([ \$v[] | select(.progress.outcome == \"violated\") ] | length)
+                }" /driver/build/verify/verify-workspace-rust-dev.json \
+                  > /driver/build/verify/progress-rust-dev.json
+              fi
             '
-      - name: Publish verification summary
+      - name: Enforce exits(unwind) non-regression ceiling
+        if: matrix.profile == 'rust-dev'
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+          MAX_WORKSPACE_UNWIND = 114
+          MAX_RUNTIME_FN_UNWIND = 47
+          MAX_RUNTIME_DERIVE_UNWIND = 6
+          unwind = rt_unwind = rt_derives_unwind = 0
+          for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
+              if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
+                  continue
+              rel = p[len("driver/"):]
+              is_rt = rel.startswith(("scylla-cql-core/src/", "scylla-cql/src/", "scylla/src/"))
+              text = open(p).read()
+              for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
+                  if re.sub(r"\s+", "", m.group(1)) == "exits(unwind)":
+                      unwind += 1
+                      if is_rt:
+                          rt_unwind += 1
+              for m in re.finditer(r"#\[cpp_contracts_macros::contract_derives\((.*?)\)\]", text, re.S):
+                  if is_rt and "exits(unwind)" in m.group(1):
+                      rt_derives_unwind += 1
+          print(f"exits(unwind) audit: workspace={unwind}/{MAX_WORKSPACE_UNWIND}, runtime_fn={rt_unwind}/{MAX_RUNTIME_FN_UNWIND}, runtime_derives={rt_derives_unwind}/{MAX_RUNTIME_DERIVE_UNWIND}")
+          if unwind > MAX_WORKSPACE_UNWIND or rt_unwind > MAX_RUNTIME_FN_UNWIND or rt_derives_unwind > MAX_RUNTIME_DERIVE_UNWIND:
+              sys.exit("FAIL: exits(unwind) count exceeded audited non-regression ceiling!")
+          PY
+      - name: Upload sealed workspace verification reports
         if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scylla-contracts-workspace-${{ matrix.profile }}-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            driver/build/verify/*.json
+
+  verify-feature-plan:
+    name: FIM feature-plan (${{ matrix.profile }} shard ${{ matrix.shard }})
+    needs: revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: rust-dev
+            shard: "1/2"
+            slug: dev-s1
+          - profile: rust-dev
+            shard: "2/2"
+            slug: dev-s2
+          - profile: rust-release
+            shard: "1/4"
+            slug: rel-s1
+          - profile: rust-release
+            shard: "2/4"
+            slug: rel-s2
+          - profile: rust-release
+            shard: "3/4"
+            slug: rel-s3
+          - profile: rust-release
+            shard: "4/4"
+            slug: rel-s4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: driver
+          ref: ${{ needs.revision.outputs.sha }}
+      - id: verifier
+        name: Prepare driver lock and select pinned verifier revision
+        working-directory: driver
+        run: |
+          rev=$(cat contracts/verifier.rev)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          cp contracts/baseline.lock Cargo.lock
+          git apply contracts/experiment.patch
+          mkdir -p build/verify build/cargo-target build/proof-driver build/contracts-cache
+          rustup toolchain install stable --profile minimal
+          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dkropachev/cpp-contracts
+          ref: ${{ steps.verifier.outputs.rev }}
+          path: verifier
+          persist-credentials: false
+      - name: Build pinned contracts CLI and nightly rustc_driver extractor
+        run: |
+          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/driver/build/proof-driver" \
+            cargo +nightly-2026-08-20 build --locked --manifest-path verifier/rust/driver/Cargo.toml
+      - name: Run offline FIM feature-plan shard (${{ matrix.profile }} ${{ matrix.shard }})
+        env:
+          PROFILE: ${{ matrix.profile }}
+          SHARD: ${{ matrix.shard }}
+          SLUG: ${{ matrix.slug }}
+        run: |
+          docker pull "$PROOF_IMAGE"
+          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
+          mkdir -p "$HOME/.cargo/git"
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
+            -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
+            -v "$GITHUB_WORKSPACE/driver:/driver:ro" \
+            -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
+            -v "$HOME/.rustup:/host-rustup:ro" \
+            -v "$HOME/.cargo/bin:/host-cargo/bin:ro" \
+            -v "$HOME/.cargo/registry:/host-cargo/registry:ro" \
+            -v "$HOME/.cargo/git:/host-cargo/git:ro" \
+            -e HOME=/tmp \
+            -e TMPDIR=/tmp \
+            -e RUSTUP_HOME=/host-rustup \
+            -e CARGO_HOME=/host-cargo \
+            -e CARGO_NET_OFFLINE=true \
+            -e CARGO_TARGET_DIR=/driver/build/cargo-target \
+            -e CPP_CONTRACTS_DRIVER_BIN=/driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
+            -e CARGO_BUILD_JOBS \
+            -e CARGO_PROFILE_DEV_DEBUG \
+            -e CARGO_PROFILE_RELEASE_DEBUG \
+            -e GIT_OPTIONAL_LOCKS=0 \
+            -e PROFILE \
+            -e SHARD \
+            -e SLUG \
+            "$PROOF_IMAGE" sh -eu -c '
+              CLI=/workspace/rust/target/release/contracts
+              RAW="/driver/build/verify/verify-feature-plan-${SLUG}.json"
+              SUMMARY="/driver/build/verify/feature-plan-summary-${SLUG}.json"
+              BUDGET="/driver/build/verify/feature-plan-budget-${SLUG}.json"
+              "$CLI" --container never --root /driver \
+                --output "$RAW" \
+                verify --manifest-path /driver/Cargo.toml \
+                --feature-plan --profile "$PROFILE" --shard "$SHARD" \
+                --target-dir /driver/build/cargo-target \
+                --cache-dir /driver/build/contracts-cache \
+                --budget-report "$BUDGET" \
+                --driver-bin /driver/build/proof-driver/debug/cpp-contracts-rustc-driver \
+                --json > /dev/null
+              test -f "$RAW"
+              test "$(jq -r ".unproved_count" "$RAW")" = "0"
+              test "$(jq -r ".unsupported_count" "$RAW")" = "0"
+              test "$(jq -r ".violated_count" "$RAW")" = "0"
+              test "$(jq -r ".tool_error_count" "$RAW")" = "0"
+              test "$(jq -r "[.verdicts[] | select(.progress.outcome == \"violated\" or .progress.discharged_by_safety == true)] | length" "$RAW")" = "0"
+              jq "{suite, profile, overall_status, target_count, proved_count, conditional_count, unsupported_count, unproved_count, violated_count, tool_error_count, receipt_sha256}" \
+                "$RAW" > "$SUMMARY"
+              rm -f "$RAW"
+            '
+      - name: Upload sealed FIM shard summary and budget
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scylla-contracts-fim-${{ matrix.slug }}-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            driver/build/verify/feature-plan-summary-${{ matrix.slug }}.json
+            driver/build/verify/feature-plan-budget-${{ matrix.slug }}.json
+
+  exec-m2:
+    name: M2 exec rust (${{ matrix.pkg }})
+    needs: revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg:
+          - scylla-cql-core
+          - scylla-cql
+          - scylla
+          - scylla-proxy
+          - scylla-ccm-bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: driver
+          ref: ${{ needs.revision.outputs.sha }}
+      - id: verifier
+        name: Prepare driver lock and select pinned verifier revision
+        working-directory: driver
+        run: |
+          rev=$(cat contracts/verifier.rev)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          cp contracts/baseline.lock Cargo.lock
+          git apply contracts/experiment.patch
+          mkdir -p build/verify build/cargo-target
+          rustup toolchain install stable --profile minimal
+          cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dkropachev/cpp-contracts
+          ref: ${{ steps.verifier.outputs.rev }}
+          path: verifier
+          persist-credentials: false
+      - name: Build pinned contracts CLI
+        run: |
+          cargo +stable build --release --locked --manifest-path verifier/rust/Cargo.toml -p contracts-cli
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
+      - name: Run offline M2 exec rust (${{ matrix.pkg }}, rust-dev + rust-release)
+        env:
+          M2_PKG: ${{ matrix.pkg }}
+        run: |
+          docker pull "$PROOF_IMAGE"
+          test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
+          mkdir -p "$HOME/.cargo/git"
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" --cpus 4 \
+            -v "$GITHUB_WORKSPACE/verifier:/workspace:ro" \
+            -v "$GITHUB_WORKSPACE/driver:/driver:ro" \
+            -v "$GITHUB_WORKSPACE/driver/build:/driver/build" \
+            -v "$HOME/.rustup:/host-rustup:ro" \
+            -v "$HOME/.cargo/bin:/host-cargo/bin:ro" \
+            -v "$HOME/.cargo/registry:/host-cargo/registry:ro" \
+            -v "$HOME/.cargo/git:/host-cargo/git:ro" \
+            -e HOME=/tmp \
+            -e TMPDIR=/tmp \
+            -e RUSTUP_HOME=/host-rustup \
+            -e CARGO_HOME=/host-cargo \
+            -e CARGO_NET_OFFLINE=true \
+            -e CARGO_TARGET_DIR=/driver/build/cargo-target \
+            -e PATH=/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
+            -e CARGO_BUILD_JOBS \
+            -e CARGO_PROFILE_DEV_DEBUG \
+            -e CARGO_PROFILE_RELEASE_DEBUG \
+            -e GIT_OPTIONAL_LOCKS=0 \
+            -e M2_PKG \
+            "$PROOF_IMAGE" sh -eu -c '
+              CLI=/workspace/rust/target/release/contracts
+              RPT="/driver/build/verify/exec-${M2_PKG}.json"
+              "$CLI" --container never --root /driver \
+                --output "$RPT" \
+                exec rust --manifest-path /driver/Cargo.toml \
+                --package "$M2_PKG" --profiles rust-dev,rust-release \
+                --json > /dev/null
+              test -f "$RPT"
+              test "$(jq -r ".antt_receipt.verdict" "$RPT")" = "passed"
+              test "$(jq -r ".antt_receipt.allow_axioms_used" "$RPT")" = "false"
+              test "$(jq -r ".antt_receipt.allow_holes_used" "$RPT")" = "false"
+              test "$(jq -r ".progress_discharged_by_safety" "$RPT")" = "false"
+            '
+      - name: Upload sealed M2 report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scylla-contracts-m2-${{ matrix.pkg }}-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            driver/build/verify/exec-${{ matrix.pkg }}.json
+
+  runtime:
+    name: Stable unit tests and Miri concurrency controls
+    needs: revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.revision.outputs.sha }}
+      - name: Reconstruct locked experiment Cargo.lock
+        run: |
+          cp contracts/baseline.lock Cargo.lock
+          git apply contracts/experiment.patch
+      - name: Run stable library test suite
+        run: |
+          rustup toolchain install stable --profile minimal
+          RUSTFLAGS="--cfg scylla_unstable" cargo +stable test --locked --all-features -p scylla-cql-core -p scylla-cql -p scylla -p scylla-proxy -p scylla-ccm-bridge --lib
+      - name: Run Miri concurrency checks on stream_slots and stale_responses
+        run: |
+          rustup toolchain install nightly-2026-08-20 --profile minimal --component miri --component rust-src
+          cargo +nightly-2026-08-20 miri test --locked -p scylla --lib -- stream_slots_fail_all_concurrent_with_allocate stale_responses
+
+  summary:
+    name: Publish combined verification summary
+    needs: [revision, runtime, verify-workspace, verify-feature-plan, exec-m2]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: driver
+          ref: ${{ needs.revision.outputs.sha }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: scylla-contracts-*-${{ env.ATTEMPT }}
+          path: reports
+          merge-multiple: true
+      - name: Publish verification summary
         run: |
           {
             echo "## ScyllaDB Rust Driver Source-Linked Verification Summary"
             echo ""
-            for label in workspace-rust-dev workspace-rust-release feature-plan dep-lz4-flex dep-rand-pcg; do
-              rpt="driver/build/verify/verify-$label.json"
+            for label in workspace-rust-dev workspace-rust-release dep-lz4-flex dep-rand-pcg; do
+              rpt="reports/verify-$label.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg label "$label" '
                   "- **\($label)** (`\(.profile)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)`"
                 ' "$rpt"
               fi
             done
+            for slug in dev-s1 dev-s2 rel-s1 rel-s2 rel-s3 rel-s4; do
+              rpt="reports/feature-plan-summary-${slug}.json"
+              bud="reports/feature-plan-budget-${slug}.json"
+              if [ -f "$rpt" ]; then
+                hit=$( [ -f "$bud" ] && jq -r '.summary.incremental_cache_hit_rate' "$bud" || echo "n/a" )
+                jq -r --arg slug "$slug" --arg hit "$hit" '
+                  "- **FIM shard `\($slug)`** (`\(.suite)`): overall=`\(.overall_status)` | proved=`\(.proved_count)` | conditional=`\(.conditional_count)` | unsupported=`\(.unsupported_count)` | unproved=`\(.unproved_count)` | violated=`\(.violated_count)` | total=`\(.target_count)` | cache_hit_rate=`\($hit)`"
+                ' "$rpt"
+              fi
+            done
             for pair in "dep-lz4-flex:lz4_flex" "dep-rand-pcg:rand_pcg"; do
               lbl="${pair%%:*}"
               dep="${pair##*:}"
-              rpt="driver/build/verify/verify-$lbl.json"
+              rpt="reports/verify-$lbl.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg dep "$dep" '
                   ([ .verdicts[] | select(.qualified_name | startswith($dep + "::")) ]) as $dv |
@@ -200,33 +497,22 @@ jobs:
               fi
             done
             for m2_pkg in scylla-cql-core scylla-cql scylla scylla-proxy scylla-ccm-bridge; do
-              rpt="driver/build/verify/exec-${m2_pkg}.json"
+              rpt="reports/exec-${m2_pkg}.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg pkg "$m2_pkg" '
                   "- **M2 `exec rust` (\($pkg), `rust-dev`+`rust-release`)**: llvm_ir=`\(.total_llvm_ir_files)` | rlib=`\(.total_rlib_members)` | lsda=`\(.total_lsda_tables)` | x86_64=`\(.total_x86_decoded_functions)` | `executable=conditional`=`\(.total_leaf_conditional)` | `#341` `executable=unproved`=`\(.total_unproved_341)` | cert=`\(.antt_receipt.verdict)`"
                 ' "$rpt"
               fi
             done
-            if [ -f driver/build/verify/feature-plan-budget.json ]; then
+            if [ -f reports/progress-rust-dev.json ]; then
               jq -r '
-                "- **FIM Incremental Cache Telemetry**: hit_rate=`\(.summary.incremental_cache_hit_rate)` | reverified_ratio=`\(.summary.incremental_reverified_ratio)` | elapsed_ms=`\(.summary.incremental_elapsed_ms)`"
-              ' driver/build/verify/feature-plan-budget.json
+                "- **Three-tier progress breakdown (`rust-dev`, `discharged_by_safety=false`)**: Tier-0 `proved`=`\(.tier0_proved)` | Tier-1 `conditional`=`\(.tier1_conditional)` | Tier-2 explicit `progress(...)`=`\(.tier2_explicit)` | `unproved`=`\(.unproved)` | `violated`=`\(.violated)`"
+              ' reports/progress-rust-dev.json
             fi
-            if [ -f driver/build/verify/verify-workspace-rust-dev.json ]; then
-              jq -r '
-                (.verdicts) as $v |
-                ([ $v[] | select(.progress.outcome == "proved") ] | length) as $t0 |
-                ([ $v[] | select(.progress.outcome == "conditional" and ((.progress.premises | all(. == "runnable_eventually_polled" or . == "wake_eventually_delivered")))) ] | length) as $t1 |
-                ([ $v[] | select(.progress.outcome == "conditional" and ((.progress.premises | any(. != "runnable_eventually_polled" and . != "wake_eventually_delivered")))) ] | length) as $t2 |
-                ([ $v[] | select(.progress.outcome == "unproved") ] | length) as $unp |
-                ([ $v[] | select(.progress.outcome == "violated") ] | length) as $vio |
-                "- **Three-tier progress breakdown (`rust-dev`, `discharged_by_safety=false`)**: Tier-0 `proved`=`\($t0)` | Tier-1 `conditional`=`\($t1)` | Tier-2 explicit `progress(...)`=`\($t2)` | `unproved`=`\($unp)` | `violated`=`\($vio)`"
-              ' driver/build/verify/verify-workspace-rust-dev.json
-            fi
-            if [ -f driver/build/verify/rust-workspace-coverage.json ]; then
+            if [ -f reports/rust-workspace-coverage-summary.json ]; then
               jq -r '
                 "- **Live 2-profile Rust coverage (`rustc_driver`)**: `whole_driver=\(.whole_driver)`, profiles=`\([.profiles[].id] | join(", "))`"
-              ' driver/build/verify/rust-workspace-coverage.json
+              ' reports/rust-workspace-coverage-summary.json
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
@@ -255,61 +541,15 @@ jobs:
           print(f"- **Contract strength breakdown**: functional=`{func}` | exit-only `ensures(true)`=`{exit_only}` | `exits(unwind)`=`{unwind}` (runtime-crate floor: `{rt_unwind}` fns + `{rt_derives_unwind}` derives) | `contract_derives`=`{derives}`")
           print("- **Permanent impossibility boundaries**: `dkropachev/cpp-contracts#211`–`#219`, `#339`, `#340`, `#341`")
           PY
-      - name: Enforce exits(unwind) non-regression ceiling
+      - name: Enforce all verification jobs succeeded
+        env:
+          RUNTIME_RESULT: ${{ needs.runtime.result }}
+          WORKSPACE_RESULT: ${{ needs.verify-workspace.result }}
+          FIM_RESULT: ${{ needs.verify-feature-plan.result }}
+          M2_RESULT: ${{ needs.exec-m2.result }}
         run: |
-          python3 - <<'PY'
-          import glob, re, sys
-          MAX_WORKSPACE_UNWIND = 114
-          MAX_RUNTIME_FN_UNWIND = 47
-          MAX_RUNTIME_DERIVE_UNWIND = 6
-          unwind = rt_unwind = rt_derives_unwind = 0
-          for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
-              if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
-                  continue
-              rel = p[len("driver/"):]
-              is_rt = rel.startswith(("scylla-cql-core/src/", "scylla-cql/src/", "scylla/src/"))
-              text = open(p).read()
-              for m in re.finditer(r"#\[cpp_contracts_macros::contract\((.*?)\)\]", text, re.S):
-                  if re.sub(r"\s+", "", m.group(1)) == "exits(unwind)":
-                      unwind += 1
-                      if is_rt:
-                          rt_unwind += 1
-              for m in re.finditer(r"#\[cpp_contracts_macros::contract_derives\((.*?)\)\]", text, re.S):
-                  if is_rt and "exits(unwind)" in m.group(1):
-                      rt_derives_unwind += 1
-          print(f"exits(unwind) audit: workspace={unwind}/{MAX_WORKSPACE_UNWIND}, runtime_fn={rt_unwind}/{MAX_RUNTIME_FN_UNWIND}, runtime_derives={rt_derives_unwind}/{MAX_RUNTIME_DERIVE_UNWIND}")
-          if unwind > MAX_WORKSPACE_UNWIND or rt_unwind > MAX_RUNTIME_FN_UNWIND or rt_derives_unwind > MAX_RUNTIME_DERIVE_UNWIND:
-              sys.exit("FAIL: exits(unwind) count exceeded audited non-regression ceiling!")
-          PY
-      - name: Upload sealed verification reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scylla-verification-reports-${{ env.ATTEMPT }}
-          retention-days: 14
-          if-no-files-found: warn
-          path: |
-            driver/build/verify/*.json
-
-  runtime:
-    name: Stable unit tests and Miri concurrency controls
-    needs: revision
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.revision.outputs.sha }}
-      - name: Reconstruct locked experiment Cargo.lock
-        run: |
-          cp contracts/baseline.lock Cargo.lock
-          git apply contracts/experiment.patch
-      - name: Run stable library test suite
-        run: |
-          rustup toolchain install stable --profile minimal
-          RUSTFLAGS="--cfg scylla_unstable" cargo +stable test --locked --all-features -p scylla-cql-core -p scylla-cql -p scylla -p scylla-proxy -p scylla-ccm-bridge --lib
-      - name: Run Miri concurrency checks on stream_slots and stale_responses
-        run: |
-          rustup toolchain install nightly-2026-08-20 --profile minimal --component miri --component rust-src
-          cargo +nightly-2026-08-20 miri test --locked -p scylla --lib -- stream_slots_fail_all_concurrent_with_allocate stale_responses
+          echo "Job results: runtime=$RUNTIME_RESULT verify-workspace=$WORKSPACE_RESULT verify-feature-plan=$FIM_RESULT exec-m2=$M2_RESULT"
+          test "$RUNTIME_RESULT" = "success"
+          test "$WORKSPACE_RESULT" = "success"
+          test "$FIM_RESULT" = "success"
+          test "$M2_RESULT" = "success"
