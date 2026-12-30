@@ -49,6 +49,7 @@ static HARDCODED_OPTIONS_PARAMS: FrameParams = FrameParams {
 };
 
 /// Specifies proxy's behaviour regarding shard awareness.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy, Debug)]
 pub enum ShardAwareness {
     /// Acts as if the connection was made to the shard-unaware port.
@@ -64,6 +65,7 @@ pub enum ShardAwareness {
 }
 
 impl ShardAwareness {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_aware(&self) -> bool {
         !matches!(self, Self::Unaware)
     }
@@ -106,6 +108,7 @@ pub struct Node {
 
 impl Node {
     /// Creates an abstract node that is backed by a real Scylla node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(
         real_addr: SocketAddr,
         proxy_addr: SocketAddr,
@@ -126,6 +129,7 @@ impl Node {
     }
 
     /// Creates a simulated node that is not backed by any real Scylla node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_dry_mode(proxy_addr: SocketAddr, request_rules: Option<Vec<RequestRule>>) -> Self {
         Self {
             proxy_addr,
@@ -135,6 +139,7 @@ impl Node {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> NodeBuilder {
         NodeBuilder {
             real_addr: None,
@@ -157,11 +162,13 @@ pub struct NodeBuilder {
 }
 
 impl NodeBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn real_address(mut self, real_addr: SocketAddr) -> Self {
         self.real_addr = Some(real_addr);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn proxy_address(mut self, proxy_addr: SocketAddr) -> Self {
         self.proxy_addr = Some(proxy_addr);
         self
@@ -170,27 +177,32 @@ impl NodeBuilder {
     /// Makes the node expect a PROXY protocol v2 header at the start of each driver connection,
     /// as sent by a load balancer in front of it. The client address from the header then
     /// stands for the driver's address; in particular, shard awareness preserves its port.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn proxy_protocol(mut self, proxy_protocol: bool) -> Self {
         self.proxy_protocol = proxy_protocol;
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn shard_awareness(mut self, shard_awareness: ShardAwareness) -> Self {
         self.shard_awareness = Some(shard_awareness);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_rules(mut self, request_rules: Vec<RequestRule>) -> Self {
         self.request_rules = Some(request_rules);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn response_rules(mut self, response_rules: Vec<ResponseRule>) -> Self {
         self.response_rules = Some(response_rules);
         self
     }
 
     /// Creates an abstract node that is backed by a real Scylla node.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn build(self) -> Node {
         Node {
             proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
@@ -205,6 +217,7 @@ impl NodeBuilder {
     }
 
     /// Creates a simulated node that is not backed by any real Scylla node.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn build_dry_mode(self) -> Node {
         Node {
             proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
@@ -215,9 +228,11 @@ impl NodeBuilder {
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy)]
 struct DisplayableRealAddrOption(Option<SocketAddr>);
 impl Display for DisplayableRealAddrOption {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(addr) = self.0 {
             write!(f, "{addr}")
@@ -227,9 +242,11 @@ impl Display for DisplayableRealAddrOption {
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy)]
 struct DisplayableShard(Option<TargetShard>);
 impl Display for DisplayableShard {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(shard) = self.0 {
             write!(f, "shard {shard}")
@@ -256,24 +273,28 @@ enum InternalNode {
 }
 
 impl InternalNode {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn proxy_addr(&self) -> SocketAddr {
         match *self {
             InternalNode::Real { proxy_addr, .. } => proxy_addr,
             InternalNode::Simulated { proxy_addr, .. } => proxy_addr,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn proxy_protocol(&self) -> bool {
         match *self {
             InternalNode::Real { proxy_protocol, .. } => proxy_protocol,
             InternalNode::Simulated { proxy_protocol, .. } => proxy_protocol,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn real_addr(&self) -> Option<SocketAddr> {
         match *self {
             InternalNode::Real { real_addr, .. } => Some(real_addr),
             InternalNode::Simulated { .. } => None,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn request_rules(&self) -> &Arc<Mutex<Vec<RequestRule>>> {
         match self {
             InternalNode::Real { request_rules, .. } => request_rules,
@@ -283,6 +304,7 @@ impl InternalNode {
 }
 
 impl From<Node> for InternalNode {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(node: Node) -> Self {
         match node.node_type {
             NodeType::Real {
@@ -319,11 +341,13 @@ pub struct ProxyBuilder {
 }
 
 impl ProxyBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn with_node(mut self, node: Node) -> ProxyBuilder {
         self.nodes.push(node);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn build(self) -> Proxy {
         Proxy::new(self.nodes)
     }
@@ -334,12 +358,14 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(nodes: impl IntoIterator<Item = Node>) -> Self {
         Proxy {
             nodes: nodes.into_iter().map(|node| node.into()).collect(),
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> ProxyBuilder {
         ProxyBuilder { nodes: vec![] }
     }
@@ -347,6 +373,7 @@ impl Proxy {
     /// Build a translation map based on provided proxy and node addresses.
     /// The map can be passed to `Session` `address_translator()` to ensure
     /// that the driver contacts the nodes through the proxy (and not directly).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn translation_map(&self) -> HashMap<SocketAddr, SocketAddr> {
         let mut translation_map = HashMap::new();
         for node in self.nodes.iter() {
@@ -366,6 +393,7 @@ impl Proxy {
 
     /// Runs the [Proxy], i.e. makes it ready for accepting drivers' connections.
     /// Returns a [RunningProxy] handle that can be used to stop the proxy or change the rules.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn run(self) -> Result<RunningProxy, DoorkeeperError> {
         let (terminate_signaler, _t) = tokio::sync::broadcast::channel(1);
         let (finish_guard, finish_waiter) = mpsc::channel(1);
@@ -447,6 +475,7 @@ pub struct TransportFactory {
 }
 
 impl TransportFactory {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn connect(
         &self,
         connect_address: SocketAddr,
@@ -497,16 +526,19 @@ pub struct RunningNode {
 
 impl RunningNode {
     /// Replaces the previous request rules with the new ones.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn change_request_rules(&mut self, rules: Option<Vec<RequestRule>>) {
         *self.request_rules.lock().unwrap() = rules.unwrap_or_default();
     }
 
     /// Adds new request rules to the end of the list (so with lowest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_request_rules(&mut self, mut rules: Vec<RequestRule>) {
         self.request_rules.lock().unwrap().append(&mut rules);
     }
 
     /// Adds new request rules to the beginning of the list (so with highest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepend_request_rules(&mut self, rules: Vec<RequestRule>) {
         let mut new_rules = rules;
         let mut old_rules_guard = self.request_rules.lock().unwrap();
@@ -515,6 +547,7 @@ impl RunningNode {
     }
 
     /// Replaces the previous response rules with the new ones.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn change_response_rules(&mut self, rules: Option<Vec<ResponseRule>>) {
         *self
             .response_rules
@@ -525,6 +558,7 @@ impl RunningNode {
     }
 
     /// Adds new response rules to the end of the list (so with lowest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_response_rules(&mut self, mut rules: Vec<ResponseRule>) {
         self.response_rules
             .as_ref()
@@ -535,6 +569,7 @@ impl RunningNode {
     }
 
     /// Adds new response rules to the beginning of the list (so with highest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepend_response_rules(&mut self, rules: Vec<ResponseRule>) {
         let mut old_rules_guard = self
             .response_rules
@@ -556,6 +591,7 @@ impl RunningNode {
     /// Returns `true` if the frame was successfully enqueued to at least one
     /// control connection, `false` if no control connections are currently
     /// registered or all sends failed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inject_event_to_cc(&self, body: Bytes) -> bool {
         let mut guard = self.cc_event_sender.lock().unwrap();
         if guard.is_empty() {
@@ -594,6 +630,7 @@ pub struct RunningProxy {
 
 impl RunningProxy {
     /// Disables all the rules in the proxy, effectively making it a pass-through-only proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn turn_off_rules(&mut self) {
         for (request_rules, response_rules) in self
             .running_nodes
@@ -609,6 +646,7 @@ impl RunningProxy {
 
     /// Attempts to fetch the first error that has occurred in proxy since last check.
     /// If no errors occurred, returns Ok(()).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn sanity_check(&mut self) -> Result<(), ProxyError> {
         match self.error_sink.try_recv() {
             Ok(err) => Err(err),
@@ -621,17 +659,20 @@ impl RunningProxy {
     }
 
     /// Waits until an error occurs in proxy. If proxy finishes with no errors occurred, returns Err(()).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn wait_for_error(&mut self) -> Option<ProxyError> {
         self.error_sink.recv().await
     }
 
     /// Returns the [`TransportFactory`] object associated with the proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn transport_factory(&self) -> Arc<TransportFactory> {
         Arc::clone(&self.transport_factory)
     }
 
     /// Requests termination of all proxy workers and awaits its completion.
     /// Returns the first error that occurred in proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn finish(mut self) -> Result<(), ProxyError> {
         self.terminate_signaler.send(()).map_err(|err| {
             ProxyError::AwaitFinishFailure(format!(
@@ -667,6 +708,7 @@ impl RunningProxy {
 const LISTEN_BACKLOG: u32 = 1024;
 
 /// Like `TcpListener::bind`, but listens with [`LISTEN_BACKLOG`].
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
     let socket = match addr {
         SocketAddr::V4(_) => TcpSocket::new_v4(),
@@ -700,6 +742,7 @@ struct Doorkeeper {
 }
 
 impl Doorkeeper {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn spawn(
         node: InternalNode,
         terminate_signaler: TerminateSignaler,
@@ -751,6 +794,7 @@ impl Doorkeeper {
         Ok(duplex_submitter)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn run(mut self) {
         self.update_shards_count().await;
         let mut own_terminate_notifier = self.terminate_signaler.subscribe();
@@ -782,6 +826,7 @@ impl Doorkeeper {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn update_shards_count(&mut self) {
         if let InternalNode::Real {
             real_addr,
@@ -817,6 +862,7 @@ impl Doorkeeper {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn spawn_workers(
         &mut self,
         driver_addr: SocketAddr,
@@ -976,6 +1022,7 @@ impl Doorkeeper {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn accept_connection(&mut self, connection_no: usize) -> Result<(), DoorkeeperError> {
         let (driver_stream, driver_addr) = self.make_driver_stream(connection_no).await?;
         let (cluster_stream, shard) = match self.node {
@@ -1010,6 +1057,7 @@ impl Doorkeeper {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn make_driver_stream(
         &mut self,
         connection_no: usize,
@@ -1043,6 +1091,7 @@ impl Doorkeeper {
         Ok((driver_stream, driver_addr))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn make_cluster_stream(
         &mut self,
         driver_addr: SocketAddr,
@@ -1105,10 +1154,12 @@ impl Doorkeeper {
         Ok((cluster_stream, shard))
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn next_port_to_same_shard(&self, port: u16) -> u16 {
         port.wrapping_add(self.shards_count.unwrap())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn get_supported_options(
         connection: &mut TcpStream,
     ) -> Result<HashMap<String, Vec<String>>, DoorkeeperError> {
@@ -1132,6 +1183,7 @@ impl Doorkeeper {
         Ok(options)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn obtain_shards_count(&self, real_addr: SocketAddr) -> Result<u16, DoorkeeperError> {
         let mut connection = TcpStream::connect(real_addr)
             .await
@@ -1151,6 +1203,7 @@ impl Doorkeeper {
         Ok(shards)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn obtain_shard_number(
         &self,
         real_addr: SocketAddr,
@@ -1184,6 +1237,7 @@ mod compression {
     use scylla_cql::frame::{Compression, compress_append, decompress, flag};
     use tracing::{error, warn};
 
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, thiserror::Error)]
     pub(crate) enum CompressionError {
         /// Body Snap compression failed.
@@ -1201,9 +1255,11 @@ mod compression {
     ///
     /// Used by the request processor upon STARTUP frame captured
     /// and compression setting retrieved from it.
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, Clone)]
     pub(crate) struct CompressionWriter(CompressionInfo);
     impl CompressionWriter {
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn set(
             &self,
             compression: Option<Compression>,
@@ -1211,6 +1267,7 @@ mod compression {
             self.0.set(compression)
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn set_from_startup(
             &self,
             mut body: &[u8],
@@ -1234,6 +1291,7 @@ mod compression {
     /// The read end of compression config for a connection.
     ///
     /// Used by frame (de)serializers.
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, Clone)]
     pub(crate) struct CompressionReader(CompressionInfo);
     impl CompressionReader {
@@ -1241,10 +1299,12 @@ mod compression {
         ///
         /// Outer Option signifies whether the negotiation took place,
         /// inner Option is the compression (or lack of it) negotiated.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn get(&self) -> Option<Option<Compression>> {
             self.0.get().copied()
         }
 
+        #[cpp_contracts_macros::contract(exits(unwind))]
         pub(crate) fn maybe_compress_body(
             &self,
             flags: u8,
@@ -1266,6 +1326,7 @@ mod compression {
             }
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn maybe_decompress_body(
             &self,
             flags: u8,
@@ -1279,6 +1340,7 @@ mod compression {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn make_compression_infra() -> (
         CompressionWriter,
         CompressionReader,
@@ -1296,6 +1358,7 @@ mod compression {
         )
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn mock_compression_reader(compression: Option<Compression>) -> CompressionReader {
         CompressionReader(Arc::new({
             let once = OnceLock::new();
@@ -1305,6 +1368,7 @@ mod compression {
     }
 
     // Compression explicitly turned off.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn no_compression() -> CompressionReader {
         mock_compression_reader(None)
     }
@@ -1329,6 +1393,7 @@ struct ProxyWorker {
 }
 
 impl ProxyWorker {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn exit(self, duty: &'static str) {
         debug!(
             "Worker exits: [driver: {}, proxy: {}, node: {}, {}]::{}.",
@@ -1341,6 +1406,7 @@ impl ProxyWorker {
         std::mem::drop(self.finish_guard);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn run_until_interrupted(
         mut self,
         worker_name: &'static str,
@@ -1370,6 +1436,7 @@ impl ProxyWorker {
         self.exit(worker_name);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn receiver_from_driver(
         self,
         mut read_half: impl AsyncRead + Unpin,
@@ -1408,6 +1475,7 @@ impl ProxyWorker {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn receiver_from_cluster(
         self,
         mut read_half: impl AsyncRead + Unpin,
@@ -1448,6 +1516,7 @@ impl ProxyWorker {
         .await;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn sender_to_driver(
         self,
         mut write_half: impl AsyncWrite + Unpin,
@@ -1492,6 +1561,7 @@ impl ProxyWorker {
         .await;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn sender_to_cluster(
         self,
         mut write_half: impl AsyncWrite + Unpin,
@@ -1539,6 +1609,7 @@ impl ProxyWorker {
     }
 
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn request_processor(
         self,
         mut requests_rx: mpsc::UnboundedReceiver<RequestFrame>,
@@ -1704,6 +1775,7 @@ impl ProxyWorker {
     }
 
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn response_processor(
         self,
         mut responses_rx: mpsc::UnboundedReceiver<ResponseFrame>,
@@ -1817,6 +1889,7 @@ impl ProxyWorker {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn open_shard_aware_socket_to_real_node(
     real_addr: SocketAddr,
     source_port: u16,
@@ -1837,6 +1910,7 @@ fn open_shard_aware_socket_to_real_node(
 
 // Returns next free IP address for another proxy instance.
 // Useful for concurrent testing.
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub fn get_exclusive_local_address() -> IpAddr {
     match std::env::var("NEXTEST_TEST_GLOBAL_SLOT") {
         Ok(slot) => {
@@ -1850,6 +1924,7 @@ pub fn get_exclusive_local_address() -> IpAddr {
     }
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn get_exclusive_local_address_libtest() -> IpAddr {
     // A big enough number reduces possibility of clashes with user-taken addresses:
     static ADDRESS_LOWER_THREE_OCTETS: AtomicU32 = AtomicU32::new(4242);
@@ -1866,6 +1941,7 @@ fn get_exclusive_local_address_libtest() -> IpAddr {
     ))
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn get_exclusive_local_address_nextest(slot: u16) -> IpAddr {
     static ADDRESS_LOWER_OCTET: AtomicU8 = AtomicU8::new(255);
     // This is a heuristic to avoid using low addresses, which I think have

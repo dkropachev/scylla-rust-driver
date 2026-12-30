@@ -38,17 +38,20 @@ impl CiTlsCluster {
     ///
     /// A client has to trust it in order to complete the TLS handshake; this is
     /// the CI equivalent of the `ca.crt` file you would ship to your clients.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn ca_cert_der(&self) -> &[u8] {
         self.ca.der()
     }
 
     /// A [`SessionBuilder`] already pointed at the cluster's contact points.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn session_builder(&self) -> SessionBuilder {
         self.cluster.make_session_builder().await
     }
 }
 
 /// Starts a one-node cluster named `cluster_name` with client encryption enabled.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn start(cluster_name: &str) -> Result<CiTlsCluster> {
     // The certificate authority that vouches for every node in the cluster.
     let ca = CertifiedIssuer::self_signed(authority_cert_params()?, KeyPair::generate()?)
@@ -108,6 +111,7 @@ pub(crate) async fn start(cluster_name: &str) -> Result<CiTlsCluster> {
     Ok(CiTlsCluster { cluster, ca })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn authority_cert_params() -> Result<CertificateParams> {
     let mut params = CertificateParams::new(vec!["scylla_rust_driver_examples_ca".to_owned()])?;
     params.distinguished_name = {
@@ -122,6 +126,7 @@ fn authority_cert_params() -> Result<CertificateParams> {
     Ok(params)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn path_arg(path: &Path) -> Result<&str> {
     path.to_str()
         .with_context(|| format!("path is not valid UTF-8: {}", path.display()))

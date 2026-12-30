@@ -6,6 +6,8 @@
 
 #![allow(missing_docs)]
 
+cpp_contracts_macros::contract_macros!(exits(unwind));
+
 use std::collections::BTreeMap;
 use std::hint::black_box;
 
@@ -21,28 +23,34 @@ use scylla::value::CqlValue;
 /// where gungraun passes the benchmark arguments).
 type State<V> = (TypedValue<V>, usize);
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_list_int(n: usize) -> State<Vec<i32>> {
     (TypedValue::list_int(COLLECTION_LEN), n)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_map_int_bigint(n: usize) -> State<BTreeMap<i32, i64>> {
     (TypedValue::map_int_bigint(COLLECTION_LEN), n)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_vector_float(n: usize) -> State<Vec<f32>> {
     (TypedValue::vector_float(VECTOR_DIMENSIONS), n)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_vector_text(n: usize) -> State<Vec<String>> {
     (TypedValue::vector_text(VECTOR_DIMENSIONS), n)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_udt(n: usize) -> State<CqlValue> {
     (TypedValue::udt_of_ints(UDT_FIELDS), n)
 }
 
 // Dropping the state is done in teardown so that it is not attributed to the
 // benchmark.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn teardown<T>(state: T) {
     drop(state);
 }

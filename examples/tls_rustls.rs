@@ -18,6 +18,7 @@ use scylla::client::session::Session;
 mod ci_tls_cluster;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example

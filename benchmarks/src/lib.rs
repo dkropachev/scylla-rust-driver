@@ -62,11 +62,13 @@ const BACKGROUND_WORK_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Returns the contact point to connect to, taken from the `SCYLLA_URI`
 /// environment variable and falling back to [`DEFAULT_NODE`].
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn node_address() -> String {
     env::var("SCYLLA_URI").unwrap_or_else(|_| DEFAULT_NODE.to_string())
 }
 
 /// Tunable sizes for the benchmark scenarios.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy, Debug)]
 pub struct ScenarioConfig {
     /// Number of partitions inserted for the `SELECT` scenarios.
@@ -85,6 +87,7 @@ pub struct ScenarioConfig {
 }
 
 impl Default for ScenarioConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             prefilled_partitions: 100,
@@ -117,10 +120,12 @@ impl BenchContext {
     /// Connects to `node`, (re)creates the benchmark schema, prepares the
     /// statements used by the scenarios, pre-populates the data needed by the
     /// auto-paged `SELECT` scenario and warms up tablet routing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(node: &str, config: ScenarioConfig) -> Result<Self> {
         Self::build(node, config)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build(node: &str, config: ScenarioConfig) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -261,6 +266,7 @@ impl BenchContext {
     }
 
     /// Runs `n` `INSERT`s via [`Session::execute_unpaged`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn run_inserts(&self, n: usize) {
         self.runtime.block_on(async {
             for i in 0..n as i32 {
@@ -275,6 +281,7 @@ impl BenchContext {
     }
 
     /// Runs `n` unpaged `SELECT`s via [`Session::execute_unpaged`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn run_unpaged_selects(&self, n: usize) {
         self.runtime.block_on(async {
             for i in 0..n as i32 {
@@ -310,6 +317,7 @@ impl BenchContext {
     ///   times to be learned even though an individual request to an unlearned
     ///   tablet is not guaranteed to trigger feedback (it does not when it happens
     ///   to be routed to the right node and shard).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn run_tablet_learning(&self, n: usize) {
         self.runtime.block_on(async {
             for i in 0..n as i32 {
@@ -326,6 +334,7 @@ impl BenchContext {
 
     /// Runs `n` `BATCH`es, each containing [`ScenarioConfig::batch_size`]
     /// prepared `INSERT`s, via [`Session::batch`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn run_batches(&self, n: usize) {
         self.runtime.block_on(async {
             for _ in 0..n as i32 {
@@ -341,6 +350,7 @@ impl BenchContext {
 
     /// Runs `n` auto-paged `SELECT`s via [`Session::execute_iter`], draining
     /// every page of every result.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn run_paged_selects(&self, n: usize) {
         self.runtime.block_on(async {
             for _ in 0..n as i32 {

@@ -9,6 +9,7 @@ pub(crate) mod cluster;
 pub(crate) mod node;
 
 /// The database type to use for the cluster.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DBType {
     /// ScyllaDB database
@@ -35,6 +36,7 @@ pub struct NodeStartOptions {
 ///
 /// The `--no-wait` option is not enabled.
 impl Default for NodeStartOptions {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             no_wait: false,
@@ -54,23 +56,27 @@ impl NodeStartOptions {
     /// - `--wait-for-binary-proto`
     ///
     /// The `--no-wait` option is not enabled.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Enables or disables the `--no-wait` ccm option.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn no_wait(mut self, no_wait: bool) -> Self {
         self.no_wait = no_wait;
         self
     }
 
     /// Enables or disables the `--wait-other-notice` ccm option.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn wait_other_notice(mut self, wait_other_notice: bool) -> Self {
         self.wait_other_notice = wait_other_notice;
         self
     }
 
     /// Enables or disables the `--wait-for-binary-proto` ccm option.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn wait_for_binary_proto(mut self, wait_for_binary_proto: bool) -> Self {
         self.wait_for_binary_proto = wait_for_binary_proto;
         self
@@ -79,6 +85,7 @@ impl NodeStartOptions {
 
 /// Options to stop the node with.
 /// It allows to control the value of `--no-wait` and `--not-gently` ccm options.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Default)]
 pub struct NodeStopOptions {
     /// Dont't wait for the node to properly stop.
@@ -93,6 +100,7 @@ impl NodeStopOptions {
 
     /// Create a new `NodeStopOptions` with default values.
     /// All ccm options are disabled by default.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         NodeStopOptions {
             no_wait: false,
@@ -101,12 +109,14 @@ impl NodeStopOptions {
     }
 
     /// Enables or disables the `--no-wait` cmm option.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn no_wait(mut self, no_wait: bool) -> Self {
         self.no_wait = no_wait;
         self
     }
 
     /// Enables or disables the `--not-gently` ccm option.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn not_gently(mut self, not_gently: bool) -> Self {
         self.not_gently = not_gently;
         self

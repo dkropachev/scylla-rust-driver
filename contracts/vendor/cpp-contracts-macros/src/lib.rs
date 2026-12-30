@@ -2120,3 +2120,28 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
     output.extend(item);
     output
 }
+
+/// Declare an explicit default contract specification for macro-expanded
+/// functions in the enclosing module or crate (for example, benchmark or CLI
+/// harness macros where Rust syntax cannot attach `#[contract(...)]` directly
+/// to generated functions).
+#[proc_macro]
+pub fn contract_macros(input: TokenStream) -> TokenStream {
+    let clauses = match parse_clauses(input) {
+        Ok(c) => c,
+        Err(err) => return err.into_compile_error(),
+    };
+    let metadata = encode_metadata(&clauses);
+    let doc_value = metadata.replacen(METADATA_PREFIX, "cpp-contracts-macros:v1:", 1);
+    let mut out = build_doc_attr(&doc_value);
+    out.extend([
+        TokenTree::Ident(Ident::new("const", Span::call_site())),
+        TokenTree::Ident(Ident::new("_", Span::call_site())),
+        TokenTree::Punct(Punct::new(':', Spacing::Alone)),
+        TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::new())),
+        TokenTree::Punct(Punct::new('=', Spacing::Alone)),
+        TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::new())),
+        TokenTree::Punct(Punct::new(';', Spacing::Alone)),
+    ]);
+    out
+}

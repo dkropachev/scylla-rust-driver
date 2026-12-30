@@ -49,6 +49,7 @@ pub static CLUSTER_VERSION: LazyLock<String> = LazyLock::new(|| {
 const SCYLLA_VERSION_ENV_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scylla_version.env");
 
 /// Reads `scylla_version.env`.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn read_scylla_version_env() -> String {
     std::fs::read_to_string(SCYLLA_VERSION_ENV_PATH).unwrap_or_else(|e| {
         panic!("Failed to read the ScyllaDB version file `{SCYLLA_VERSION_ENV_PATH}`: {e}")
@@ -58,6 +59,7 @@ fn read_scylla_version_env() -> String {
 /// Extracts and validates the `SCYLLA_VERSION` value from the contents of
 /// `scylla_version.env`. Panics if the key is missing, the value is empty, or
 /// the version is not a full three-component version.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn parse_scylla_version(file_contents: &str) -> &str {
     let version = file_contents
         .lines()
@@ -156,6 +158,7 @@ static ROOT_CCM_DIR: LazyLock<String> = LazyLock::new(|| {
 ///     }).await;
 /// }
 /// ```
+#[cpp_contracts_macros::contract(ensures(true))]
 pub async fn run_ccm_test<C, T>(make_cluster_options: C, test_body: T)
 where
     C: FnOnce() -> ClusterOptions,
@@ -200,6 +203,7 @@ where
 ///     ).await;
 /// }
 /// ```
+#[cpp_contracts_macros::contract(ensures(true))]
 pub async fn run_ccm_test_with_configuration<C, Conf, T>(
     make_cluster_options: C,
     configure: Conf,

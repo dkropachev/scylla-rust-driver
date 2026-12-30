@@ -134,6 +134,50 @@ requires_separate_progress_premises = false
 note = "Feature-space partitioning never discharges safety or progress without underlying proofs."
 
 [[entries]]
+id = "ffi/auxiliary-tooling-and-harness-crates"
+category = "ffi"
+title = "External tooling, benchmark, and example harness crates (anyhow, criterion, gungraun, rustyline, tower, rcgen, tempfile, tracing, env_logger, syn, itertools)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "anyhow::*",
+    "criterion::*",
+    "gungraun::*",
+    "rustyline::*",
+    "tower::*",
+    "rcgen::*",
+    "tempfile::*",
+    "tracing::*",
+    "tracing_subscriber::*",
+    "env_logger::*",
+    "syn::*",
+    "itertools::*",
+]
+rationale = "Auxiliary workspace crates (scylla-proxy, scylla-ccm-bridge, benchmarks, examples, and utils/*) invoke external harness, CLI, logging, TLS fixture, and AST-parsing crates outside first-party verification."
+strongest_achievable_guarantee = "Conditional verification of first-party auxiliary crate logic assuming external harness and tooling crate contracts."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts.toml"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "auxiliary_external_crate_contract"
+category = "external_ffi_abi"
+description = "External tooling, benchmark, and example crates uphold Rust soundness and documented error semantics."
+discharge_path = "Verify all 7 auxiliary workspace crates under rust-dev and rust-release with fail-closed zero-unproved gates."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Auxiliary harness crate safety does not establish async runtime or peer progress."
+
+[[entries]]
 id = "ffi/compression-lz4-and-snap"
 category = "ffi"
 title = "External CQL frame compression crates (lz4_flex and snap)"

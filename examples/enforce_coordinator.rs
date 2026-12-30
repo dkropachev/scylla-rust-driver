@@ -16,6 +16,7 @@ use scylla::statement::prepared::PreparedStatement;
 /// Checks whether the result matches the expected values (i.e. ones stored in peers metadata).
 /// Additionally, it verifies that the coordinator node (as observed by the driver based on the metadata
 /// fetched from the cluster previosly) is the same as the one we enforced.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn query_system_local_and_verify(
     session: &Session,
     enforced_node: &Arc<Node>,
@@ -43,6 +44,7 @@ async fn query_system_local_and_verify(
 }
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = std::env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 

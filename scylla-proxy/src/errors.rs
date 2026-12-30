@@ -7,6 +7,7 @@ use scylla_cql::serialize::SerializationError;
 use thiserror::Error;
 
 /// Error of [`ResponseFrame::forged_rows`](crate::ResponseFrame::forged_rows).
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ForgedRowsError {
     #[error("Result metadata does not fit in the frame: {0}")]
@@ -15,6 +16,7 @@ pub enum ForgedRowsError {
     Row(#[from] SerializationError),
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ReadFrameError {
     #[error("Failed to read frame header: {0}")]
@@ -23,6 +25,7 @@ pub enum ReadFrameError {
     Compression(#[from] FrameBodyExtensionsParseError),
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum DoorkeeperError {
     #[error("Listen on {0} failed with {1}")]
@@ -51,6 +54,7 @@ pub enum DoorkeeperError {
     ObtainingShardNumberGotZero,
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum WorkerError {
     #[error("Driver {0} disconnected")]
@@ -59,6 +63,7 @@ pub enum WorkerError {
     NodeDisconnected(SocketAddr),
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ProxyError {
     #[error("Doorkeeper failed: {0}")]
@@ -72,12 +77,14 @@ pub enum ProxyError {
 }
 
 impl From<WorkerError> for ProxyError {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: WorkerError) -> Self {
         ProxyError::Worker(err)
     }
 }
 
 impl From<DoorkeeperError> for ProxyError {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: DoorkeeperError) -> Self {
         ProxyError::Doorkeeper(err)
     }

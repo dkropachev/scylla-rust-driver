@@ -27,6 +27,7 @@ const USER: &str = "cassandra";
 const PASSWORD: &str = "cassandra";
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example
@@ -93,6 +94,7 @@ async fn main() -> Result<()> {
 /// setting up the control connection, which is what the nesting below spells
 /// out. Anything else - an unreachable node, a broken pool, bad metadata - is
 /// a different problem and is deliberately not swallowed here.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn authentication_failure(err: &NewSessionError) -> Option<&str> {
     let NewSessionError::MetadataError(MetadataError::ConnectionPoolError(
         ConnectionPoolError::Broken {

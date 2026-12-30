@@ -6,6 +6,7 @@ use scylla_proxy::{
     Condition, Node, Proxy, Reaction, ResponseReaction, ResponseRule, ShardAwareness,
 };
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn pause() {
     println!("Press Enter to stop proxy...");
     std::io::stdin().read_exact(&mut [0]).unwrap();
@@ -13,6 +14,7 @@ fn pause() {
 }
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() {
     let node1_real_addr = SocketAddr::from_str("127.0.0.1:9042").unwrap();
     let node1_proxy_addr = SocketAddr::from_str("127.0.0.2:9042").unwrap();

@@ -17,6 +17,7 @@ const TCP_OVER_IPV6: u8 = 0x21;
 
 /// Writes the header for a connection from `source` to `destination`, which must be addresses
 /// of the same family.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn write_header(
     stream: &mut (impl AsyncWrite + Unpin),
     source: SocketAddr,
@@ -52,6 +53,7 @@ pub(crate) async fn write_header(
 }
 
 /// Reads the header from the start of a connection and returns the client address it carries.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_header(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<SocketAddr> {
     let not_a_header = || {
         io::Error::new(

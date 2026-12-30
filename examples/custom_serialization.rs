@@ -11,6 +11,7 @@ use scylla::serialize::writers::{CellWriter, WrittenCellProof};
 use std::env;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
@@ -31,6 +32,7 @@ async fn main() -> Result<()> {
     struct MyText<'a>(&'a str);
 
     impl SerializeValue for MyText<'_> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn serialize<'b>(
             &self,
             typ: &ColumnType,
@@ -42,6 +44,7 @@ async fn main() -> Result<()> {
     }
 
     // SerializeRow can be derived for a struct of statement values.
+    #[cpp_contracts_macros::contract_derives(exits(unwind))]
     #[derive(scylla::SerializeRow)]
     struct MyRow<'a> {
         k: i32,
@@ -61,6 +64,7 @@ async fn main() -> Result<()> {
         .await?;
 
     // You can also use type generics:
+    #[cpp_contracts_macros::contract_derives(exits(unwind))]
     #[derive(scylla::SerializeRow)]
     struct MyTypeWithGenerics<S: scylla::serialize::value::SerializeValue> {
         k: i32,
