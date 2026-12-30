@@ -4,6 +4,7 @@ use std::{net::SocketAddr, str::FromStr};
 
 use scylla_proxy::{Node, Proxy, ShardAwareness};
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn init_logger() {
     tracing_subscriber::fmt::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -11,12 +12,14 @@ fn init_logger() {
         .init();
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn pause() {
     println!("Press Ctrl-C to stop the proxy...");
     tokio::signal::ctrl_c().await.unwrap();
 }
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() {
     init_logger();
     let node1_real_addr = SocketAddr::from_str("127.0.0.1:9042").unwrap();

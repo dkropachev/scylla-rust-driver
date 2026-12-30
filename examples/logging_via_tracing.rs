@@ -10,6 +10,7 @@ use tracing::info;
 // This can be done using shell command presented below
 // RUST_LOG=info cargo run --example logging_via_tracing
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     // Install global collector configured based on RUST_LOG env var
     // This collector will receive logs from the driver

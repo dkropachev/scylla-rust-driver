@@ -13,6 +13,7 @@ use scylla::response::query_result::QueryResult;
 use scylla::value::Row;
 use std::env;
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Helper, Highlighter, Validator, Hinter)]
 struct CqlHelper;
 
@@ -146,6 +147,7 @@ const CQL_KEYWORDS: &[&str] = &[
 impl Completer for CqlHelper {
     type Candidate = Pair;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn complete(
         &self,
         line: &str,
@@ -180,6 +182,7 @@ impl Completer for CqlHelper {
 }
 
 #[expect(clippy::result_large_err)]
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn print_result(result: QueryResult) -> Result<(), IntoRowsResultError> {
     match result.into_rows_result() {
         Ok(rows_result) => {
@@ -208,6 +211,7 @@ fn print_result(result: QueryResult) -> Result<(), IntoRowsResultError> {
 }
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 

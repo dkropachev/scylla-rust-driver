@@ -9,6 +9,7 @@ use scylla::routing::Token;
 use std::env;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 

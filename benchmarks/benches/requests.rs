@@ -14,6 +14,8 @@
 
 #![allow(missing_docs)]
 
+cpp_contracts_macros::contract_macros!(exits(unwind));
+
 use std::hint::black_box;
 
 use benchmarks::{BenchContext, ScenarioConfig, node_address};
@@ -32,6 +34,7 @@ use gungraun::prelude::*;
 /// configured number of requests.
 type State = (BenchContext, usize);
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn setup_default(n: usize) -> State {
     (
         BenchContext::new(&node_address(), ScenarioConfig::default()).unwrap(),
@@ -43,6 +46,7 @@ fn setup_default(n: usize) -> State {
 /// batch is built in `setup` (whose cost the harness excludes from the
 /// measurement) so that only its execution is measured. gungraun passes each
 /// tuple in `args` as the two arguments of this function.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn setup_batch(batch_size: usize, n: usize) -> State {
     (
         BenchContext::new(
@@ -60,6 +64,7 @@ fn setup_batch(batch_size: usize, n: usize) -> State {
 /// Setup for the `tablet_learning` scenario: a context that has not learned the
 /// table's tablets, so that the measured loop does. The prefill is skipped too,
 /// because its requests would learn tablets as well.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn setup_tablet_learning(n: usize) -> State {
     (
         BenchContext::new(
@@ -77,6 +82,7 @@ fn setup_tablet_learning(n: usize) -> State {
 
 // Dropping the state (closing the session, shutting down the runtime) is done in
 // teardown so that it is not attributed to the benchmark.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn teardown<T>(state: T) {
     drop(state);
 }

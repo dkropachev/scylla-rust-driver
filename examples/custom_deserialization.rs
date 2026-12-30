@@ -10,6 +10,7 @@ use scylla::frame::response::result::ColumnType;
 use std::env;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
@@ -33,6 +34,7 @@ async fn main() -> Result<()> {
         .await?;
 
     // You can implement DeserializeValue for your own types
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(PartialEq, Eq, Debug)]
     struct MyType<'a>(&'a str);
 
@@ -41,12 +43,14 @@ async fn main() -> Result<()> {
     where
         'frame: 'a,
     {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn type_check(
             typ: &scylla::frame::response::result::ColumnType,
         ) -> std::result::Result<(), scylla::deserialize::TypeCheckError> {
             <&str as DeserializeValue<'frame, 'metadata>>::type_check(typ)
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn deserialize(
             typ: &'metadata ColumnType<'metadata>,
             v: Option<scylla::deserialize::FrameSlice<'frame>>,
@@ -66,6 +70,7 @@ async fn main() -> Result<()> {
         .into_rows_result()?;
 
     // DeserializeRow can be derived for a struct representing a whole row.
+    #[cpp_contracts_macros::contract_derives(exits(unwind))]
     #[derive(Debug, DeserializeRow)]
     struct MyRow<'a> {
         // Field name must correspond to the CQL column's name.

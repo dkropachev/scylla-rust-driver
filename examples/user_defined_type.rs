@@ -8,6 +8,7 @@ use scylla::{DeserializeValue, SerializeValue};
 use std::env;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
@@ -33,6 +34,7 @@ async fn main() -> Result<()> {
 
     // Define custom struct that matches User Defined Type created earlier
     // wrapping field in Option will gracefully handle null field values
+    #[cpp_contracts_macros::contract_derives(exits(unwind))]
     #[derive(Debug, DeserializeValue, SerializeValue)]
     struct MyType {
         int_val: i32,

@@ -18,6 +18,7 @@ use scylla_cql::frame::types::Consistency;
 /// Specifies when an associated [Reaction] will be performed.
 /// Conditions are subject to logic, with `not()`, `and()` and `or()`
 /// convenience functions.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone)]
 pub enum Condition {
     True,
@@ -79,6 +80,7 @@ pub(crate) struct EvaluationContext {
 }
 
 impl Condition {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn eval(&mut self, ctx: &EvaluationContext) -> bool {
         match self {
             Condition::True => true,
@@ -162,21 +164,25 @@ impl Condition {
 
     /// A convenience function for creating [Condition::Not] variant.
     #[expect(clippy::should_implement_trait)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn not(c: Self) -> Self {
         Condition::Not(Box::new(c))
     }
 
     /// A convenience function for creating [Condition::And] variant.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn and(self, c2: Self) -> Self {
         Self::And(Box::new(self), Box::new(c2))
     }
 
     /// A convenience function for creating [Condition::Or] variant.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn or(self, c2: Self) -> Self {
         Self::Or(Box::new(self), Box::new(c2))
     }
 
     /// A convenience function for creating a tree with [Condition::And] variant in nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn all(cs: impl IntoIterator<Item = Self>) -> Self {
         let mut cs = cs.into_iter();
         match cs.next() {
@@ -191,6 +197,7 @@ impl Condition {
     }
 
     /// A convenience function for creating a tree with [Condition::Or] variant in nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn any(cs: impl IntoIterator<Item = Self>) -> Self {
         let mut cs = cs.into_iter();
         match cs.next() {
@@ -255,6 +262,7 @@ pub trait Reaction: Sized {
     ) -> Self;
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn fmt_reaction(
     f: &mut std::fmt::Formatter<'_>,
     reaction_type: &str,
@@ -278,6 +286,7 @@ fn fmt_reaction(
         .finish()
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub struct RequestReaction {
     pub to_addressee: Option<Action<RequestFrame, RequestFrame>>,
@@ -287,6 +296,7 @@ pub struct RequestReaction {
 }
 
 impl fmt::Debug for RequestReaction {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt_reaction(
             f,
@@ -299,6 +309,7 @@ impl fmt::Debug for RequestReaction {
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub struct ResponseReaction {
     pub to_addressee: Option<Action<ResponseFrame, ResponseFrame>>,
@@ -308,6 +319,7 @@ pub struct ResponseReaction {
 }
 
 impl fmt::Debug for ResponseReaction {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt_reaction(
             f,
@@ -324,6 +336,7 @@ impl Reaction for RequestReaction {
     type Incoming = RequestFrame;
     type Returning = ResponseFrame;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn noop() -> Self {
         RequestReaction {
             to_addressee: Some(Action {
@@ -336,6 +349,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_frame() -> Self {
         RequestReaction {
             to_addressee: None,
@@ -345,6 +359,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn delay(time: Duration) -> Self {
         RequestReaction {
             to_addressee: Some(Action {
@@ -357,6 +372,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forge_response(f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>) -> Self {
         RequestReaction {
             to_addressee: None,
@@ -369,6 +385,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forge_response_with_delay(
         time: Duration,
         f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>,
@@ -384,6 +401,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn transform_frame(f: Arc<dyn Fn(Self::Incoming) -> Self::Incoming + Send + Sync>) -> Self {
         RequestReaction {
             to_addressee: Some(Action {
@@ -396,6 +414,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_connection() -> Self {
         RequestReaction {
             to_addressee: None,
@@ -405,6 +424,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_connection_with_delay(time: Duration) -> Self {
         RequestReaction {
             to_addressee: None,
@@ -414,6 +434,7 @@ impl Reaction for RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_feedback_when_performed(
         self,
         tx: mpsc::UnboundedSender<(Self::Incoming, Option<TargetShard>)>,
@@ -426,11 +447,13 @@ impl Reaction for RequestReaction {
 }
 
 impl RequestReaction {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forge_with_error_lazy(gen_error: Box<dyn Fn() -> DbError + Send + Sync>) -> Self {
         Self::forge_with_error_lazy_delay(gen_error, None)
     }
     /// A convenient shortcut for forging a various error-type responses, useful e.g. for testing retries.
     /// Errors are computed on-demand by the provided closure.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn forge_with_error_lazy_delay(
         gen_error: Box<dyn Fn() -> DbError + Send + Sync>,
         delay: Option<Duration>,
@@ -449,11 +472,13 @@ impl RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forge_with_error(error: DbError) -> Self {
         Self::forge_with_error_and_message(error, Some("Proxy-triggered error.".into()))
     }
 
     /// A convenient shortcut for forging a various error-type responses, useful e.g. for testing retries.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn forge_with_error_and_message(error: DbError, msg: Option<String>) -> Self {
         // sanity create-time check
         ResponseFrame::forged_error(
@@ -485,6 +510,7 @@ impl RequestReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forge() -> ResponseForger {
         ResponseForger
     }
@@ -497,18 +523,22 @@ pub mod example_db_errors {
         types::Consistency,
     };
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn syntax_error() -> DbError {
         DbError::SyntaxError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn invalid() -> DbError {
         DbError::Invalid
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn already_exists() -> DbError {
         DbError::AlreadyExists {
             keyspace: "proxy".into(),
             table: "worker".into(),
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn function_failure() -> DbError {
         DbError::FunctionFailure {
             keyspace: "proxy".into(),
@@ -516,15 +546,19 @@ pub mod example_db_errors {
             arg_types: vec!["n".into()],
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn authentication_error() -> DbError {
         DbError::AuthenticationError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unauthorized() -> DbError {
         DbError::Unauthorized
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn config_error() -> DbError {
         DbError::ConfigError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unavailable() -> DbError {
         DbError::Unavailable {
             consistency: Consistency::One,
@@ -532,15 +566,19 @@ pub mod example_db_errors {
             alive: 1,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn overloaded() -> DbError {
         DbError::Overloaded
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_bootstrapping() -> DbError {
         DbError::IsBootstrapping
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn truncate_error() -> DbError {
         DbError::TruncateError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_timeout() -> DbError {
         DbError::ReadTimeout {
             consistency: Consistency::One,
@@ -549,6 +587,7 @@ pub mod example_db_errors {
             data_present: true,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn write_timeout() -> DbError {
         DbError::WriteTimeout {
             consistency: Consistency::One,
@@ -557,6 +596,7 @@ pub mod example_db_errors {
             write_type: WriteType::UnloggedBatch,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_failure() -> DbError {
         DbError::ReadFailure {
             consistency: Consistency::One,
@@ -566,6 +606,7 @@ pub mod example_db_errors {
             numfailures: 1,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn write_failure() -> DbError {
         DbError::WriteFailure {
             consistency: Consistency::One,
@@ -575,17 +616,21 @@ pub mod example_db_errors {
             numfailures: 1,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unprepared() -> DbError {
         DbError::Unprepared {
             statement_id: Bytes::from_static(b"21372137"),
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn server_error() -> DbError {
         DbError::ServerError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn protocol_error() -> DbError {
         DbError::ProtocolError
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn other(num: i32) -> DbError {
         DbError::Other(num)
     }
@@ -594,66 +639,87 @@ pub mod example_db_errors {
 pub struct ResponseForger;
 
 impl ResponseForger {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn syntax_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::syntax_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn invalid(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::invalid())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn already_exists(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::already_exists())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn function_failure(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::function_failure())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn authentication_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::authentication_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unauthorized(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::unauthorized())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn config_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::config_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unavailable(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::unavailable())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn overloaded(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::overloaded())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_bootstrapping(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::is_bootstrapping())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn truncate_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::truncate_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_timeout(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::read_timeout())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn write_timeout(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::write_timeout())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn read_failure(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::read_failure())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn write_failure(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::write_failure())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unprepared(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::unprepared())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn server_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::server_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn protocol_error(&self) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::protocol_error())
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn other(&self, num: i32) -> RequestReaction {
         RequestReaction::forge_with_error(example_db_errors::other(num))
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn random_error(&self) -> RequestReaction {
         self.random_error_with_delay(None)
     }
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn random_error_with_delay(&self, delay: Option<Duration>) -> RequestReaction {
         static ERRORS: &[fn() -> DbError] = &[
             example_db_errors::invalid,
@@ -685,6 +751,7 @@ impl Reaction for ResponseReaction {
     type Incoming = ResponseFrame;
     type Returning = RequestFrame;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn noop() -> Self {
         ResponseReaction {
             to_addressee: Some(Action {
@@ -697,6 +764,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_frame() -> Self {
         ResponseReaction {
             to_addressee: None,
@@ -706,6 +774,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn delay(time: Duration) -> Self {
         ResponseReaction {
             to_addressee: Some(Action {
@@ -718,6 +787,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forge_response(f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>) -> Self {
         ResponseReaction {
             to_addressee: None,
@@ -730,6 +800,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forge_response_with_delay(
         time: Duration,
         f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>,
@@ -745,6 +816,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn transform_frame(f: Arc<dyn Fn(Self::Incoming) -> Self::Incoming + Send + Sync>) -> Self {
         ResponseReaction {
             to_addressee: Some(Action {
@@ -757,6 +829,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_connection() -> Self {
         ResponseReaction {
             to_addressee: None,
@@ -766,6 +839,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop_connection_with_delay(time: Duration) -> Self {
         ResponseReaction {
             to_addressee: None,
@@ -775,6 +849,7 @@ impl Reaction for ResponseReaction {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_feedback_when_performed(
         self,
         tx: mpsc::UnboundedSender<(Self::Incoming, Option<TargetShard>)>,
@@ -788,6 +863,7 @@ impl Reaction for ResponseReaction {
 
 /// Describes what to with the given \<something\> (frame),
 /// how to transform it and after what delay.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub struct Action<TFrom, TTo> {
     pub delay: Option<Duration>,
@@ -797,6 +873,7 @@ pub struct Action<TFrom, TTo> {
 /// A rule describing what actions should the proxy perform
 /// with the received request frame and on what conditions.
 impl<TFrom, TTo> std::fmt::Debug for Action<TFrom, TTo> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Action")
             .field("delay", &self.delay)
@@ -813,11 +890,13 @@ impl<TFrom, TTo> std::fmt::Debug for Action<TFrom, TTo> {
 
 /// A rule describing what actions should the proxy perform
 /// with the received request frame and on what conditions.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug)]
 pub struct RequestRule(pub Condition, pub RequestReaction);
 
 /// A rule describing what actions should the proxy perform
 /// with the received response frame and on what conditions.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug)]
 pub struct ResponseRule(pub Condition, pub ResponseReaction);
 

@@ -24,6 +24,7 @@ pub use proxy::{
 pub use proxy::get_exclusive_local_address;
 
 /// Spawns a tokio task. The proxy calls this function, not `tokio::spawn`.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: Future + Send + 'static,

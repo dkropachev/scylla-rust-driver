@@ -25,6 +25,7 @@ pub(crate) struct RunOptions {
 
 impl RunOptions {
     /// The default run options. With empty environment and `allow_failure` set to false.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         RunOptions {
             env: HashMap::new(),
@@ -33,12 +34,14 @@ impl RunOptions {
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn with_env(mut self, env: HashMap<String, String>) -> Self {
         self.env = env;
         self
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn allow_failure(mut self, allow: bool) -> Self {
         self.allow_failure = allow;
         self
@@ -46,12 +49,14 @@ impl RunOptions {
 }
 
 impl LoggedCmd {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         LoggedCmd {
             run_id: AtomicI32::new(1),
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_child_result(
         status: io::Result<ExitStatus>,
         allow_failure: bool,
@@ -91,6 +96,7 @@ impl LoggedCmd {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn run_command_sync<A, B, C>(
         &self,
         command: C,
@@ -159,6 +165,7 @@ impl LoggedCmd {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run_command<A, B, C>(
         &self,
         command: C,
@@ -223,6 +230,7 @@ impl LoggedCmd {
 
     /// Reads provided stream, prints each line using `tracing::debug!()`, and optionally
     /// saves the output to the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn stream_reader<T>(stream: T, prefix: String, buffer: Option<&mut Vec<u8>>)
     where
         T: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -246,6 +254,7 @@ impl LoggedCmd {
 
     /// Reads provided stream, prints each line using `tracing::debug!()`, and optionally
     /// saves the output to the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn stream_reader_sync<T>(stream: T, prefix: String, mut buffer: Option<&mut Vec<u8>>)
     where
         T: std::io::Read,

@@ -27,6 +27,7 @@ unstable-client-routes = [
 ]
 
 [dependencies]
+cpp-contracts-macros = { path = "../contracts/vendor/cpp-contracts-macros" }
 tokio = { version = "1.40", features = [
     "process",
     "fs",

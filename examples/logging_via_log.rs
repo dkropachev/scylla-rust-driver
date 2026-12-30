@@ -10,6 +10,7 @@ use tracing::info;
 // This can be done using shell command presented below
 // RUST_LOG=info cargo run --example logging_via_log
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     // Driver uses `tracing` for logging purposes, but it's possible to use `log`
     // ecosystem to view the messages. This requires adding `tracing` crate to

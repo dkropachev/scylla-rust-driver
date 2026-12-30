@@ -1,5 +1,7 @@
 #![allow(missing_docs)]
 
+cpp_contracts_macros::contract_macros!(exits(unwind));
+
 use criterion::{Criterion, criterion_group, criterion_main};
 
 use bytes::BytesMut;
@@ -9,6 +11,7 @@ use scylla_cql::frame::response::result::{ColumnType, NativeType};
 use scylla_cql::frame::types;
 use scylla_cql::serialize::row::SerializedValues;
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn types_benchmark(c: &mut Criterion) {
     let mut buf = BytesMut::with_capacity(64);
     c.bench_function("short", |b| {
@@ -41,6 +44,7 @@ fn types_benchmark(c: &mut Criterion) {
     });
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn calculate_token_bench(c: &mut Criterion) {
     let mut serialized_simple_pk = SerializedValues::new();
     serialized_simple_pk

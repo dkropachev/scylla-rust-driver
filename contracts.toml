@@ -4,7 +4,23 @@ schema_version = 1
 name = "scylla-rust-driver"
 language = "rust"
 upstream_readonly = "scylladb/scylla-rust-driver"
-source_roots = ["scylla/src", "scylla-cql/src", "scylla-cql-core/src", "scylla-macros/src"]
+source_roots = [
+    "scylla/src",
+    "scylla/benches",
+    "scylla-cql/src",
+    "scylla-cql/benches",
+    "scylla-cql-core/src",
+    "scylla-macros/src",
+    "scylla-proxy/src",
+    "scylla-proxy/examples",
+    "scylla-ccm-bridge/src",
+    "benchmarks/src",
+    "benchmarks/benches",
+    "examples",
+    "utils/analyze-errors-size/src",
+    "utils/find-stale-test-keyspaces/src",
+    "utils/generate-book-tests/src",
+]
 exclude_prefixes = ["build", "target"]
 
 [toolchain]
@@ -34,7 +50,20 @@ features = []
 cfgs = ["scylla_unstable"]
 
 [features]
-packages = ["scylla", "scylla-cql", "scylla-cql-core", "scylla-macros"]
+packages = [
+    "scylla",
+    "scylla-cql",
+    "scylla-cql-core",
+    "scylla-macros",
+    "scylla-proxy",
+    "scylla-ccm-bridge",
+    "benchmarks",
+    "examples",
+    "analyze-errors-size",
+    "find-stale-test-keyspaces",
+    "generate-book-tests",
+]
+target_kinds = ["lib", "proc-macro", "bin", "example", "bench"]
 exclude = []
 strategy = "interference-components"
 max_component_size = 8

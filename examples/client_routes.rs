@@ -15,6 +15,7 @@ use scylla::client::session_builder::ClientRoutesSessionBuilder;
 use uuid::Uuid;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
 
