@@ -116,7 +116,7 @@ impl Condition {
                     && ctx
                         .frame_body
                         .windows(width.get())
-                        .any(|window| window.eq_ignore_ascii_case(pattern))
+                        .any(|window| window.iter().zip(pattern.iter()).all(|(a, b)| a.eq_ignore_ascii_case(b)))
             }
             Condition::RandomWithProbability(probability) => {
                 (0.0..=1.0).contains(probability) && rand::rng().random_bool(*probability)
