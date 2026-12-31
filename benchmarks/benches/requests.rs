@@ -134,13 +134,10 @@ fn tablet_learning(state: State) -> State {
     state
 }
 
-library_benchmark_group!(
-    name = requests;
-    benchmarks = insert, unpaged_select, paged_select, batch, tablet_learning
-);
-
-main!(
-    config = LibraryBenchmarkConfig::default()
+support::benchmark_main!(
+    requests,
+    [insert, unpaged_select, paged_select, batch, tablet_learning],
+    LibraryBenchmarkConfig::default()
         // Measure allocations and peak memory with DHAT in addition to the
         // default Callgrind instruction counting.
         .tool(Dhat::default())
@@ -160,6 +157,5 @@ main!(
         .valgrind_args(["--trace-children=no", "--num-callers=500"])
         // The environment is cleared for library benchmarks; the setup
         // functions need these to find the cluster.
-        .pass_through_envs(["SCYLLA_URI", "SCYLLA_URI2", "SCYLLA_URI3"]);
-    library_benchmark_groups = requests
+        .pass_through_envs(["SCYLLA_URI", "SCYLLA_URI2", "SCYLLA_URI3"])
 );

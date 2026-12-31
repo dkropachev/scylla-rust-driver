@@ -93,18 +93,19 @@ fn cql_value_to_udt(state: State<CqlValue>) -> State<CqlValue> {
     state
 }
 
-library_benchmark_group!(
-    name = serialization;
-    benchmarks = vec_to_list, btree_map_to_map, vec_to_float_vector, vec_to_text_vector,
+support::benchmark_main!(
+    serialization,
+    [
+        vec_to_list,
+        btree_map_to_map,
+        vec_to_float_vector,
+        vec_to_text_vector,
         cql_value_to_udt
-);
-
-main!(
-    config = LibraryBenchmarkConfig::default()
+    ],
+    LibraryBenchmarkConfig::default()
         // Measure allocations and peak memory with DHAT in addition to the
         // default Callgrind instruction counting.
         .tool(Dhat::default())
         // See `benches/requests.rs` for why these two arguments are set.
-        .valgrind_args(["--trace-children=no", "--num-callers=500"]);
-    library_benchmark_groups = serialization
+        .valgrind_args(["--trace-children=no", "--num-callers=500"])
 );
