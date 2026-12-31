@@ -6,6 +6,7 @@ pub(crate) mod safe_format;
 pub(crate) mod background_tasks;
 
 /// Stores `value` in `slot`, reusing the slot's allocation if it has one.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn set_boxed<T>(slot: &mut Option<Box<T>>, value: T) {
     match slot {
         Some(boxed) => **boxed = value,

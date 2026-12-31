@@ -13,6 +13,7 @@ pub(crate) struct Ccm {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn new(config_dir: impl AsRef<Path>, cmd: Arc<LoggedCmd>) -> Self {
         Self {
             config_dir: config_dir
@@ -24,6 +25,7 @@ impl Ccm {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_node(&self, node_name: String) -> NodeCcm {
         NodeCcm::new(self.config_dir.clone(), Arc::clone(&self.cmd), node_name)
     }
@@ -40,6 +42,7 @@ pub(crate) struct ClusterCreate<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(result.db_type == db_type && result.name == name && result.version == version))]
     pub(crate) fn cluster_create(
         &mut self,
         name: String,
@@ -56,6 +59,7 @@ impl Ccm {
 }
 
 impl ClusterCreate<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let mut args: Vec<&str> = vec![
             "create",
@@ -84,6 +88,7 @@ pub(crate) struct ClusterUpdateconf<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn cluster_updateconf(&mut self) -> ClusterUpdateconf<'_> {
         let cfg_dir = self.config_dir.as_str().to_string();
         ClusterUpdateconf {
@@ -98,6 +103,7 @@ impl Ccm {
 }
 
 impl ClusterUpdateconf<'_> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn config<K, V>(mut self, key_values: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: AsRef<str>,
@@ -108,6 +114,7 @@ impl ClusterUpdateconf<'_> {
         }
         self
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         self.ccm
             .cmd
@@ -127,6 +134,7 @@ pub(crate) struct ClusterStart<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn cluster_start(&mut self) -> ClusterStart<'_> {
         ClusterStart {
             ccm: self,
@@ -138,15 +146,18 @@ impl Ccm {
 }
 
 impl ClusterStart<'_> {
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStartOptions>) -> Self {
         self.wait_opts = options;
         self
     }
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_smp(mut self, smp: u16) -> Self {
         self.scylla_smp = Some(smp);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_mem_megabytes(mut self, mem_megabytes: u32) -> Self {
         self.scylla_mem_megabytes = Some(mem_megabytes);
         self
@@ -154,6 +165,7 @@ impl ClusterStart<'_> {
 
     /// ccm takes ScyllaDB's `--smp` and `--memory` from `--jvm_arg`, but ignores them in
     /// `SCYLLA_EXT_OPTS`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn scylla_args(&self) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(smp) = self.scylla_smp {
@@ -165,6 +177,7 @@ impl ClusterStart<'_> {
         args
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let scylla_args = self.scylla_args();
         let mut args = vec!["start", "--config-dir", self.ccm.config_dir.as_str()];
@@ -200,12 +213,14 @@ pub(crate) struct ClusterRemove<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn cluster_remove(&mut self) -> ClusterRemove<'_> {
         ClusterRemove { ccm: self }
     }
 }
 
 impl ClusterRemove<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let args = &["remove", "--config-dir", self.ccm.config_dir.as_str()];
 
@@ -215,6 +230,7 @@ impl ClusterRemove<'_> {
             .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn run_sync(self) -> Result<ExitStatus, anyhow::Error> {
         let args = &["remove", "--config-dir", self.ccm.config_dir.as_str()];
 
@@ -232,12 +248,14 @@ pub(crate) struct ClusterStop<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn cluster_stop(&mut self) -> ClusterStop<'_> {
         ClusterStop { ccm: self }
     }
 }
 
 impl ClusterStop<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let args = &["stop", "--config-dir", self.ccm.config_dir.as_str()];
 
@@ -262,6 +280,7 @@ pub(crate) struct ClusterAddNode<'ccm> {
 }
 
 impl Ccm {
+    #[cpp_contracts_macros::contract(ensures(result.address == address && result.db_type == db_type && result.dc == dc && result.name == name && result.rack == rack))]
     pub(crate) fn cluster_add_node(
         &mut self,
         db_type: DBType,
@@ -284,11 +303,13 @@ impl Ccm {
 
 impl ClusterAddNode<'_> {
     /// Makes the node a seed node.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn seed(mut self) -> Self {
         self.seed = true;
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let mut args = vec![
             "add",

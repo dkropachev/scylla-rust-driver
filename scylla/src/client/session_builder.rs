@@ -37,6 +37,7 @@ pub trait SessionBuilderKind: sealed::Sealed + Clone {}
 
 /// Default session builder kind, used to create regular sessions.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum DefaultMode {}
 impl sealed::Sealed for DefaultMode {}
 impl SessionBuilderKind for DefaultMode {}
@@ -46,6 +47,7 @@ pub type SessionBuilder = GenericSessionBuilder<DefaultMode>;
 
 /// Session builder kind used to create sessions connected to clusters with custom routing based on `system.client_routes`.
 #[cfg(feature = "unstable-client-routes")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub enum ClientRoutesMode {}
 #[cfg(feature = "unstable-client-routes")]
@@ -77,6 +79,7 @@ pub type ClientRoutesSessionBuilder = GenericSessionBuilder<ClientRoutesMode>;
 /// # }
 /// ```
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct GenericSessionBuilder<Kind: SessionBuilderKind> {
     /// Configuration for the session being built.
     pub config: SessionConfig,
@@ -94,6 +97,7 @@ impl GenericSessionBuilder<DefaultMode> {
     /// # Default configuration
     /// * Compression: None
     ///
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         SessionBuilder {
             config: SessionConfig::new(),
@@ -146,6 +150,7 @@ impl GenericSessionBuilder<ClientRoutesMode> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(config: super::client_routes::ClientRoutesConfig) -> Self {
         ClientRoutesSessionBuilder {
             config: SessionConfig {
@@ -189,6 +194,7 @@ impl<K: SessionBuilderKindSupportsKnownNodes> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn known_node(mut self, hostname: impl AsRef<str>) -> Self {
         self.config.add_known_node(hostname);
         self
@@ -208,6 +214,7 @@ impl<K: SessionBuilderKindSupportsKnownNodes> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn known_node_addr(mut self, node_addr: SocketAddr) -> Self {
         self.config.add_known_node_addr(node_addr);
         self
@@ -226,6 +233,7 @@ impl<K: SessionBuilderKindSupportsKnownNodes> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn known_nodes(mut self, hostnames: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         self.config.add_known_nodes(hostnames);
         self
@@ -248,6 +256,7 @@ impl<K: SessionBuilderKindSupportsKnownNodes> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn known_nodes_addr(
         mut self,
         node_addrs: impl IntoIterator<Item = impl Borrow<SocketAddr>>,
@@ -319,6 +328,7 @@ impl<K: SessionBuilderKindSupportsAddressTranslation> GenericSessionBuilder<K> {
     /// #    Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn address_translator(mut self, translator: Arc<dyn AddressTranslator>) -> Self {
         self.config.address_translator = Some(translator);
         self
@@ -384,8 +394,9 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 ```
 "#
     )]
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn tls_context(mut self, tls_context: Option<impl Into<TlsContext>>) -> Self {
-        self.config.tls_context = tls_context.map(|t| t.into());
+        self.config.tls_context = tls_context.map(Into::into);
         self
     }
 }
@@ -410,6 +421,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn user(mut self, username: impl Into<String>, passwd: impl Into<String>) -> Self {
         self.config.authenticator = Some(Arc::new(PlainTextAuthenticator::new(
             username.into(),
@@ -463,6 +475,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn authenticator_provider(
         mut self,
         authenticator_provider: Arc<dyn AuthenticatorProvider>,
@@ -491,6 +504,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn local_ip_address(mut self, local_ip_address: Option<impl Into<IpAddr>>) -> Self {
         self.config.local_ip_address = local_ip_address.map(Into::into);
         self
@@ -520,6 +534,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn shard_aware_local_port_range(mut self, port_range: ShardAwarePortRange) -> Self {
         self.config.shard_aware_local_port_range = port_range;
         self
@@ -543,6 +558,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn compression(mut self, compression: Option<Compression>) -> Self {
         self.config.compression = compression;
         self
@@ -554,6 +570,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// by load balancing policies that do not override this preference.
     /// The control connection, which fetches cluster metadata, is kept on one
     /// of them too, whenever one is reachable.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_datacenter(mut self, datacenter_name: String) -> Self {
         self.config.node_location_preference = NodeLocationPreference::Datacenter(datacenter_name);
         self
@@ -567,6 +584,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// The control connection, which fetches cluster metadata, follows it too: it
     /// is kept on a node in the given rack whenever one is reachable, or else on a
     /// node in the given datacenter whenever one is reachable.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_datacenter_and_rack(
         mut self,
         datacenter_name: String,
@@ -578,6 +596,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     }
 
     /// Clears any node location preference, treating all nodes equally.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_no_datacenter(mut self) -> Self {
         self.config.node_location_preference = NodeLocationPreference::Any;
         self
@@ -600,6 +619,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn schema_agreement_interval(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_interval = timeout;
         self
@@ -627,6 +647,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn default_execution_profile_handle(
         mut self,
         profile_handle: ExecutionProfileHandle,
@@ -651,6 +672,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_nodelay(mut self, nodelay: bool) -> Self {
         self.config.tcp_nodelay = nodelay;
         self
@@ -675,6 +697,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tcp_keepalive_interval(mut self, interval: Duration) -> Self {
         if interval <= Duration::from_secs(1) {
             warn!(
@@ -703,6 +726,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_recv_buffer_size(mut self, size: usize) -> Self {
         self.config.tcp_recv_buffer_size = Some(size);
         self
@@ -724,6 +748,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_send_buffer_size(mut self, size: usize) -> Self {
         self.config.tcp_send_buffer_size = Some(size);
         self
@@ -745,6 +770,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_reuse_address(mut self, reuse: bool) -> Self {
         self.config.tcp_reuse_address = Some(reuse);
         self
@@ -779,6 +805,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
         as it leads to blocking the thread when the socket is closed.
         See https://docs.rs/tokio/latest/tokio/net/struct.TcpSocket.html#method.set_linger for more information."
     )]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_linger(mut self, duration: Duration) -> Self {
         self.config.tcp_linger = Some(duration);
         self
@@ -806,6 +833,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tcp_zero_linger(mut self) -> Self {
         self.config.tcp_linger = Some(Duration::ZERO);
         self
@@ -831,6 +859,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn use_keyspace(mut self, keyspace_name: impl Into<String>, case_sensitive: bool) -> Self {
         self.config.used_keyspace = Some(keyspace_name.into());
         self.config.keyspace_case_sensitive = case_sensitive;
@@ -853,6 +882,17 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(BuiltOrFailed)
+        )
+    )]
     pub async fn build(&self) -> Result<Session, NewSessionError> {
         Session::connect(self.config.clone()).await
     }
@@ -875,6 +915,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn connection_timeout(mut self, duration: Duration) -> Self {
         self.config.connect_timeout = duration;
         self
@@ -901,6 +942,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn pool_size(mut self, size: PoolSize) -> Self {
         self.config.connection_pool_size = size;
         self
@@ -946,6 +988,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn disallow_shard_aware_port(mut self, disallow: bool) -> Self {
         self.config.disallow_shard_aware_port = disallow;
         self
@@ -968,6 +1011,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn timestamp_generator(mut self, timestamp_generator: Arc<dyn TimestampGenerator>) -> Self {
         self.config.timestamp_generator = Some(timestamp_generator);
         self
@@ -989,6 +1033,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn keyspaces_to_fetch(
         mut self,
         keyspaces: impl IntoIterator<Item = impl Into<String>>,
@@ -1022,6 +1067,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn fetch_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_schema_metadata = fetch;
         self
@@ -1058,6 +1104,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn fetch_full_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_full_schema_metadata = fetch;
         self
@@ -1091,6 +1138,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn metadata_request_serverside_timeout(mut self, timeout: Duration) -> Self {
         self.config.metadata_request_serverside_timeout = Some(timeout);
         self
@@ -1123,6 +1171,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn metadata_request_clientside_timeout(mut self, timeout: Duration) -> Self {
         self.config.metadata_request_clientside_timeout = Some(timeout);
         self
@@ -1153,6 +1202,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn keepalive_interval(mut self, interval: Duration) -> Self {
         if interval <= Duration::from_secs(1) {
             warn!(
@@ -1184,6 +1234,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn keepalive_timeout(mut self, timeout: Duration) -> Self {
         if timeout <= Duration::from_secs(1) {
             warn!(
@@ -1212,6 +1263,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn schema_agreement_timeout(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_timeout = timeout;
         self
@@ -1233,6 +1285,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn auto_await_schema_agreement(mut self, enabled: bool) -> Self {
         self.config.schema_agreement_automatic_waiting = enabled;
         self
@@ -1256,6 +1309,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn hostname_resolution_timeout(mut self, duration: Option<Duration>) -> Self {
         self.config.hostname_resolution_timeout = duration;
         self
@@ -1290,6 +1344,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn host_filter(mut self, filter: Arc<dyn HostFilter>) -> Self {
         self.config.host_filter = Some(filter);
         self
@@ -1311,6 +1366,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn refresh_metadata_on_auto_schema_agreement(mut self, refresh_metadata: bool) -> Self {
         self.config.refresh_metadata_on_auto_schema_agreement = refresh_metadata;
         self
@@ -1341,6 +1397,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_attempts(mut self, attempts: NonZeroU32) -> Self {
         self.config.tracing_info_fetch_attempts = attempts;
         self
@@ -1371,6 +1428,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_interval(mut self, interval: Duration) -> Self {
         self.config.tracing_info_fetch_interval = interval;
         self
@@ -1394,6 +1452,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn tracing_info_fetch_consistency(mut self, consistency: Consistency) -> Self {
         self.config.tracing_info_fetch_consistency = consistency;
         self
@@ -1426,6 +1485,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn write_coalescing(mut self, enable: bool) -> Self {
         self.config.enable_write_coalescing = enable;
         self
@@ -1451,6 +1511,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn write_coalescing_delay(mut self, delay: WriteCoalescingDelay) -> Self {
         self.config.write_coalescing_delay = delay;
         self
@@ -1481,6 +1542,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn cluster_metadata_refresh_interval(mut self, interval: Duration) -> Self {
         self.config.cluster_metadata_refresh_interval = interval;
         self
@@ -1511,6 +1573,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn periodic_metadata_fetch_mode(mut self, mode: PeriodicFetchMode) -> Self {
         self.config.periodic_metadata_fetch_mode = mode;
         self
@@ -1544,6 +1607,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn custom_identity(mut self, identity: SelfIdentity<'static>) -> Self {
         self.config.identity = identity;
         self
@@ -1577,6 +1641,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn driver_config_reporting(mut self, report: bool) -> Self {
         self.config.driver_config_reporting = report;
         self
@@ -1585,6 +1650,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
 
 /// Creates a [`SessionBuilder`] with default configuration, same as [`SessionBuilder::new`]
 impl Default for SessionBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         SessionBuilder::new()
     }

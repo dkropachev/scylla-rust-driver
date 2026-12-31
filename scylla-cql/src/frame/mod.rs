@@ -67,6 +67,7 @@ impl SerializedRequest {
     /// - `req`: The request object to serialize. Must implement `SerializableRequest`.
     /// - `compression`: An optional compression algorithm to use for the request body.
     /// - `tracing`: A boolean indicating whether to request tracing information in the response.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn make<R: SerializableRequest>(
         req: &R,
         compression: Option<Compression>,
@@ -110,18 +111,21 @@ impl SerializedRequest {
     /// Sets the stream number for this request frame.
     /// Intended to be called before sending the request,
     /// once a stream ID has been assigned.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn set_stream(&mut self, stream: i16) {
         self.data[2..4].copy_from_slice(&stream.to_be_bytes());
     }
 
     /// Returns the serialized frame data, including the header and body.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_data(&self) -> &[u8] {
-        &self.data[..]
+        self.data.as_slice()
     }
 }
 
 /// Parts of the frame header which are not determined by the request/response type.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct FrameParams {
     /// The version of the frame protocol. Currently, only version 4 is supported.
     /// The most significant bit (0x80) is treated specially:
@@ -137,6 +141,9 @@ pub struct FrameParams {
 }
 
 impl Default for FrameParams {
+    #[cpp_contracts_macros::contract(
+        ensures(result.version == 4u8 && result.flags == 0u8 && result.stream == 0i16)
+    )]
     fn default() -> Self {
         Self {
             version: 0x04,
@@ -148,6 +155,17 @@ impl Default for FrameParams {
 
 /// Reads a response frame from the provided reader (usually, a socket).
 /// Then parses and validates the frame header and extracts the body.
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 pub async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<(FrameParams, ResponseOpcode, Bytes), FrameHeaderParseError> {
@@ -203,6 +221,17 @@ pub async fn read_response_frame(
 static VOID_RESULT_BODY: [u8; 4] = 0x0001_i32.to_be_bytes();
 
 /// Fills `body` from `reader`. `length` is the length of the whole body.
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 async fn read_response_body(
     reader: &mut (impl AsyncRead + Unpin),
     mut body: impl BufMut,
@@ -247,6 +276,7 @@ pub struct ResponseBodyWithExtensions {
 
 /// Decompresses the response body if compression is enabled,
 /// and parses any extensions like trace ID, warnings, and custom payload.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn parse_response_body_extensions(
     flags: u8,
     compression: Option<Compression>,
@@ -293,6 +323,7 @@ pub fn parse_response_body_extensions(
 
 /// Compresses the request body using the specified compression algorithm,
 /// appending the compressed data to the provided output buffer.
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub fn compress_append(
     uncomp_body: &[u8],
     compression: Compression,
@@ -321,6 +352,7 @@ pub fn compress_append(
 
 /// Deompresses the response body using the specified compression algorithm
 /// and returns the decompressed data as an owned buffer.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn decompress(
     comp_body: &[u8],
     compression: Compression,

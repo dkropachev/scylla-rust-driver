@@ -34,6 +34,7 @@ enum ResultKind {
 }
 
 // Parts of the frame header which are not determined by the request/response type.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct FrameParams {
     pub version: u8,
@@ -42,12 +43,14 @@ pub struct FrameParams {
 }
 
 impl FrameParams {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn for_request(&self) -> FrameParams {
         Self {
             version: self.version & 0x7F,
             ..*self
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn for_response(&self) -> FrameParams {
         Self {
             version: 0x80 | (self.version & 0x7F),
@@ -60,23 +63,27 @@ impl FrameParams {
     /// Note that frames handed out by the proxy always expose a *decompressed*
     /// body, so this flag (together with [`RequestFrame::wire_body_len`]) is the
     /// only way to tell that compression was in play.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn is_compressed(&self) -> bool {
         self.flags & flag::COMPRESSION != 0
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum FrameType {
     Request,
     Response,
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FrameOpcode {
     Request(RequestOpcode),
     Response(ResponseOpcode),
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Eq)]
 pub struct RequestFrame {
     pub params: FrameParams,
@@ -95,6 +102,7 @@ pub struct RequestFrame {
 /// Excludes [`RequestFrame::wire_body_len`], which is an observation about how the frame
 /// was transferred rather than a part of its logical content.
 impl PartialEq for RequestFrame {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.params == other.params && self.opcode == other.opcode && self.body == other.body
     }
@@ -103,6 +111,7 @@ impl PartialEq for RequestFrame {
 impl RequestFrame {
     /// Creates a frame whose body did not undergo compression, so that its
     /// [`Self::wire_body_len`] is simply the body length.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(params: FrameParams, opcode: RequestOpcode, body: Bytes) -> Self {
         Self {
             params,
@@ -112,6 +121,7 @@ impl RequestFrame {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn write(
         &self,
         writer: &mut (impl AsyncWrite + Unpin),
@@ -127,6 +137,7 @@ impl RequestFrame {
         .await
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn deserialize(
         &self,
         features: &ProtocolFeatures,
@@ -134,6 +145,7 @@ impl RequestFrame {
         Request::deserialize(&mut &self.body[..], self.opcode, features)
     }
 }
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Eq)]
 pub struct ResponseFrame {
     pub params: FrameParams,
@@ -150,6 +162,7 @@ pub struct ResponseFrame {
 /// Excludes [`ResponseFrame::wire_body_len`], which is an observation about how the frame
 /// was transferred rather than a part of its logical content.
 impl PartialEq for ResponseFrame {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.params == other.params && self.opcode == other.opcode && self.body == other.body
     }
@@ -158,6 +171,7 @@ impl PartialEq for ResponseFrame {
 impl ResponseFrame {
     /// Creates a frame whose body did not undergo compression, so that its
     /// [`Self::wire_body_len`] is simply the body length.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(params: FrameParams, opcode: ResponseOpcode, body: Bytes) -> Self {
         Self {
             params,
@@ -169,6 +183,7 @@ impl ResponseFrame {
 
     /// Creates a response frame that signifies the given DbError type.
     /// Useful for testing server-side error handling in drivers.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn forged_error(
         request_params: FrameParams,
         error: DbError,
@@ -194,6 +209,7 @@ impl ResponseFrame {
     }
 
     /// Creates a Supported response frame with given supported options.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_supported(
         request_params: FrameParams,
         options: &HashMap<String, Vec<String>>,
@@ -210,6 +226,7 @@ impl ResponseFrame {
 
     /// Creates a `RESULT::Void` response frame, as sent by a server after a request
     /// that returns nothing, for example a write or a batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_void(request_params: FrameParams) -> Self {
         // A Void result has no body after its kind.
         let write_nothing = |_: &mut BytesMut| Ok::<_, Infallible>(());
@@ -225,6 +242,7 @@ impl ResponseFrame {
     ///
     /// If `paging_state` is `Some`, the response announces more pages,
     /// and the driver will request the next one with this paging state.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn forged_rows<R: SerializeRow>(
         request_params: FrameParams,
         col_specs: &[ColumnSpec<'_>],
@@ -258,6 +276,7 @@ impl ResponseFrame {
     /// `bind_col_specs` describe the bind markers of the statement, and `result_col_specs`
     /// the columns of rows returned by executing it. No bind marker is reported to be
     /// a partition key column.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_prepared(
         request_params: FrameParams,
         id: &[u8],
@@ -291,6 +310,7 @@ impl ResponseFrame {
     }
 
     /// Creates a `RESULT::SchemaChange` response frame, as sent by a server after a DDL statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_schema_change(
         request_params: FrameParams,
         event: &SchemaChangeEvent,
@@ -302,6 +322,7 @@ impl ResponseFrame {
 
     /// Creates a `RESULT` response frame of the given `kind`.
     /// `write_kind_body` writes the part of the body that follows the kind.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forged_result<E>(
         request_params: FrameParams,
         kind: ResultKind,
@@ -318,6 +339,7 @@ impl ResponseFrame {
         ))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_ready(request_params: FrameParams) -> Self {
         ResponseFrame::new(
             request_params.for_response(),
@@ -326,6 +348,7 @@ impl ResponseFrame {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn write(
         &self,
         writer: &mut (impl AsyncWrite + Unpin),
@@ -342,6 +365,7 @@ impl ResponseFrame {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_error_specific_fields(
     buf: &mut BytesMut,
     error: DbError,
@@ -425,6 +449,7 @@ fn serialize_error_specific_fields(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn write_frame(
     params: FrameParams,
     opcode: FrameOpcode,
@@ -469,6 +494,7 @@ pub(crate) async fn write_frame(
 /// Returns the body already decompressed, accompanied by the number of body bytes
 /// that were actually read from the socket (i.e. the compressed length, if the frame
 /// was compressed).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_frame(
     reader: &mut (impl AsyncRead + Unpin),
     frame_type: FrameType,
@@ -539,6 +565,7 @@ pub(crate) async fn read_frame(
     Ok((frame_params, opcode, body, length))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_request_frame(
     reader: &mut (impl AsyncRead + Unpin),
     compression: &CompressionReader,
@@ -556,6 +583,7 @@ pub(crate) async fn read_request_frame(
         })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
     compression: &CompressionReader,

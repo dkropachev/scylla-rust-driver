@@ -12,6 +12,7 @@ use thiserror::Error;
 /// An error type for parsing an enum value from a primitive.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[error("No discriminant in enum `{enum_name}` matches the value `{primitive:?}`")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TryFromPrimitiveError<T: Copy + std::fmt::Debug> {
     enum_name: &'static str,
     primitive: T,
@@ -19,6 +20,7 @@ pub struct TryFromPrimitiveError<T: Copy + std::fmt::Debug> {
 
 impl<T: Copy + std::fmt::Debug> TryFromPrimitiveError<T> {
     /// Creates a new `TryFromPrimitiveError` with the given enum name and primitive value.
+    #[cpp_contracts_macros::contract(ensures(result.enum_name == enum_name && result.primitive == primitive))]
     pub fn new(enum_name: &'static str, primitive: T) -> Self {
         Self {
             enum_name,
@@ -32,6 +34,7 @@ impl<T: Copy + std::fmt::Debug> TryFromPrimitiveError<T> {
 // Check triggers because all variants end with "Authenticator".
 // TODO(2.0): Remove the "Authenticator" postfix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Authenticator {
     AllowAllAuthenticator,
     PasswordAuthenticator,
@@ -42,6 +45,7 @@ pub enum Authenticator {
 
 /// The wire protocol compression algorithm.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Compression {
     /// LZ4 compression algorithm.
     Lz4,
@@ -51,6 +55,7 @@ pub enum Compression {
 
 impl Compression {
     /// Returns the string representation of the compression algorithm.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_str(&self) -> &'static str {
         match self {
             Compression::Lz4 => "lz4",
@@ -62,6 +67,7 @@ impl Compression {
 /// Unknown compression.
 #[derive(Error, Debug, Clone)]
 #[error("Unknown compression: {name}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CompressionFromStrError {
     name: String,
 }
@@ -69,6 +75,7 @@ pub struct CompressionFromStrError {
 impl FromStr for Compression {
     type Err = CompressionFromStrError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "lz4" => Ok(Self::Lz4),
@@ -81,6 +88,7 @@ impl FromStr for Compression {
 }
 
 impl Display for Compression {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }

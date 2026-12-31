@@ -42,6 +42,7 @@ const DEFAULT_CLIENTSIDE_TIMEOUT: Duration = Duration::from_secs(30);
 /// By default it is server-side timeout + CLIENTSIDE_TIMEOUT_MARGIN.
 /// If no server-side timeout is set, then a default of 30s is used for client-side timeout.
 #[derive(Clone, Copy, Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct MetadataRequestTimeouts {
     pub(crate) serverside_override: Option<Duration>,
     pub(crate) clientside_override: Option<Duration>,
@@ -49,12 +50,14 @@ pub(crate) struct MetadataRequestTimeouts {
 
 impl MetadataRequestTimeouts {
     /// The server-side timeout override actually in effect.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn serverside(&self, target_is_scylladb: bool) -> Option<Duration> {
         self.serverside_override.filter(|_| target_is_scylladb)
     }
 
     /// The client-side timeout actually in effect, derived from the configured
     /// server-side timeout unless explicitly overridden.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn clientside(&self) -> Duration {
         self.clientside_override.unwrap_or_else(|| {
             self.serverside_override.map_or(
@@ -81,6 +84,7 @@ pub(crate) enum ControlConnectionEvent {
 /// Not to be confused with [`ConnectionConfig`](crate::network::ConnectionConfig),
 /// which configures how the underlying network connection is opened.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(super) struct ControlConnectionConfig {
     /// Keyspaces to restrict the schema metadata fetch to. Empty means no restriction.
     pub(super) keyspaces_to_fetch: Vec<String>,
@@ -114,6 +118,7 @@ pub(super) struct ControlConnectionEvents {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn new(
         conn: Arc<Connection>,
         endpoint: UntranslatedEndpoint,
@@ -136,26 +141,31 @@ impl ControlConnection {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn endpoint(&self) -> &UntranslatedEndpoint {
         &self.endpoint
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn get_connect_address(&self) -> SocketAddr {
         self.conn.get_connect_address()
     }
 
     /// Returns true iff the target node is a ScyllaDB node (and not a, e.g., Cassandra node).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn is_to_scylladb(&self) -> bool {
         self.conn.is_to_scylladb()
     }
 
     /// Returns true iff this control connection negotiated the `TABLETS_ROUTING_V2` extension.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn tablets_v2_supported(&self) -> bool {
         self.conn.tablets_v2_supported()
     }
 
     /// Appends the custom server-side timeout to the statement string, if such custom timeout
     /// is provided and we are connected to ScyllaDB (since custom timeouts is ScyllaDB-only feature).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn maybe_append_timeout_override(&self, statement: &mut Statement) {
         if let Some(timeout) = self
             .config
@@ -172,6 +182,17 @@ impl ControlConnection {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn get_or_prepare_statement(
         &self,
         statement_str: &str,
@@ -198,6 +219,17 @@ impl ControlConnection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn query_iter(
         &self,
         statement: &str,
@@ -227,6 +259,17 @@ impl ControlConnection {
 }
 
 impl ControlConnectionEvents {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn wait_for_event(&mut self) -> ControlConnectionEvent {
         tokio::select! {
             // Why only `Some`? `None` means that event channel was dropped.

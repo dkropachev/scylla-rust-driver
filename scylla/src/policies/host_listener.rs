@@ -18,6 +18,7 @@ use uuid::Uuid;
 /// Context provided to [HostListener] callbacks.
 #[non_exhaustive]
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct HostEventContext {
     pub(crate) host_id: Uuid,
     pub(crate) addr: SocketAddr,
@@ -25,11 +26,13 @@ pub struct HostEventContext {
 
 impl HostEventContext {
     /// ID of the host related to the event.
+    #[cpp_contracts_macros::contract(ensures(result == self.host_id))]
     pub fn host_id(&self) -> Uuid {
         self.host_id
     }
 
     /// Address of the host related to the event.
+    #[cpp_contracts_macros::contract(ensures(result == self.addr))]
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }
@@ -38,6 +41,7 @@ impl HostEventContext {
 /// Kind of host event being signalled by [HostListener].
 #[non_exhaustive]
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum HostEvent {
     /// Signalled when the driver learns that a new host is added to the cluster.
     ///

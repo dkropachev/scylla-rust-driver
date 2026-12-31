@@ -26,6 +26,9 @@ enum PlanState<'a> {
 /// `Plan` implements `Iterator<Item=(NodeRef<'a>, Shard)>` but LoadBalancingPolicy
 /// returns `Option<Shard>` instead of `Shard` both in `pick` and in `fallback`.
 /// `Plan` handles the `None` case by using random shard for a given node.
+/// On the first target's host, the plan skips later entries with the
+/// same shard or with an unknown shard, which could repeat the first
+/// target. Distinct explicit shards on that host remain eligible.
 /// There is currently no way to configure RNG used by `Plan`.
 /// If you don't want `Plan` to do randomize shards or you want to control the RNG,
 /// use custom LBP that will always return non-`None` shards.
@@ -78,6 +81,7 @@ pub struct Plan<'a> {
 impl<'a> Plan<'a> {
     /// Asks the given [LoadBalancingPolicy] to compute a load balancing plan for the given `RoutingInfo`.
     // TODO(2.0): Unpub this.
+    #[cpp_contracts_macros::contract(ensures(result.cluster == cluster && result.routing_info == routing_info))]
     pub fn new(
         policy: &'a dyn LoadBalancingPolicy,
         routing_info: &'a RoutingInfo<'a>,
@@ -91,6 +95,7 @@ impl<'a> Plan<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_random_shard_if_unknown(
         (node, shard): (NodeRef<'_>, Option<Shard>),
     ) -> (NodeRef<'_>, Shard) {
@@ -110,6 +115,7 @@ impl<'a> Plan<'a> {
 impl<'a> Iterator for Plan<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.state {
             PlanState::Created => {

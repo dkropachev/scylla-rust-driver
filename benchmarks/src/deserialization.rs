@@ -25,6 +25,7 @@ pub struct SerializedValue {
 
 impl SerializedValue {
     /// Serializes `value` into its wire form.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn new<V: SerializeValue>(value: TypedValue<V>) -> Self {
         // `new_without_size` because `deserialize` is given the cell contents,
         // without the length prefix that precedes them in a frame.
@@ -40,6 +41,7 @@ impl SerializedValue {
     }
 
     /// Deserializes the value into `T` `n` times.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn deserialize_n<T>(&self, n: usize)
     where
         T: for<'a> DeserializeValue<'a, 'a>,

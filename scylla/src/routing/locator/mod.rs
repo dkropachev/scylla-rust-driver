@@ -44,6 +44,7 @@ use tracing::debug;
 /// - token ring, which is the older mechanism used by ScyllaDB and Cassandra,
 /// - tablets, which is a newer mechanism used by ScyllaDB.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaLocator {
     /// The data based on which `ReplicaLocator` computes replica sets.
     ///
@@ -67,6 +68,7 @@ impl ReplicaLocator {
     /// Creates a new `ReplicaLocator` in which the specified replication strategies
     /// (`precompute_replica_sets_for`) will have its token ranges precomputed. This function can
     /// potentially be CPU-intensive (if a ring & replication factors in given strategies are big).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new<'a>(
         ring_iter: impl Iterator<Item = (Token, Arc<Node>)>,
         precompute_replica_sets_for: impl Iterator<Item = &'a Strategy>,
@@ -111,6 +113,7 @@ impl ReplicaLocator {
     /// If the requested table uses Tablets, then a separate code path is taken, which ignores
     /// replication strategies and only uses tablet information stored in ReplicaLocator.
     /// If we don't have info about the tablet that owns the given token, empty set will be returned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn replicas_for_token<'a>(
         &'a self,
         token: Token,
@@ -213,6 +216,7 @@ impl ReplicaLocator {
     ///
     /// `None` means the table does not use tablets, no tablet is cached for the token, or the
     /// cached tablet was learned via TABLETS_ROUTING_V1 (which carries no version).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablet_version_for_token(
         &self,
         table_spec: &TableSpec,
@@ -229,6 +233,7 @@ impl ReplicaLocator {
     ///
     /// `None` means the table does not use tablets, no tablet is cached for the token, or the
     /// cached tablet does not identify its leader. See [`Tablet::known_leader`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablet_leader_for_token(
         &self,
         table_spec: &TableSpec,
@@ -240,22 +245,26 @@ impl ReplicaLocator {
     }
 
     /// Gives access to the token ring, based on which all token ranges/replica sets are computed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ring(&self) -> &TokenRing<Arc<Node>> {
         self.replication_data.get_global_ring()
     }
 
     /// Gives a list of all nodes in the token ring.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unique_nodes_in_global_ring(&self) -> &[Arc<Node>] {
         self.replication_data.unique_nodes_in_global_ring()
     }
 
     /// Gives a list of all known datacenters.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn datacenter_names(&self) -> &[String] {
         &self.datacenters
     }
 
     /// Gives a list of all nodes in a specified datacenter ring (which is created by filtering the
     /// original ring to only contain nodes living in the specified datacenter).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unique_nodes_in_datacenter_ring<'a>(
         &'a self,
         datacenter_name: &str,
@@ -264,6 +273,7 @@ impl ReplicaLocator {
             .unique_nodes_in_datacenter_ring(datacenter_name)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_simple_strategy_replicas(
         &self,
         token: Token,
@@ -286,6 +296,7 @@ impl ReplicaLocator {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_network_strategy_replicas<'a>(
         &'a self,
         token: Token,
@@ -315,6 +326,7 @@ impl ReplicaLocator {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn with_computed_shard(node: NodeRef, token: Token) -> (NodeRef, Shard) {
     let shard = node
         .sharder()
@@ -324,6 +336,7 @@ fn with_computed_shard(node: NodeRef, token: Token) -> (NodeRef, Shard) {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReplicaSetInner<'a> {
     Plain(ReplicasArray<'a>),
 
@@ -359,6 +372,7 @@ enum ReplicaSetInner<'a> {
 /// This container can only be created by calling `ReplicaLocator::replicas_for_token`, and it
 /// can borrow precomputed replica lists living in the locator.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaSet<'a> {
     inner: ReplicaSetInner<'a>,
     token: Token,
@@ -366,6 +380,7 @@ pub struct ReplicaSet<'a> {
 
 impl<'a> ReplicaSet<'a> {
     /// Chooses a random replica that satisfies the given predicate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn choose_filtered<R>(
         self,
         rng: &mut R,
@@ -392,6 +407,7 @@ impl<'a> ReplicaSet<'a> {
     /// datacenters.
     ///
     /// In all other cases, the complexity is O(1)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn len(&self) -> usize {
         match &self.inner {
             ReplicaSetInner::Plain(replicas) => replicas.len(),
@@ -425,10 +441,12 @@ impl<'a> ReplicaSet<'a> {
     /// Returns `true` if the replica set contains no elements.
     ///
     /// Complexity same as of `ReplicaSet::len`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn choose<R>(&self, rng: &mut R) -> Option<(NodeRef<'a>, Shard)>
     where
         R: Rng + ?Sized,
@@ -500,6 +518,7 @@ impl<'a> IntoIterator for ReplicaSet<'a> {
     ///
     /// Iterating through `ReplicaSet` using this method is far more efficient than invoking the
     /// `get` method sequentially.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn into_iter(self) -> Self::IntoIter {
         let inner = match self.inner {
             ReplicaSetInner::Plain(replicas) => ReplicaSetIteratorInner::Plain { replicas, idx: 0 },
@@ -554,6 +573,7 @@ impl<'a> IntoIterator for ReplicaSet<'a> {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReplicaSetIteratorInner<'a> {
     /// Token ring with SimpleStrategy, any datacenter
     Plain {
@@ -591,6 +611,7 @@ enum ReplicaSetIteratorInner<'a> {
 
 /// Iterator that returns replicas from some replica set.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaSetIterator<'a> {
     inner: ReplicaSetIteratorInner<'a>,
     token: Token,
@@ -599,6 +620,7 @@ pub struct ReplicaSetIterator<'a> {
 impl<'a> Iterator for ReplicaSetIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
@@ -662,6 +684,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
@@ -703,6 +726,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
@@ -773,6 +797,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
 impl<'a> ReplicaSet<'a> {
     /// Converts the [`ReplicaSet`], which is an (unordered) set of replicas for a given token and strategy,
     /// into an ordered sequence of replicas.
+    #[cpp_contracts_macros::contract(ensures(result.replica_set == self))]
     pub fn into_replicas_ordered(self) -> ReplicasOrdered<'a> {
         ReplicasOrdered { replica_set: self }
     }
@@ -837,6 +862,7 @@ enum ReplicasOrderedNTSIteratorInner<'a> {
 impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn next(&mut self) -> Option<Self::Item> {
         match self.inner {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
@@ -920,6 +946,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
@@ -952,6 +979,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
 impl<'a> Iterator for ReplicasOrderedIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicasOrderedIteratorInner::AlreadyRingOrdered { replica_set_iter } => {
@@ -963,6 +991,7 @@ impl<'a> Iterator for ReplicasOrderedIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicasOrderedIteratorInner::AlreadyRingOrdered { replica_set_iter } => {
@@ -979,6 +1008,7 @@ impl<'a> IntoIterator for ReplicasOrdered<'a> {
     type Item = (NodeRef<'a>, Shard);
     type IntoIter = ReplicasOrderedIterator<'a>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn into_iter(self) -> Self::IntoIter {
         let Self { replica_set } = self;
         Self::IntoIter {

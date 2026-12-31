@@ -12,6 +12,7 @@ pub(crate) struct NodeCcm {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(result.cmd == cmd && result.config_dir == config_dir && result.node_name == node_name))]
     pub(crate) fn new(config_dir: String, cmd: Arc<LoggedCmd>, node_name: String) -> Self {
         Self {
             config_dir,
@@ -32,6 +33,7 @@ pub(crate) struct NodeStart<'ccm> {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn node_start(&mut self) -> NodeStart<'_> {
         NodeStart {
             ccm: self,
@@ -43,15 +45,18 @@ impl NodeCcm {
 }
 
 impl NodeStart<'_> {
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStartOptions>) -> Self {
         self.wait_opts = options;
         self
     }
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_smp(mut self, smp: u16) -> Self {
         self.scylla_smp = Some(smp);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_mem_megabytes(mut self, mem_megabytes: u32) -> Self {
         self.scylla_mem_megabytes = Some(mem_megabytes);
         self
@@ -59,6 +64,7 @@ impl NodeStart<'_> {
 
     /// ccm takes ScyllaDB's `--smp` and `--memory` from `--jvm_arg`, but ignores them in
     /// `SCYLLA_EXT_OPTS`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn scylla_args(&self) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(smp) = self.scylla_smp {
@@ -70,6 +76,7 @@ impl NodeStart<'_> {
         args
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let scylla_args = self.scylla_args();
         let mut args = vec![
@@ -111,6 +118,7 @@ pub(crate) struct NodeStop<'ccm> {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn node_stop(&mut self) -> NodeStop<'_> {
         NodeStop {
             ccm: self,
@@ -120,11 +128,13 @@ impl NodeCcm {
 }
 
 impl NodeStop<'_> {
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStopOptions>) -> Self {
         self.wait_opts = options;
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let mut args = vec![
             self.ccm.node_name.as_str(),
@@ -160,6 +170,7 @@ pub(crate) struct NodeUpdateconf<'ccm> {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn node_updateconf(&mut self) -> NodeUpdateconf<'_> {
         let cfg_dir = self.config_dir.as_str().to_string();
         let name = self.node_name.clone();
@@ -176,6 +187,7 @@ impl NodeCcm {
 }
 
 impl NodeUpdateconf<'_> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn config<K, V>(mut self, key_values: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: AsRef<str>,
@@ -186,6 +198,7 @@ impl NodeUpdateconf<'_> {
         }
         self
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         self.ccm
             .cmd
@@ -202,12 +215,14 @@ pub(crate) struct NodeRemove<'ccm> {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn node_remove(&mut self) -> NodeRemove<'_> {
         NodeRemove { ccm: self }
     }
 }
 
 impl NodeRemove<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let args = &[
             self.ccm.node_name.as_str(),
@@ -231,12 +246,14 @@ pub(crate) struct NodeDecommission<'ccm> {
 }
 
 impl NodeCcm {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn node_decommission(&mut self) -> NodeDecommission<'_> {
         NodeDecommission { ccm: self }
     }
 }
 
 impl NodeDecommission<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run(self) -> Result<ExitStatus, anyhow::Error> {
         let args = &[
             self.ccm.node_name.as_str(),

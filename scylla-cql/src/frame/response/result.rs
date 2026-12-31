@@ -21,6 +21,7 @@ use std::{result::Result as StdResult, str};
 
 /// Represents a CQL `RESULT::SetKeyspace` response.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SetKeyspace {
     /// The name of the keyspace that was set as an effect
     /// of the executed request.
@@ -30,6 +31,7 @@ pub struct SetKeyspace {
 /// Represents a CQL `RESULT::Prepared` response,
 /// which is sent in response to a `PREPARE` request.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Prepared {
     /// ID of the prepared statement.
     pub id: Bytes,
@@ -45,6 +47,7 @@ pub struct Prepared {
 /// which indicates that a schema changed as an effect
 /// of the executed request.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SchemaChange {
     /// Event that describes the schema change.
     pub event: SchemaChangeEvent,
@@ -64,24 +67,28 @@ pub mod cow_bytes {
     //TODO: Consider using FrameSlice here (requires significant refactor).
     #[derive(Debug, Clone, Eq)]
     #[non_exhaustive]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub enum CowBytes<'a> {
         Borrowed(&'a [u8]),
         Owned(Bytes),
     }
 
     impl PartialEq<CowBytes<'_>> for CowBytes<'_> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn eq(&self, other: &CowBytes<'_>) -> bool {
             self.as_ref() == other.as_ref()
         }
     }
 
     impl<'a> From<&'a [u8]> for CowBytes<'a> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn from(bytes: &'a [u8]) -> Self {
             CowBytes::Borrowed(bytes)
         }
     }
 
     impl CowBytes<'_> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn into_owned(self) -> CowBytes<'static> {
             match self {
                 CowBytes::Borrowed(bytes) => CowBytes::Owned(Bytes::copy_from_slice(bytes)),
@@ -91,6 +98,7 @@ pub mod cow_bytes {
     }
 
     impl AsRef<[u8]> for CowBytes<'_> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn as_ref(&self) -> &[u8] {
             match self {
                 CowBytes::Borrowed(bytes) => bytes,
@@ -104,6 +112,7 @@ pub mod cow_bytes {
 ///
 /// Includes the number of columns and their specifications.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ResultMetadata<'a> {
     id: Option<cow_bytes::CowBytes<'a>>,
     col_count: usize,
@@ -115,18 +124,21 @@ pub struct ResultMetadata<'a> {
 
 impl<'a> ResultMetadata<'a> {
     /// Retrieves the ID of the result set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn id(&self) -> Option<&[u8]> {
         self.id.as_ref().map(|id| id.as_ref())
     }
 
     /// Retrieves the number of columns in the result set.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.col_count))]
     pub fn col_count(&self) -> usize {
         self.col_count
     }
 
     /// Retrieves the specifications of the columns in the result set.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn col_specs(&self) -> &[ColumnSpec<'a>] {
         &self.col_specs
     }
@@ -136,6 +148,7 @@ impl<'a> ResultMetadata<'a> {
     // Preferred to implementing Default, because users shouldn't be encouraged to create
     // empty ResultMetadata.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn mock_empty() -> Self {
         Self {
             id: None,
@@ -144,6 +157,7 @@ impl<'a> ResultMetadata<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_owned(self) -> ResultMetadata<'static> {
         ResultMetadata {
             id: self.id.map(|id| id.into_owned()),
@@ -162,6 +176,7 @@ impl<'a> ResultMetadata<'a> {
 /// 1. owning it in a borrowed form, self-borrowed from the RESULT:Rows frame;
 /// 2. sharing ownership of metadata cached in PreparedStatement.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum ResultMetadataHolder {
     /// [ResultMetadata] that is self-borrowed from the RESULT:Rows frame.
     ///
@@ -183,6 +198,7 @@ impl ResultMetadataHolder {
     /// because `Deref` does not permit that `Deref::Target`'s lifetime depend on
     /// lifetime of `&self`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inner(&self) -> &ResultMetadata<'_> {
         match self {
             ResultMetadataHolder::SelfBorrowed(c) => c.metadata(),
@@ -192,6 +208,7 @@ impl ResultMetadataHolder {
 
     /// Creates an empty [ResultMetadataHolder].
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn mock_empty() -> Self {
         // Shared, so that creating it doesn't allocate.
         static EMPTY: LazyLock<Arc<ResultMetadata<'static>>> =
@@ -201,6 +218,7 @@ impl ResultMetadataHolder {
 }
 
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum MetadataPresence {
     NoMetadata,
     JustMetadata,
@@ -219,6 +237,7 @@ mod self_borrowed_metadata {
     // (neither `bytes` nor `stable_deref_trait` crate wants to implement
     //  `StableDeref` for `Bytes`, so we need a wrapper for that)
     #[derive(Debug, Clone)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     struct BytesWrapper {
         inner: Bytes,
     }
@@ -226,6 +245,7 @@ mod self_borrowed_metadata {
     impl Deref for BytesWrapper {
         type Target = [u8];
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn deref(&self) -> &Self::Target {
             &self.inner
         }
@@ -247,6 +267,7 @@ mod self_borrowed_metadata {
     // A trivial wrapper over [ResultMetadata], introduced to keep ResultMetadata free of Yoke.
     // This way Yoke does not appear in any public types/APIs.
     #[derive(Debug, Clone, Yokeable)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     struct ResultMetadataWrapper<'frame>(ResultMetadata<'frame>);
 
     /// A container that can be considered an `Arc<ResultMetadata>` with an additional capability
@@ -256,18 +277,21 @@ mod self_borrowed_metadata {
     /// the held `ResultMetadata`'s lifetime is covariant with the lifetime of this container
     /// itself.
     #[derive(Debug, Clone)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub(crate) struct SelfBorrowedMetadataContainer {
         metadata_and_raw_rows: Yoke<ResultMetadataWrapper<'static>, BytesWrapper>,
     }
 
     impl SelfBorrowedMetadataContainer {
         /// Returns a reference to the contained [ResultMetadata].
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn metadata(&self) -> &ResultMetadata<'_> {
             &self.metadata_and_raw_rows.get().0
         }
 
         // Returns Self (deserialized metadata) and the rest of the bytes,
         // which contain rows count and then rows themselves.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn make_deserialized_metadata<F, ErrorT>(
             frame: Bytes,
             deserializer: F,
@@ -309,6 +333,7 @@ use super::custom_type_parser::CustomTypeParser;
 ///
 /// Paging state and metadata are deserialized, rows remain serialized.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct DeserializedMetadataAndRawRows {
     metadata: ResultMetadataHolder,
     rows_count: usize,
@@ -320,24 +345,28 @@ impl DeserializedMetadataAndRawRows {
     /// Returns the metadata associated with this response
     /// (table and column specifications).
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn metadata(&self) -> &ResultMetadata<'_> {
         self.metadata.inner()
     }
 
     /// Returns the number of rows that the RESULT:Rows contain.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.rows_count))]
     pub fn rows_count(&self) -> usize {
         self.rows_count
     }
 
     /// Returns the serialized size of the raw rows.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rows_bytes_size(&self) -> usize {
         self.raw_rows.len()
     }
 
     /// Returns the serialized size of the raw metadata and raw rows.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.raw_metadata_and_rows_bytes_size))]
     pub fn metadata_and_rows_bytes_size(&self) -> usize {
         self.raw_metadata_and_rows_bytes_size
     }
@@ -346,6 +375,7 @@ impl DeserializedMetadataAndRawRows {
     // Preferred to implementing Default, because users shouldn't be encouraged to create
     // empty DeserializedMetadataAndRawRows.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn mock_empty() -> Self {
         Self {
             metadata: ResultMetadataHolder::mock_empty(),
@@ -355,6 +385,7 @@ impl DeserializedMetadataAndRawRows {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_inner(self) -> (ResultMetadataHolder, usize, Bytes) {
         (self.metadata, self.rows_count, self.raw_rows)
     }
@@ -364,6 +395,7 @@ impl DeserializedMetadataAndRawRows {
     ///
     /// Returns Err if the schema of returned result doesn't match R.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rows_iter<'frame, 'metadata, R: DeserializeRow<'frame, 'metadata>>(
         &'frame self,
     ) -> StdResult<TypedRowIterator<'frame, 'metadata, R>, TypeCheckError>
@@ -380,6 +412,7 @@ impl DeserializedMetadataAndRawRows {
     }
 
     /// Allows to retrieve raw rows, without the need for deserialization.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn raw_rows(&self) -> &Bytes {
         &self.raw_rows
     }
@@ -387,6 +420,7 @@ impl DeserializedMetadataAndRawRows {
 
 /// Represents the result of a CQL `RESULT` response.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Result {
     /// A result with no associated data.
     Void,
@@ -403,6 +437,7 @@ pub enum Result {
     SchemaChange(SchemaChange),
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn deser_type_generic<'frame, 'result, StrT: Into<Cow<'result, str>>>(
     buf: &mut &'frame [u8],
     read_string: fn(&mut &'frame [u8]) -> StdResult<StrT, LowLevelDeserializationError>,
@@ -505,12 +540,14 @@ fn deser_type_generic<'frame, 'result, StrT: Into<Cow<'result, str>>>(
     })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_type_borrowed<'frame>(
     buf: &mut &'frame [u8],
 ) -> StdResult<ColumnType<'frame>, CqlTypeParseError> {
     deser_type_generic(buf, |buf| types::read_string(buf), CustomTypeParser::parse)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_type_owned(buf: &mut &[u8]) -> StdResult<ColumnType<'static>, CqlTypeParseError> {
     deser_type_generic(
         buf,
@@ -524,6 +561,7 @@ fn deser_type_owned(buf: &mut &[u8]) -> StdResult<ColumnType<'static>, CqlTypePa
 ///
 /// This function does not allocate.
 /// To obtain TableSpec<'static>, use `.into_owned()` on its result.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_table_spec<'frame>(
     buf: &mut &'frame [u8],
 ) -> StdResult<TableSpec<'frame>, TableSpecParseError> {
@@ -532,6 +570,7 @@ fn deser_table_spec<'frame>(
     Ok(TableSpec::borrowed(ks_name, table_name))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_col_spec_parse_error(
     col_idx: usize,
     err: impl Into<ColumnSpecParseErrorKind>,
@@ -539,6 +578,7 @@ fn mk_col_spec_parse_error(
     ColumnSpecParseError::new(col_idx, err.into())
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn deser_col_specs_generic<'frame, 'result>(
     buf: &mut &'frame [u8],
     global_table_spec: Option<TableSpec<'frame>>,
@@ -569,6 +609,7 @@ fn deser_col_specs_generic<'frame, 'result>(
 ///
 /// To avoid needless allocations, it is advised to pass `global_table_spec`
 /// in the borrowed form, so that cloning it is cheap.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_col_specs_borrowed<'frame>(
     buf: &mut &'frame [u8],
     global_table_spec: Option<TableSpec<'frame>>,
@@ -588,6 +629,7 @@ fn deser_col_specs_borrowed<'frame>(
 ///
 /// To avoid needless allocations, it is advised to pass `global_table_spec`
 /// in the borrowed form, so that cloning it is cheap.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_col_specs_owned<'frame>(
     buf: &mut &'frame [u8],
     global_table_spec: Option<TableSpec<'frame>>,
@@ -615,6 +657,7 @@ struct ResultMetadataHeader {
 }
 
 impl ResultMetadataHeader {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         features: &ProtocolFeatures,
@@ -655,6 +698,7 @@ impl ResultMetadataHeader {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_result_metadata(
     buf: &mut &[u8],
     features: &ProtocolFeatures,
@@ -685,6 +729,7 @@ impl DeserializedMetadataAndRawRows {
     ///
     /// If metadata is cached (in the PreparedStatement), it is reused (shared) from cache
     /// instead of deserializing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         mut frame: Bytes,
         cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
@@ -771,6 +816,7 @@ type DeserColSpecs<'frame, 'result> =
         usize,
     ) -> StdResult<Vec<ColumnSpec<'result>>, ColumnSpecParseError>;
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_result_metadata_body_generic<'frame, 'result>(
     buf: &mut &'frame [u8],
     col_count: usize,
@@ -799,6 +845,7 @@ fn deser_result_metadata_body_generic<'frame, 'result>(
 }
 
 /// Deserializes the result metadata that follows its header, in the borrowed form.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_result_metadata_body_borrowed<'frame>(
     buf: &mut &'frame [u8],
     col_count: usize,
@@ -816,6 +863,7 @@ fn deser_result_metadata_body_borrowed<'frame>(
 }
 
 /// Deserializes the result metadata that follows its header, in the owned form.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_result_metadata_body_owned(
     buf: &mut &[u8],
     col_count: usize,
@@ -832,6 +880,7 @@ fn deser_result_metadata_body_owned(
     )
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn deser_prepared_metadata(
     buf: &mut &[u8],
 ) -> StdResult<PreparedMetadata, PreparedMetadataParseError> {
@@ -869,12 +918,14 @@ fn deser_prepared_metadata(
     })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_set_keyspace(buf: &mut &[u8]) -> StdResult<SetKeyspace, SetKeyspaceParseError> {
     let keyspace_name = types::read_string(buf)?.to_string();
 
     Ok(SetKeyspace { keyspace_name })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_prepared(
     buf: &mut &[u8],
     features: &ProtocolFeatures,
@@ -915,6 +966,7 @@ fn deser_prepared(
     })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deser_schema_change(buf: &mut &[u8]) -> StdResult<SchemaChange, SchemaChangeEventParseError> {
     Ok(SchemaChange {
         event: SchemaChangeEvent::deserialize(buf)?,
@@ -925,6 +977,7 @@ impl Result {
     /// Deserializes a CQL `RESULT` response from the provided buffer.
     ///
     /// Reuses cached metadata if provided, otherwise deserializes it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         mut buf_bytes: Bytes,
         cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
@@ -962,6 +1015,7 @@ mod test_utils {
 
     use super::*;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn serialize_table_spec(
         table_spec: &TableSpec<'_>,
         buf: &mut impl BufMut,
@@ -972,6 +1026,7 @@ mod test_utils {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn column_type_id(typ: &ColumnType<'_>) -> u16 {
         use NativeType::*;
         #[deny(clippy::wildcard_enum_match_arm)]
@@ -1019,6 +1074,7 @@ mod test_utils {
     }
 
     // Only for use in tests
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn serialize_column_type(
         typ: &ColumnType<'_>,
         buf: &mut impl BufMut,
@@ -1078,6 +1134,7 @@ mod test_utils {
     impl<'a> ResultMetadata<'a> {
         #[inline]
         #[doc(hidden)]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub fn new_for_test(col_count: usize, col_specs: Vec<ColumnSpec<'a>>) -> Self {
             Self {
                 id: None,
@@ -1090,6 +1147,7 @@ mod test_utils {
         ///
         /// Lets test tooling, like `scylla-proxy`, forge `RESULT::Rows` responses.
         /// If `paging_state` is `Some`, the metadata announces more pages.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub fn serialize(
             &self,
             buf: &mut impl BufMut,
@@ -1127,6 +1185,7 @@ mod test_utils {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn serialize_col_specs(
         col_specs: &[ColumnSpec<'_>],
         global_table_spec: Option<&TableSpec<'_>>,
@@ -1154,6 +1213,7 @@ mod test_utils {
         /// Lets test tooling, like `scylla-proxy`, forge `RESULT::Prepared` responses.
         /// The result metadata ID is written only if `result_metadata` has one, so it
         /// must be set exactly when the ScyllaDB metadata ID extension was negotiated.
+        #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
         pub fn serialize(&self, buf: &mut impl BufMut) -> StdResult<(), TryFromIntError> {
             types::write_short_bytes(&self.id, buf)?;
             if let Some(result_metadata_id) = self.result_metadata.id() {
@@ -1181,6 +1241,7 @@ mod test_utils {
     impl DeserializedMetadataAndRawRows {
         #[doc(hidden)]
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub fn new_for_test(
             metadata: ResultMetadata<'static>,
             rows_count: usize,

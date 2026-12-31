@@ -22,6 +22,7 @@ use super::frame_errors::CqlResponseParseError;
 /// Opcode of a response, used to identify the response type in a CQL frame.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ResponseOpcode {
     /// See [CqlResponseKind::Error].
     Error = 0x00,
@@ -44,6 +45,7 @@ pub enum ResponseOpcode {
 impl TryFrom<u8> for ResponseOpcode {
     type Error = TryFromPrimitiveError<u8>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: u8) -> Result<Self, TryFromPrimitiveError<u8>> {
         match value {
             0x00 => Ok(Self::Error),
@@ -62,6 +64,7 @@ impl TryFrom<u8> for ResponseOpcode {
 /// A CQL response that has been received from the server.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Response {
     /// ERROR response, returned by the server when an error occurs.
     Error(Error),
@@ -85,6 +88,7 @@ pub enum Response {
 impl Response {
     /// Deserializes a response from the given bytes, including the metadata
     /// of a RESULT:Rows response.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         features: &ProtocolFeatures,
         opcode: ResponseOpcode,
@@ -117,6 +121,39 @@ impl Response {
     }
 
     /// Returns the kind of this response.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            if self.tag == 0 {
+                result == 0
+            } else {
+                if self.tag == 1 {
+                    result == 1
+                } else {
+                    if self.tag == 2 {
+                        result == 4
+                    } else {
+                        if self.tag == 3 {
+                            result == 2
+                        } else {
+                            if self.tag == 4 {
+                                result == 7
+                            } else {
+                                if self.tag == 5 {
+                                    result == 6
+                                } else {
+                                    if self.tag == 6 {
+                                        result == 3
+                                    } else {
+                                        result == 5
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )]
     pub fn to_response_kind(&self) -> CqlResponseKind {
         match self {
             Self::Error(_) => CqlResponseKind::Error,
@@ -132,6 +169,7 @@ impl Response {
 
     /// Converts this response into a [`NonErrorResponse`], returning an error
     /// if it is an `Error` response.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_non_error_response(self) -> Result<NonErrorResponse, error::Error> {
         let non_error_response = match self {
             Self::Error(e) => return Err(e),
@@ -153,6 +191,7 @@ impl Response {
 /// of valid responses without need to handle error case any later.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NonErrorResponse {
     /// See [`Response::Ready`].
     Ready,
@@ -172,6 +211,35 @@ pub enum NonErrorResponse {
 
 impl NonErrorResponse {
     /// Returns the kind of this non-error response.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            if self.tag == 0 {
+                result == 1
+            } else {
+                if self.tag == 1 {
+                    result == 4
+                } else {
+                    if self.tag == 2 {
+                        result == 2
+                    } else {
+                        if self.tag == 3 {
+                            result == 7
+                        } else {
+                            if self.tag == 4 {
+                                result == 6
+                            } else {
+                                if self.tag == 5 {
+                                    result == 3
+                                } else {
+                                    result == 5
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )]
     pub fn to_response_kind(&self) -> CqlResponseKind {
         match self {
             Self::Ready => CqlResponseKind::Ready,

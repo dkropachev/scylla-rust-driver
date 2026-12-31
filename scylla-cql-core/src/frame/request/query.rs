@@ -6,6 +6,7 @@ use std::{ops::ControlFlow, sync::Arc};
 /// i.e. whether there are more pages to fetch or not, and if so,
 /// what is the state to use for resuming the query from the next page.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PagingStateResponse {
     /// Indicates that there are more pages to fetch, and provides the
     /// [PagingState] to use for resuming the query from the next page.
@@ -22,6 +23,7 @@ impl PagingStateResponse {
     /// Determines if the query has finished or it should be resumed with given
     /// [PagingState] in order to fetch next pages.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == (self.tag == 1)))]
     pub fn finished(&self) -> bool {
         matches!(*self, Self::NoMorePages)
     }
@@ -32,6 +34,7 @@ impl PagingStateResponse {
     /// to fetch, and the provided bytes will be used as the [PagingState] for resuming the query.
     /// If `raw_paging_state` is `None`, the response will indicate that there are no more pages
     /// to fetch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_from_raw_bytes(raw_paging_state: Option<&[u8]>) -> Self {
         match raw_paging_state {
             Some(raw_bytes) => Self::HasMorePages {
@@ -44,6 +47,7 @@ impl PagingStateResponse {
     /// Converts the response into [ControlFlow], signalling whether the query has finished
     /// or it should be resumed with given [PagingState] in order to fetch next pages.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_paging_control_flow(self) -> ControlFlow<(), PagingState> {
         match self {
             Self::HasMorePages {
@@ -59,11 +63,13 @@ impl PagingStateResponse {
 ///
 /// Cheaply clonable.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PagingState(Option<Arc<[u8]>>);
 
 impl PagingState {
     /// A start state - the state of a not-yet-started paged query.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn start() -> Self {
         Self(None)
     }
@@ -74,6 +80,7 @@ impl PagingState {
     /// In case None is returned, this signifies
     /// [PagingState::start()] being underneath.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_bytes_slice(&self) -> Option<&Arc<[u8]>> {
         self.0.as_ref()
     }
@@ -82,12 +89,14 @@ impl PagingState {
     /// One can use this to restore paging state after longer time,
     /// having previously stored it using [Self::as_bytes_slice].
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_from_raw_bytes(raw_bytes: impl Into<Arc<[u8]>>) -> Self {
         Self(Some(raw_bytes.into()))
     }
 }
 
 impl Default for PagingState {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::start()
     }

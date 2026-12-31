@@ -36,6 +36,7 @@ use tracing::{debug, error, trace, warn};
 
 /// The target size of a per-node connection pool.
 #[derive(Debug, Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PoolSize {
     /// Indicates that the pool should establish given number of connections to the node.
     ///
@@ -53,6 +54,7 @@ pub enum PoolSize {
 }
 
 impl Default for PoolSize {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn default() -> Self {
         PoolSize::PerShard(NonZeroUsize::new(1).unwrap())
     }
@@ -62,6 +64,7 @@ impl Default for PoolSize {
 /// it shares with the control connection. These come from a separate
 /// [`ConnectionConfig`].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct PoolConfig {
     /// Passed to every connection of the pool, so that they can feed the
     /// tablet updater. Only pool connections get it.
@@ -87,6 +90,7 @@ impl Default for PoolConfig {
 }
 
 impl PoolConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_host_pool_config(
         &self,
         connection_config: &ConnectionConfig,
@@ -104,6 +108,7 @@ impl PoolConfig {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct HostPoolConfig {
     pub(crate) connection_config: HostConnectionConfig,
     pub(crate) pool_size: PoolSize,
@@ -139,6 +144,7 @@ enum MaybePoolConnections {
 }
 
 impl std::fmt::Debug for MaybePoolConnections {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MaybePoolConnections::Initializing => write!(f, "Initializing"),
@@ -150,6 +156,7 @@ impl std::fmt::Debug for MaybePoolConnections {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum PoolConnections {
     NotSharded(Vec<Arc<Connection>>),
     Sharded {
@@ -160,6 +167,7 @@ enum PoolConnections {
 
 struct ConnectionVectorWrapper<'a>(&'a Vec<Arc<Connection>>);
 impl std::fmt::Debug for ConnectionVectorWrapper<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list()
             .entries(self.0.iter().map(|conn| conn.get_connect_address()))
@@ -169,6 +177,7 @@ impl std::fmt::Debug for ConnectionVectorWrapper<'_> {
 
 struct ShardedConnectionVectorWrapper<'a>(&'a Vec<Vec<Arc<Connection>>>);
 impl std::fmt::Debug for ShardedConnectionVectorWrapper<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list()
             .entries(
@@ -182,6 +191,7 @@ impl std::fmt::Debug for ShardedConnectionVectorWrapper<'_> {
 }
 
 impl std::fmt::Debug for PoolConnections {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PoolConnections::NotSharded(conns) => {
@@ -202,6 +212,7 @@ impl std::fmt::Debug for PoolConnections {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct NodeConnectionPool {
     conns: Arc<ArcSwap<MaybePoolConnections>>,
     use_keyspace_request_sender: mpsc::Sender<UseKeyspaceRequest>,
@@ -215,6 +226,7 @@ pub(crate) struct NodeConnectionPool {
 }
 
 impl std::fmt::Debug for NodeConnectionPool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeConnectionPool")
             .field("conns", &self.conns)
@@ -234,6 +246,7 @@ impl UnwindSafe for NodeConnectionPool {}
 impl RefUnwindSafe for NodeConnectionPool {}
 
 impl NodeConnectionPool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         endpoint: UntranslatedEndpoint,
         connection_config: &ConnectionConfig,
@@ -279,6 +292,7 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_connected(&self) -> bool {
         let maybe_conns = self.conns.load();
         match maybe_conns.as_ref() {
@@ -290,6 +304,7 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn update_endpoint(&self, new_endpoint: PeerEndpoint) {
         *self.endpoint.write().unwrap() = UntranslatedEndpoint::Peer(new_endpoint);
     }
@@ -299,6 +314,7 @@ impl NodeConnectionPool {
     /// Used when client routes are updated: previously untranslatable addresses
     /// may now be translatable, so the pool should retry without waiting for
     /// the exponential backoff timer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_immediate_refill(&self) {
         self.refill_now_notify.notify_one();
     }
@@ -315,6 +331,7 @@ impl NodeConnectionPool {
     /// The `Result` is deliberately discarded: if the pool is `Initializing` or `Broken`,
     /// there are no connections to probe, which is exactly the case where the driver does
     /// not see the node as connected and the hint is pointless anyway.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_immediate_keepalive(&self) {
         let _ = self.with_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(conns) => {
@@ -330,6 +347,7 @@ impl NodeConnectionPool {
         });
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn sharder(&self) -> Option<Sharder> {
         self.with_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(_) => None,
@@ -338,6 +356,7 @@ impl NodeConnectionPool {
         .unwrap_or(None)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_to_scylladb(&self) -> Option<bool> {
         self.with_connections(|pool_conns| {
             let conn = match pool_conns {
@@ -350,6 +369,7 @@ impl NodeConnectionPool {
         .flatten()
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn connection_for_shard(
         &self,
         shard: Shard,
@@ -376,6 +396,7 @@ impl NodeConnectionPool {
         })
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn random_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         trace!("Selecting random connection");
         self.with_connections(|pool_conns| match pool_conns {
@@ -393,6 +414,7 @@ impl NodeConnectionPool {
     }
 
     // Tries to get a connection to given shard, if it's broken returns any working connection
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn connection_for_shard_helper(
         shard: u16,
         nr_shards: ShardCount,
@@ -442,6 +464,17 @@ impl NodeConnectionPool {
         unreachable!("could not find any connection in supposedly non-empty pool")
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -464,6 +497,17 @@ impl NodeConnectionPool {
     // Waits until the pool becomes initialized.
     // The pool is considered initialized either if the first connection has been
     // established or after first filling ends, whichever comes first.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(InitializedOrClosed)
+        )
+    )]
     pub(crate) async fn wait_until_initialized(&self) {
         // First, register for the notification
         // so that we don't miss it
@@ -475,6 +519,7 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_working_connections(
         &self,
     ) -> Result<Vec<Arc<Connection>>, ConnectionPoolError> {
@@ -486,6 +531,7 @@ impl NodeConnectionPool {
         })
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn choose_random_connection_from_slice(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
         trace!(
             connections = tracing::field::display(
@@ -505,6 +551,7 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_connections<T>(
         &self,
         f: impl FnOnce(&PoolConnections) -> T,
@@ -607,6 +654,7 @@ struct PoolRefiller {
 /// Closes the pool when the refiller task stops. The task stops when it is
 /// aborted, or when the pool is dropped. An abort runs only `Drop`.
 impl Drop for PoolRefiller {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn drop(&mut self) {
         // The refiller is gone, so it can not publish connections again.
         // Release the connections now: user code can hold this pool
@@ -623,6 +671,7 @@ impl Drop for PoolRefiller {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UseKeyspaceRequest {
     keyspace_name: VerifiedKeyspaceName,
     response_sender: tokio::sync::oneshot::Sender<Result<(), UseKeyspaceError>>,
@@ -649,6 +698,7 @@ struct KeyspaceSwitchEvent {
 
 impl PoolRefiller {
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         endpoint: Arc<RwLock<UntranslatedEndpoint>>,
         pool_config: HostPoolConfig,
@@ -696,15 +746,30 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn endpoint_description(&self) -> NodeAddr {
         self.endpoint.read().unwrap().address()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_shared_connections(&self) -> Arc<ArcSwap<MaybePoolConnections>> {
         self.shared_conns.clone()
     }
 
     // The main loop of the pool refiller
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Closed)
+        )
+    )]
     pub(crate) async fn run(
         mut self,
         mut use_keyspace_request_receiver: mpsc::Receiver<UseKeyspaceRequest>,
@@ -829,10 +894,12 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_filling(&self) -> bool {
         !self.ready_connections.is_empty()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_full(&self) -> bool {
         match self.pool_config.pool_size {
             PoolSize::PerHost(target) => self.active_connection_count() >= target.get(),
@@ -842,14 +909,17 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty(&self) -> bool {
         self.conns.iter().all(|conns| conns.is_empty())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn need_filling(&self) -> bool {
         !self.is_filling() && !self.is_full()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn can_use_shard_aware_port(&self) -> bool {
         self.sharder.is_some()
             && self.shard_aware_port.is_some()
@@ -857,6 +927,7 @@ impl PoolRefiller {
             && !self.is_advanced_shard_awareness_blocked()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_advanced_shard_awareness_blocked(&self) -> bool {
         self.advanced_shard_awareness_blocked_until
             .is_some_and(|until| tokio::time::Instant::now() < until)
@@ -864,6 +935,7 @@ impl PoolRefiller {
 
     /// Stops using advanced shard awareness towards this node for
     /// [`ADVANCED_SHARD_AWARENESS_BLOCK_DURATION`], after it turned out not to work.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn block_advanced_shard_awareness(&mut self) {
         // Nothing to log or update if a block is already in effect - the duration is constant,
         // so re-arming it could only postpone the retry indefinitely under a stream of mismatches.
@@ -889,6 +961,7 @@ impl PoolRefiller {
     // Begins opening a number of connections in order to fill the connection pool.
     // Futures which open the connections are pushed to the `ready_connections`
     // FuturesUnordered structure, and their results are processed in the main loop.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn start_filling(&mut self) {
         let endpoint = self.endpoint_description();
 
@@ -948,6 +1021,7 @@ impl PoolRefiller {
     }
 
     // Handles a newly opened connection and decides what to do with it.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
         let endpoint = self.endpoint_description();
         match evt.result {
@@ -1137,6 +1211,7 @@ impl PoolRefiller {
     /// (the node was replaced by another one reusing its address) or misconfigured address
     /// translation. Only ScyllaDB new enough to support host ID discovery reports its host ID
     /// in `SUPPORTED`, so a node that reports none is accepted without complaint.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn verify_host_id(&self, connection: &Connection) {
         let Some(reported_host_id) = connection.get_host_id() else {
             return;
@@ -1165,6 +1240,7 @@ impl PoolRefiller {
     // will be available on `ready_connections`. If the shard is specified and
     // the shard aware port is available, it will attempt to connect directly
     // to the shard using the port.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_opening_connection(&self, shard: Option<Shard>) {
         let cfg = self.pool_config.connection_config.clone();
         let mut endpoint = self.endpoint.read().unwrap().clone();
@@ -1220,6 +1296,7 @@ impl PoolRefiller {
         self.ready_connections.push(fut);
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn maybe_reshard(&mut self, new_sharder: Option<Sharder>) {
         if self.sharder == new_sharder {
             return;
@@ -1250,6 +1327,7 @@ impl PoolRefiller {
     // Updates `shared_conns` based on `conns`.
     // `last_error` must not be `None` if there is a possibility of the pool
     // being empty.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn update_shared_conns(&mut self, last_error: Option<ConnectionError>) {
         let new_conns = if self.is_empty() {
             Arc::new(MaybePoolConnections::Broken(last_error.unwrap()))
@@ -1280,6 +1358,7 @@ impl PoolRefiller {
     /// Emits connectivity change events if the pool transitioned
     /// between empty and non-empty states,
     /// provided that connectivity notifier is configured.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn emit_events(&self, old_conns: &MaybePoolConnections) {
         let Some((host_id, ref connectivity_notifier)) = self.connectivity_events_sender else {
             // No notifier configured, nothing to do.
@@ -1343,28 +1422,32 @@ impl PoolRefiller {
         let _ = connectivity_notifier.send(event);
     }
 
+    // An old checkout can outlive its membership. Only the allocation
+    // named by the callback may be removed, even in the same shard.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn remove_member(
+        bucket: &mut Vec<Arc<Connection>>,
+        connection: &Arc<Connection>,
+        metrics: &Metrics,
+    ) -> bool {
+        let Some(index) = bucket
+            .iter()
+            .position(|member| Arc::ptr_eq(connection, member))
+        else {
+            return false;
+        };
+        bucket.swap_remove(index);
+        metrics.dec_total_connections();
+        true
+    }
+
     // Removes given connection from the pool. It looks both into active
     // connections and excess connections.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn remove_connection(&mut self, connection: &Arc<Connection>, last_error: ConnectionError) {
         let ptr = Arc::as_ptr(connection);
 
         let endpoint = self.endpoint_description();
-
-        let maybe_remove_in_vec = |v: &mut Vec<Arc<Connection>>| -> bool {
-            let maybe_idx = v
-                .iter()
-                .enumerate()
-                .find(|(_, other_conn)| Arc::ptr_eq(connection, other_conn))
-                .map(|(idx, _)| idx);
-            match maybe_idx {
-                Some(idx) => {
-                    v.swap_remove(idx);
-                    self.metrics.dec_total_connections();
-                    true
-                }
-                None => false,
-            }
-        };
 
         // First, look it up in the shard bucket
         // We might have resharded, so the bucket might not exist anymore
@@ -1372,7 +1455,9 @@ impl PoolRefiller {
             .get_shard_info()
             .as_ref()
             .map_or(0, |s| s.shard as usize);
-        if shard_id < self.conns.len() && maybe_remove_in_vec(&mut self.conns[shard_id]) {
+        if shard_id < self.conns.len()
+            && Self::remove_member(&mut self.conns[shard_id], connection, &self.metrics)
+        {
             trace!(
                 "[{}] Connection {:p} removed from shard {} pool, now there is {} for the shard, total {}",
                 endpoint,
@@ -1393,7 +1478,7 @@ impl PoolRefiller {
         }
 
         // If we didn't find it, it might sit in the excess_connections bucket
-        if maybe_remove_in_vec(&mut self.excess_connections) {
+        if Self::remove_member(&mut self.excess_connections, connection, &self.metrics) {
             trace!(
                 "[{}] Connection {:p} removed from excess connection pool",
                 endpoint, ptr,
@@ -1409,6 +1494,7 @@ impl PoolRefiller {
     // will have this keyspace set when they appear on `ready_connections`.
     // Sends response to the `response_sender` when all current connections
     // have their keyspace set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn use_keyspace(
         &mut self,
         keyspace_name: VerifiedKeyspaceName,
@@ -1455,6 +1541,7 @@ impl PoolRefiller {
 
     // Records the result of a `USE KEYSPACE` request on a single pooled connection,
     // and answers the pending request once all of them are in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_keyspace_switch_event(&mut self, evt: KeyspaceSwitchEvent) {
         // A connection that did not switch must not stay in the pool: it would keep
         // silently serving requests against the keyspace used before.
@@ -1498,6 +1585,7 @@ impl PoolRefiller {
 
     // Gives up on the pending keyspace switch, dropping the requests that did not finish
     // and the connections they were sent on.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn time_out_keyspace_switch(&mut self) {
         let Some(switch) = self.pending_keyspace_switch.take() else {
             return;
@@ -1520,6 +1608,7 @@ impl PoolRefiller {
 
     // Requires the keyspace to be set
     // Requires that the event is for a successful connection
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_setting_keyspace_for_connection(
         &mut self,
         connection: Connection,
@@ -1549,16 +1638,19 @@ impl PoolRefiller {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn active_connection_count(&self) -> usize {
         self.conns.iter().map(Vec::len).sum::<usize>()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn decrement_total_connections(&self, count: usize) {
         for _ in 0..count {
             self.metrics.dec_total_connections();
         }
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn excess_connection_limit(&self) -> usize {
         match self.pool_config.pool_size {
             PoolSize::PerShard(_) => {
@@ -1580,6 +1672,17 @@ struct BrokenConnectionEvent {
     error: ConnectionError,
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrClosed)
+    )
+)]
 async fn wait_for_error(
     connection: Weak<Connection>,
     error_receiver: ErrorReceiver,
@@ -1618,6 +1721,7 @@ enum ConnectionSetupError {
 
 /// Signals that connectivity to a node has changed.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum ConnectivityChangeEvent {
     /// A new connection to the node was established, while there were no working connections.
     Established { host_id: Uuid },
@@ -1627,6 +1731,7 @@ pub(crate) enum ConnectivityChangeEvent {
 }
 impl ConnectivityChangeEvent {
     /// Returns the host ID associated with this event.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn host_id(&self) -> Uuid {
         match *self {
             ConnectivityChangeEvent::Established { host_id }

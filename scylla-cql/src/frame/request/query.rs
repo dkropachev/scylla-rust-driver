@@ -46,6 +46,7 @@ pub struct Query<'q> {
 impl SerializableRequest for Query<'_> {
     const OPCODE: RequestOpcode = RequestOpcode::Query;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         types::write_long_string(&self.contents, buf)
             .map_err(QuerySerializationError::StatementStringSerialization)?;
@@ -55,6 +56,7 @@ impl SerializableRequest for Query<'_> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         let long_string = size_of::<i32>() + self.contents.len();
         let params = self.parameters.serialized_size();
@@ -64,6 +66,7 @@ impl SerializableRequest for Query<'_> {
 }
 
 impl DeserializableRequest for Query<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         _features: &ProtocolFeatures,
@@ -112,6 +115,7 @@ pub struct QueryParameters<'a> {
 }
 
 impl Default for QueryParameters<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             consistency: Default::default(),
@@ -127,6 +131,7 @@ impl Default for QueryParameters<'_> {
 
 impl QueryParameters<'_> {
     /// Serializes the parameters into the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn serialize(
         &self,
         buf: &mut impl BufMut,
@@ -186,6 +191,7 @@ impl QueryParameters<'_> {
     }
 
     /// Returns the number of bytes [`Self::serialize`] writes.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn serialized_size(&self) -> usize {
         // Consistency and flags.
         let mut size = size_of::<u16>() + size_of::<u8>();
@@ -212,6 +218,7 @@ impl QueryParameters<'_> {
 
 impl QueryParameters<'_> {
     /// Deserializes the parameters from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, RequestDeserializationError> {
         let consistency = types::read_consistency(buf)?;
 

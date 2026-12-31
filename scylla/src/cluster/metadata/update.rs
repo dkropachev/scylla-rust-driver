@@ -14,11 +14,13 @@ use crate::errors::MetadataError;
 /// An explicit request to refresh cluster metadata, sent by
 /// [`Cluster::refresh_metadata`](crate::cluster::worker::Cluster::refresh_metadata).
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(in super::super) struct RefreshRequest {
     pub(in super::super) response_chan: oneshot::Sender<Result<(), MetadataError>>,
 }
 
 #[derive(PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(in super::super) enum StatusHint {
     Up,
     Down,
@@ -31,6 +33,7 @@ pub(in super::super) enum StatusHint {
 /// discoveries may end up merged into a single value - see the `merge_*`
 /// constructors below, which are the only way to fill it in.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(in super::super) struct MetadataUpdate {
     pub(in super::super) metadata_changes: Option<MetadataChanges>,
     /// Nodes for which we received status hints, and the type of hints.
@@ -59,6 +62,7 @@ pub(in super::super) enum MetadataChanges {
 /// partial fetches of different types run concurrently and complete in an
 /// order different from the one they were started in.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(in super::super) struct PartialMetadataChanges {
     /// Partial client-routes snapshots fetched in response to
     /// CLIENT_ROUTES_CHANGE events.
@@ -77,6 +81,7 @@ pub(in super::super) struct PartialMetadataChanges {
 impl PartialMetadataChanges {
     /// Records a partial client-routes snapshot, merging it into the one
     /// already pending, if any.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge_client_routes_update(&mut self, new_client_routes: ClientRoutesUpdate) {
         match &mut self.client_routes_updates {
             None => self.client_routes_updates = Some(new_client_routes),
@@ -86,12 +91,14 @@ impl PartialMetadataChanges {
 
     /// Records a freshly fetched peer list, dropping the one pending so far:
     /// each fetch reads the whole list, so the newest one subsumes the rest.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge_peers(&mut self, peers: Vec<Peer>) {
         self.peers = Some(peers);
     }
 
     /// Records a partial schema snapshot, merging it into the one already
     /// pending, if any.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge_schema_update(&mut self, new_schema: SchemaUpdate) {
         match &mut self.schema {
             None => self.schema = Some(new_schema),
@@ -101,6 +108,7 @@ impl PartialMetadataChanges {
 }
 
 impl MetadataUpdate {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn slot_mut(slot: &mut Option<Self>) -> &mut Self {
         slot.get_or_insert_with(Self::default)
     }
@@ -110,6 +118,7 @@ impl MetadataUpdate {
     ///
     /// Any partial updates pending so far are dropped: they were
     /// fetched before this metadata that subsumes them.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge_metadata(
         slot: &mut Option<Self>,
         mut metadata: Metadata,
@@ -176,6 +185,7 @@ impl MetadataUpdate {
     }
 
     /// Records a partial client-routes snapshot fetched in response to `event`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn merge_client_routes_update(
         slot: &mut Option<Self>,
         new_client_routes: ClientRoutesUpdate,
@@ -207,6 +217,7 @@ impl MetadataUpdate {
 
     /// Records a freshly fetched peer list, obtained by a partial topology
     /// fetch performed in response to TOPOLOGY_CHANGE events.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn merge_topology_update(slot: &mut Option<Self>, peers: Vec<Peer>) {
         let update = Self::slot_mut(slot);
         match &mut update.metadata_changes {
@@ -231,6 +242,7 @@ impl MetadataUpdate {
 
     /// Records the per-keyspace schema obtained by a partial schema fetch
     /// performed in response to SCHEMA_CHANGE events.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge_schema_update(slot: &mut Option<Self>, schema: SchemaUpdate) {
         let update = Self::slot_mut(slot);
         match &mut update.metadata_changes {
@@ -265,6 +277,7 @@ impl MetadataUpdate {
     }
 
     /// Records that `addr` was hinted to be UP.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn merge_up_hint(slot: &mut Option<Self>, addr: SocketAddr) {
         Self::slot_mut(slot)
             .status_hints
@@ -272,6 +285,7 @@ impl MetadataUpdate {
     }
 
     /// Records that `addr` was hinted to be DOWN.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn merge_down_hint(slot: &mut Option<Self>, addr: SocketAddr) {
         Self::slot_mut(slot)
             .status_hints
@@ -290,6 +304,7 @@ impl MetadataUpdate {
 /// - `Some(route)` - the route was created or updated;
 /// - `None` - the route was removed.
 #[derive(Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ClientRoutesUpdate {
     /// Grouped by host id first, then by connection id - same as `ClientRoutes`.
     pub(crate) updates: HashMap<Uuid, HashMap<String, Option<ClientRoute>>>,
@@ -306,6 +321,7 @@ impl ClientRoutesUpdate {
     /// ignored: the fetch query is `WHERE connection_id IN ? AND host_id IN ?`,
     /// so it returns the full cross product of the ids, while the events'
     /// semantics is the pairs.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn from_pairs(
         pairs: &HashSet<(String, Uuid)>,
         relevant_connection_ids: &[String],
@@ -331,6 +347,7 @@ impl ClientRoutesUpdate {
     }
 
     /// Flattens the update into (host id, connection id, maybe route) triples.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_entries(self) -> impl Iterator<Item = (Uuid, String, Option<ClientRoute>)> {
         self.updates
             .into_iter()
@@ -343,6 +360,7 @@ impl ClientRoutesUpdate {
 
     /// Merges a newer update into this one. Entries of `newer` override entries of `self`
     /// for the same (host id, connection id) pair; all other entries are kept.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, newer: ClientRoutesUpdate) {
         for (host_id, connection_id, route) in newer.into_entries() {
             self.updates
@@ -360,6 +378,7 @@ impl ClientRoutesUpdate {
 /// Only the named keyspaces are described; every other keyspace of the state
 /// this is applied to is left untouched.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct SchemaUpdate {
     /// One entry per named keyspace. A map keyed by keyspace, so that a
     /// keyspace cannot be said to be both present and absent, and so that
@@ -387,6 +406,7 @@ impl SchemaUpdate {
     /// errors: if newer keyspace has an error, but older one doesn't, then
     /// we need to drop the newer one. This is the same logic we have in
     /// ClusterState construction.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, newer: SchemaUpdate) {
         for (name, newer_keyspace) in newer.keyspaces {
             match newer_keyspace {

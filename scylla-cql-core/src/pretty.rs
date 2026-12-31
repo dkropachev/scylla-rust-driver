@@ -3,6 +3,7 @@ use std::fmt::{Display, LowerHex, UpperHex};
 pub(crate) struct HexBytes<'a>(pub(crate) &'a [u8]);
 
 impl LowerHex for HexBytes<'_> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for b in self.0 {
             write!(f, "{b:02x}")?;
@@ -12,6 +13,7 @@ impl LowerHex for HexBytes<'_> {
 }
 
 impl UpperHex for HexBytes<'_> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for b in self.0 {
             write!(f, "{b:02X}")?;
@@ -23,6 +25,7 @@ impl UpperHex for HexBytes<'_> {
 pub(crate) struct CqlStringLiteralDisplayer<'a>(pub(crate) &'a str);
 
 impl Display for CqlStringLiteralDisplayer<'_> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // CQL string literals use single quotes. The only character that
         // needs escaping is singular quote, and escaping is done by repeating
@@ -49,6 +52,7 @@ where
     K: Display,
     V: Display,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}:{}", self.0, self.1)
     }
@@ -60,6 +64,7 @@ impl<T> Display for MaybeNullDisplayer<T>
 where
     T: Display,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.0 {
             None => write!(f, "null")?,

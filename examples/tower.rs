@@ -20,10 +20,12 @@ impl Service<scylla::statement::unprepared::Statement> for SessionService {
     type Error = scylla::errors::ExecutionError;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>>>>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn call(&mut self, req: scylla::statement::unprepared::Statement) -> Self::Future {
         let session = self.session.clone();
         Box::pin(async move { session.query_unpaged(req, &[]).await })
@@ -31,6 +33,7 @@ impl Service<scylla::statement::unprepared::Statement> for SessionService {
 }
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> anyhow::Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 

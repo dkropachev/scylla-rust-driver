@@ -37,3 +37,6 @@ CLAUDE.md
 
 # Python compile cache
 *.pyc
+
+# Generated contract inventories and proof projects
+/build/

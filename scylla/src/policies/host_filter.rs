@@ -22,6 +22,7 @@ pub trait HostFilter: Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -31,6 +32,7 @@ pub trait HostFilter: Send + Sync {
 pub struct AcceptAllHostFilter;
 
 impl HostFilter for AcceptAllHostFilter {
+    #[cpp_contracts_macros::contract(ensures(result == true))]
     fn accept(&self, _peer: &Peer) -> bool {
         true
     }
@@ -45,6 +47,7 @@ pub struct AllowListHostFilter {
 impl AllowListHostFilter {
     /// Creates a new `AllowListHostFilter` which only accepts nodes from the
     /// list.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn new<I, A>(allowed_iter: I) -> Result<Self, Error>
     where
         I: IntoIterator<Item = A>,
@@ -63,6 +66,7 @@ impl AllowListHostFilter {
 }
 
 impl HostFilter for AllowListHostFilter {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn accept(&self, peer: &Peer) -> bool {
         match peer.address {
             crate::cluster::NodeAddr::Translatable(addr) => self.allowed.contains(&addr),
@@ -82,16 +86,19 @@ pub struct DcHostFilter {
 impl DcHostFilter {
     /// Creates a new `DcHostFilter` that accepts nodes only from the
     /// `local_dc`.
+    #[cpp_contracts_macros::contract(ensures(result.local_dc == local_dc))]
     pub fn new(local_dc: String) -> Self {
         Self { local_dc }
     }
 }
 
 impl HostFilter for DcHostFilter {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn accept(&self, peer: &Peer) -> bool {
         peer.datacenter.as_ref() == Some(&self.local_dc)
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

@@ -37,6 +37,7 @@ pub struct Execute<'a> {
 impl SerializableRequest for Execute<'_> {
     const OPCODE: RequestOpcode = RequestOpcode::Execute;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         // Serializing statement id
         types::write_short_bytes(self.id.as_ref(), buf)
@@ -62,6 +63,7 @@ impl SerializableRequest for Execute<'_> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         // Both ids are [short bytes].
         let id_size = size_of::<u16>() + self.id.as_ref().len();
@@ -79,6 +81,7 @@ impl SerializableRequest for Execute<'_> {
 }
 
 impl DeserializableRequest for Execute<'static> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         features: &ProtocolFeatures,

@@ -6,6 +6,7 @@ use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() {
     let uri = std::env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 

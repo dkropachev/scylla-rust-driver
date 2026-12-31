@@ -8,6 +8,7 @@ use syn::parse_quote;
 use crate::Flavor;
 
 #[derive(FromAttributes)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct Attributes {
     #[darling(rename = "crate")]
@@ -34,6 +35,7 @@ struct Attributes {
 }
 
 impl Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -49,6 +51,7 @@ struct Field {
 }
 
 impl Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn field_name(&self) -> String {
         match &self.attrs.rename {
             Some(name) => name.clone(),
@@ -58,12 +61,14 @@ impl Field {
 
     // Returns whether this field must be serialized (can't be ignored in case
     // that there is no corresponding field in UDT).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_required(&self) -> bool {
         !self.attrs.skip && !self.attrs.ignore_missing
     }
 }
 
 #[derive(FromAttributes)]
+#[cpp_contracts_macros::contract_derives(exits(unwind))]
 #[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the UDT field with this particular name
@@ -92,6 +97,7 @@ struct Context {
     fields: Vec<Field>,
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn derive_serialize_value(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
@@ -148,6 +154,7 @@ pub(crate) fn derive_serialize_value(
 }
 
 impl Context {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn validate(&self, struct_ident: &syn::Ident) -> Result<(), syn::Error> {
         let mut errors = darling::Error::accumulator();
 
@@ -215,6 +222,7 @@ impl Context {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_udt_type_match(&self, err: syn::Expr) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
 
@@ -228,6 +236,7 @@ impl Context {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_mk_typck_err(&self) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
         parse_quote! {
@@ -243,6 +252,7 @@ impl Context {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_mk_ser_err(&self) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
         parse_quote! {
@@ -260,6 +270,7 @@ impl Context {
 }
 
 trait Generator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_serialize(&self) -> syn::TraitItemFn;
 }
 
@@ -338,6 +349,7 @@ impl Generator for FieldSortingGenerator<'_> {
                 .generate_udt_type_match(parse_quote!(#crate_path::UdtTypeCheckErrorKind::NotUdt)),
         );
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn make_visited_flag_ident(field_name: &syn::Ident) -> syn::Ident {
             syn::Ident::new(
                 &format!("visited_flag_{}", field_name.unraw()),

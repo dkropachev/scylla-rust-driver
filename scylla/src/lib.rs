@@ -227,7 +227,7 @@ pub mod serialize {
 }
 
 pub mod deserialize {
-    #![doc = include_str!("deserialize/README.md")]
+    #![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/deserialize/README.md"))]
 
     pub use scylla_cql_core::deserialize::{DeserializationError, FrameSlice, TypeCheckError};
 
@@ -280,6 +280,9 @@ pub mod client;
 
 pub mod cluster;
 pub mod errors;
+// Deliberately incorrect bodies are compiled only in the negative proof lane.
+#[cfg(scylla_contract_mutations)]
+mod contract_mutations;
 mod network;
 pub mod observability;
 pub mod policies;
@@ -311,6 +314,7 @@ pub mod internal_testing {
     use crate::routing::partitioner::PartitionerName;
     use crate::statement::prepared::TokenCalculationError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_token_for_partition_key(
         serialized_partition_key_values: &SerializedValues,
         partitioner: &PartitionerName,
@@ -320,4 +324,73 @@ pub mod internal_testing {
             partitioner,
         )
     }
+}
+
+cpp_contracts_macros::extern_contract! {
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql-core")]
+    extern crate scylla_cql_core;
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql")]
+    extern crate scylla_cql;
+    #[boundary(id = "runtime/tokio-cooperative-deadlines", safety = "Tokio async runtime, timers, sync, and TCP I/O")]
+    extern crate tokio;
+    #[boundary(id = "runtime/tokio-cooperative-deadlines", safety = "Tokio utility adapters")]
+    extern crate tokio_util;
+    #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "OpenSSL C FFI TLS implementation")]
+    extern crate openssl;
+    #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "Tokio OpenSSL async TLS adapter")]
+    extern crate tokio_openssl;
+    #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "rustls TLS implementation")]
+    extern crate rustls;
+    #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "Tokio rustls async TLS adapter")]
+    extern crate tokio_rustls;
+    #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "rustls PKI types")]
+    extern crate rustls_pki_types;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "ArcSwap lock-free atomic pointer swaps")]
+    extern crate arc_swap;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "CQL byte buffer utilities")]
+    extern crate bytes;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "chrono date/time utilities")]
+    extern crate chrono;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "DashMap concurrent prepared-statement cache")]
+    extern crate dashmap;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "futures combinators and FuturesUnordered")]
+    extern crate futures;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "futures_core stream/future traits")]
+    extern crate futures_core;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "futures_util stream/future combinators")]
+    extern crate futures_util;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "futures_channel async channels")]
+    extern crate futures_channel;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "hashbrown hash tables")]
+    extern crate hashbrown;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "HDR histogram latency metrics")]
+    extern crate histogram;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "itertools iterator adapters")]
+    extern crate itertools;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "either sum-type iterator adapter")]
+    extern crate either;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "rand RNG utilities")]
+    extern crate rand;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "rand_core RNG traits")]
+    extern crate rand_core;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "rand_pcg PRNG")]
+    extern crate rand_pcg;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "serde serialization traits")]
+    extern crate serde;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "serde_core serialization traits")]
+    extern crate serde_core;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "serde_json driver config reporting")]
+    extern crate serde_json;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "smallvec inline vectors")]
+    extern crate smallvec;
+    #[boundary(id = "runtime/std-alloc-and-termination", safety = "socket2 OS TCP socket option syscalls")]
+    extern crate socket2;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "thiserror Error derive helpers")]
+    extern crate thiserror;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "tracing structured diagnostics")]
+    extern crate tracing;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "tracing_core structured diagnostics")]
+    extern crate tracing_core;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "UUID representation and generation")]
+    extern crate uuid;
 }

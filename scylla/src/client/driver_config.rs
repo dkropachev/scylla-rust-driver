@@ -67,6 +67,7 @@ const MAX_REPORT_SIZE: usize = 32 * 1024;
 /// not.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct Report {
     version: u32,
     connection: ConnectionReport,
@@ -78,6 +79,7 @@ struct Report {
 /// the control connection runs, and of schema agreement.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ControlPlaneReport {
     queries: ControlPlaneQueriesReport,
     schema: ControlPlaneSchemaReport,
@@ -85,18 +87,21 @@ struct ControlPlaneReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ControlPlaneQueriesReport {
     system: SystemQueriesReport,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SystemQueriesReport {
     timeout: SystemQueriesTimeoutReport,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SystemQueriesTimeoutReport {
     /// Always present: the control connection always has a client-side timeout,
     /// explicit or derived.
@@ -107,6 +112,7 @@ struct SystemQueriesTimeoutReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ControlPlaneSchemaReport {
     agreement: SchemaAgreementReport,
 }
@@ -115,6 +121,7 @@ struct ControlPlaneSchemaReport {
 /// meaningful ("do not wait for agreement"), not as unset.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SchemaAgreementReport {
     timeout_ms: u64,
 }
@@ -131,6 +138,7 @@ struct SchemaAgreementReport {
 /// nowhere for those values to go.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ConnectionReport {
     connect: ConnectReport,
     requests: RequestsReport,
@@ -148,12 +156,14 @@ struct ConnectionReport {
 /// stand for.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ConnectReport {
     timeout_ms: u64,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct RequestsReport {
     in_flight: MaxReport,
     /// The driver's bound on orphaned requests is not quite what the schema
@@ -166,24 +176,28 @@ struct RequestsReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct MaxReport {
     max: usize,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PoolReport {
     shard_aware: ShardAwareReport,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ShardAwareReport {
     enabled: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SocketReport {
     tcp_no_delay: bool,
     keep_alive: bool,
@@ -198,6 +212,7 @@ struct SocketReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct LingerReport {
     /// Whole seconds, the only granularity the schema offers - and the only one
     /// `SO_LINGER` offers either. A configured linger below one second reports
@@ -211,12 +226,14 @@ struct LingerReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct BufferReport {
     size_bytes: u32,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ReconnectionReport {
     /// The schema permits `null` here, meaning that no reconnection is ever
     /// attempted. This driver always has a policy in force, so it never is.
@@ -229,6 +246,7 @@ struct ReconnectionReport {
     rename_all = "kebab-case",
     rename_all_fields = "kebab-case"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReconnectionPolicyReport {
     /// `max-attempts` is omitted, which the schema defines as unlimited: the
     /// pool retries forever.
@@ -259,6 +277,7 @@ enum ReconnectionPolicyReport {
     rename_all = "kebab-case",
     rename_all_fields = "kebab-case"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum NodePreferenceReport {
     Dc {
         local_dc: String,
@@ -277,11 +296,13 @@ enum NodePreferenceReport {
 /// verifier is invisible to it. Reporting either boolean would be a guess.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct TlsReport {}
 
 /// The schema's `query` group.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct QueryReport {
     defaults: QueryDefaultsReport,
     retry: QueryRetryReport,
@@ -296,6 +317,7 @@ struct QueryReport {
 /// session's default execution profile.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct QueryDefaultsReport {
     consistency: &'static str,
     /// Omitted when the profile has no serial consistency, in which case the
@@ -327,12 +349,14 @@ struct QueryDefaultsReport {
 /// this is always the driver's default.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PageReport {
     size: i32,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct RequestDefaultsReport {
     timeout_ms: u64,
 }
@@ -345,6 +369,7 @@ struct RequestDefaultsReport {
 /// single count to report.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct QueryRetryReport {
     policy: RetryPolicyReport,
 }
@@ -355,6 +380,7 @@ struct QueryRetryReport {
     rename_all = "kebab-case",
     rename_all_fields = "kebab-case"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum RetryPolicyReport {
     /// [`DefaultRetryPolicy`], whose decisions are driven by the error kind -
     /// what the schema calls error-aware. csharp-driver maps its own default
@@ -371,6 +397,7 @@ enum RetryPolicyReport {
 /// profile's load balancing policy.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct QueryLoadBalancingReport {
     policy: LoadBalancingPolicyReport,
     /// The effective node location preference: the policy's own, or the
@@ -387,6 +414,7 @@ struct QueryLoadBalancingReport {
     rename_all = "kebab-case",
     rename_all_fields = "kebab-case"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum LoadBalancingPolicyReport {
     /// A token-aware [`DefaultPolicy`]. The schema's only built-in branch
     /// presumes token awareness, so a `DefaultPolicy` with it switched off is
@@ -411,12 +439,14 @@ enum LoadBalancingPolicyReport {
 /// nowhere to go and are not reported.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct AdaptiveOrderingReport {
     signals: &'static [&'static str],
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct QuerySpeculativeExecutionReport {
     policy: SpeculativeExecutionPolicyReport,
 }
@@ -431,6 +461,7 @@ struct QuerySpeculativeExecutionReport {
     rename_all = "kebab-case",
     rename_all_fields = "kebab-case"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum SpeculativeExecutionPolicyReport {
     Constant {
         max_executions: NonZeroUsize,
@@ -454,6 +485,7 @@ enum SpeculativeExecutionPolicyReport {
 /// render CamelCase, and the schema's enum is SCREAMING_SNAKE. The match has no
 /// `_` arm on purpose - a variant added upstream must fail to compile here
 /// rather than silently report a name the schema rejects.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn consistency_name(consistency: Consistency) -> &'static str {
     match consistency {
         Consistency::Any => "ANY",
@@ -475,6 +507,7 @@ fn consistency_name(consistency: Consistency) -> &'static str {
 /// The schema's `query.defaults.serial-consistency` name of
 /// `serial_consistency`. Exhaustive for the same reason as
 /// [`consistency_name`].
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serial_consistency_name(consistency: SerialConsistency) -> &'static str {
     match consistency {
         SerialConsistency::Serial => "SERIAL",
@@ -488,15 +521,20 @@ fn serial_consistency_name(consistency: SerialConsistency) -> &'static str {
 /// rejects, and a sub-millisecond timeout is still a timeout. Saturates instead
 /// of truncating - `u64` milliseconds is half a billion years, so the clamp is
 /// unreachable in practice.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn positive_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis())
-        .unwrap_or(u64::MAX)
-        .max(1)
+    positive_timeout(non_negative_millis(duration))
+}
+
+#[cpp_contracts_macros::contract(ensures(result == if millis == 0 { 1 } else { millis }))]
+fn positive_timeout(millis: u64) -> u64 {
+    if millis == 0 { 1 } else { millis }
 }
 
 /// Milliseconds of a duration, verbatim: truncating as [`Duration::as_millis`]
 /// does, saturating at `u64::MAX` - `u64` milliseconds is half a billion years,
 /// so the clamp is unreachable in practice.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn non_negative_millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
@@ -508,6 +546,7 @@ fn non_negative_millis(duration: Duration) -> u64 {
 /// distinction: the driver does call `set_recv_buffer_size`/
 /// `set_send_buffer_size` with 0, which pins the buffer to the kernel minimum,
 /// whereas an unset size leaves auto-tuning on.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn buffer_report(size: Option<usize>) -> Option<BufferReport> {
     size.filter(|size| *size > 0)
         .map(|size_bytes| BufferReport {
@@ -527,6 +566,7 @@ fn buffer_report(size: Option<usize>) -> Option<BufferReport> {
 /// `preferred_node_set` and `is_datacenter_failover_possible` keep scoping and
 /// gating by the datacenter, so routing is confined exactly as a plain
 /// [`NodeLocationPreference::Datacenter`] would confine it.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn location_preference_report(preference: &NodeLocationPreference) -> Option<NodePreferenceReport> {
     match preference {
         NodeLocationPreference::Any => None,
@@ -554,6 +594,7 @@ fn location_preference_report(preference: &NodeLocationPreference) -> Option<Nod
 ///
 /// Derived from the very preference report the document carries, so the two
 /// keys cannot disagree about which preference they describe.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn fallback_to_non_preferred_nodes(
     node_preference: Option<&NodePreferenceReport>,
     permit_dc_failover: bool,
@@ -583,6 +624,7 @@ fn fallback_to_non_preferred_nodes(
 /// [`LoadBalancingPolicy::name`] is implemented by the user and may return an
 /// empty string, which `nonEmptyString` rejects. A literal stands in for it,
 /// matching what gocql reports for a policy it cannot name.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn custom_policy_name(policy: &Arc<dyn LoadBalancingPolicy>) -> String {
     let name = policy.name();
     if name.is_empty() {
@@ -611,6 +653,7 @@ enum SpeculativeExecutionReported {
 }
 
 /// How to report one of the built-in speculative execution policies.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn speculative_execution_policy_report(policy: &dyn std::any::Any) -> SpeculativeExecutionReported {
     if let Some(policy) = policy.downcast_ref::<SimpleSpeculativeExecutionPolicy>() {
         let Some(max_executions) = NonZeroUsize::new(policy.max_retry_count) else {
@@ -680,6 +723,7 @@ impl DriverConfigReporter {
     /// the caller and handed to the components that use them, and the effective
     /// reconnect policy is not always the one on `config` (without the unstable
     /// feature the field does not exist and a default is used).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         config: &SessionConfig,
         socket_options: TcpSocketOptions,
@@ -722,6 +766,7 @@ impl DriverConfigReporter {
     /// `target_is_scylladb` tells whether the peer is a ScyllaDB node, which the
     /// server-side metadata request timeout depends on: `USING TIMEOUT` is a
     /// ScyllaDB-only extension.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn report(&self, target_is_scylladb: bool) -> Option<String> {
         let report = Report {
             version: REPORT_VERSION,
@@ -755,6 +800,7 @@ impl DriverConfigReporter {
         Some(report)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn connection_report(&self) -> ConnectionReport {
         let options = &self.socket_options;
 
@@ -796,6 +842,7 @@ impl DriverConfigReporter {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn reconnection_policy_report(&self) -> ReconnectionPolicyReport {
         let Some(policy) = self.reconnect_policy.as_any() else {
             return ReconnectionPolicyReport::Custom {
@@ -829,6 +876,7 @@ impl DriverConfigReporter {
     /// built-in filters only [`DcHostFilter`] states a location - the schema has
     /// no branch for selection by address - so every other filter reports no
     /// preference.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn node_preference_report(&self) -> Option<NodePreferenceReport> {
         let filter = self.host_filter.as_ref()?.as_any()?;
         let filter = filter.downcast_ref::<DcHostFilter>()?;
@@ -840,6 +888,7 @@ impl DriverConfigReporter {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn control_plane_report(&self, target_is_scylladb: bool) -> ControlPlaneReport {
         let timeouts = &self.metadata_request_timeouts;
 
@@ -878,6 +927,7 @@ impl DriverConfigReporter {
 
     /// The profile is read here rather than at construction: the handle may have
     /// been remapped since, and the report must name the configuration in force.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn query_report(&self) -> QueryReport {
         let profile = self.default_execution_profile_handle.access();
 
@@ -907,6 +957,7 @@ impl DriverConfigReporter {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn load_balancing_report(
         &self,
         policy: &Arc<dyn LoadBalancingPolicy>,
@@ -935,6 +986,7 @@ impl DriverConfigReporter {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn load_balancing_policy_report(
         policy: &Arc<dyn LoadBalancingPolicy>,
         default_policy: Option<&DefaultPolicy>,
@@ -987,6 +1039,7 @@ impl DriverConfigReporter {
 
     /// The schema's `query.speculative-execution` group, or `None` when
     /// speculative execution never fires.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn speculative_execution_report(
         policy: &Arc<dyn SpeculativeExecutionPolicy>,
     ) -> Option<QuerySpeculativeExecutionReport> {
@@ -1009,6 +1062,7 @@ impl DriverConfigReporter {
         Some(QuerySpeculativeExecutionReport { policy })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn retry_policy_report(policy: &Arc<dyn RetryPolicy>) -> RetryPolicyReport {
         let Some(downcastable) = policy.as_any() else {
             return RetryPolicyReport::Custom {

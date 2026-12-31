@@ -12,6 +12,7 @@ const RESULT_KIND_PREPARED: i32 = 4;
 /// Shared by the whole proxy, because a statement prepared by one connection (or session,
 /// or on one node) can be executed by another without preparing it.
 /// Connections use it through [`ConnectionPreparedStatements`].
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Default)]
 pub(crate) struct PreparedStatements {
     /// Prepared statement id -> query text.
@@ -19,6 +20,7 @@ pub(crate) struct PreparedStatements {
 }
 
 impl PreparedStatements {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_new_connection(&self) -> ConnectionPreparedStatements {
         ConnectionPreparedStatements {
             all: self.clone(),
@@ -29,6 +31,7 @@ impl PreparedStatements {
 
 /// [`PreparedStatements`] as seen by one connection. Cloning gives another handle to
 /// the same connection, for its request and response processors.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub(crate) struct ConnectionPreparedStatements {
     all: PreparedStatements,
@@ -39,6 +42,7 @@ pub(crate) struct ConnectionPreparedStatements {
 
 impl ConnectionPreparedStatements {
     /// Notes the query of a PREPARE request. A body that cannot be parsed is ignored.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn on_prepare_request(&self, stream: i16, body: &[u8]) {
         let Some((len, rest)) = body.split_first_chunk::<4>() else {
             return;
@@ -53,6 +57,7 @@ impl ConnectionPreparedStatements {
     }
 
     /// Notes the statement id from the response to a PREPARE request.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn on_response(&self, stream: i16, opcode: ResponseOpcode, body: &[u8]) {
         let Some(query) = self.pending.lock().unwrap().remove(&stream) else {
             return;
@@ -73,11 +78,13 @@ impl ConnectionPreparedStatements {
 
     /// The query of the statement an EXECUTE request refers to, if it was prepared
     /// through the proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn query_of_execute(&self, body: &[u8]) -> Option<Arc<str>> {
         let id = Self::read_short_bytes(body)?;
         self.all.queries.lock().unwrap().get(id).cloned()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn read_short_bytes(buf: &[u8]) -> Option<&[u8]> {
         let (len, rest) = buf.split_first_chunk::<2>()?;
         rest.get(..usize::from(u16::from_be_bytes(*len)))

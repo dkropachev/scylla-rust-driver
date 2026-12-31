@@ -156,6 +156,17 @@ impl ControlConnectionEstablisher {
     /// [`establish_cc_and_fetch_metadata`](Self::establish_cc_and_fetch_metadata)
     /// for that.
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(crate) async fn new(
         initial_known_nodes: Vec<KnownNode>,
         hostname_resolution_timeout: Option<Duration>,
@@ -227,6 +238,17 @@ impl ControlConnectionEstablisher {
     ///
     /// In both of these cases the caller is expected to re-establish the control
     /// connection at the repair cadence.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(super) async fn establish_cc_and_fetch_metadata<F: FetchOnCandidate>(
         &mut self,
         initial: bool,
@@ -303,6 +325,7 @@ impl ControlConnectionEstablisher {
     /// Updates `known_peers` from the topology fetched by
     /// [`try_establish_on_nodes`](ControlConnectionOpener::try_establish_on_nodes), and returns what
     /// [`establish_cc_and_fetch_metadata`](Self::establish_cc_and_fetch_metadata) does.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn apply_outcome<P>(
         &mut self,
         outcome: EstablishOutcome<P>,
@@ -331,6 +354,7 @@ impl ControlConnectionEstablisher {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_known_peers(&mut self, peers: &[Peer]) {
         let host_filter = self.opener.host_filter.as_ref();
         self.known_peers = peers
@@ -356,6 +380,7 @@ impl ControlConnectionEstablisher {
     /// The locality of the node `metadata` was fetched from, i.e. of the
     /// control connection it was fetched on. A node of unknown location is
     /// remote.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn locality_of_cc_node(&self, metadata: &Metadata) -> Locality {
         let node = metadata.fetched_from_peer();
         Locality::of_location(
@@ -372,6 +397,7 @@ impl ControlConnectionEstablisher {
     /// The attempt borrows nothing, so it can run while the establisher is in
     /// use. Its result is to be [applied](Self::apply_relocation) to the
     /// establisher.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn relocation_attempt<F: FetchOnCandidate + 'static>(
         &self,
         current: Locality,
@@ -410,6 +436,7 @@ impl ControlConnectionEstablisher {
     /// fetches a topology that lists them as accepted by the host filter. That
     /// takes nodes that disagree about the rejected ones, an extremely weird
     /// misconfiguration, so one retry per such topology fetch is fine.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn apply_relocation<P>(
         &mut self,
         result: RelocationResult<P>,
@@ -433,6 +460,17 @@ impl ControlConnectionOpener {
     /// Returns `Err(None)` if the iterator was empty (no connection was ever
     /// attempted), or `Err(Some(err))` with the most recent error otherwise.
     #[expect(clippy::result_large_err)] // The `Option` in Err variant causes the ignore in `clippy.toml` to not work here.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     async fn try_establish_on_nodes<F: FetchOnCandidate>(
         &self,
         initial: bool,
@@ -526,6 +564,7 @@ impl ControlConnectionOpener {
     ///
     /// The node is the one `metadata` was fetched from, identified by its
     /// `system.local`: the endpoint's address can't identify a contact point.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_cc_endpoint_rejected(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -554,6 +593,17 @@ impl ControlConnectionOpener {
         false
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     async fn make_control_connection(
         endpoint: UntranslatedEndpoint,
         config: &ConnectionConfig,
@@ -614,11 +664,13 @@ pub(super) struct TopologyUpdateGuard<T = Metadata> {
 }
 
 impl<T> TopologyUpdateGuard<T> {
+    #[cpp_contracts_macros::contract(ensures(result.inner == inner))]
     pub(super) fn new(inner: T) -> Self {
         Self { inner }
     }
 
     /// The fetched topology, to inspect before it is applied.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn peek(&self) -> &T {
         &self.inner
     }
@@ -627,6 +679,7 @@ impl<T> TopologyUpdateGuard<T> {
 impl TopologyUpdateGuard<Metadata> {
     /// Updates the establisher's known peers from the fetched metadata and releases
     /// the metadata itself.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn apply(self, establisher: &mut ControlConnectionEstablisher) -> Metadata {
         establisher.update_known_peers(&self.inner.peers);
         self.inner
@@ -636,6 +689,7 @@ impl TopologyUpdateGuard<Metadata> {
 impl TopologyUpdateGuard<Vec<Peer>> {
     /// Updates the establisher's known peers from the fetched peer list and
     /// releases the list itself.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn apply(self, establisher: &mut ControlConnectionEstablisher) -> Vec<Peer> {
         establisher.update_known_peers(&self.inner);
         self.inner
@@ -648,6 +702,7 @@ impl TopologyUpdateGuard<Vec<Peer>> {
 /// node, and server events keep arriving when remote datacenters are unreachable.
 /// Peers of equal locality are shuffled, so that control connections of many
 /// sessions spread over the cluster.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn order_peers_for_cc(peers: &mut [UntranslatedEndpoint], preference: &NodeLocationPreference) {
     peers.shuffle(&mut rng());
     // The sort is stable, so it keeps the shuffled order within each locality.
@@ -657,6 +712,7 @@ fn order_peers_for_cc(peers: &mut [UntranslatedEndpoint], preference: &NodeLocat
 /// Where a peer is with respect to a [`NodeLocationPreference`],
 /// from the most to the least preferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(super) enum Locality {
     /// Matches the preference fully.
     Local,
@@ -667,6 +723,7 @@ pub(super) enum Locality {
 }
 
 impl Locality {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn of_endpoint(peer: &UntranslatedEndpoint, preference: &NodeLocationPreference) -> Self {
         let (datacenter, rack) = match peer {
             UntranslatedEndpoint::Peer(PeerEndpoint {
@@ -678,6 +735,7 @@ impl Locality {
         Self::of_location(datacenter, rack, preference)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn of_location(
         datacenter: Option<&str>,
         rack: Option<&str>,
@@ -700,6 +758,7 @@ impl Locality {
 /// Error to report when there was not a single node to even attempt a control
 /// connection on (e.g. all known peers were rejected by the host filter and the
 /// initial contact points failed to resolve to any address).
+#[cpp_contracts_macros::contract(ensures(true))]
 fn no_nodes_available_error() -> MetadataError {
     MetadataError::ConnectionPoolError(ConnectionPoolError::NodeDisabledByHostFilter)
 }

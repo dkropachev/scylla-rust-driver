@@ -9,6 +9,7 @@ use crate::{
 /// The coordinator of a CQL request, i.e., the node+shard that receives
 /// and processes the request, and hopefully eventually sends a response.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Coordinator {
     /// Translated address, i.e., one that the connection is opened against.
     ///
@@ -27,6 +28,7 @@ impl Coordinator {
     /// Creates a new [`Coordinator`] from the given node and connection.
     ///
     /// Shard is inherited from the connection, if applicable (present for ScyllaDB nodes, absent for Cassandra).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(node: NodeRef, connection: &Connection) -> Self {
         Self {
             connection_address: connection.get_connect_address(),
@@ -42,18 +44,23 @@ impl Coordinator {
     /// shard-aware port, client routes). You should never use this
     /// for node identification. Use [`Node::host_id`] of the [`Self::node`] for that.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.connection_address))]
     pub fn connection_address(&self) -> SocketAddr {
         self.connection_address
     }
 
     /// The node that served as coordinator of the request.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn node(&self) -> NodeRef<'_> {
         &self.node
     }
 
     /// Number of the shard, if applicable (present for ScyllaDB nodes, absent for Cassandra).
     #[inline]
+    #[cpp_contracts_macros::contract(
+        ensures(result.tag == self.shard.tag && (result.tag == 0 || result.Some == self.shard.Some))
+    )]
     pub fn shard(&self) -> Option<Shard> {
         self.shard
     }

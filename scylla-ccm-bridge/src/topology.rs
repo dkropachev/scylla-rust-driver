@@ -15,6 +15,7 @@ use anyhow::Error;
 ///     Datacenter::new("dc2", [Rack::new("rack1", 1)]),
 /// ]);
 /// ```
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Topology {
     datacenters: Vec<Datacenter>,
@@ -22,6 +23,7 @@ pub struct Topology {
 
 impl Topology {
     /// Creates a topology made of the given datacenters.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(datacenters: impl IntoIterator<Item = Datacenter>) -> Self {
         Self {
             datacenters: datacenters.into_iter().collect(),
@@ -41,6 +43,7 @@ impl Topology {
     ///     ]),
     /// );
     /// ```
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn simple(nodes_per_dc: impl IntoIterator<Item = u8>) -> Self {
         Self::new(nodes_per_dc.into_iter().enumerate().map(|(dc, nodes)| {
             Datacenter::new(
@@ -51,6 +54,7 @@ impl Topology {
     }
 
     /// Returns the datacenters of this topology.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn datacenters(&self) -> &[Datacenter] {
         &self.datacenters
     }
@@ -59,6 +63,7 @@ impl Topology {
     ///
     /// Every datacenter and rack must have a name that is unique among its siblings and contain
     /// at least one node: a datacenter or rack without nodes wouldn't exist.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn validate_initial(&self) -> Result<(), Error> {
         anyhow::ensure!(
             !self.datacenters.is_empty(),
@@ -109,6 +114,7 @@ impl Topology {
 }
 
 /// A datacenter of a [`Topology`].
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Datacenter {
     name: String,
@@ -117,6 +123,7 @@ pub struct Datacenter {
 
 impl Datacenter {
     /// Creates a datacenter with the given name, made of the given racks.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(name: impl Into<String>, racks: impl IntoIterator<Item = Rack>) -> Self {
         Self {
             name: name.into(),
@@ -125,17 +132,20 @@ impl Datacenter {
     }
 
     /// Returns the name of this datacenter.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Returns the racks of this datacenter.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn racks(&self) -> &[Rack] {
         &self.racks
     }
 }
 
 /// A rack of a [`Datacenter`].
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rack {
     name: String,
@@ -144,6 +154,7 @@ pub struct Rack {
 
 impl Rack {
     /// Creates a rack with the given name, containing the given number of nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(name: impl Into<String>, nodes: u8) -> Self {
         Self {
             name: name.into(),
@@ -152,11 +163,13 @@ impl Rack {
     }
 
     /// Returns the name of this rack.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Returns the number of nodes in this rack.
+    #[cpp_contracts_macros::contract(ensures(result == self.nodes))]
     pub fn nodes(&self) -> u8 {
         self.nodes
     }

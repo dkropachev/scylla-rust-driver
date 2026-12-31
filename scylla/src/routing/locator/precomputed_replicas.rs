@@ -29,6 +29,7 @@ type Replicas = Vec<Arc<Node>>;
 /// Uses `ReplicationInfo` to calculate the replica lists for all tokens present in the ring,
 /// and stores them for future use.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct PrecomputedReplicas {
     /// Precomputed replicas for SimpleStrategy, kept in a ring for efficient access.
     global_replicas: PrecomputedReplicasRing,
@@ -39,6 +40,7 @@ pub(crate) struct PrecomputedReplicas {
 
 /// Keeps a precomputed replica list for each token present in the ring.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PrecomputedReplicasRing {
     /// Replica lists are kept in `TokenRing` to allow efficient access with a token as a key.
     replicas_for_token: TokenRing<Replicas>,
@@ -48,6 +50,7 @@ struct PrecomputedReplicasRing {
 }
 
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct DatacenterPrecomputedReplicas {
     /// Holds replica lists that were computed using `replication factor` <= `rack count`.
     /// Replica lists computed for `rf` = `n` are prefixes of replica lists computed for
@@ -60,6 +63,7 @@ struct DatacenterPrecomputedReplicas {
 }
 
 impl DatacenterPrecomputedReplicas {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_replica_ring_for_rf(&self, replication_factor: usize) -> Option<&TokenRing<Replicas>> {
         if let Some(compressed) = &self.compressed_replica_ring
             && compressed.max_rep_factor >= replication_factor
@@ -77,6 +81,7 @@ impl PrecomputedReplicas {
     /// The replicas are first precomputed for the global ring and then individually for each datacenter.
     /// Uses the optimization specified in module description.
     /// The computation could potentially take some time so it shouldn't be done in an async function.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn compute<'a>(
         replication_data: &ReplicationInfo,
         keyspace_strategies: impl Iterator<Item = &'a Strategy>,
@@ -170,6 +175,7 @@ impl PrecomputedReplicas {
     /// Gets the precomputed replica list for a given SimpleStrategy.
     /// When requested replication factor is larger than the maximal one (detected during the
     /// precomputation stage), `None` is returned.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn get_precomputed_simple_strategy_replicas(
         &self,
         token: Token,
@@ -191,6 +197,7 @@ impl PrecomputedReplicas {
     /// When requested replication factor is larger than the maximal one (detected during the
     /// precomputation stage), `None` is returned.
     /// If a provided datacenter does not exist, `None` is returned.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn get_precomputed_network_strategy_replicas(
         &self,
         token: Token,

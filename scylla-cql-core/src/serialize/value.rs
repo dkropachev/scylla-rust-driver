@@ -85,6 +85,7 @@ macro_rules! impl_serialize_via_writer {
         // construction is outlined, and callers - in particular a
         // collection's element loop - benefit a lot from inlining them.
         #[inline]
+        #[cpp_contracts_macros::contract(exits(unwind))]
         fn serialize<'b>(
             &self,
             typ: &ColumnType,
@@ -228,6 +229,7 @@ impl SerializeValue for time_03::Time {
 }
 #[cfg(feature = "secrecy-08")]
 impl<V: SerializeValue + secrecy_08::Zeroize> SerializeValue for secrecy_08::Secret<V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -241,6 +243,7 @@ impl<V: SerializeValue + secrecy_08::Zeroize> SerializeValue for secrecy_08::Sec
 impl<V: SerializeValue + secrecy_10::zeroize::Zeroize + ?Sized> SerializeValue
     for secrecy_10::SecretBox<V>
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -376,6 +379,7 @@ impl SerializeValue for String {
     });
 }
 impl<T: SerializeValue> SerializeValue for Option<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -413,6 +417,7 @@ impl SerializeValue for CqlDuration {
     });
 }
 impl<V: SerializeValue> SerializeValue for MaybeUnset<V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -427,6 +432,7 @@ impl<V: SerializeValue> SerializeValue for MaybeUnset<V> {
     }
 }
 impl<T: SerializeValue + Emptiable> SerializeValue for MaybeEmpty<T> {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -449,6 +455,7 @@ impl<T: SerializeValue + Emptiable> SerializeValue for MaybeEmpty<T> {
     }
 }
 impl<T: SerializeValue + ?Sized> SerializeValue for &T {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -458,6 +465,7 @@ impl<T: SerializeValue + ?Sized> SerializeValue for &T {
     }
 }
 impl<T: SerializeValue + ?Sized> SerializeValue for Box<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -467,6 +475,7 @@ impl<T: SerializeValue + ?Sized> SerializeValue for Box<T> {
     }
 }
 impl<T: SerializeValue + ?Sized> SerializeValue for Arc<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -476,6 +485,7 @@ impl<T: SerializeValue + ?Sized> SerializeValue for Arc<T> {
     }
 }
 impl<T: SerializeValue + ?Sized + ToOwned> SerializeValue for Cow<'_, T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -485,6 +495,7 @@ impl<T: SerializeValue + ?Sized + ToOwned> SerializeValue for Cow<'_, T> {
     }
 }
 impl<V: SerializeValue, S: BuildHasher + Default> SerializeValue for HashSet<V, S> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -500,6 +511,7 @@ impl<V: SerializeValue, S: BuildHasher + Default> SerializeValue for HashSet<V, 
     }
 }
 impl<K: SerializeValue, V: SerializeValue, S: BuildHasher> SerializeValue for HashMap<K, V, S> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -515,6 +527,7 @@ impl<K: SerializeValue, V: SerializeValue, S: BuildHasher> SerializeValue for Ha
     }
 }
 impl<V: SerializeValue> SerializeValue for BTreeSet<V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -530,6 +543,7 @@ impl<V: SerializeValue> SerializeValue for BTreeSet<V> {
     }
 }
 impl<K: SerializeValue, V: SerializeValue> SerializeValue for BTreeMap<K, V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -545,6 +559,7 @@ impl<K: SerializeValue, V: SerializeValue> SerializeValue for BTreeMap<K, V> {
     }
 }
 impl<T: SerializeValue> SerializeValue for Vec<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -584,6 +599,7 @@ impl<T: SerializeValue> SerializeValue for Vec<T> {
     }
 }
 impl<T: SerializeValue> SerializeValue for [T] {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -623,6 +639,7 @@ impl<T: SerializeValue> SerializeValue for [T] {
     }
 }
 impl SerializeValue for CqlValue {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -632,6 +649,7 @@ impl SerializeValue for CqlValue {
     }
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn serialize_cql_value<'b>(
     value: &CqlValue,
     typ: &ColumnType,
@@ -717,6 +735,7 @@ fn serialize_cql_value<'b>(
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn fix_rust_name_in_err<RustT>(mut err: SerializationError) -> SerializationError {
     // The purpose of this function is to change the `rust_name` field
     // in the error to the given one. Most of the time, the `err` given to the
@@ -759,6 +778,7 @@ fn fix_rust_name_in_err<RustT>(mut err: SerializationError) -> SerializationErro
     err
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_udt<'b>(
     typ: &ColumnType,
     keyspace: &str,
@@ -835,6 +855,7 @@ enum UdtFieldValues<'a> {
 }
 
 impl<'a> UdtFieldValues<'a> {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn new(
         field_types: &[(Cow<'_, str>, ColumnType<'_>)],
         values: &'a [(String, Option<CqlValue>)],
@@ -852,6 +873,7 @@ impl<'a> UdtFieldValues<'a> {
 
     /// Takes the value of the field `name`. Must be called for the UDT's
     /// fields in order.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn take(&mut self, name: &str) -> Option<&'a Option<CqlValue>> {
         match self {
             Self::InOrder(values) => values.next_if(|(n, _)| n == name).map(|(_, v)| v),
@@ -861,6 +883,7 @@ impl<'a> UdtFieldValues<'a> {
 
     /// Returns the lexicographically smallest of the fields not taken, so
     /// that the error about them is deterministic.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn smallest_leftover(&self) -> Option<&'a str> {
         match self {
             // All the values matched one of the fields, or this would be
@@ -871,6 +894,7 @@ impl<'a> UdtFieldValues<'a> {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_tuple_like<'t, 'b>(
     typ: &ColumnType,
     field_types: impl Iterator<Item = &'t ColumnType<'t>>,
@@ -906,6 +930,7 @@ macro_rules! impl_tuple {
         $length:expr
     ) => {
         impl<$($typs: SerializeValue),*> SerializeValue for ($($typs,)*) {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn serialize<'b>(
                 &self,
                 typ: &ColumnType,
@@ -983,6 +1008,7 @@ impl_tuples!(
     16
 );
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_sequence<'t, 'b, T: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,
@@ -1034,6 +1060,7 @@ fn serialize_sequence<'t, 'b, T: SerializeValue + 't>(
 
 /// Serializes an element with constant-length encoding
 #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_next_constant_length_elem_unstable<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
@@ -1044,6 +1071,7 @@ pub fn serialize_next_constant_length_elem_unstable<'t, T: SerializeValue + 't>(
     serialize_next_constant_length_elem(rust_name, element_type, typ, builder, element)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn serialize_next_constant_length_elem<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
@@ -1068,6 +1096,7 @@ pub(crate) fn serialize_next_constant_length_elem<'t, T: SerializeValue + 't>(
 
 /// Serializes an element with variable-length encoding (vint length prefix + data).
 #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn serialize_next_variable_length_elem_unstable<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
@@ -1078,6 +1107,7 @@ pub fn serialize_next_variable_length_elem_unstable<'t, T: SerializeValue + 't>(
     serialize_next_variable_length_elem(rust_name, element_type, typ, builder, element)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn serialize_next_variable_length_elem<'t, T: SerializeValue + 't>(
     rust_name: &'static str,
     element_type: &ColumnType,
@@ -1100,6 +1130,7 @@ pub(crate) fn serialize_next_variable_length_elem<'t, T: SerializeValue + 't>(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_vector<'t, 'b, T: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,
@@ -1147,6 +1178,7 @@ fn serialize_vector<'t, 'b, T: SerializeValue + 't>(
         .map_err(|_| mk_ser_err_named(rust_name, typ, BuiltinSerializationErrorKind::SizeOverflow))
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_mapping<'t, 'b, K: SerializeValue + 't, V: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,
@@ -1198,6 +1230,7 @@ fn serialize_mapping<'t, 'b, K: SerializeValue + 't, V: SerializeValue + 't>(
 /// Type checking of one of the built-in types failed.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to type check Rust type {rust_name} against CQL type {got:?}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinTypeCheckError {
     /// Name of the Rust type being serialized.
     pub rust_name: &'static str,
@@ -1210,6 +1243,7 @@ pub struct BuiltinTypeCheckError {
 }
 
 /// Creates a [`BuiltinTypeCheckError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_typck_err<T: ?Sized>(
     got: &ColumnType,
     kind: impl Into<BuiltinTypeCheckErrorKind>,
@@ -1222,6 +1256,7 @@ pub fn mk_typck_err<T: ?Sized>(
 // stop it being inlined into a collection's element loop.
 #[cold]
 #[inline(never)]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_typck_err_named(
     name: &'static str,
     got: &ColumnType,
@@ -1237,6 +1272,7 @@ fn mk_typck_err_named(
 /// Serialization of one of the built-in types failed.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to serialize Rust type {rust_name} into CQL type {got:?}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinSerializationError {
     /// Name of the Rust type being serialized.
     pub rust_name: &'static str,
@@ -1249,6 +1285,7 @@ pub struct BuiltinSerializationError {
 }
 
 /// Creates a [`BuiltinSerializationError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_ser_err<T: ?Sized>(
     got: &ColumnType,
     kind: impl Into<BuiltinSerializationErrorKind>,
@@ -1261,6 +1298,7 @@ pub fn mk_ser_err<T: ?Sized>(
 // stop it being inlined into a collection's element loop.
 #[cold]
 #[inline(never)]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_ser_err_named(
     name: &'static str,
     got: &ColumnType,
@@ -1276,6 +1314,7 @@ fn mk_ser_err_named(
 /// Describes why type checking some of the built-in types has failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinTypeCheckErrorKind {
     /// Expected one from a list of particular types.
     MismatchedType {
@@ -1300,30 +1339,35 @@ pub enum BuiltinTypeCheckErrorKind {
 }
 
 impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: SetOrListTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::SetOrListError(value)
     }
 }
 
 impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: MapTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::MapError(value)
     }
 }
 
 impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: TupleTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::TupleError(value)
     }
 }
 
 impl From<UdtTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: UdtTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::UdtError(value)
     }
 }
 
 impl Display for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinTypeCheckErrorKind::MismatchedType { expected } => {
@@ -1343,6 +1387,7 @@ impl Display for BuiltinTypeCheckErrorKind {
 /// Describes why serialization of some of the built-in types has failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinSerializationErrorKind {
     /// The size of the Rust value is too large to fit in the CQL serialization
     /// format (over i32::MAX bytes).
@@ -1368,36 +1413,42 @@ pub enum BuiltinSerializationErrorKind {
 }
 
 impl From<SetOrListSerializationErrorKind> for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: SetOrListSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::SetOrListError(value)
     }
 }
 
 impl From<VectorSerializationErrorKind> for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: VectorSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::VectorError(value)
     }
 }
 
 impl From<MapSerializationErrorKind> for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: MapSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::MapError(value)
     }
 }
 
 impl From<TupleSerializationErrorKind> for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: TupleSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::TupleError(value)
     }
 }
 
 impl From<UdtSerializationErrorKind> for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: UdtSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::UdtError(value)
     }
 }
 
 impl Display for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinSerializationErrorKind::SizeOverflow => {
@@ -1418,12 +1469,14 @@ impl Display for BuiltinSerializationErrorKind {
 /// Describes why type checking of a map type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MapTypeCheckErrorKind {
     /// The CQL type is not a map.
     NotMap,
 }
 
 impl Display for MapTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MapTypeCheckErrorKind::NotMap => f.write_str(
@@ -1436,6 +1489,7 @@ impl Display for MapTypeCheckErrorKind {
 /// Describes why serialization of a map type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MapSerializationErrorKind {
     /// The many contains too many items, exceeding the protocol limit (i32::MAX).
     TooManyElements,
@@ -1448,6 +1502,7 @@ pub enum MapSerializationErrorKind {
 }
 
 impl Display for MapSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MapSerializationErrorKind::TooManyElements => {
@@ -1466,12 +1521,14 @@ impl Display for MapSerializationErrorKind {
 /// Describes why type checking of a set or list type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SetOrListTypeCheckErrorKind {
     /// The CQL type is neither a set, nor a list, nor a vector.
     NotSetOrList,
 }
 
 impl Display for SetOrListTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SetOrListTypeCheckErrorKind::NotSetOrList => {
@@ -1484,6 +1541,7 @@ impl Display for SetOrListTypeCheckErrorKind {
 /// Describes why serialization of a set or list type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SetOrListSerializationErrorKind {
     /// The set/list contains too many items, exceeding the protocol limit (i32::MAX).
     TooManyElements,
@@ -1493,6 +1551,7 @@ pub enum SetOrListSerializationErrorKind {
 }
 
 impl Display for SetOrListSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SetOrListSerializationErrorKind::TooManyElements => f.write_str(
@@ -1508,6 +1567,7 @@ impl Display for SetOrListSerializationErrorKind {
 /// Describes why serialization of a vector type failed.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum VectorSerializationErrorKind {
     /// The number of elements in the serialized collection does not match
     /// the number of vector dimensions
@@ -1524,6 +1584,7 @@ pub enum VectorSerializationErrorKind {
 /// Describes why type checking of a tuple failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TupleTypeCheckErrorKind {
     /// The CQL type is not a tuple.
     NotTuple,
@@ -1543,6 +1604,7 @@ pub enum TupleTypeCheckErrorKind {
 }
 
 impl Display for TupleTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TupleTypeCheckErrorKind::NotTuple => f.write_str(
@@ -1559,6 +1621,7 @@ impl Display for TupleTypeCheckErrorKind {
 /// Describes why serialize of a tuple failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TupleSerializationErrorKind {
     /// One of the tuple elements failed to serialize.
     ElementSerializationFailed {
@@ -1571,6 +1634,7 @@ pub enum TupleSerializationErrorKind {
 }
 
 impl Display for TupleSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TupleSerializationErrorKind::ElementSerializationFailed { index, err } => {
@@ -1583,6 +1647,7 @@ impl Display for TupleSerializationErrorKind {
 /// Describes why type checking of a user defined type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UdtTypeCheckErrorKind {
     /// The CQL type is not a user defined type.
     NotUdt,
@@ -1619,6 +1684,7 @@ pub enum UdtTypeCheckErrorKind {
 }
 
 impl Display for UdtTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UdtTypeCheckErrorKind::NotUdt => f.write_str(
@@ -1655,6 +1721,7 @@ impl Display for UdtTypeCheckErrorKind {
 /// Describes why serialization of a user defined type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UdtSerializationErrorKind {
     /// One of the fields failed to serialize.
     FieldSerializationFailed {
@@ -1667,6 +1734,7 @@ pub enum UdtSerializationErrorKind {
 }
 
 impl Display for UdtSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UdtSerializationErrorKind::FieldSerializationFailed { field_name, err } => {

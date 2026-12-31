@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 
 /// Iterates over the whole result, returning raw rows.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RawRowIterator<'frame, 'metadata> {
     specs: &'metadata [ColumnSpec<'metadata>],
     remaining: usize,
@@ -23,6 +24,7 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
     /// - `specs` - information about columns of the serialized response,
     /// - `slice` - a [FrameSlice] that points to the serialized rows data.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.remaining == remaining && result.slice == slice && result.specs == specs))]
     pub fn new(
         remaining: usize,
         specs: &'metadata [ColumnSpec<'metadata>],
@@ -37,6 +39,7 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
 
     /// Returns information about the columns of rows that are iterated over.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.specs))]
     pub fn specs(&self) -> &'metadata [ColumnSpec<'metadata>] {
         self.specs
     }
@@ -44,6 +47,7 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
     /// Returns the remaining number of rows that this iterator is supposed
     /// to return.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.remaining))]
     pub fn rows_remaining(&self) -> usize {
         self.remaining
     }
@@ -53,6 +57,7 @@ impl<'frame, 'metadata> Iterator for RawRowIterator<'frame, 'metadata> {
     type Item = Result<ColumnIterator<'frame, 'metadata>, DeserializationError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<Self::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
 
@@ -75,6 +80,7 @@ impl<'frame, 'metadata> Iterator for RawRowIterator<'frame, 'metadata> {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         // The iterator will always return exactly `self.remaining`
         // elements: Oks until an error is encountered and then Errs
@@ -89,6 +95,7 @@ impl<'frame, 'metadata> ExactSizeIterator for RawRowIterator<'frame, 'metadata> 
 /// A typed version of [RawRowIterator] which deserializes the rows before
 /// returning them.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TypedRowIterator<'frame, 'metadata, R> {
     inner: RawRowIterator<'frame, 'metadata>,
     _phantom: PhantomData<R>,
@@ -102,6 +109,7 @@ where
     ///
     /// Calls `R::type_check` and fails if the type check fails.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(raw: RawRowIterator<'frame, 'metadata>) -> Result<Self, TypeCheckError> {
         R::type_check(raw.specs())?;
         Ok(Self {
@@ -112,6 +120,7 @@ where
 
     /// Returns information about the columns of rows that are iterated over.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn specs(&self) -> &'metadata [ColumnSpec<'metadata>] {
         self.inner.specs()
     }
@@ -119,6 +128,7 @@ where
     /// Returns the remaining number of rows that this iterator is supposed
     /// to return.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rows_remaining(&self) -> usize {
         self.inner.rows_remaining()
     }
@@ -131,6 +141,7 @@ where
     type Item = Result<R, DeserializationError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         self.inner
             .next()
@@ -138,6 +149,7 @@ where
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.inner.size_hint()
     }

@@ -3,6 +3,7 @@ use thiserror::Error;
 
 /// The type of a batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchType {
     /// By default, all operations in the batch are performed as logged, to ensure all mutations
     /// eventually complete (or none will). See the notes on [UNLOGGED](BatchType::Unlogged) batches for more details.
@@ -24,6 +25,7 @@ pub enum BatchType {
 /// Encountered a malformed batch type.
 #[derive(Debug, Error)]
 #[error("Malformed batch type: {value}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BatchTypeParseError {
     value: u8,
 }
@@ -31,6 +33,7 @@ pub struct BatchTypeParseError {
 impl TryFrom<u8> for BatchType {
     type Error = BatchTypeParseError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::Logged),
@@ -43,6 +46,7 @@ impl TryFrom<u8> for BatchType {
 
 /// A single statement in a batch, which can either be a statement string or a prepared statement ID.
 #[derive(Debug, Clone, Eq, PartialEq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchStatement<'a> {
     /// Unprepared CQL statement.
     Query {
@@ -57,6 +61,7 @@ pub enum BatchStatement<'a> {
 }
 
 impl<'s, 'b> From<&'s BatchStatement<'b>> for BatchStatement<'s> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: &'s BatchStatement) -> Self {
         match value {
             BatchStatement::Query { text } => BatchStatement::Query { text: text.clone() },

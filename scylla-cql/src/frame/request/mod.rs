@@ -37,6 +37,7 @@ pub use scylla_cql_core::frame::request::CqlRequestKind;
 /// Opcode of a request, used to identify the request type in a CQL frame.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RequestOpcode {
     /// See [CqlRequestKind::Startup].
     Startup = 0x01,
@@ -59,6 +60,7 @@ pub enum RequestOpcode {
 impl TryFrom<u8> for RequestOpcode {
     type Error = TryFromPrimitiveError<u8>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0x01 => Ok(Self::Startup),
@@ -89,11 +91,13 @@ pub trait SerializableRequest {
     ///
     /// The serialization buffer is allocated with the lower bound as capacity,
     /// so that it does not need to grow when the exact size is known.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         (0, None)
     }
 
     /// Serializes the request into a heap-allocated `Bytes` object.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_bytes(&self) -> Result<Bytes, CqlRequestSerializationError> {
         let mut v = Vec::with_capacity(self.serialized_size_hint().0);
         self.serialize(&mut v)?;
@@ -122,6 +126,7 @@ pub trait DeserializableRequest: SerializableRequest + Sized {
 #[doc(hidden)]
 #[derive(Debug, Error)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RequestDeserializationError {
     #[error("Low level deser error: {0}")]
     LowLevelDeserialization(#[from] LowLevelDeserializationError),
@@ -155,6 +160,7 @@ pub enum Request<'r> {
 
 impl Request<'_> {
     /// Deserializes the request from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         buf: &mut &[u8],
         opcode: RequestOpcode,
@@ -169,6 +175,7 @@ impl Request<'_> {
     }
 
     /// Retrieves consistency from request frame, if present.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_consistency(&self) -> Option<Consistency> {
         match self {
             Self::Query(q) => Some(q.parameters.consistency),
@@ -180,6 +187,7 @@ impl Request<'_> {
     }
 
     /// Retrieves serial consistency from request frame.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_serial_consistency(&self) -> Option<Option<SerialConsistency>> {
         match self {
             Self::Query(q) => Some(q.parameters.serial_consistency),

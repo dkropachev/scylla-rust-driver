@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 // If we add a new event type that is not about changes, then clippy will no longer complain.
 #[expect(clippy::enum_variant_names)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Event {
     /// Topology changed.
     TopologyChange(TopologyChangeEvent),
@@ -34,6 +35,7 @@ pub enum Event {
 // Variant names follow the protocol's NEW_NODE, REMOVED_NODE and MOVED_NODE.
 #[expect(clippy::enum_variant_names)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TopologyChangeEvent {
     /// A new node was added to the cluster.
     NewNode(SocketAddr),
@@ -46,6 +48,7 @@ pub enum TopologyChangeEvent {
 /// Event that notifies about changes in the nodes' status.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum StatusChangeEvent {
     /// A node went up.
     Up(SocketAddr),
@@ -56,6 +59,7 @@ pub enum StatusChangeEvent {
 /// Event that notifies about changes in the cluster topology.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SchemaChangeEvent {
     /// Keyspace was altered.
     Keyspace {
@@ -109,6 +113,7 @@ pub enum SchemaChangeEvent {
 /// Type of change that was made to the schema.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SchemaChangeType {
     /// The affected schema item was created.
     Created,
@@ -126,6 +131,7 @@ pub enum SchemaChangeType {
 /// Event that notifies about changes in the client routes.
 #[derive(Debug)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ClientRoutesChangeEvent {
     /// Client routes were updated for the specified connection and host IDs.
     UpdateNodes {
@@ -139,6 +145,7 @@ pub enum ClientRoutesChangeEvent {
 
 impl Event {
     /// Deserialize an event from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, CqlEventParseError> {
         let event_type: EventType = types::read_string(buf)
             .map_err(CqlEventParseError::EventTypeParseError)?
@@ -162,6 +169,7 @@ impl Event {
 }
 
 impl SchemaChangeType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_str(&self) -> &'static str {
         match self {
             Self::Created => "CREATED",
@@ -176,6 +184,7 @@ impl SchemaChangeEvent {
     /// Serializes the event in the wire format read by [`Self::deserialize`].
     ///
     /// Lets test tooling, like `scylla-proxy`, forge `RESULT::SchemaChange` responses.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn serialize(&self, buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
         let (change_type, target, keyspace_name) = match self {
             Self::Keyspace {
@@ -236,6 +245,7 @@ impl SchemaChangeEvent {
     }
 
     /// Deserialize a schema change event from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, SchemaChangeEventParseError> {
         let type_of_change_string =
             types::read_string(buf).map_err(SchemaChangeEventParseError::TypeOfChangeParseError)?;
@@ -337,6 +347,7 @@ impl SchemaChangeEvent {
 
 impl TopologyChangeEvent {
     /// Deserialize a topology change event from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, ClusterChangeEventParseError> {
         let type_of_change = types::read_string(buf)
             .map_err(ClusterChangeEventParseError::TypeOfChangeParseError)?;
@@ -356,6 +367,7 @@ impl TopologyChangeEvent {
 
 impl StatusChangeEvent {
     /// Deserialize a status change event from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, ClusterChangeEventParseError> {
         let type_of_change = types::read_string(buf)
             .map_err(ClusterChangeEventParseError::TypeOfChangeParseError)?;
@@ -374,6 +386,7 @@ impl StatusChangeEvent {
 
 impl ClientRoutesChangeEvent {
     /// Deserialize a client routes change event from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, ClientRoutesChangeEventParseError> {
         let type_of_change = types::read_string(buf)
             .map_err(ClientRoutesChangeEventParseError::TypeOfChangeParseError)?;

@@ -45,6 +45,7 @@ struct PlainTextAuthenticatorSession;
 
 #[async_trait]
 impl AuthenticatorSession for PlainTextAuthenticatorSession {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn evaluate_challenge(
         &mut self,
         _token: Option<&[u8]>,
@@ -52,6 +53,7 @@ impl AuthenticatorSession for PlainTextAuthenticatorSession {
         Err("Challenges are not expected during PlainTextAuthentication".to_string())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn success(&mut self, _token: Option<&[u8]>) -> Result<(), AuthError> {
         Ok(())
     }
@@ -65,6 +67,7 @@ pub struct PlainTextAuthenticator {
 
 impl PlainTextAuthenticator {
     /// Creates new [`PlainTextAuthenticator`] instance with provided username and password.
+    #[cpp_contracts_macros::contract(ensures(result.password == password && result.username == username))]
     pub fn new(username: String, password: String) -> Self {
         PlainTextAuthenticator { username, password }
     }
@@ -72,6 +75,7 @@ impl PlainTextAuthenticator {
 
 #[async_trait]
 impl AuthenticatorProvider for PlainTextAuthenticator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn start_authentication_session(
         &self,
         _authenticator_name: &str,

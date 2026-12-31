@@ -43,6 +43,7 @@ pub trait ReconnectPolicy: Send + Sync + std::fmt::Debug {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -53,12 +54,14 @@ pub trait ReconnectPolicy: Send + Sync + std::fmt::Debug {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn reported_name(&self) -> &'static str {
         crate::policies::simple_type_name::<Self>()
     }
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct HostExponentialReconnectPolicy {
     min_fill_backoff: Duration,
     max_fill_backoff: Duration,
@@ -67,6 +70,7 @@ struct HostExponentialReconnectPolicy {
 }
 
 impl ReconnectPolicySession for HostExponentialReconnectPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_delay(&self) -> Duration {
         // The clone below is cheap. Ranges intentionally don't implement Copy, but for other reasons.
         // See: https://github.com/rust-lang/rust/pull/27186
@@ -75,10 +79,12 @@ impl ReconnectPolicySession for HostExponentialReconnectPolicy {
         jittered_delay.clamp(self.min_fill_backoff, self.max_fill_backoff)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_successful_fill(&mut self) {
         self.current_delay = self.min_fill_backoff;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_fill_error(&mut self) {
         self.current_delay =
             std::cmp::min(self.max_fill_backoff, self.current_delay.saturating_mul(2));
@@ -98,6 +104,7 @@ impl ReconnectPolicySession for HostExponentialReconnectPolicy {
 /// If, for example, jitter range is close to 0 (let's say, 0.01..=1.0), then effective delay
 /// may get close to 0 (when value close to 0.01 is chosen).
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ExponentialReconnectPolicy {
     pub(crate) min_fill_backoff: Duration,
     pub(crate) max_fill_backoff: Duration,
@@ -110,6 +117,7 @@ pub struct ExponentialReconnectPolicy {
 )]
 impl ExponentialReconnectPolicy {
     /// Creates a new exponential reconnect policy with default values.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         let min_fill_backoff = Duration::from_millis(50);
         Self {
@@ -122,6 +130,7 @@ impl ExponentialReconnectPolicy {
     /// Configures the minimum and maximum backoff durations for exponential backoff.
     ///
     /// The delay between fill attempts will be exponentially increased starting from `min` up to `max`.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn with_backoff_limits(self, min: Duration, max: Duration) -> Self {
         assert!(
             min <= max,
@@ -143,6 +152,7 @@ impl ExponentialReconnectPolicy {
     /// You can use 1.0..=1.0 to effectively disable jitter.
     ///
     /// Default value is 0.85..=1.15.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn with_jitter_range(mut self, jitter_range: RangeInclusive<f64>) -> Self {
         assert!(!jitter_range.is_empty(), "Jitter range must not be empty");
         assert!(
@@ -155,12 +165,14 @@ impl ExponentialReconnectPolicy {
 }
 
 impl Default for ExponentialReconnectPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ReconnectPolicy for ExponentialReconnectPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new_session(&self) -> Box<dyn ReconnectPolicySession> {
         Box::new(HostExponentialReconnectPolicy {
             min_fill_backoff: self.min_fill_backoff,
@@ -170,6 +182,7 @@ impl ReconnectPolicy for ExponentialReconnectPolicy {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -184,6 +197,7 @@ impl ReconnectPolicy for ExponentialReconnectPolicy {
 /// If, for example, jitter range is close to 0 (let's say, 0.01..=1.0), then effective delay
 /// may get close to 0 (when value close to 0.01 is chosen).
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ConstantReconnectPolicy {
     pub(crate) delay: Duration,
     jitter_range: RangeInclusive<f64>,
@@ -195,6 +209,7 @@ pub struct ConstantReconnectPolicy {
 )]
 impl ConstantReconnectPolicy {
     /// Creates a new constant reconnect policy with the given delay.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(duration: Duration) -> Self {
         Self {
             delay: duration,
@@ -209,6 +224,7 @@ impl ConstantReconnectPolicy {
     /// You can use 1.0..=1.0 to effectively disable jitter.
     ///
     /// Default value is 0.85..=1.15.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn with_jitter_range(mut self, jitter_range: RangeInclusive<f64>) -> Self {
         assert!(!jitter_range.is_empty(), "Jitter range must not be empty");
         assert!(
@@ -221,10 +237,12 @@ impl ConstantReconnectPolicy {
 }
 
 impl ReconnectPolicy for ConstantReconnectPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new_session(&self) -> Box<dyn ReconnectPolicySession> {
         Box::new(self.clone())
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -233,6 +251,7 @@ impl ReconnectPolicy for ConstantReconnectPolicy {
 // ConstantReconnectPolicy doesn't have any mutable state,
 // so we can avoid having another struct for per-host policy.
 impl ReconnectPolicySession for ConstantReconnectPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_delay(&self) -> Duration {
         // The clone below is cheap. Ranges intentionally don't implement Copy, but for other reasons.
         // See: https://github.com/rust-lang/rust/pull/27186
@@ -240,7 +259,9 @@ impl ReconnectPolicySession for ConstantReconnectPolicy {
         self.delay.mul_f64(jitter_multiplier)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_successful_fill(&mut self) {}
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_fill_error(&mut self) {}
 }

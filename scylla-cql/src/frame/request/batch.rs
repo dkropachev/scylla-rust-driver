@@ -65,6 +65,7 @@ where
 /// of the corresponding tablet. A batch that wasn't routed by any statement carries
 /// a hint that doesn't name any statement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BatchRoutingHint {
     /// The 0-based index of the routing statement, or [`Self::NO_ROUTING_STATEMENT`].
     routing_statement_index: u16,
@@ -87,6 +88,7 @@ impl BatchRoutingHint {
     /// bind indices; otherwise the server rejects the request.
     ///
     /// A batch holds at most `0xFFFF` statements, so `index` must be lower than `0xFFFF`.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn with_routing_statement(index: u16, tablet_version_block: u8) -> Self {
         debug_assert_ne!(
             index,
@@ -103,6 +105,9 @@ impl BatchRoutingHint {
     ///
     /// The server ignores its tablet-version block and never returns
     /// routing information for such a batch.
+    #[cpp_contracts_macros::contract(
+        ensures(result.routing_statement_index == 65535u16 && result.tablet_version_block == 0u8)
+    )]
     pub fn without_routing_statement() -> Self {
         Self {
             routing_statement_index: Self::NO_ROUTING_STATEMENT,
@@ -112,6 +117,15 @@ impl BatchRoutingHint {
 
     /// Returns the 0-based index of the statement the batch was routed by,
     /// or `None` if it wasn't routed by any statement.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            if self.routing_statement_index != 65535 {
+                result.tag == 1 && result.Some == self.routing_statement_index
+            } else {
+                result.tag == 0
+            }
+        )
+    )]
     pub fn get_routing_statement_index(&self) -> Option<u16> {
         (self.routing_statement_index != Self::NO_ROUTING_STATEMENT)
             .then_some(self.routing_statement_index)
@@ -120,6 +134,7 @@ impl BatchRoutingHint {
     /// Returns the tablet-version block for the tablet of the routing statement.
     ///
     /// It's meaningless if the batch wasn't routed by any statement.
+    #[cpp_contracts_macros::contract(ensures(result == self.tablet_version_block))]
     pub fn get_tablet_version_block(&self) -> u8 {
         self.tablet_version_block
     }
@@ -131,6 +146,7 @@ where
     Statement: Clone,
     Values: RawBatchValues,
 {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn do_serialize(&self, buf: &mut Vec<u8>) -> Result<(), BatchSerializationError> {
         // Serializing type of batch
         buf.put_u8(self.batch_type as u8);
@@ -245,6 +261,7 @@ where
 {
     const OPCODE: RequestOpcode = RequestOpcode::Batch;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         self.do_serialize(buf)?;
         Ok(())
@@ -252,6 +269,7 @@ where
 
     // The values are serialized straight into the request, so their size is
     // not known up front: everything else is the lower bound.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         let statements_size: usize = self
             .statements
@@ -281,6 +299,7 @@ where
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deserialize_batch_statement(
     buf: &mut &[u8],
 ) -> Result<BatchStatement<'static>, RequestDeserializationError> {
@@ -300,6 +319,7 @@ fn deserialize_batch_statement(
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_batch_statement(
     statement: &BatchStatement<'_>,
     buf: &mut impl BufMut,
@@ -321,6 +341,7 @@ fn serialize_batch_statement(
 }
 
 impl<'b> DeserializableRequest for Batch<'b, BatchStatement<'b>, Vec<SerializedValues>> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         features: &ProtocolFeatures,

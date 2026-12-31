@@ -37,6 +37,7 @@ impl<S> fmt::Debug for CachingSession<S>
 where
     S: Clone + BuildHasher,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GenericCachingSession")
             .field("session", &self.session)
@@ -55,6 +56,7 @@ where
     /// # Panics
     ///
     /// Panics if `cache_size` is 0.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn from(session: Session, cache_size: usize) -> Self {
         assert!(
             cache_size > 0,
@@ -79,6 +81,7 @@ where
     /// # Panics
     ///
     /// Panics if `cache_size` is 0.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn with_hasher(session: Session, cache_size: usize, hasher: S) -> Self {
         assert!(
             cache_size > 0,
@@ -99,6 +102,7 @@ where
 {
     /// Does the same thing as [`Session::execute_unpaged`]
     /// but uses the prepared statement cache.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_unpaged(
         &self,
         query: impl Into<Statement>,
@@ -111,6 +115,7 @@ where
 
     /// Does the same thing as [`Session::execute_iter`]
     /// but uses the prepared statement cache.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_iter(
         &self,
         query: impl Into<Statement>,
@@ -123,6 +128,7 @@ where
 
     /// Does the same thing as [`Session::execute_single_page`]
     /// but uses the prepared statement cache.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_single_page(
         &self,
         query: impl Into<Statement>,
@@ -141,6 +147,7 @@ where
     ///
     /// Prepares batch using [`CachingSession::prepare_batch`]
     /// if needed and then executes it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn batch(
         &self,
         batch: &Batch,
@@ -168,6 +175,7 @@ where
     /// Prepares all statements within the batch and returns a new batch where every
     /// statement is prepared.
     /// Uses the prepared statements cache.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn prepare_batch(&self, batch: &Batch) -> Result<Batch, ExecutionError> {
         let mut prepared_batch = batch.clone();
 
@@ -189,6 +197,7 @@ where
     }
 
     /// Adds a prepared statement to the cache
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn add_prepared_statement(
         &self,
         query: impl Into<&Statement>,
@@ -197,6 +206,7 @@ where
             .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn add_prepared_statement_owned(
         &self,
         query: impl Into<Statement>,
@@ -245,11 +255,13 @@ where
     }
 
     /// Retrieves the maximum capacity of the prepared statements cache.
+    #[cpp_contracts_macros::contract(ensures(result == self.max_capacity))]
     pub fn get_max_capacity(&self) -> usize {
         self.max_capacity
     }
 
     /// Retrieves the underlying [Session] instance.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_session(&self) -> &Session {
         &self.session
     }
@@ -297,12 +309,14 @@ where
 impl CachingSessionBuilder<RandomState> {
     /// Wraps a [Session] and creates a new [CachingSessionBuilder] instance,
     /// which can be used to create a new [CachingSession].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(session: Session) -> Self {
         Self::new_shared(Arc::new(session))
     }
 
     /// Wraps an Arc<[Session]> and creates a new [CachingSessionBuilder] instance,
     /// which can be used to create a new [CachingSession].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_shared(session: Arc<Session>) -> Self {
         Self {
             session,
@@ -322,6 +336,7 @@ where
     /// # Panics
     ///
     /// Panics if the configured maximum capacity is 0.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn max_capacity(mut self, max_capacity: usize) -> Self {
         assert!(
             max_capacity > 0,
@@ -345,12 +360,14 @@ where
     /// of this functionality.
     ///
     /// This option is false by default.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn use_cached_result_metadata(mut self, use_cached_metadata: bool) -> Self {
         self.use_cached_metadata = use_cached_metadata;
         self
     }
 
     /// Finishes configuration of [CachingSession].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn build(self) -> CachingSession<S> {
         CachingSession {
             session: self.session,
@@ -406,6 +423,7 @@ where
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn hasher<S2: Clone + BuildHasher>(self, hasher: S2) -> CachingSessionBuilder<S2> {
         let Self {
             session,

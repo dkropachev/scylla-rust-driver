@@ -56,6 +56,7 @@ pub(crate) struct Cluster {
 /// print of channels state and printing [ClusterState] neatly.
 pub(crate) struct ClusterNeatDebug<'a>(pub(crate) &'a Cluster);
 impl std::fmt::Debug for ClusterNeatDebug<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let cluster = self.0;
         f.debug_struct("Cluster")
@@ -66,6 +67,17 @@ impl std::fmt::Debug for ClusterNeatDebug<'_> {
 
 impl Cluster {
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new(
         known_nodes: Vec<KnownNode>,
         mut connection_config: ConnectionConfig,
@@ -205,10 +217,22 @@ impl Cluster {
         Ok(result)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_state(&self) -> Arc<ClusterState> {
         self.state.load_full()
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn refresh_metadata(&self) -> Result<(), MetadataError> {
         let (response_sender, response_receiver) = tokio::sync::oneshot::channel();
 
@@ -224,6 +248,17 @@ impl Cluster {
         response_receiver.await.map_err(|_| SessionShutDownError)?
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -249,6 +284,7 @@ impl Cluster {
 /// Mainly used to deduplicate [ConnectivityChangeEvent]s received from `PoolRefiller`
 /// before notifying [HostListener] about node status changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum NodeConnectivityStatus {
     Connected,
     Unreachable,
@@ -306,12 +342,24 @@ struct ClusterWorker {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UseKeyspaceRequest {
     keyspace_name: VerifiedKeyspaceName,
     response_chan: tokio::sync::oneshot::Sender<Result<(), UseKeyspaceError>>,
 }
 
 impl ClusterWorker {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn work(mut self) {
         loop {
             let mut tablets = Vec::new();
@@ -398,6 +446,17 @@ impl ClusterWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn handle_use_keyspace_request(
         cluster_state: Arc<ClusterState>,
         request: UseKeyspaceRequest,
@@ -408,6 +467,17 @@ impl ClusterWorker {
         let _ = request.response_chan.send(result);
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn send_use_keyspace(
         cluster_state: Arc<ClusterState>,
         keyspace_name: &VerifiedKeyspaceName,
@@ -427,6 +497,17 @@ impl ClusterWorker {
     ///
     /// See [`MetadataUpdate`] for what an update can contain and why several
     /// discoveries can arrive merged into one.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn apply_metadata_update(&mut self, mut update: MetadataUpdate) {
         // Apply the client routes BEFORE constructing the new `ClusterState` below,
         // because `ClusterState::new` creates connection pools, which translate addresses
@@ -547,6 +628,7 @@ impl ClusterWorker {
     /// Applies the provided `update` to client route subscriber, if any.
     ///
     /// Returns a set of hosts to which UP hint should be applied.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_client_route_update(&self, update: &mut MetadataUpdate) -> HashSet<Uuid> {
         let (Some(subscriber), Some(metadata_changes)) = (
             self.client_routes_subscriber.as_ref(),
@@ -579,12 +661,14 @@ impl ClusterWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_cluster_state(&mut self, new_cluster_state: Arc<ClusterState>) {
         self.cluster_state.store(new_cluster_state);
     }
 
     /// Warns if the session-level node location preference can't be honoured
     /// in the given cluster state.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn check_node_location_preference(
         cluster_state: &ClusterState,
         preference: &NodeLocationPreference,
@@ -600,6 +684,7 @@ impl ClusterWorker {
     /// Handle node addition/removal/address changes.
     ///
     /// Emit respective events to the [HostListener], if configured.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_topology_changes(
         known_nodes: &HashMap<Uuid, Arc<Node>>,
         new_known_nodes: &HashMap<Uuid, Arc<Node>>,
@@ -792,6 +877,7 @@ impl ClusterWorker {
     /// When a node becomes unreachable or reachable again, notifies the [HostListener]
     /// about the change, if a host listener is configured. Otherwise, if the node status
     /// has not changed, does nothing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_connectivity_change_event(&mut self, event: &ConnectivityChangeEvent) {
         let host_id = event.host_id();
         let cluster_state = self.cluster_state.load();
@@ -842,6 +928,7 @@ impl ClusterWorker {
 /// way out anyway, and the connection that replaces it is set up with the keyspace that is
 /// current by then. Any other failure leaves a live connection whose keyspace is not the
 /// requested one, which is why the pool then closes it.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn use_keyspace_broke_connection(err: &UseKeyspaceError) -> bool {
     matches!(
         err,
@@ -853,6 +940,7 @@ pub(crate) fn use_keyspace_broke_connection(err: &UseKeyspaceError) -> bool {
 /// returned from given node/connection.
 ///
 /// This function assumes that `use_keyspace_results` iterator is NON-EMPTY!
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub(crate) fn use_keyspace_result(
     use_keyspace_results: impl Iterator<Item = Result<(), UseKeyspaceError>>,
 ) -> Result<(), UseKeyspaceError> {

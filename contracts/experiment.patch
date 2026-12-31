@@ -1,0 +1,103 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -44,6 +44,7 @@
+ name = "analyze-errors-size"
+ version = "0.0.0"
+ dependencies = [
++ "cpp-contracts-macros",
+  "scylla",
+  "syn 3.0.10",
+ ]
+@@ -217,6 +218,7 @@
+ version = "0.0.0"
+ dependencies = [
+  "anyhow",
++ "cpp-contracts-macros",
+  "futures",
+  "gungraun",
+  "scylla",
+@@ -435,6 +437,10 @@
+ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+ 
+ [[package]]
++name = "cpp-contracts-macros"
++version = "0.1.0"
++
++[[package]]
+ name = "criterion"
+ version = "0.8.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -706,6 +712,7 @@
+ dependencies = [
+  "anyhow",
+  "chrono",
++ "cpp-contracts-macros",
+  "env_logger",
+  "futures",
+  "openssl",
+@@ -763,6 +770,7 @@
+ name = "find-stale-test-keyspaces"
+ version = "0.0.0"
+ dependencies = [
++ "cpp-contracts-macros",
+  "futures",
+  "scylla",
+  "tokio",
+@@ -891,6 +899,9 @@
+ [[package]]
+ name = "generate-book-tests"
+ version = "0.0.0"
++dependencies = [
++ "cpp-contracts-macros",
++]
+ 
+ [[package]]
+ name = "getrandom"
+@@ -2074,6 +2085,7 @@
+  "bigdecimal",
+  "bytes",
+  "chrono",
++ "cpp-contracts-macros",
+  "criterion",
+  "dashmap",
+  "env_logger",
+@@ -2117,6 +2129,7 @@
+ dependencies = [
+  "anyhow",
+  "bytes",
++ "cpp-contracts-macros",
+  "futures",
+  "rand 0.9.5",
+  "scylla",
+@@ -2134,6 +2147,7 @@
+ version = "3.0.0"
+ dependencies = [
+  "bytes",
++ "cpp-contracts-macros",
+  "criterion",
+  "itertools 0.15.0",
+  "lz4_flex",
+@@ -2153,6 +2167,7 @@
+  "bigdecimal",
+  "bytes",
+  "chrono",
++ "cpp-contracts-macros",
+  "num-bigint 0.3.3",
+  "num-bigint 0.4.8",
+  "postcard",
+@@ -2170,6 +2185,7 @@
+ name = "scylla-macros"
+ version = "1.10.0"
+ dependencies = [
++ "cpp-contracts-macros",
+  "darling",
+  "proc-macro2",
+  "quote",
+@@ -2183,6 +2199,7 @@
+ version = "0.0.9"
+ dependencies = [
+  "bytes",
++ "cpp-contracts-macros",
+  "futures",
+  "itertools 0.15.0",
+  "rand 0.9.5",

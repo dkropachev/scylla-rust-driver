@@ -18,6 +18,7 @@ use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 /// The connection config holds a clone, so that pools and connections can
 /// spawn their tasks here.
 #[derive(Clone, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct BackgroundTasks {
     registry: Arc<Mutex<Registry>>,
     tracker: TaskTracker,
@@ -26,6 +27,7 @@ pub(crate) struct BackgroundTasks {
 /// Shows only the state and the number of tasks. The registry holds one
 /// handle for each task, and a list of them is too long to be useful.
 impl fmt::Debug for BackgroundTasks {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let stopped = self.registry.lock().unwrap().stopped;
         f.debug_struct("BackgroundTasks")
@@ -40,6 +42,7 @@ impl fmt::Debug for BackgroundTasks {
 ///
 /// It is empty if `spawn` was called after a stop, and did not spawn the task.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TaskHandle {
     _handle: Option<AbortOnDropHandle<()>>,
 }
@@ -47,6 +50,7 @@ pub(crate) struct TaskHandle {
 impl TaskHandle {
     /// Wraps the handle of a task that no `BackgroundTasks` tracks. A stop
     /// does not abort this task, but dropping the returned handle does.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn untracked(handle: JoinHandle<()>) -> Self {
         Self {
             _handle: Some(AbortOnDropHandle::new(handle)),
@@ -55,6 +59,7 @@ impl TaskHandle {
 }
 
 #[derive(Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct Registry {
     stopped: bool,
     /// Can also hold handles of tasks that ended. `push` removes them.
@@ -68,6 +73,7 @@ impl Registry {
     /// Tasks end all the time, for example when a connection breaks. Without
     /// a cleanup, `handles` would grow with each connection that the session
     /// ever opened.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn push(&mut self, handle: AbortHandle) {
         if self.handles.len() == self.handles.capacity() {
             self.handles.retain(|handle| !handle.is_finished());
@@ -81,6 +87,7 @@ impl Registry {
 }
 
 impl BackgroundTasks {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -94,6 +101,7 @@ impl BackgroundTasks {
     /// After a stop, this does not spawn `fut`. It drops `fut` and returns an
     /// empty handle. This is the same as an abort before the first poll, so
     /// the `Drop` of the values that `fut` owns runs, as for an abort.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(crate) fn spawn<F>(&self, fut: F) -> TaskHandle
     where
         F: Future<Output = ()> + Send + 'static,
@@ -119,6 +127,7 @@ impl BackgroundTasks {
     /// An abort can not stop a blocking task that runs. Thus, the task is not
     /// in the registry, and `stop_all` does not abort it. `stop_all` waits for
     /// it through the tracker.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn spawn_blocking<F, T>(&self, f: F) -> JoinHandle<T>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -131,6 +140,7 @@ impl BackgroundTasks {
     /// [`spawn`](Self::spawn) does not spawn tasks.
     ///
     /// It is safe to call this more than once, also concurrently.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn stop_all(&self) {
         self.stop_all_no_wait();
         self.tracker.wait().await;
@@ -138,6 +148,7 @@ impl BackgroundTasks {
 
     /// Stops all tasks, as [`stop_all`](Self::stop_all) does, but does not
     /// wait. The tasks stop at their next poll.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn stop_all_no_wait(&self) {
         let handles = {
             let mut registry = self.registry.lock().unwrap();

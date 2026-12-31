@@ -15,6 +15,7 @@ use super::{LoadBalancingPolicy, RoutingInfo};
 /// Used to specify which node the policy should target for routing requests.
 #[derive(Debug, Clone)] // <- Cheaply clonable
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NodeIdentifier {
     /// Identifies a node by its [`Node`] reference.
     /// If this variant is used, the node will be returned immediately, without
@@ -51,6 +52,7 @@ pub enum NodeIdentifier {
 ///
 /// It may be useful for queries to node-local system tables.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SingleTargetLoadBalancingPolicy {
     node_identifier: NodeIdentifier,
     shard: Option<Shard>,
@@ -59,6 +61,7 @@ pub struct SingleTargetLoadBalancingPolicy {
 impl SingleTargetLoadBalancingPolicy {
     /// Creates a new instance of [`SingleTargetLoadBalancingPolicy`].
     #[expect(clippy::new_ret_no_self)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(
         node_identifier: NodeIdentifier,
         shard: Option<Shard>,
@@ -71,6 +74,7 @@ impl SingleTargetLoadBalancingPolicy {
 }
 
 impl LoadBalancingPolicy for SingleTargetLoadBalancingPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -101,6 +105,7 @@ impl LoadBalancingPolicy for SingleTargetLoadBalancingPolicy {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -109,6 +114,7 @@ impl LoadBalancingPolicy for SingleTargetLoadBalancingPolicy {
         Box::new(std::iter::empty())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "SingleTargetLoadBalancingPolicy".to_string()
     }

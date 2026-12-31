@@ -32,6 +32,7 @@ const HEADER: &str = "\
 // Repo root discovery
 // ---------------------------------------------------------------------------
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn find_repo_root() -> PathBuf {
     let mut dir = std::env::current_dir().expect("Failed to get current directory");
     loop {
@@ -57,6 +58,7 @@ fn find_repo_root() -> PathBuf {
 /// Matches two patterns:
 ///   - `  - [Title](path/to/file.md)`   (list entry, any indentation)
 ///   - `[Title](path/to/file.md)`        (top-level page, no indentation)
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn extract_md_path(line: &str) -> Option<&str> {
     let trimmed = line.trim_end();
     let stripped = trimmed.trim_start();
@@ -88,6 +90,7 @@ fn extract_md_path(line: &str) -> Option<&str> {
 }
 
 /// Return a flat list of `.md` paths referenced in SUMMARY.md, in order.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn parse_summary(summary_path: &Path) -> Vec<String> {
     let content = fs::read_to_string(summary_path).expect("Failed to read SUMMARY.md");
     content
@@ -98,6 +101,7 @@ fn parse_summary(summary_path: &Path) -> Vec<String> {
 
 /// Return `.md` files under `source_dir` that SUMMARY.md doesn't reference.
 /// mdbook silently skips such chapters, so their code blocks would go untested.
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> Vec<PathBuf> {
     let listed: HashSet<PathBuf> = summary_paths
         .iter()
@@ -126,6 +130,7 @@ fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> Vec<Pa
 // Rust code block detection
 // ---------------------------------------------------------------------------
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn has_rust_code_blocks(path: &Path) -> bool {
     let content = fs::read_to_string(path).expect("Failed to read markdown file");
     content.lines().any(|line| line.starts_with("```rust"))
@@ -136,6 +141,7 @@ fn has_rust_code_blocks(path: &Path) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Convert a file stem (e.g. `0.11-serialization`) to a valid Rust identifier.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn path_to_module_name(stem: &str) -> String {
     let name: String = stem
         .chars()
@@ -153,6 +159,7 @@ fn path_to_module_name(stem: &str) -> String {
 // Code generation
 // ---------------------------------------------------------------------------
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn generate(summary_paths: &[String], source_dir: &Path) -> String {
     let mut lines: Vec<String> = vec![HEADER.to_string()];
 
@@ -222,6 +229,7 @@ fn generate(summary_paths: &[String], source_dir: &Path) -> String {
 // Main
 // ---------------------------------------------------------------------------
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn main() {
     let check_mode = std::env::args().any(|a| a == "--check");
 

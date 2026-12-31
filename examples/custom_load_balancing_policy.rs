@@ -25,11 +25,13 @@ use std::sync::Arc;
 /// Example load balancing policy that prefers nodes from favorite datacenter
 /// This is, of course, very naive, as it is completely non token-aware.
 /// For more realistic implementation, see [`DefaultPolicy`](scylla::policies::load_balancing::DefaultPolicy).
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug)]
 struct CustomLoadBalancingPolicy {
     fav_datacenter_name: String,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn with_random_shard(node: NodeRef) -> (NodeRef, Option<Shard>) {
     let nr_shards = node
         .sharder()
@@ -39,6 +41,7 @@ fn with_random_shard(node: NodeRef) -> (NodeRef, Option<Shard>) {
 }
 
 impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick<'a>(
         &'a self,
         _info: &'a RoutingInfo,
@@ -47,6 +50,7 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
         self.fallback(_info, cluster).next()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         _info: &'a RoutingInfo,
@@ -63,6 +67,7 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "CustomPolicy".to_string()
     }
@@ -75,6 +80,7 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
 const REQUESTS: i32 = 8;
 
 #[tokio::main]
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn main() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example

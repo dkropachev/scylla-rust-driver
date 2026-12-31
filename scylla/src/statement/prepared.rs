@@ -53,6 +53,7 @@ pub(crate) struct RawPreparedStatement<'statement> {
 }
 
 impl<'statement> RawPreparedStatement<'statement> {
+    #[cpp_contracts_macros::contract(ensures(result.is_lwt == is_lwt && result.prepared_response == prepared_response && result.statement == statement && result.tracing_id == tracing_id))]
     pub(crate) fn new(
         statement: &'statement Statement,
         prepared_response: result::Prepared,
@@ -67,14 +68,17 @@ impl<'statement> RawPreparedStatement<'statement> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_id(&self) -> &Bytes {
         &self.prepared_response.id
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub(crate) fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self.prepared_response))]
     pub(crate) fn into_response(self) -> result::Prepared {
         self.prepared_response
     }
@@ -84,6 +88,7 @@ impl<'statement> RawPreparedStatement<'statement> {
 ///
 /// This involves allocations.
 impl RawPreparedStatement<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_prepared_statement(self) -> PreparedStatement {
         let Self {
             statement,
@@ -198,6 +203,7 @@ impl RawPreparedStatement<'_> {
 /// The rest of the clients will still hold on the outdated metadata, and not even notice
 /// that statement was invalidated at some point.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PreparedStatement {
     pub(crate) config: StatementConfig,
     /// Tracing IDs of all queries used to prepare this statement.
@@ -210,6 +216,7 @@ pub struct PreparedStatement {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PreparedStatementSharedData {
     id: Bytes,
     metadata: PreparedMetadata,
@@ -224,6 +231,7 @@ struct PreparedStatementSharedData {
 }
 
 impl Clone for PreparedStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
@@ -237,18 +245,21 @@ impl Clone for PreparedStatement {
 
 /// Stores a snapshot of current result metadata column specs.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnSpecsGuard {
     result: Guard<Arc<ResultMetadata<'static>>>,
 }
 
 impl ColumnSpecsGuard {
     /// Retrieves current result metadata column specs.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get(&self) -> ColumnSpecs<'_, 'static> {
         ColumnSpecs::new(self.result.col_specs())
     }
 }
 
 impl PreparedStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         id: Bytes,
         is_lwt: bool,
@@ -280,11 +291,13 @@ impl PreparedStatement {
     }
 
     /// Retrieves the ID of this prepared statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_id(&self) -> &Bytes {
         &self.shared.id
     }
 
     /// Retrieves the statement string of this prepared statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_statement(&self) -> &str {
         &self.shared.statement
     }
@@ -292,6 +305,7 @@ impl PreparedStatement {
     /// Sets the page size for this CQL query.
     ///
     /// Panics if given number is nonpositive.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn set_page_size(&mut self, page_size: i32) {
         self.page_size = page_size
             .try_into()
@@ -299,16 +313,19 @@ impl PreparedStatement {
     }
 
     /// Returns the page size for this CQL query.
+    #[cpp_contracts_macros::contract(ensures(result == self.page_size))]
     pub(crate) fn get_validated_page_size(&self) -> PageSize {
         self.page_size
     }
 
     /// Returns the page size for this CQL query.
+    #[cpp_contracts_macros::contract(ensures(result == self.page_size))]
     pub fn get_page_size(&self) -> i32 {
         self.page_size.inner()
     }
 
     /// Gets tracing ids of queries used to prepare this statement
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_prepare_tracing_ids(&self) -> &[Uuid] {
         &self.prepare_tracing_ids
     }
@@ -316,6 +333,7 @@ impl PreparedStatement {
     /// Returns true if the prepared statement has necessary information
     /// to be routed in a token-aware manner. If false, the query
     /// will always be sent to a random node/shard.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_token_aware(&self) -> bool {
         !self.get_prepared_metadata().pk_indexes.is_empty()
     }
@@ -342,6 +360,7 @@ impl PreparedStatement {
     ///
     /// [`Consistency::Serial`]: crate::statement::Consistency::Serial
     /// [`Consistency::LocalSerial`]: crate::statement::Consistency::LocalSerial
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_confirmed_lwt(&self) -> bool {
         self.shared.is_confirmed_lwt
     }
@@ -355,6 +374,7 @@ impl PreparedStatement {
     /// are now stateful and stream-based, so they do not require materialised partition key.
     /// Therefore, for computing a token, there are more efficient methods, such as
     /// [Self::calculate_token()].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn compute_partition_key(
         &self,
         bound_values: &impl SerializeRow,
@@ -372,6 +392,7 @@ impl PreparedStatement {
     /// Determines which values constitute the partition key and puts them in order.
     ///
     /// This is a preparation step necessary for calculating token based on a prepared statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn extract_partition_key<'ps>(
         &'ps self,
         bound_values: &'ps SerializedValues,
@@ -379,6 +400,7 @@ impl PreparedStatement {
         PartitionKey::new(self.get_prepared_metadata(), bound_values)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn extract_partition_key_and_calculate_token<'ps>(
         &'ps self,
         serialized_values: &'ps SerializedValues,
@@ -400,6 +422,7 @@ impl PreparedStatement {
     // As this function creates a `PartitionKey`, it is intended rather for external usage (by users).
     // For internal purposes, `PartitionKey::calculate_token()` is preferred, as `PartitionKey`
     // is either way used internally, among others for display in traces.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_token(
         &self,
         values: &impl SerializeRow,
@@ -409,6 +432,7 @@ impl PreparedStatement {
 
     // A version of calculate_token which skips serialization and uses SerializedValues directly.
     // Not type-safe, so not exposed to users.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn calculate_token_untyped(
         &self,
         values: &SerializedValues,
@@ -418,6 +442,7 @@ impl PreparedStatement {
     }
 
     /// Return keyspace name and table name this statement is operating on.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_table_spec(&self) -> Option<&TableSpec<'_>> {
         self.get_prepared_metadata()
             .col_specs
@@ -426,11 +451,13 @@ impl PreparedStatement {
     }
 
     /// Like [`Self::get_table_spec`], but the spec can be kept without copying it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_shared_table_spec(&self) -> Option<&Arc<TableSpec<'static>>> {
         self.shared.table_spec.as_ref()
     }
 
     /// Returns the name of the keyspace this statement is operating on.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_keyspace_name(&self) -> Option<&str> {
         self.get_prepared_metadata()
             .col_specs
@@ -439,6 +466,7 @@ impl PreparedStatement {
     }
 
     /// Returns the name of the table this statement is operating on.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_table_name(&self) -> Option<&str> {
         self.get_prepared_metadata()
             .col_specs
@@ -447,6 +475,14 @@ impl PreparedStatement {
     }
 
     /// Sets the consistency to be used when executing this statement.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.consistency.tag == 1
+                && self.config.consistency.Some == c.tag
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn set_consistency(&mut self, c: Consistency) {
         self.config.consistency = Some(c);
     }
@@ -454,18 +490,32 @@ impl PreparedStatement {
     /// Unsets the consistency overridden on this statement.
     /// This means that consistency will be derived from the execution profile
     /// (per-statement or, if absent, the default one).
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.consistency.tag == 0
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn unset_consistency(&mut self) {
         self.config.consistency = None;
     }
 
     /// Gets the consistency to be used when executing this prepared statement if it is filled.
     /// If this is empty, the default_consistency of the session will be used.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.config.consistency.tag
+                && (result.tag == 0 || result.Some == self.config.consistency.Some)
+        )
+    )]
     pub fn get_consistency(&self) -> Option<Consistency> {
         self.config.consistency
     }
 
     /// Sets the serial consistency to be used when executing this statement.
     /// (Ignored unless the statement is an LWT)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_serial_consistency(&mut self, sc: Option<SerialConsistency>) {
         self.config.serial_consistency = Some(sc);
     }
@@ -473,12 +523,14 @@ impl PreparedStatement {
     /// Unsets the serial consistency overridden on this statement.
     /// This means that serial consistency will be derived from the execution profile
     /// (per-statement or, if absent, the default one).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unset_serial_consistency(&mut self) {
         self.config.serial_consistency = None;
     }
 
     /// Gets the serial consistency to be used when executing this statement.
     /// (Ignored unless the statement is an LWT)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_serial_consistency(&self) -> Option<SerialConsistency> {
         self.config.serial_consistency.flatten()
     }
@@ -488,11 +540,21 @@ impl PreparedStatement {
     /// If set to `true` we can be sure that it is idempotent
     /// If set to `false` it is unknown whether it is idempotent
     /// This is used in [`RetryPolicy`] to decide if retrying a query is safe
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.is_idempotent == is_idempotent
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.page_size == old(self.page_size)
+        )
+    )]
     pub fn set_is_idempotent(&mut self, is_idempotent: bool) {
         self.config.is_idempotent = is_idempotent;
     }
 
     /// Gets the idempotence of this statement
+    #[cpp_contracts_macros::contract(ensures(result == self.config.is_idempotent))]
     pub fn get_is_idempotent(&self) -> bool {
         self.config.is_idempotent
     }
@@ -502,11 +564,21 @@ impl PreparedStatement {
     /// If enabled, statement execution will return a [QueryResult](crate::response::query_result::QueryResult) /
     /// [QueryPager](crate::client::pager::QueryPager) containing tracing_id
     /// which can be used to query tracing information about the execution of this statement.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.tracing == should_trace
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.page_size == old(self.page_size)
+        )
+    )]
     pub fn set_tracing(&mut self, should_trace: bool) {
         self.config.tracing = should_trace;
     }
 
     /// Gets whether tracing is enabled for this statement
+    #[cpp_contracts_macros::contract(ensures(result == self.config.tracing))]
     pub fn get_tracing(&self) -> bool {
         self.config.tracing
     }
@@ -523,12 +595,22 @@ impl PreparedStatement {
     ///
     /// This option is false by default for DBs that don't support result metadata id extension.
     /// For DBs that do (modern Scylla), this option is ignored, and cached result metadata is always used.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.skip_result_metadata == use_cached_metadata
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.tracing == old(self.config.tracing)
+                && self.page_size == old(self.page_size)
+        )
+    )]
     pub fn set_use_cached_result_metadata(&mut self, use_cached_metadata: bool) {
         self.config.skip_result_metadata = use_cached_metadata;
     }
 
     /// Gets the information whether the driver uses cached metadata
     /// to decode the results of the statement's execution.
+    #[cpp_contracts_macros::contract(ensures(result == self.config.skip_result_metadata))]
     pub fn get_use_cached_result_metadata(&self) -> bool {
         self.config.skip_result_metadata
     }
@@ -537,11 +619,25 @@ impl PreparedStatement {
     /// If not None, it will replace the server side assigned timestamp as default timestamp
     /// If a statement contains a `USING TIMESTAMP` clause, calling this method won't change
     /// anything
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.timestamp.tag == timestamp.tag
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == timestamp.Some)
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) {
         self.config.timestamp = timestamp
     }
 
     /// Gets the default timestamp for this statement in microseconds.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.config.timestamp.tag
+                && (result.tag == 0 || result.Some == self.config.timestamp.Some)
+        )
+    )]
     pub fn get_timestamp(&self) -> Option<i64> {
         self.config.timestamp
     }
@@ -550,41 +646,55 @@ impl PreparedStatement {
     /// If not None, the driver will stop waiting for the request
     /// to finish after `timeout` passed.
     /// Otherwise, execution profile timeout will be applied.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_request_timeout(&mut self, timeout: Option<Duration>) {
         self.config.request_timeout = timeout
     }
 
     /// Gets client timeout associated with this query
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_request_timeout(&self) -> Option<Duration> {
         self.config.request_timeout
     }
 
     /// Sets the name of the partitioner used for this statement.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.partitioner_name == partitioner_name.tag
+                && self.page_size == old(self.page_size)
+        )
+    )]
     pub(crate) fn set_partitioner_name(&mut self, partitioner_name: PartitionerName) {
         self.partitioner_name = partitioner_name;
     }
 
     /// Access metadata about the bind variables of this statement as returned by the database
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_prepared_metadata(&self) -> &PreparedMetadata {
         &self.shared.metadata
     }
 
     /// Access column specifications of the bind variables of this statement
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_variable_col_specs(&self) -> ColumnSpecs<'_, 'static> {
         ColumnSpecs::new(&self.shared.metadata.col_specs)
     }
 
     /// Access info about partition key indexes of the bind variables of this statement
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_variable_pk_indexes(&self) -> &[PartitionKeyIndex] {
         &self.shared.metadata.pk_indexes
     }
 
     /// Access metadata about the result of prepared statement returned by the database
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_current_result_metadata(&self) -> Arc<ResultMetadata<'static>> {
         self.shared.current_result_metadata.load_full()
     }
 
     /// Update metadata about the result of prepared statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn update_current_result_metadata(
         &self,
         new_metadata: Arc<ResultMetadata<'static>>,
@@ -603,11 +713,13 @@ impl PreparedStatement {
         since = "1.4.0",
         note = "This method may return outdated metadata. Use get_current_result_set_col_specs() instead."
     )]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_result_set_col_specs(&self) -> ColumnSpecs<'_, 'static> {
         ColumnSpecs::new(self.shared.initial_result_metadata.col_specs())
     }
 
     /// Access column specifications of the result set returned after the execution of this statement
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_current_result_set_col_specs(&self) -> ColumnSpecsGuard {
         ColumnSpecsGuard {
             result: self.shared.current_result_metadata.load(),
@@ -615,12 +727,14 @@ impl PreparedStatement {
     }
 
     /// Get the name of the partitioner used for this statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_partitioner_name(&self) -> &PartitionerName {
         &self.partitioner_name
     }
 
     /// Set the retry policy for this statement, overriding the one from execution profile if not None.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_retry_policy(&mut self, retry_policy: Option<Arc<dyn RetryPolicy>>) {
         self.config.retry_policy = retry_policy;
     }
@@ -631,12 +745,14 @@ impl PreparedStatement {
     /// In other words, it returns the retry policy set using [`PreparedStatement::set_retry_policy`].
     /// This does not take the retry policy from the set execution profile into account.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_retry_policy(&self) -> Option<&Arc<dyn RetryPolicy>> {
         self.config.retry_policy.as_ref()
     }
 
     /// Set the load balancing policy for this statement, overriding the one from execution profile if not None.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_load_balancing_policy(
         &mut self,
         load_balancing_policy: Option<Arc<dyn LoadBalancingPolicy>>,
@@ -650,27 +766,32 @@ impl PreparedStatement {
     /// In other words, it returns the load balancing policy set using [`PreparedStatement::set_load_balancing_policy`].
     /// This does not take the load balancing policy from the set execution profile into account.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_load_balancing_policy(&self) -> Option<&Arc<dyn LoadBalancingPolicy>> {
         self.config.load_balancing_policy.as_ref()
     }
 
     /// Sets the listener capable of listening what happens during query execution.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_history_listener(&mut self, history_listener: Arc<dyn HistoryListener>) {
         self.config.history_listener = Some(history_listener);
     }
 
     /// Removes the listener set by `set_history_listener`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn remove_history_listener(&mut self) -> Option<Arc<dyn HistoryListener>> {
         self.config.history_listener.take()
     }
 
     /// Associates the query with execution profile referred by the provided handle.
     /// Handle may be later remapped to another profile, and query will reflect those changes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_execution_profile_handle(&mut self, profile_handle: Option<ExecutionProfileHandle>) {
         self.config.execution_profile_handle = profile_handle;
     }
 
     /// Borrows the execution profile handle associated with this query.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_execution_profile_handle(&self) -> Option<&ExecutionProfileHandle> {
         self.config.execution_profile_handle.as_ref()
     }
@@ -679,6 +800,7 @@ impl PreparedStatement {
     ///
     /// This method is made public for use by the python-rs driver for serialization.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn serialize_values_unstable(
         &self,
         values: &impl SerializeRow,
@@ -689,10 +811,12 @@ impl PreparedStatement {
     /// Binds values with a prepared statement, consuming the statement.
     ///
     /// This method will serialize the values and thus type erase them on return.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn bind(self, values: &impl SerializeRow) -> Result<BoundStatement, SerializationError> {
         BoundStatement::new(self, values)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn serialize_values(
         &self,
         values: &impl SerializeRow,
@@ -701,6 +825,7 @@ impl PreparedStatement {
         SerializedValues::from_serializable(&ctx, values)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn make_unconfigured_handle(&self) -> UnconfiguredPreparedStatement {
         UnconfiguredPreparedStatement {
             shared: Arc::clone(&self.shared),
@@ -716,12 +841,14 @@ impl PreparedStatement {
 /// It contains partitioner_name field. It is configurable on prepared statement,
 /// but not on unprepared statement, so we need to keep it.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct UnconfiguredPreparedStatement {
     shared: Arc<PreparedStatementSharedData>,
     partitioner_name: PartitionerName,
 }
 
 impl UnconfiguredPreparedStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn make_configured_handle(
         &self,
         config: StatementConfig,
@@ -740,6 +867,7 @@ impl UnconfiguredPreparedStatement {
 /// Error when extracting partition key from bound values.
 #[derive(Clone, Debug, Error, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PartitionKeyExtractionError {
     /// No value with given partition key index was found in bound values.
     #[error("No value with given pk_index! pk_index: {0}, values.len(): {1}")]
@@ -749,6 +877,7 @@ pub enum PartitionKeyExtractionError {
 /// Error when calculating token from partition key values.
 #[derive(Clone, Debug, Error, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TokenCalculationError {
     /// Value was too long to be used in partition key.
     #[error("Value bytes too long to create partition key, max 65 535 allowed! value.len(): {0}")]
@@ -758,6 +887,7 @@ pub enum TokenCalculationError {
 /// An error returned by [`PreparedStatement::compute_partition_key()`].
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PartitionKeyError {
     /// Failed to extract partition key.
     #[error(transparent)]
@@ -774,6 +904,7 @@ pub enum PartitionKeyError {
 
 impl PartitionKeyError {
     /// Converts the error to [`ExecutionError`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_execution_error(self) -> ExecutionError {
         match self {
             PartitionKeyError::PartitionKeyExtraction(_) => {
@@ -800,6 +931,7 @@ pub(crate) struct PartitionKey<'ps> {
 impl<'ps> PartitionKey<'ps> {
     const SMALLVEC_ON_STACK_SIZE: usize = 8;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub(super) fn new(
         prepared_metadata: &'ps PreparedMetadata,
         bound_values: &'ps SerializedValues,
@@ -834,12 +966,14 @@ impl<'ps> PartitionKey<'ps> {
         Ok(Self { pk_values })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn iter(
         &self,
     ) -> impl Iterator<Item = PartitionKeyValue<'ps>> + Clone + use<'ps, '_> {
         self.pk_values.iter().flatten().copied()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn write_encoded_partition_key(
         &self,
         writer: &mut impl FnMut(&[u8]),
@@ -868,6 +1002,7 @@ impl<'ps> PartitionKey<'ps> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn calculate_token(
         &self,
         partitioner_name: &PartitionerName,

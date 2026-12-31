@@ -1,5 +1,7 @@
 #![allow(missing_docs)]
 
+cpp_contracts_macros::contract_macros!(exits(unwind));
+
 use std::borrow::Cow;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
@@ -10,6 +12,7 @@ use scylla_cql::frame::response::result::{ColumnType, NativeType};
 use scylla_cql::frame::{Compression, SerializedRequest, request::query};
 use scylla_cql::serialize::row::SerializedValues;
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn make_query(contents: &str, values: SerializedValues) -> query::Query<'_> {
     query::Query {
         contents: Cow::Borrowed(contents),
@@ -25,6 +28,7 @@ fn make_query(contents: &str, values: SerializedValues) -> query::Query<'_> {
     }
 }
 
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn serialized_request_make_bench(c: &mut Criterion) {
     let mut values = SerializedValues::new();
     let mut group = c.benchmark_group("LZ4Compression.SerializedRequest");

@@ -18,6 +18,10 @@
 pub mod execution_profile;
 
 mod execution;
+#[cfg(test)]
+pub(crate) use execution::{
+    Request, RequestExecutionParams, RequestPaging, SingleConnectionTarget,
+};
 
 pub(crate) mod in_flight;
 

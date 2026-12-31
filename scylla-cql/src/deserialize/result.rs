@@ -23,6 +23,7 @@ pub use scylla_cql_core::deserialize::result::{RawRowIterator, TypedRowIterator}
 /// it does not implement the `Iterator` trait (there is no type in the standard
 /// library to represent this concept yet).
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RawRowLendingIterator {
     metadata: ResultMetadataHolder,
     remaining: usize,
@@ -33,6 +34,7 @@ pub struct RawRowLendingIterator {
 impl RawRowLendingIterator {
     /// Creates a new `RawRowLendingIterator`, consuming given `RawRows`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(raw_rows: DeserializedMetadataAndRawRows) -> Self {
         let (metadata, rows_count, raw_rows) = raw_rows.into_inner();
         Self {
@@ -50,6 +52,7 @@ impl RawRowLendingIterator {
     /// continue.
     #[inline]
     #[expect(clippy::should_implement_trait)] // https://github.com/rust-lang/rust-clippy/issues/5004
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn next(&mut self) -> Option<Result<ColumnIterator<'_, '_>, DeserializationError>> {
         self.remaining = self.remaining.checked_sub(1)?;
 
@@ -87,6 +90,7 @@ impl RawRowLendingIterator {
     ///
     /// This is analogous to [Iterator::size_hint].
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn size_hint(&self) -> (usize, Option<usize>) {
         // next() is written in a way that it does not progress on error, so once an error
         // is encountered, the same error keeps being returned until `self.remaining`
@@ -97,6 +101,7 @@ impl RawRowLendingIterator {
     /// Returns the metadata associated with the response (paging state and
     /// column specifications).
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn metadata(&self) -> &ResultMetadata<'_> {
         self.metadata.inner()
     }
@@ -104,6 +109,7 @@ impl RawRowLendingIterator {
     /// Returns the remaining number of rows that this iterator is expected
     /// to produce.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.remaining))]
     pub fn rows_remaining(&self) -> usize {
         self.remaining
     }

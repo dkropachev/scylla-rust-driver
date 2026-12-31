@@ -49,6 +49,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -59,6 +60,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
     ///
     /// Not part of the stable API; may change at any time.
     #[doc(hidden)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn reported_name(&self) -> &'static str {
         crate::policies::simple_type_name::<Self>()
     }
@@ -67,6 +69,7 @@ pub trait SpeculativeExecutionPolicy: std::fmt::Debug + Send + Sync {
 /// A [`SpeculativeExecutionPolicy`] that schedules a given number of speculative
 /// executions, separated by a fixed delay.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SimpleSpeculativeExecutionPolicy {
     /// The maximum number of speculative executions that will be triggered
     /// for a given request (does not include the initial request)
@@ -80,6 +83,7 @@ pub struct SimpleSpeculativeExecutionPolicy {
 /// target is above a given percentile.
 #[cfg(feature = "metrics")]
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct PercentileSpeculativeExecutionPolicy {
     /// The maximum number of speculative executions that will be triggered
     /// for a given request (does not include the initial request)
@@ -91,14 +95,17 @@ pub struct PercentileSpeculativeExecutionPolicy {
 }
 
 impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
+    #[cpp_contracts_macros::contract(ensures(result == self.max_retry_count))]
     fn max_retry_count(&self, _: &Context) -> usize {
         self.max_retry_count
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self.retry_interval))]
     fn retry_interval(&self, _: &Context) -> Duration {
         self.retry_interval
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -106,10 +113,12 @@ impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
 
 #[cfg(feature = "metrics")]
 impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
+    #[cpp_contracts_macros::contract(ensures(result == self.max_retry_count))]
     fn max_retry_count(&self, _: &Context) -> usize {
         self.max_retry_count
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn retry_interval(&self, context: &Context) -> Duration {
         let interval = context.metrics.get_latency_percentile_ms(self.percentile);
         let ms = match interval {
@@ -125,6 +134,7 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
         Duration::from_millis(ms)
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -134,6 +144,7 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
 ///
 /// We should ignore errors such that their presence when executing the request
 /// on one node, does not imply that the same error will appear during retry on some other node.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
     match result {
         Ok(_) => false,
@@ -185,6 +196,33 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
 
 const EMPTY_PLAN_ERROR: RequestError = RequestError::EmptyPlan;
 
+// The initial attempt is free. Each subsequent launch must reserve
+// exactly one retry, even if the timer fires again before any response.
+#[cpp_contracts_macros::contract(
+    modifies(remaining),
+    ensures(result == (old(remaining) > 0) &&
+        remaining == if result { old(remaining) - 1 } else { 0 })
+)]
+fn reserve_retry(remaining: &mut usize) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    true
+}
+
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            timer_eventually_fires,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(CompletedOrExhausted)
+    )
+)]
 pub(crate) async fn execute<QueryFut, T>(
     policy: &dyn SpeculativeExecutionPolicy,
     context: &Context,
@@ -211,9 +249,9 @@ where
     loop {
         futures::select! {
             _ = &mut sleep => {
-                if retries_remaining > 0 {
-                    async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = retries_remaining)));
-                    retries_remaining -= 1;
+                let before = retries_remaining;
+                if reserve_retry(&mut retries_remaining) {
+                    async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = before)));
 
                     // reset the timeout
                     sleep.set(tokio::time::sleep(retry_interval).fuse());
@@ -227,9 +265,8 @@ where
                         set_boxed(&mut last_error, r);
                     }
                 } else {
-                    // The only case where None is returned is when execution plan was exhausted.
-                    // If so, there is no reason to start any more fibers.
-                    // We can't always return - there may still be fibers running.
+                    // Either the plan or the shared attempt budget ran out.
+                    // Stop launching fibers and let the existing ones finish.
                     retries_remaining = 0;
                 }
                 if async_tasks.is_empty() && retries_remaining == 0 {
@@ -242,6 +279,19 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod retry_accounting;
+
+    #[test]
+    fn launch_consumes_exactly_one_retry() {
+        for initial in [0, 1, 2, 255, usize::MAX] {
+            let mut left = initial;
+            for attempt in 0..4 {
+                assert_eq!(super::reserve_retry(&mut left), attempt < initial);
+                assert_eq!(left, initial.saturating_sub(attempt + 1));
+            }
+        }
+    }
+
     // Important to start tests with paused clock. If starting unpaused, and calling `tokio::time::pause()`, then
     // things like `sleep` will advance the timer not fully accurately (I have no idea why), causing
     // few ms added clock advancement at the end of the test.
@@ -269,6 +319,53 @@ mod tests {
     static IGNORABLE_ERROR: Option<Result<((), Coordinator), RequestError>> = Some(Err(
         RequestError::LastAttemptError(RequestAttemptError::UnableToAllocStreamId),
     ));
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn zero_retries_drain_after_timer_is_spent() {
+        let policy = SimpleSpeculativeExecutionPolicy {
+            max_retry_count: 0,
+            retry_interval: Duration::from_secs(1),
+        };
+        let result = super::execute(&policy, &EMPTY_CONTEXT, |retry| async move {
+            assert!(!retry);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            IGNORABLE_ERROR.clone()
+        })
+        .await;
+        assert_matches!(
+            result,
+            Err(RequestError::LastAttemptError(
+                RequestAttemptError::UnableToAllocStreamId
+            ))
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn winning_retry_cancels_original_attempt() {
+        let policy = SimpleSpeculativeExecutionPolicy {
+            max_retry_count: 1,
+            retry_interval: Duration::from_secs(1),
+        };
+        let (sender, mut receiver) = tokio::sync::oneshot::channel::<()>();
+        let mut original = Some(sender);
+        let result = super::execute(&policy, &EMPTY_CONTEXT, |retry| {
+            let guard = original.take();
+            async move {
+                if retry {
+                    assert!(guard.is_none());
+                    return Some(Ok(()));
+                }
+                let _sender = guard.unwrap();
+                std::future::pending().await
+            }
+        })
+        .await;
+        result.unwrap();
+        assert_matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_exhausted_plan_with_running_fibers() {

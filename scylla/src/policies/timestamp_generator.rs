@@ -21,16 +21,19 @@ pub trait TimestampGenerator: Send + Sync {
 /// Basic timestamp generator. Provides no guarantees, if system clock returns
 /// time before UNIX epoch it panics.
 #[derive(Default, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SimpleTimestampGenerator {}
 
 impl SimpleTimestampGenerator {
     /// Creates a new simple timestamp generator.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         SimpleTimestampGenerator {}
     }
 }
 
 impl TimestampGenerator for SimpleTimestampGenerator {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn next_timestamp(&self) -> i64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -41,6 +44,7 @@ impl TimestampGenerator for SimpleTimestampGenerator {
 
 /// Warning configuration for MonotonicTimestampGenerator
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct MonotonicTimestampGeneratorWarningsCfg {
     warning_threshold: Duration,
     warning_interval: Duration,
@@ -54,6 +58,7 @@ struct MonotonicTimestampGeneratorWarningsCfg {
 /// Remember that this generator only guarantees monotonicity within one instance of this struct!
 /// If you create multiple instances the monotonicity guarantee becomes void.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct MonotonicTimestampGenerator {
     last: AtomicI64,
     /// `None` until the first warning is issued.
@@ -63,6 +68,7 @@ pub struct MonotonicTimestampGenerator {
 
 impl MonotonicTimestampGenerator {
     /// Creates a new monotonic timestamp generator with default settings.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         MonotonicTimestampGenerator {
             last: AtomicI64::new(0),
@@ -77,6 +83,7 @@ impl MonotonicTimestampGenerator {
     /// Configures the generator to warn the user if clock skew is detected.
     /// Warnings will be issued if the clock skew is bigger than `warning_threshold`
     /// and will be repeated no more than once per `warning_interval`.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn with_warning_times(
         mut self,
         warning_threshold: Duration,
@@ -90,6 +97,7 @@ impl MonotonicTimestampGenerator {
     }
 
     /// Configures the generator to not warn the user if clock skew is detected.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn without_warnings(mut self) -> Self {
         self.config = None;
         self
@@ -97,6 +105,7 @@ impl MonotonicTimestampGenerator {
 
     // This is guaranteed to return a monotonic timestamp. If clock skew is detected
     // then this method will increment the last timestamp.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn compute_next(&self, last: i64) -> i64 {
         let current = SystemTime::now().duration_since(UNIX_EPOCH);
         if let Ok(cur_time) = current {
@@ -150,12 +159,14 @@ impl MonotonicTimestampGenerator {
 }
 
 impl Default for MonotonicTimestampGenerator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl TimestampGenerator for MonotonicTimestampGenerator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next_timestamp(&self) -> i64 {
         loop {
             let last = self.last.load(Ordering::SeqCst);

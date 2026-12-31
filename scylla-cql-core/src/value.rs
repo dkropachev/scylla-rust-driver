@@ -18,19 +18,23 @@ use crate::utils::safe_format::IteratorSafeFormatExt;
     "Conversion between CQL type and another type is not possible because\
     value of one of them is too large to fit in the other"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ValueOverflow;
 
 /// Represents an unset value
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Unset;
 
 /// Represents an counter value
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Counter(pub i64);
 
 /// Enum providing a way to represent a value that might be unset
 #[derive(Debug, Clone, Copy, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MaybeUnset<V> {
     /// The value is unset, so the server's state about this value will not be changed.
     #[default]
@@ -42,6 +46,7 @@ pub enum MaybeUnset<V> {
 impl<V> MaybeUnset<V> {
     /// Converts an `Option<V>` into a `MaybeUnset<V>`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_option(opt: Option<V>) -> Self {
         match opt {
             Some(v) => Self::Set(v),
@@ -114,6 +119,7 @@ impl Emptiable for time_03::OffsetDateTime {}
 /// [`MaybeEmpty::Empty`] will produce an empty value (0 bytes) for emptiable types.
 /// When deserializing, an empty value will be represented as [`MaybeEmpty::Empty`].
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MaybeEmpty<T: Emptiable> {
     /// Represents an empty value (0 bytes in the serialized form).
     Empty,
@@ -127,90 +133,105 @@ pub enum MaybeEmpty<T: Emptiable> {
 /// For details, see [`Ord` implementation](#impl-Ord-for-CqlTimeuuid).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlTimeuuid(Uuid);
 
 /// [`Uuid`] delegate methods
 impl CqlTimeuuid {
     /// Creates a new nil `CqlTimeuuid`.
     /// See [`Uuid::nil`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn nil() -> Self {
         Self(Uuid::nil())
     }
 
     /// Returns byte representation of the `CqlTimeuuid`.
     /// See [`Uuid::as_bytes`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_bytes(&self) -> &[u8; 16] {
         self.0.as_bytes()
     }
 
     /// Returns a `u128` representation of the `CqlTimeuuid`.
     /// See [`Uuid::as_u128`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_u128(&self) -> u128 {
         self.0.as_u128()
     }
 
     /// Returns a representation of the `CqlTimeuuid` as a list of its logical fields.
     /// See [`Uuid::as_fields`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_fields(&self) -> (u32, u16, u16, &[u8; 8]) {
         self.0.as_fields()
     }
 
     /// Returns a representation of the `CqlTimeuuid` as a pair of `u64` values.
     /// See [`Uuid::as_u64_pair`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_u64_pair(&self) -> (u64, u64) {
         self.0.as_u64_pair()
     }
 
     /// Creates a new `CqlTimeuuid` from a big-endian byte representation.
     /// See [`Uuid::from_slice`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_slice(b: &[u8]) -> Result<Self, uuid::Error> {
         Ok(Self(Uuid::from_slice(b)?))
     }
 
     /// Creates a new `CqlTimeuuid` from a little-endian byte representation.
     /// See [`Uuid::from_slice_le`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_slice_le(b: &[u8]) -> Result<Self, uuid::Error> {
         Ok(Self(Uuid::from_slice_le(b)?))
     }
 
     /// Creates a new `CqlTimeuuid` from a big-endian byte representation.
     /// See [`Uuid::from_bytes`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(Uuid::from_bytes(bytes))
     }
 
     /// Creates a new `CqlTimeuuid` from a little-endian byte representation.
     /// See [`Uuid::from_bytes_le`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_bytes_le(bytes: [u8; 16]) -> Self {
         Self(Uuid::from_bytes_le(bytes))
     }
 
     /// Creates a new `CqlTimeuuid` from a big-endian byte representation of its fields.
     /// See [`Uuid::from_fields`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_fields(d1: u32, d2: u16, d3: u16, d4: &[u8; 8]) -> Self {
         Self(Uuid::from_fields(d1, d2, d3, d4))
     }
 
     /// Creates a new `CqlTimeuuid` from a little-endian byte representation of its fields.
     /// See [`Uuid::from_fields_le`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_fields_le(d1: u32, d2: u16, d3: u16, d4: &[u8; 8]) -> Self {
         Self(Uuid::from_fields_le(d1, d2, d3, d4))
     }
 
     /// Creates a new `CqlTimeuuid` from a big-endian `u128` value.
     /// See [`Uuid::from_u128`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_u128(v: u128) -> Self {
         Self(Uuid::from_u128(v))
     }
 
     /// Creates a new `CqlTimeuuid` from a little-endian `u128` value.
     /// See [`Uuid::from_u128_le`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_u128_le(v: u128) -> Self {
         Self(Uuid::from_u128_le(v))
     }
 
     /// Creates a new `CqlTimeuuid` from a pair of `u64` values.
     /// See [`Uuid::from_u64_pair`] for details.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_u64_pair(high_bits: u64, low_bits: u64) -> Self {
         Self(Uuid::from_u64_pair(high_bits, low_bits))
     }
@@ -218,6 +239,7 @@ impl CqlTimeuuid {
 
 impl CqlTimeuuid {
     /// Read 8 most significant bytes of timeuuid from serialized bytes
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn msb(&self) -> u64 {
         // Scylla and Cassandra use a standard UUID memory layout for MSB:
         // 4 bytes    2 bytes    2 bytes
@@ -235,6 +257,7 @@ impl CqlTimeuuid {
         ])
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn lsb(&self) -> u64 {
         let bytes = self.0.as_bytes();
         u64::from_be_bytes([
@@ -253,6 +276,7 @@ impl CqlTimeuuid {
     /// the top bit of every byte maps each byte's signed order onto its unsigned
     /// order, so a big-endian `u64` comparison of the XORed value matches the
     /// byte-wise signed ordering.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn lsb_signed(&self) -> u64 {
         self.lsb() ^ 0x8080808080808080
     }
@@ -261,30 +285,35 @@ impl CqlTimeuuid {
 impl std::str::FromStr for CqlTimeuuid {
     type Err = uuid::Error;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self(Uuid::from_str(s)?))
     }
 }
 
 impl std::fmt::Display for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
 impl AsRef<Uuid> for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_ref(&self) -> &Uuid {
         &self.0
     }
 }
 
 impl From<CqlTimeuuid> for Uuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: CqlTimeuuid) -> Self {
         value.0
     }
 }
 
 impl From<Uuid> for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: Uuid) -> Self {
         Self(value)
     }
@@ -298,6 +327,7 @@ impl From<Uuid> for CqlTimeuuid {
 ///   treat possible non-version-1 UUID the same way as UUID.
 /// - using signed compare for least significant bits.
 impl Ord for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         let mut res = self.msb().cmp(&other.msb());
         if let std::cmp::Ordering::Equal = res {
@@ -308,18 +338,21 @@ impl Ord for CqlTimeuuid {
 }
 
 impl PartialOrd for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl PartialEq for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == std::cmp::Ordering::Equal
     }
 }
 
 impl std::hash::Hash for CqlTimeuuid {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.lsb_signed().hash(state);
         self.msb().hash(state);
@@ -357,6 +390,7 @@ impl std::hash::Hash for CqlTimeuuid {
 /// Empty bytes represent the CQL empty value, which is not equal to 0.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlVarint(Vec<u8>);
 
 /// A borrowed version of native CQL `varint` representation.
@@ -365,6 +399,7 @@ pub struct CqlVarint(Vec<u8>);
 /// Especially, see the disclaimer about [non-normalized values](CqlVarint#db-data-format).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlVarintBorrowed<'b>(&'b [u8]);
 
 /// Constructors from bytes
@@ -373,6 +408,7 @@ impl CqlVarint {
     /// two's complement big-endian binary representation.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_bytes_be(digits: Vec<u8>) -> Self {
         Self(digits)
     }
@@ -381,6 +417,7 @@ impl CqlVarint {
     /// two's complement binary big-endian representation.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_bytes_be_slice(digits: &[u8]) -> Self {
         Self::from_signed_bytes_be(digits.to_vec())
     }
@@ -392,6 +429,7 @@ impl<'b> CqlVarintBorrowed<'b> {
     /// two's complement binary big-endian representation.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_bytes_be_slice(digits: &'b [u8]) -> Self {
         Self(digits)
     }
@@ -401,12 +439,14 @@ impl<'b> CqlVarintBorrowed<'b> {
 impl CqlVarint {
     /// Converts [`CqlVarint`] to an array of bytes in two's
     /// complement binary big-endian representation.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_signed_bytes_be(self) -> Vec<u8> {
         self.0
     }
 
     /// Returns a slice of bytes in two's complement
     /// binary big-endian representation.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_signed_bytes_be_slice(&self) -> &[u8] {
         &self.0
     }
@@ -416,6 +456,7 @@ impl CqlVarint {
 impl CqlVarintBorrowed<'_> {
     /// Returns a slice of bytes in two's complement
     /// binary big-endian representation.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_signed_bytes_be_slice(&self) -> &[u8] {
         self.0
     }
@@ -427,11 +468,13 @@ trait AsVarintSlice {
     fn as_slice(&self) -> &[u8];
 }
 impl AsVarintSlice for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_slice(&self) -> &[u8] {
         self.as_signed_bytes_be_slice()
     }
 }
 impl AsVarintSlice for CqlVarintBorrowed<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn as_slice(&self) -> &[u8] {
         self.as_signed_bytes_be_slice()
     }
@@ -443,6 +486,7 @@ trait AsNormalizedVarintSlice {
     fn as_normalized_slice(&self) -> &[u8];
 }
 impl<V: AsVarintSlice> AsNormalizedVarintSlice for V {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn as_normalized_slice(&self) -> &[u8] {
         let digits = self.as_slice();
         // A leading byte is redundant if it only repeats the sign of the next byte:
@@ -470,6 +514,7 @@ impl<V: AsVarintSlice> AsNormalizedVarintSlice for V {
 /// );
 /// ```
 impl PartialEq for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.as_normalized_slice() == other.as_normalized_slice()
     }
@@ -477,6 +522,7 @@ impl PartialEq for CqlVarint {
 
 /// Computes the hash of normalized [`CqlVarint`].
 impl std::hash::Hash for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.as_normalized_slice().hash(state)
     }
@@ -496,6 +542,7 @@ impl std::hash::Hash for CqlVarint {
 /// );
 /// ```
 impl PartialEq for CqlVarintBorrowed<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.as_normalized_slice() == other.as_normalized_slice()
     }
@@ -503,6 +550,7 @@ impl PartialEq for CqlVarintBorrowed<'_> {
 
 /// Computes the hash of normalized [`CqlVarintBorrowed`].
 impl std::hash::Hash for CqlVarintBorrowed<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.as_normalized_slice().hash(state)
     }
@@ -510,6 +558,7 @@ impl std::hash::Hash for CqlVarintBorrowed<'_> {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<num_bigint_03::BigInt> for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: num_bigint_03::BigInt) -> Self {
         Self(value.to_signed_bytes_be())
     }
@@ -517,6 +566,7 @@ impl From<num_bigint_03::BigInt> for CqlVarint {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<CqlVarint> for num_bigint_03::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarint) -> Self {
         num_bigint_03::BigInt::from_signed_bytes_be(&val.0)
     }
@@ -524,6 +574,7 @@ impl From<CqlVarint> for num_bigint_03::BigInt {
 
 #[cfg(feature = "num-bigint-03")]
 impl From<CqlVarintBorrowed<'_>> for num_bigint_03::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarintBorrowed<'_>) -> Self {
         num_bigint_03::BigInt::from_signed_bytes_be(val.0)
     }
@@ -531,6 +582,7 @@ impl From<CqlVarintBorrowed<'_>> for num_bigint_03::BigInt {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<num_bigint_04::BigInt> for CqlVarint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: num_bigint_04::BigInt) -> Self {
         Self(value.to_signed_bytes_be())
     }
@@ -538,6 +590,7 @@ impl From<num_bigint_04::BigInt> for CqlVarint {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<CqlVarint> for num_bigint_04::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarint) -> Self {
         num_bigint_04::BigInt::from_signed_bytes_be(&val.0)
     }
@@ -545,6 +598,7 @@ impl From<CqlVarint> for num_bigint_04::BigInt {
 
 #[cfg(feature = "num-bigint-04")]
 impl From<CqlVarintBorrowed<'_>> for num_bigint_04::BigInt {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: CqlVarintBorrowed<'_>) -> Self {
         num_bigint_04::BigInt::from_signed_bytes_be(val.0)
     }
@@ -571,6 +625,7 @@ impl From<CqlVarintBorrowed<'_>> for num_bigint_04::BigInt {
 /// For more details, see [`CqlVarint`] documentation.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlDecimal {
     int_val: CqlVarint,
     scale: i32,
@@ -586,6 +641,7 @@ pub struct CqlDecimal {
 /// Especially, see the disclaimer about [non-normalized values](CqlDecimal#db-data-format).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlDecimalBorrowed<'b> {
     #[cfg_attr(feature = "serde", serde(borrow))]
     int_val: CqlVarintBorrowed<'b>,
@@ -598,6 +654,7 @@ impl CqlDecimal {
     /// representing [`CqlVarint`] and a 32-bit scale.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_be_bytes_and_exponent(bytes: Vec<u8>, scale: i32) -> Self {
         Self {
             int_val: CqlVarint::from_signed_bytes_be(bytes),
@@ -609,6 +666,7 @@ impl CqlDecimal {
     /// representing [`CqlVarint`] and a 32-bit scale.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_be_bytes_slice_and_exponent(bytes: &[u8], scale: i32) -> Self {
         Self::from_signed_be_bytes_and_exponent(bytes.to_vec(), scale)
     }
@@ -620,6 +678,7 @@ impl<'b> CqlDecimalBorrowed<'b> {
     /// representing [`CqlVarintBorrowed`] and a 32-bit scale.
     ///
     /// See: disclaimer about [non-normalized values](CqlVarint#db-data-format).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_signed_be_bytes_slice_and_exponent(bytes: &'b [u8], scale: i32) -> Self {
         Self {
             int_val: CqlVarintBorrowed::from_signed_bytes_be_slice(bytes),
@@ -632,12 +691,14 @@ impl<'b> CqlDecimalBorrowed<'b> {
 impl CqlDecimal {
     /// Returns a slice of bytes in two's complement
     /// binary big-endian representation and a scale.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_signed_be_bytes_slice_and_exponent(&self) -> (&[u8], i32) {
         (self.int_val.as_signed_bytes_be_slice(), self.scale)
     }
 
     /// Converts [`CqlDecimal`] to an array of bytes in two's
     /// complement binary big-endian representation and a scale.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_signed_be_bytes_and_exponent(self) -> (Vec<u8>, i32) {
         (self.int_val.into_signed_bytes_be(), self.scale)
     }
@@ -647,6 +708,7 @@ impl CqlDecimal {
 impl CqlDecimalBorrowed<'_> {
     /// Returns a slice of bytes in two's complement
     /// binary big-endian representation and a scale.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_signed_be_bytes_slice_and_exponent(&self) -> (&[u8], i32) {
         (self.int_val.as_signed_bytes_be_slice(), self.scale)
     }
@@ -654,6 +716,7 @@ impl CqlDecimalBorrowed<'_> {
 
 #[cfg(feature = "bigdecimal-04")]
 impl From<CqlDecimal> for bigdecimal_04::BigDecimal {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: CqlDecimal) -> Self {
         Self::from((
             bigdecimal_04::num_bigint::BigInt::from_signed_bytes_be(
@@ -666,6 +729,7 @@ impl From<CqlDecimal> for bigdecimal_04::BigDecimal {
 
 #[cfg(feature = "bigdecimal-04")]
 impl From<CqlDecimalBorrowed<'_>> for bigdecimal_04::BigDecimal {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: CqlDecimalBorrowed) -> Self {
         Self::from((
             bigdecimal_04::num_bigint::BigInt::from_signed_bytes_be(
@@ -680,6 +744,7 @@ impl From<CqlDecimalBorrowed<'_>> for bigdecimal_04::BigDecimal {
 impl TryFrom<bigdecimal_04::BigDecimal> for CqlDecimal {
     type Error = <i64 as TryInto<i32>>::Error;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: bigdecimal_04::BigDecimal) -> Result<Self, Self::Error> {
         let (bigint, scale) = value.into_bigint_and_exponent();
         let bytes = bigint.to_signed_bytes_be();
@@ -695,6 +760,7 @@ impl TryFrom<bigdecimal_04::BigDecimal> for CqlDecimal {
 /// Represented as number of days since -5877641-06-23 i.e. 2^31 days before unix epoch.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlDate(pub u32);
 
 /// Native CQL timestamp representation that allows full supported timestamp range.
@@ -702,6 +768,7 @@ pub struct CqlDate(pub u32);
 /// Represented as signed milliseconds since unix epoch.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlTimestamp(pub i64);
 
 /// Native CQL time representation.
@@ -709,9 +776,11 @@ pub struct CqlTimestamp(pub i64);
 /// Represented as nanoseconds since midnight.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlTime(pub i64);
 
 impl CqlDate {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_to_chrono_04_naive_date(&self) -> Result<chrono_04::NaiveDate, ValueOverflow> {
         let days_since_unix_epoch = self.0 as i64 - (1 << 31);
 
@@ -729,6 +798,7 @@ impl CqlDate {
 
 #[cfg(feature = "chrono-04")]
 impl From<chrono_04::NaiveDate> for CqlDate {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn from(value: chrono_04::NaiveDate) -> Self {
         let unix_epoch = chrono_04::NaiveDate::from_yo_opt(1970, 1).unwrap();
 
@@ -744,6 +814,7 @@ impl From<chrono_04::NaiveDate> for CqlDate {
 impl TryInto<chrono_04::NaiveDate> for CqlDate {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<chrono_04::NaiveDate, Self::Error> {
         self.try_to_chrono_04_naive_date()
     }
@@ -772,6 +843,7 @@ impl CqlTimestamp {
     ///
     /// Panics if the system clock is so far removed from the Unix epoch
     /// (in either direction) that it cannot be represented as `i64` milliseconds.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn now() -> Self {
         match SystemTime::now().duration_since(UNIX_EPOCH) {
             Ok(d) => Self(
@@ -795,6 +867,7 @@ impl CqlTimestamp {
     /// Returns `None` if `earlier` is actually later than `self`,
     /// instead of silently saturating at zero, since it is easy to swap
     /// the operands by mistake.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn checked_duration_since(self, earlier: CqlTimestamp) -> Option<std::time::Duration> {
         if self.0 < earlier.0 {
             return None;
@@ -805,6 +878,7 @@ impl CqlTimestamp {
         Some(std::time::Duration::from_millis(self.0.abs_diff(earlier.0)))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_to_chrono_04_datetime_utc(
         &self,
     ) -> Result<chrono_04::DateTime<chrono_04::Utc>, ValueOverflow> {
@@ -822,6 +896,7 @@ impl std::ops::Add<std::time::Duration> for CqlTimestamp {
     /// # Panics
     ///
     /// Panics if the resulting timestamp would overflow `i64` milliseconds.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn add(self, rhs: std::time::Duration) -> CqlTimestamp {
         let rhs_ms = i128::try_from(rhs.as_millis()).unwrap_or(i128::MAX);
         let result = i128::from(self.0) + rhs_ms;
@@ -833,6 +908,7 @@ impl std::ops::AddAssign<std::time::Duration> for CqlTimestamp {
     /// # Panics
     ///
     /// Panics if the resulting timestamp would overflow `i64` milliseconds.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn add_assign(&mut self, rhs: std::time::Duration) {
         *self = *self + rhs;
     }
@@ -844,6 +920,7 @@ impl std::ops::Sub<std::time::Duration> for CqlTimestamp {
     /// # Panics
     ///
     /// Panics if the resulting timestamp would overflow `i64` milliseconds.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn sub(self, rhs: std::time::Duration) -> CqlTimestamp {
         let rhs_ms = i128::try_from(rhs.as_millis()).unwrap_or(i128::MAX);
         let result = i128::from(self.0) - rhs_ms;
@@ -857,6 +934,7 @@ impl std::ops::SubAssign<std::time::Duration> for CqlTimestamp {
     /// # Panics
     ///
     /// Panics if the resulting timestamp would overflow `i64` milliseconds.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn sub_assign(&mut self, rhs: std::time::Duration) {
         *self = *self - rhs;
     }
@@ -864,6 +942,7 @@ impl std::ops::SubAssign<std::time::Duration> for CqlTimestamp {
 
 #[cfg(feature = "chrono-04")]
 impl From<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: chrono_04::DateTime<chrono_04::Utc>) -> Self {
         Self(value.timestamp_millis())
     }
@@ -873,6 +952,7 @@ impl From<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
 impl TryInto<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<chrono_04::DateTime<chrono_04::Utc>, Self::Error> {
         self.try_to_chrono_04_datetime_utc()
     }
@@ -882,6 +962,7 @@ impl TryInto<chrono_04::DateTime<chrono_04::Utc>> for CqlTimestamp {
 impl TryFrom<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_from(value: chrono_04::NaiveTime) -> Result<Self, Self::Error> {
         use chrono_04::Timelike;
 
@@ -908,6 +989,7 @@ impl TryFrom<chrono_04::NaiveTime> for CqlTime {
 impl TryInto<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<chrono_04::NaiveTime, Self::Error> {
         let secs = (self.0 / 1_000_000_000)
             .try_into()
@@ -921,6 +1003,7 @@ impl TryInto<chrono_04::NaiveTime> for CqlTime {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::Date> for CqlDate {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: time_03::Date) -> Self {
         const JULIAN_DAY_OFFSET: i64 =
             (1 << 31) - time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day() as i64;
@@ -943,6 +1026,7 @@ impl From<time_03::Date> for CqlDate {
 impl TryInto<time_03::Date> for CqlDate {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_into(self) -> Result<time_03::Date, Self::Error> {
         const JULIAN_DAY_OFFSET: i64 =
             (1 << 31) - time_03::OffsetDateTime::UNIX_EPOCH.date().to_julian_day() as i64;
@@ -957,6 +1041,7 @@ impl TryInto<time_03::Date> for CqlDate {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::OffsetDateTime> for CqlTimestamp {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn from(value: time_03::OffsetDateTime) -> Self {
         // Statically assert that no possible value will ever overflow. OffsetDateTime doesn't allow offset to overflow
         // the UTC PrimitiveDateTime value value
@@ -985,6 +1070,7 @@ impl From<time_03::OffsetDateTime> for CqlTimestamp {
 impl TryInto<time_03::OffsetDateTime> for CqlTimestamp {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<time_03::OffsetDateTime, Self::Error> {
         time_03::OffsetDateTime::from_unix_timestamp_nanos(self.0 as i128 * 1_000_000)
             .map_err(|_| ValueOverflow)
@@ -993,6 +1079,7 @@ impl TryInto<time_03::OffsetDateTime> for CqlTimestamp {
 
 #[cfg(feature = "time-03")]
 impl From<time_03::Time> for CqlTime {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: time_03::Time) -> Self {
         let (h, m, s, n) = value.as_hms_nano();
 
@@ -1007,6 +1094,7 @@ impl From<time_03::Time> for CqlTime {
 impl TryInto<time_03::Time> for CqlTime {
     type Error = ValueOverflow;
 
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn try_into(self) -> Result<time_03::Time, Self::Error> {
         let h = self.0 / 3_600_000_000_000;
         let m = self.0 / 60_000_000_000 % 60;
@@ -1026,6 +1114,7 @@ impl TryInto<time_03::Time> for CqlTime {
 /// Represents a CQL Duration value
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct CqlDuration {
     /// Number of months.
     pub months: i32,
@@ -1042,6 +1131,7 @@ pub struct CqlDuration {
 /// where the type of the value is known in the compile time.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlValue {
     /// ASCII-only string.
     Ascii(String),
@@ -1114,6 +1204,7 @@ pub enum CqlValue {
 
 impl CqlValue {
     /// Casts the value to ASCII string if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_ascii(&self) -> Option<&String> {
         match self {
             Self::Ascii(s) => Some(s),
@@ -1122,6 +1213,9 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Date if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 5 { result.tag == 1 && result.Some == self.Date } else { result.tag == 0 })
+    )]
     pub fn as_cql_date(&self) -> Option<CqlDate> {
         match self {
             Self::Date(d) => Some(*d),
@@ -1130,6 +1224,9 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Timestamp if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 13 { result.tag == 1 && result.Some == self.Timestamp } else { result.tag == 0 })
+    )]
     pub fn as_cql_timestamp(&self) -> Option<CqlTimestamp> {
         match self {
             Self::Timestamp(i) => Some(*i),
@@ -1138,6 +1235,9 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Time if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 21 { result.tag == 1 && result.Some == self.Time } else { result.tag == 0 })
+    )]
     pub fn as_cql_time(&self) -> Option<CqlTime> {
         match self {
             Self::Time(i) => Some(*i),
@@ -1146,6 +1246,7 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Duration if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_cql_duration(&self) -> Option<CqlDuration> {
         match self {
             Self::Duration(i) => Some(*i),
@@ -1154,6 +1255,9 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Counter if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 3 { result.tag == 1 && result.Some == self.Counter } else { result.tag == 0 })
+    )]
     pub fn as_counter(&self) -> Option<Counter> {
         match self {
             Self::Counter(i) => Some(*i),
@@ -1162,6 +1266,9 @@ impl CqlValue {
     }
 
     /// Casts the value to bool if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 1 { result.tag == 1 && result.Some == self.Boolean } else { result.tag == 0 })
+    )]
     pub fn as_boolean(&self) -> Option<bool> {
         match self {
             Self::Boolean(i) => Some(*i),
@@ -1170,6 +1277,7 @@ impl CqlValue {
     }
 
     /// Casts the value to double-precision float if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_double(&self) -> Option<f64> {
         match self {
             Self::Double(d) => Some(*d),
@@ -1178,6 +1286,7 @@ impl CqlValue {
     }
 
     /// Casts the value to UUID if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_uuid(&self) -> Option<Uuid> {
         match self {
             Self::Uuid(u) => Some(*u),
@@ -1186,6 +1295,7 @@ impl CqlValue {
     }
 
     /// Casts the value to single-precision float if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_float(&self) -> Option<f32> {
         match self {
             Self::Float(f) => Some(*f),
@@ -1194,6 +1304,9 @@ impl CqlValue {
     }
 
     /// Casts the value to 32-bit signed integer if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 10 { result.tag == 1 && result.Some == self.Int } else { result.tag == 0 })
+    )]
     pub fn as_int(&self) -> Option<i32> {
         match self {
             Self::Int(i) => Some(*i),
@@ -1202,6 +1315,9 @@ impl CqlValue {
     }
 
     /// Casts the value to 64-bit signed integer if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 11 { result.tag == 1 && result.Some == self.BigInt } else { result.tag == 0 })
+    )]
     pub fn as_bigint(&self) -> Option<i64> {
         match self {
             Self::BigInt(i) => Some(*i),
@@ -1210,6 +1326,9 @@ impl CqlValue {
     }
 
     /// Casts the value to 8-bit signed integer if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 20 { result.tag == 1 && result.Some == self.TinyInt } else { result.tag == 0 })
+    )]
     pub fn as_tinyint(&self) -> Option<i8> {
         match self {
             Self::TinyInt(i) => Some(*i),
@@ -1218,6 +1337,9 @@ impl CqlValue {
     }
 
     /// Casts the value to 16-bit signed integer if it is of that type.
+    #[cpp_contracts_macros::contract(
+        ensures(if self.tag == 19 { result.tag == 1 && result.Some == self.SmallInt } else { result.tag == 0 })
+    )]
     pub fn as_smallint(&self) -> Option<i16> {
         match self {
             Self::SmallInt(i) => Some(*i),
@@ -1226,6 +1348,7 @@ impl CqlValue {
     }
 
     /// Casts the value to a byte sequence if it is of `blob` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_blob(&self) -> Option<&Vec<u8>> {
         match self {
             Self::Blob(v) => Some(v),
@@ -1234,6 +1357,7 @@ impl CqlValue {
     }
 
     /// Casts the value to UTF-8 encoded string if it is of `text` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_text(&self) -> Option<&String> {
         match self {
             Self::Text(s) => Some(s),
@@ -1242,6 +1366,7 @@ impl CqlValue {
     }
 
     /// Casts the value to CQL Timeuuid if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_timeuuid(&self) -> Option<CqlTimeuuid> {
         match self {
             Self::Timeuuid(u) => Some(*u),
@@ -1250,6 +1375,7 @@ impl CqlValue {
     }
 
     /// Converts the value to string if it is of `ascii` or `text` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_string(self) -> Option<String> {
         match self {
             Self::Ascii(s) => Some(s),
@@ -1259,6 +1385,7 @@ impl CqlValue {
     }
 
     /// Converts the value to a byte sequence if it is of `blob` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_blob(self) -> Option<Vec<u8>> {
         match self {
             Self::Blob(b) => Some(b),
@@ -1267,6 +1394,7 @@ impl CqlValue {
     }
 
     /// Casts the value to an IP address if it is of `inet` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_inet(&self) -> Option<IpAddr> {
         match self {
             Self::Inet(a) => Some(*a),
@@ -1275,6 +1403,7 @@ impl CqlValue {
     }
 
     /// Casts the value to a vec of CQL values if it is of `list` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_list(&self) -> Option<&Vec<CqlValue>> {
         match self {
             Self::List(s) => Some(s),
@@ -1283,6 +1412,7 @@ impl CqlValue {
     }
 
     /// Casts the value to a vec of CQL values if it is of `set` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_set(&self) -> Option<&Vec<CqlValue>> {
         match self {
             Self::Set(s) => Some(s),
@@ -1291,6 +1421,7 @@ impl CqlValue {
     }
 
     /// Casts the value to a vec of CQL values if it is of `vector` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_vector(&self) -> Option<&Vec<CqlValue>> {
         match self {
             Self::Vector(s) => Some(s),
@@ -1300,6 +1431,7 @@ impl CqlValue {
 
     /// Casts the value to a vec of pairs of CQL values if it is of `map` type,
     /// where each pair is a key-value pair.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_map(&self) -> Option<&Vec<(CqlValue, CqlValue)>> {
         match self {
             Self::Map(s) => Some(s),
@@ -1310,6 +1442,7 @@ impl CqlValue {
     /// Casts the value to a user-defined type (UDT) if it is of that type.
     /// The UDT is represented as a vector of pairs,
     /// where each pair consists of a field name and an optional (=nullable) value.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn as_udt(&self) -> Option<&Vec<(String, Option<CqlValue>)>> {
         match self {
             Self::UserDefinedType { fields, .. } => Some(fields),
@@ -1318,6 +1451,7 @@ impl CqlValue {
     }
 
     /// Converts the value to a vector of CQL values if it is of `list`, `set`, or `vector` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_vec(self) -> Option<Vec<CqlValue>> {
         match self {
             Self::List(s) => Some(s),
@@ -1329,6 +1463,7 @@ impl CqlValue {
 
     /// Converts the value to a vec of pairs of CQL values if it is of `map` type,
     /// where each pair is a key-value pair.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_pair_vec(self) -> Option<Vec<(CqlValue, CqlValue)>> {
         match self {
             Self::Map(s) => Some(s),
@@ -1338,6 +1473,7 @@ impl CqlValue {
 
     /// Converts the value to a vec of pairs if it is a user-defined type (UDT).
     /// Each pair consists of a field name and an optional (=nullable) value.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_udt_pair_vec(self) -> Option<Vec<(String, Option<CqlValue>)>> {
         match self {
             Self::UserDefinedType { fields, .. } => Some(fields),
@@ -1346,6 +1482,7 @@ impl CqlValue {
     }
 
     /// Converts the value to CQL Varint if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_cql_varint(self) -> Option<CqlVarint> {
         match self {
             Self::Varint(i) => Some(i),
@@ -1354,6 +1491,7 @@ impl CqlValue {
     }
 
     /// Converts the value to CQL Decimal if it is of that type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_cql_decimal(self) -> Option<CqlDecimal> {
         match self {
             Self::Decimal(i) => Some(i),
@@ -1366,6 +1504,7 @@ impl CqlValue {
 /// Displays a CqlValue. The syntax should resemble the CQL literal syntax
 /// (but no guarantee is given that it's always the same).
 impl std::fmt::Display for CqlValue {
+    #[cpp_contracts_macros::contract(exits(unwind))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::pretty::{
             CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer, PairDisplayer,
@@ -1482,6 +1621,7 @@ impl std::fmt::Display for CqlValue {
 /// Therefore, this type should be used in places where dynamic capabilities are needed,
 /// while, for efficiency purposes, avoided in places where the row structure is known at compile time.
 #[derive(Debug, Default, PartialEq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Row {
     /// A vector of columns in the row.
     ///

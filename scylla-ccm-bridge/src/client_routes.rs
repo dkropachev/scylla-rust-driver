@@ -75,6 +75,7 @@ pub type FeedbackItem = (
 const CONNECTION_ID_BASE: &str = "rust-driver-test";
 
 /// The port of a node that its proxy chain leads to.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodePort {
     /// The shard-aware port, where the shard of a connection follows from its source port.
@@ -84,6 +85,7 @@ pub enum NodePort {
 }
 
 impl NodePort {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn address_of(self, node: &Node) -> SocketAddr {
         match self {
             NodePort::ShardAware => node.shard_aware_address(),
@@ -117,11 +119,13 @@ struct NodeChain {
 
 impl NodeChain {
     /// The address that the driver (or contact-point NLB) should connect to.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn nlb_addr(&self) -> SocketAddr {
         self.nlb.listen_addr()
     }
 
     /// The proxy's listen address (used as per-DC NLB backend).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn proxy_addr(&self) -> SocketAddr {
         self.proxy_addr
     }
@@ -132,6 +136,7 @@ impl NodeChain {
     /// 1. Allocate a unique proxy address via `get_exclusive_local_address()`
     /// 2. Start the NLB frontend first so a bind failure cannot leak a proxy
     /// 3. Start the single-node `Proxy`, shutting down the NLB if startup fails
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn start(real_addr: SocketAddr, node_id: u16) -> Result<Self, Error> {
         let proxy_ip = get_exclusive_local_address();
         let proxy_addr = SocketAddr::new(proxy_ip, 9042);
@@ -147,6 +152,7 @@ impl NodeChain {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn start_with_config(
         real_addr: SocketAddr,
         node_id: u16,
@@ -191,6 +197,7 @@ impl NodeChain {
     ///
     /// The NLB is shut down first, then the proxy. Proxy errors are expected
     /// (the backend may already be dead) and are logged rather than propagated.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn shutdown(self) {
         self.nlb.finish().await;
         if let Err(e) = self.running_proxy.finish().await {
@@ -217,11 +224,13 @@ struct DcConfig {
 
 impl DcConfig {
     /// Returns the per-DC contact-point NLB address.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn contact_point_addr(&self) -> SocketAddr {
         self.contact_point_nlb.listen_addr()
     }
 
     /// Shut down the contact-point NLB and all per-node chains.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn shutdown(self) {
         self.contact_point_nlb.finish().await;
         for (_node_id, chain) in self.per_node_chains {
@@ -234,6 +243,7 @@ impl DcConfig {
     ///
     /// Call this after any topology change (stop/restart/add/decommission)
     /// that alters which per-node chains are active in this DC.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn refresh_contact_point_backends(&self) {
         let backends: Vec<SocketAddr> = self
             .per_node_chains
@@ -282,6 +292,7 @@ impl ClientRoutesCluster {
     /// 4. Discover each node's `host_id` via a direct CQL connection
     /// 5. Start per-node proxy chains
     /// 6. POST client routes via Scylla's REST API on each node
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn setup(opts: ClusterOptions) -> Result<Option<Self>, Error> {
         let mut cluster = Cluster::new(opts)
             .await
@@ -356,6 +367,7 @@ impl ClientRoutesCluster {
     ///
     /// Creates one [`ClientRoutesProxy`] per DC (each with its DC-specific
     /// connection ID) and uses the per-DC contact-point NLB as the contact point.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn make_session_builder(&self) -> ClientRoutesSessionBuilder {
         let (proxies, contact_points): (Vec<_>, Vec<_>) = self
             .dc_configs
@@ -377,6 +389,7 @@ impl ClientRoutesCluster {
     /// The condition matches only user QUERY frames, excluding control
     /// connection traffic (REGISTER-ed connections).
     /// See [`Self::setup_request_feedback`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn setup_query_feedback(
         &mut self,
     ) -> HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>> {
@@ -391,6 +404,7 @@ impl ClientRoutesCluster {
     /// Returns a map from `NodeId` to the feedback receiver for that node.
     /// Each call replaces previous rules/senders, so new requests go to new
     /// channels. This allows "fresh" counting per test phase.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn setup_request_feedback(
         &mut self,
         condition: Condition,
@@ -417,16 +431,19 @@ impl ClientRoutesCluster {
     }
 
     /// Returns a mutable reference to the underlying cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn cluster_mut(&mut self) -> &mut Cluster {
         &mut self.cluster
     }
 
     /// Returns the mapping from CCM node ID to Scylla host_id.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn host_ids(&self) -> &HashMap<NodeId, Uuid> {
         &self.host_ids
     }
 
     /// Returns all active node IDs across all DCs.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn active_node_ids(&self) -> Vec<NodeId> {
         self.dc_configs
             .values()
@@ -441,6 +458,7 @@ impl ClientRoutesCluster {
     /// its normal mechanisms (initial metadata fetch, `TOPOLOGY_CHANGE` and
     /// `CLIENT_ROUTES_CHANGE` events) and reconnects via `STATUS_CHANGE UP`
     /// or client-routes-triggered pool refills.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn wait_for_pools_connected(
         &self,
         session: &Session,
@@ -504,6 +522,7 @@ impl ClientRoutesCluster {
     /// a node that no longer exists in its topology), whereas removing the
     /// route while the node is still alive would leave the driver without a
     /// translated address for in-flight reconnection attempts.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn decommission_node(&mut self, node_id: NodeId) -> Result<(), Error> {
         // Find which DC this node belongs to.
         let dc = self
@@ -582,6 +601,7 @@ impl ClientRoutesCluster {
     ///
     /// The host_id mapping is preserved so `restart_node_chain()` can
     /// re-establish everything later.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn stop_node_chain(&mut self, node_id: NodeId) -> Result<(), Error> {
         let dc = self
             .cluster
@@ -620,6 +640,7 @@ impl ClientRoutesCluster {
     /// 1. Shuts down the old proxy chain if still present (ignoring expected errors)
     /// 2. Starts a new proxy chain with a fresh proxy address + NLB
     /// 3. Re-posts routes with the new NLB address
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn restart_node_chain(&mut self, node_id: NodeId) -> Result<(), Error> {
         // Find which DC this node belongs to.
         let dc = self
@@ -676,6 +697,7 @@ impl ClientRoutesCluster {
     ///
     /// Restarts the chains of all active nodes, which breaks the connections
     /// made through them, and re-posts the routes with the new NLB addresses.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn set_node_port(&mut self, node_port: NodePort) -> Result<(), Error> {
         self.node_port = node_port;
         for node_id in self.active_node_ids() {
@@ -700,6 +722,7 @@ impl ClientRoutesCluster {
     /// the DC contact-point NLB.
     ///
     /// Returns the new node's ID.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn add_node(&mut self, datacenter: &str, rack: &str) -> Result<NodeId, Error> {
         // Proxy chains and the contact-point NLB are set up per DC when the cluster is built.
         anyhow::ensure!(
@@ -779,6 +802,7 @@ impl ClientRoutesCluster {
     ///
     /// Panics if any `node_id` is missing from `self.host_ids` or does not
     /// belong to any DC.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn build_event_body_for_nodes(&self, target_node_ids: &[NodeId]) -> Bytes {
         let mut connection_ids: Vec<String> = Vec::new();
         let mut host_id_strings: Vec<String> = Vec::new();
@@ -816,6 +840,7 @@ impl ClientRoutesCluster {
     /// Returns a map from `NodeId` to the feedback receiver. The test should
     /// await a message on *any* receiver (only the proxy hosting the control
     /// connection will produce one).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn setup_event_requery_detection(
         &mut self,
     ) -> HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>> {
@@ -857,6 +882,7 @@ impl ClientRoutesCluster {
     ///
     /// Returns the number of proxy nodes that successfully injected the event
     /// (expected to be 1 — only the CC's proxy has a registered sender).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn inject_event(&self, target_node_ids: &[NodeId]) -> usize {
         let event_body = self.build_event_body_for_nodes(target_node_ids);
 
@@ -894,6 +920,7 @@ impl ClientRoutesCluster {
     /// [`inject_malformed_event`](Self::inject_malformed_event).
     ///
     /// Returns a map from `NodeId` to the feedback receiver.
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn setup_malformed_event_requery_detection(
         &mut self,
     ) -> HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>> {
@@ -937,6 +964,7 @@ impl ClientRoutesCluster {
     ///
     /// Returns the number of proxy nodes that successfully injected the event
     /// (expected to be 1).
+    #[cpp_contracts_macros::contract(exits(unwind))]
     pub fn inject_malformed_event(&self) -> usize {
         let malformed_body = build_client_routes_change_body(
             &[
@@ -966,6 +994,7 @@ impl ClientRoutesCluster {
         injected
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn post_client_routes_to_cluster(&self) -> Result<(), Error> {
         let routes = self.build_routes();
 
@@ -999,6 +1028,7 @@ impl ClientRoutesCluster {
     ///
     /// Each node's route uses the connection ID of its DC and points at the
     /// node's NLB.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build_routes(&self) -> Vec<ClientRoute> {
         let mut entries = Vec::new();
 
@@ -1023,6 +1053,7 @@ impl ClientRoutesCluster {
     }
 
     /// Shut down all proxy chains and per-DC contact-point NLBs.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn shutdown_all(self) {
         for (dc, dc_cfg) in self.dc_configs {
             debug!("Shutting down DC {}", dc);
@@ -1047,6 +1078,7 @@ impl ClientRoutesCluster {
 /// ```text
 /// Driver →  Per-DC NLB →  Proxy →  ScyllaDB (`node_port`)
 /// ```
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn build_dc_configs(
     cluster: &Cluster,
     node_port: NodePort,
@@ -1181,6 +1213,7 @@ async fn build_dc_configs(
 /// Opens a short-lived session to the first node and queries
 /// `system_schema.tables`. Returns `false` if the table is absent
 /// (ScyllaDB version too old), `Err` on connection/query failure.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn client_routes_table_exists(cluster: &Cluster) -> Result<bool, Error> {
     use scylla::client::session_builder::SessionBuilder;
 
@@ -1222,6 +1255,7 @@ async fn client_routes_table_exists(cluster: &Cluster) -> Result<bool, Error> {
 /// The session is expected to not open any ordinary connections, so the connection
 /// pools will be empty and the session will not be able to execute queries.
 /// This is done by the AllowListHostFilter with an empty allowlist.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, NewSessionError> {
     SessionBuilder::new()
         .known_node_addr(contact_point)
@@ -1249,6 +1283,7 @@ async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, NewSes
 /// returns the *queried* node's data (not necessarily the contact point's).
 /// The Session already discovers all nodes during initialization, so we can
 /// simply read the metadata it has collected.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn discover_host_ids(cluster: &Cluster) -> Result<HashMap<NodeId, Uuid>, Error> {
     // Connect to the first node — the session will discover the whole cluster.
     let first_node = cluster
@@ -1305,6 +1340,7 @@ async fn discover_host_ids(cluster: &Cluster) -> Result<HashMap<NodeId, Uuid>, E
 /// Uses the driver's cluster metadata (same approach as [`discover_host_ids`]).
 /// Retries with backoff because a newly-added CCM node may not be ready
 /// immediately after `node.start()`.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn discover_single_host_id(addr: SocketAddr) -> Result<Uuid, Error> {
     let max_attempts = 10;
     let mut last_err = None;
@@ -1354,6 +1390,7 @@ async fn discover_single_host_id(addr: SocketAddr) -> Result<Uuid, Error> {
 ///
 /// This is non-blocking: it drains whatever is currently buffered in each
 /// channel. Call this after all queries have completed and a short delay.
+#[cpp_contracts_macros::contract(exits(unwind))]
 pub fn drain_feedback(
     receivers: &mut HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>>,
 ) -> (HashMap<NodeId, usize>, usize) {
@@ -1385,6 +1422,7 @@ pub fn drain_feedback(
 /// [string_list: connection_ids]      -- affected connection IDs
 /// [string_list: host_ids]            -- affected host IDs (UUID strings)
 /// ```
+#[cpp_contracts_macros::contract(exits(unwind))]
 fn build_client_routes_change_body(connection_ids: &[String], host_ids: &[String]) -> Bytes {
     use scylla_cql::frame::types::{write_string, write_string_list};
 
@@ -1411,6 +1449,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 
 /// A single route to publish in `system.client_routes`: the endpoint at which
 /// one node is reachable by clients using one connection ID.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone)]
 pub struct ClientRoute {
     /// The connection ID this route belongs to. A driver is only served the
@@ -1424,6 +1463,7 @@ pub struct ClientRoute {
 }
 
 /// Serialize routes into the REST API's JSON payload without pulling in serde_json.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serde_json_routes(routes: &[ClientRoute]) -> String {
     let entries: Vec<String> = routes
         .iter()
@@ -1453,6 +1493,7 @@ fn serde_json_routes(routes: &[ClientRoute]) -> String {
 /// Retries up to `MAX_POST_ATTEMPTS` times with `RETRY_DELAY` backoff, because
 /// a freshly started node's REST API may not be ready immediately (it answers
 /// HTTP 500 for a while).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub async fn publish_client_routes(node_ip: IpAddr, routes: &[ClientRoute]) -> Result<(), Error> {
     let json_body = serde_json_routes(routes);
     info!("Posting client routes: {}", json_body);
@@ -1480,6 +1521,7 @@ pub async fn publish_client_routes(node_ip: IpAddr, routes: &[ClientRoute]) -> R
 }
 
 /// Single attempt to POST client routes. Called by [`publish_client_routes`].
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn post_client_routes_raw_once(api_addr: SocketAddr, json_body: &str) -> Result<(), Error> {
     let mut stream = TcpStream::connect(api_addr)
         .await
@@ -1536,6 +1578,7 @@ async fn post_client_routes_raw_once(api_addr: SocketAddr, json_body: &str) -> R
 /// 2. Discovers host IDs, starts per-node proxy chains, and posts client routes
 /// 3. Runs the test body with a [`ClientRoutesCluster`]
 /// 4. Shuts down all proxy chains and NLBs, cleans up the cluster
+#[cpp_contracts_macros::contract(ensures(true))]
 pub async fn run_client_routes_test<C, T>(make_cluster_options: C, test_body: T)
 where
     C: FnOnce() -> ClusterOptions,

@@ -1,0 +1,82 @@
+{
+  "breadth": {
+    "checked_targets": 4147,
+    "declared_profiles": 2,
+    "definition_coverage_pct": 100.0,
+    "examined_profiles": 2,
+    "implemented_definitions": 4147,
+    "inventory_coverage_pct": 100.0,
+    "missing_targets": 0,
+    "total_targets": 4147,
+    "unexamined_profiles": 0
+  },
+  "depth": {
+    "l0_declaration_only": 0,
+    "l1_exits": 3409,
+    "l1_ownership": 293,
+    "l1_source_safety": 68,
+    "l2_concrete_implementable_pct": 21.7,
+    "l2_spec_richness": {
+      "concrete_functional": 576,
+      "deleted_compile_time": 0,
+      "opaque_placeholder": 1964,
+      "pending": 0,
+      "throws_or_decl_only": 114,
+      "total_targets": 2654
+    },
+    "l3_finite_decisions": 0,
+    "l3_member_equations": 0,
+    "l3_source_contracts": 377,
+    "l4_matrix_extra_checks": {
+      "rust_m2_acyclic_unwind_leaves": 23,
+      "rust_m2_bounded_loops": 238,
+      "rust_m2_crates": 5,
+      "rust_m2_llvm_ir_files": 120,
+      "rust_m2_lsda_tables": 5172,
+      "rust_m2_rlib_members": 120,
+      "rust_m2_total_leaf_conditional": 6710,
+      "rust_m2_unproved_341": 892,
+      "rust_m2_x86_decoded_functions": 31581
+    },
+    "l4_matrix_pilots": 0,
+    "l4_matrix_replayed_receipts": 5,
+    "l4_preservation_only": 0,
+    "l4_production_projections": 0,
+    "l4_source_and_preservation": 3151
+  },
+  "fingerprint": "18715e37092e254a0d5c82d07e9cdc2b365a3b42ca3714fc2904625c6e2edae9",
+  "integrity": {
+    "all_timing_and_memory_budgets_passed": false,
+    "cold_elapsed_ms": 0.0,
+    "warm_cache_hit_rate": 0.0,
+    "warm_elapsed_ms": 454417.732,
+    "warm_peak_memory_kib": 1891672
+  },
+  "kind": "verification-coverage-scorecard",
+  "language": "rust",
+  "progress": {
+    "discharged_by_safety": false,
+    "tier0_and_tier1_progress_facts": 1058,
+    "tier0_per_profile_min": 891,
+    "tier1_per_profile_min": 167,
+    "tier2_antt_theorems": 254,
+    "tier2_omission_lassos": 127,
+    "tier2_protocols": 127
+  },
+  "project_name": "scylla-rust-driver",
+  "schema_version": 1,
+  "trust": {
+    "allow_axioms_used": false,
+    "allow_holes_used": false,
+    "boundary_entry_count": 19,
+    "boundary_violation_count": 0,
+    "conditional_tcb_targets": 2965,
+    "imported_verified_dependencies": 14,
+    "overall_verdict": "conditional",
+    "proved_pure_targets": 1182,
+    "specification_premises": 5,
+    "unconditional_proved": false,
+    "unverified_tcb_boundaries": 14,
+    "whole_project_complete": true
+  }
+}

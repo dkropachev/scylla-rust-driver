@@ -1,0 +1,85 @@
+schema_version = 1
+
+[project]
+name = "scylla-rust-driver"
+language = "rust"
+upstream_readonly = "scylladb/scylla-rust-driver"
+source_roots = [
+    "scylla/src",
+    "scylla/benches",
+    "scylla-cql/src",
+    "scylla-cql/benches",
+    "scylla-cql-core/src",
+    "scylla-macros/src",
+    "scylla-proxy/src",
+    "scylla-proxy/examples",
+    "scylla-ccm-bridge/src",
+    "benchmarks/src",
+    "benchmarks/benches",
+    "examples",
+    "utils/analyze-errors-size/src",
+    "utils/find-stale-test-keyspaces/src",
+    "utils/generate-book-tests/src",
+]
+exclude_prefixes = ["build", "target"]
+
+[toolchain]
+image = "ghcr.io/dkropachev/cpp-contracts-toolchain@sha256:837b23221169fbffd84c8c29adf4ec374090e17b3dd61e51107cfe8e29ff8c9e"
+# The verifier checkout supplies the toolchain lock at contracts/verifier.rev.
+lock_file = "environment/toolchain.lock.json"
+antt_kernel = "both"
+allow_axioms = false
+allow_holes = false
+
+[boundaries]
+registry = "contracts/boundaries.toml"
+require_canonical = true
+
+[profiles.rust-dev]
+mode = "dev"
+cargo_profile = "dev"
+target_triple = "x86_64-unknown-linux-gnu"
+features = []
+cfgs = ["scylla_unstable"]
+
+[profiles.rust-release]
+mode = "release"
+cargo_profile = "release"
+target_triple = "x86_64-unknown-linux-gnu"
+features = []
+cfgs = ["scylla_unstable"]
+
+[features]
+packages = [
+    "scylla",
+    "scylla-cql",
+    "scylla-cql-core",
+    "scylla-macros",
+    "scylla-proxy",
+    "scylla-ccm-bridge",
+    "benchmarks",
+    "examples",
+    "analyze-errors-size",
+    "find-stale-test-keyspaces",
+    "generate-book-tests",
+]
+target_kinds = ["lib", "proc-macro", "bin", "example", "bench"]
+exclude = []
+strategy = "interference-components"
+max_component_size = 8
+max_builds_per_profile = 128
+equivalence_mode = "mir-and-normalized-elf"
+
+[budgets]
+max_cold_elapsed_ms = 600000
+max_warm_elapsed_ms = 60000
+min_warm_cache_hit_rate = 0.85
+max_incremental_reverified_ratio = 0.25
+max_peak_memory_kib = 4194304
+
+[progress]
+discharged_by_safety = false
+
+[progress.defaults]
+async_premises = ["runnable_eventually_polled", "wake_eventually_delivered"]
+boundary_id = "runtime/tokio-cooperative-deadlines"
