@@ -67,7 +67,8 @@ pub enum ShardAwareness {
     /// If the queried node does not provide sharding info (e.g. in case of a Cassandra node),
     /// then this mode behaves as Unaware.
     QueryNode,
-    /// Binds to the port that is the same as the driver's port modulo the provided number of shards.
+    /// Binds to a port congruent to the driver's port modulo the shard count.
+    /// A zero shard count is rejected by [Proxy::run].
     FixedNum(u16),
 }
 
@@ -756,6 +757,15 @@ impl Doorkeeper {
         cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
         prepared_statements: PreparedStatements,
     ) -> Result<UnboundedSender<(DuplexStream, SocketAddr)>, DoorkeeperError> {
+        if matches!(
+            node,
+            InternalNode::Real {
+                shard_awareness: ShardAwareness::FixedNum(0),
+                ..
+            }
+        ) {
+            return Err(DoorkeeperError::ObtainingShardNumberGotZero);
+        }
         let listener = bind_listener(node.proxy_addr())
             .map_err(|err| DoorkeeperError::DriverConnectionAttempt(node.proxy_addr(), err))?;
 
@@ -879,7 +889,7 @@ impl Doorkeeper {
         connection_no: usize,
         driver_read: impl AsyncRead + Send + Unpin + 'static,
         driver_write: impl AsyncWrite + Send + Unpin + 'static,
-        cluster_stream: Option<TcpStream>,
+        cluster: Option<(TcpStream, Arc<Mutex<Vec<ResponseRule>>>)>,
         shard: Option<TargetShard>,
     ) {
         // The receivers are spawned last, after all other workers have subscribed
@@ -953,11 +963,8 @@ impl Doorkeeper {
                     .await;
             });
         }
-        if let InternalNode::Real {
-            ref response_rules, ..
-        } = self.node
-        {
-            let (cluster_read, cluster_write) = cluster_stream.unwrap().into_split();
+        if let Some((cluster_stream, response_rules)) = cluster {
+            let (cluster_read, cluster_write) = cluster_stream.into_split();
             {
                 let worker = new_worker();
                 let conn_close_sub = connection_close_tx.subscribe();
@@ -976,7 +983,6 @@ impl Doorkeeper {
             }
             {
                 let worker = new_worker();
-                let response_rules = Arc::clone(response_rules);
                 let conn_close = connection_close_tx.clone();
                 let event_flag = Arc::clone(&event_register_flag);
                 let prepared_statements = prepared_statements.clone();
@@ -1035,10 +1041,15 @@ impl Doorkeeper {
     async fn accept_connection(&mut self, connection_no: usize) -> Result<(), DoorkeeperError> {
         let (driver_stream, driver_addr) = self.make_driver_stream(connection_no).await?;
         let (cluster_stream, shard) = match self.node {
-            InternalNode::Real { real_addr, .. } => {
+            InternalNode::Real {
+                real_addr,
+                ref response_rules,
+                ..
+            } => {
+                let rules = Arc::clone(response_rules);
                 let (cluster_stream, shard) =
                     self.make_cluster_stream(driver_addr, real_addr).await?;
-                (Some(cluster_stream), shard)
+                (Some((cluster_stream, rules)), shard)
             }
             InternalNode::Simulated { .. } => (None, None),
         };
@@ -1071,25 +1082,38 @@ impl Doorkeeper {
         &mut self,
         connection_no: usize,
     ) -> Result<(Either<TcpStream, DuplexStream>, SocketAddr), DoorkeeperError> {
-        let (driver_stream, driver_addr) = tokio::select! {
-            v = self.listener.accept() => {
-                let driver_connection_error = |err| DoorkeeperError::DriverConnectionAttempt(self.node.proxy_addr(), err);
+        // Alternate polling priority so that neither source can starve the other.
+        let tcp = std::pin::pin!(self.listener.accept());
+        let duplex = std::pin::pin!(self.duplex_receiver.recv());
+        let incoming = if connection_no & 1 == 0 {
+            match futures::future::select(tcp, duplex).await {
+                futures::future::Either::Left((v, _)) => Either::Left(v),
+                futures::future::Either::Right((v, _)) => Either::Right(v),
+            }
+        } else {
+            match futures::future::select(duplex, tcp).await {
+                futures::future::Either::Left((v, _)) => Either::Right(v),
+                futures::future::Either::Right((v, _)) => Either::Left(v),
+            }
+        };
+        let driver_connection_error =
+            |err| DoorkeeperError::DriverConnectionAttempt(self.node.proxy_addr(), err);
+        let (driver_stream, driver_addr) = match incoming {
+            Either::Left(v) => {
                 let (mut stream, mut addr) = v.map_err(driver_connection_error)?;
-                // See the comment in `make_cluster_stream`.
                 stream.set_nodelay(true).map_err(driver_connection_error)?;
                 if self.node.proxy_protocol() {
                     addr = proxy_protocol::read_header(&mut stream).await.map_err(driver_connection_error)?;
                 }
                 (Either::Left(stream), addr)
-            },
-            v = self.duplex_receiver.recv(), if !self.duplex_receiver.is_closed() => {
-                // Doorkeeper (which is passed by reference in `self`) keeps
-                // the send half of the `duplex_receiver` alive as one of its
-                // fields, just so that we can avoid dealing with the doorkeeper
-                // becoming closed here
-                let (duplex, addr) = v.expect("receiver should be open because Doorkeeper keeps the sender alive");
-                (Either::Right(duplex), addr)
-            },
+            }
+            Either::Right(Some((duplex, addr))) => (Either::Right(duplex), addr),
+            Either::Right(None) => {
+                return Err(driver_connection_error(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "duplex connection channel closed",
+                )));
+            }
         };
         info!(
             "Connected driver from {} to {}, connection no={}.",
@@ -1111,25 +1135,21 @@ impl Doorkeeper {
                 open_shard_aware_socket_to_real_node(real_addr, driver_addr.port())
                     .map_err(DoorkeeperError::SocketCreate)?;
 
-            let shard_preserving_addr = {
-                while socket.bind(desired_addr).is_err() {
-                    // in search for a port that translates to the desired shard
-                    let next_port = self.next_port_to_same_shard(desired_addr.port());
-                    if next_port == driver_addr.port() {
-                        return Err(DoorkeeperError::NoMorePorts);
-                    }
-                    desired_addr.set_port(next_port);
-                }
-                desired_addr
-            };
-
+            let shards = std::num::NonZeroU16::new(shards)
+                .ok_or(DoorkeeperError::ObtainingShardNumberGotZero)?;
+            let port = shard_ports(driver_addr.port(), shards)
+                .find(|&port| {
+                    desired_addr.set_port(port);
+                    socket.bind(desired_addr).is_ok()
+                })
+                .ok_or(DoorkeeperError::NoMorePorts)?;
             let stream = socket.connect(real_addr).await;
             if let Ok(ok) = &stream {
                 info!(
-                    "Connected to the cluster from {} at {}, intended shard {}.",
-                    ok.local_addr().unwrap(),
+                    "Connected to the cluster from {:?} at {}, intended shard {}.",
+                    ok.local_addr(),
                     real_addr,
-                    shard_preserving_addr.port() % shards
+                    port % shards
                 );
             }
             stream
@@ -1161,11 +1181,6 @@ impl Doorkeeper {
         };
 
         Ok((cluster_stream, shard))
-    }
-
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn next_port_to_same_shard(&self, port: u16) -> u16 {
-        port.wrapping_add(self.shards_count.unwrap())
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -1903,6 +1918,17 @@ impl ProxyWorker {
     }
 }
 
+// Try the original port first, then each larger and smaller port for
+// the same shard. Wrapping u16 addition would change the residue for
+// shard counts that do not divide 65536. Port zero asks the OS to choose.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn shard_ports(port: u16, count: std::num::NonZeroU16) -> impl Iterator<Item = u16> {
+    let step = count.get();
+    let higher = std::iter::successors(Some(port), move |n| n.checked_add(step));
+    let lower = std::iter::successors(port.checked_sub(step), move |n| n.checked_sub(step));
+    higher.chain(lower).filter(|&n| n != 0)
+}
+
 #[cpp_contracts_macros::contract(ensures(true))]
 fn open_shard_aware_socket_to_real_node(
     real_addr: SocketAddr,
@@ -2035,6 +2061,34 @@ mod tests {
             assert_eq!(socket.local_addr().unwrap(), bind_addr);
             assert_eq!(socket.local_addr().unwrap().is_ipv4(), real_addr.is_ipv4());
         }
+    }
+
+    #[test]
+    fn shard_ports_stay_on_the_requested_shard() {
+        for port in [0u16, 1, 30000, u16::MAX] {
+            for count in [1u16, 3, 7, 128, u16::MAX] {
+                let mut ports: Vec<_> =
+                    shard_ports(port, std::num::NonZeroU16::new(count).unwrap()).collect();
+                if port != 0 {
+                    assert_eq!(ports.first(), Some(&port));
+                }
+                ports.sort_unstable();
+                let expected: Vec<_> = (1..=u16::MAX)
+                    .filter(|n| n % count == port % count)
+                    .collect();
+                assert_eq!(ports, expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_zero_shards_at_startup() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        let node = Node::new(addr, addr, ShardAwareness::FixedNum(0), None, None);
+        assert!(matches!(
+            Proxy::new([node]).run().await,
+            Err(DoorkeeperError::ObtainingShardNumberGotZero)
+        ));
     }
 
     #[tokio::test]
