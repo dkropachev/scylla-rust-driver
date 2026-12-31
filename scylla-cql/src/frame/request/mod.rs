@@ -81,13 +81,14 @@ pub trait SerializableRequest {
     /// Opcode of the request, used to identify the request type in the CQL frame.
     const OPCODE: RequestOpcode;
 
-    /// Serializes the request into the provided buffer.
+    /// Appends the request without changing bytes already present in the buffer.
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError>;
 
     /// Returns the bounds on the number of bytes [`serialize`](Self::serialize)
     /// writes, like [`Iterator::size_hint`]: a lower bound, and an upper bound if
     /// one is known. A request that knows its exact size returns `(n, Some(n))`.
-    /// The bounds need to be correct, otherwise `debug_assert!` will be triggered.
+    /// An uncompressed frame with an incorrect hint is rejected with
+    /// [`CqlRequestSerializationError::InvalidSizeHint`].
     ///
     /// The serialization buffer is allocated with the lower bound as capacity,
     /// so that it does not need to grow when the exact size is known.

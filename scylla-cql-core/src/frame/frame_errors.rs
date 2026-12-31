@@ -293,6 +293,21 @@ pub enum FrameHeaderParseError {
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum CqlRequestSerializationError {
+    /// The request serializer removed the space reserved for the frame header.
+    #[error("Request serializer removed the frame header")]
+    MissingFrameHeader,
+
+    /// The request body length falls outside the declared bounds.
+    #[error("Serialized {actual} bytes outside request size hint ({min}, {max:?})")]
+    InvalidSizeHint {
+        /// Minimum expected body size.
+        min: usize,
+        /// Maximum expected body size, if known.
+        max: Option<usize>,
+        /// Actual serialized body size.
+        actual: usize,
+    },
+
     /// The plain or compressed request body exceeds the 256 MiB limit.
     #[error("Frame body too large ({0} bytes)")]
     BodyTooLarge(usize),

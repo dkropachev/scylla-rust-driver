@@ -91,7 +91,7 @@ impl SerializedRequest {
     /// - `req`: The request object to serialize. Must implement `SerializableRequest`.
     /// - `compression`: An optional compression algorithm to use for the request body.
     /// - `tracing`: A boolean indicating whether to request tracing information in the response.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make<R: SerializableRequest>(
         req: &R,
         compression: Option<Compression>,
@@ -106,29 +106,30 @@ impl SerializedRequest {
             data = vec![0; HEADER_SIZE];
             compress_append(&body, compression, &mut data)?;
         } else {
-            let (min_body_size, max_body_size) = req.serialized_size_hint();
-            request_size(min_body_size)?;
-            data = Vec::with_capacity(HEADER_SIZE + min_body_size);
+            let (min, max) = req.serialized_size_hint();
+            request_size(min)?;
+            data = Vec::with_capacity(HEADER_SIZE.saturating_add(min));
             data.resize(HEADER_SIZE, 0);
             req.serialize(&mut data)?;
-            let body_size = data.len() - HEADER_SIZE;
-            debug_assert!(
-                min_body_size <= body_size && max_body_size.is_none_or(|max| body_size <= max),
-                "serialized_size_hint() does not match the serialized body"
-            );
+            let actual = data
+                .len()
+                .checked_sub(HEADER_SIZE)
+                .ok_or(CqlRequestSerializationError::MissingFrameHeader)?;
+            if actual < min || max.is_some_and(|limit| actual > limit) {
+                return Err(CqlRequestSerializationError::InvalidSizeHint { min, max, actual });
+            }
         }
 
         if tracing {
             flags |= flag::TRACING;
         }
 
-        data[0] = 4; // We only support version 4 for now
-        data[1] = flags;
-        // Leave space for the stream number
-        data[4] = R::OPCODE as u8;
-
-        let req_size = request_size(data.len() - HEADER_SIZE)?;
-        data[5..9].copy_from_slice(&req_size.to_be_bytes());
+        let (header, body) = data
+            .split_first_chunk_mut::<HEADER_SIZE>()
+            .ok_or(CqlRequestSerializationError::MissingFrameHeader)?;
+        let [a, b, c, d] = request_size(body.len())?.to_be_bytes();
+        // Protocol v4. The stream is assigned just before sending.
+        *header = [4, flags, 0, 0, R::OPCODE as u8, a, b, c, d];
 
         Ok(Self { data })
     }
@@ -200,7 +201,7 @@ pub async fn read_response_frame(
 ) -> Result<(FrameParams, ResponseOpcode, Bytes), FrameHeaderParseError> {
     let mut raw_header = [0u8; HEADER_SIZE];
     reader
-        .read_exact(&mut raw_header[..])
+        .read_exact(&mut raw_header)
         .await
         .map_err(FrameHeaderParseError::HeaderIoError)?;
 
@@ -232,7 +233,7 @@ pub async fn read_response_frame(
     // from a static buffer saves an allocation per write.
     let body = if opcode == ResponseOpcode::Result && length == VOID_RESULT_BODY.len() {
         let mut raw_body = [0u8; VOID_RESULT_BODY.len()];
-        read_response_body(reader, &mut raw_body[..], length).await?;
+        read_response_body(reader, raw_body.as_mut_slice(), length).await?;
         if raw_body == VOID_RESULT_BODY {
             Bytes::from_static(&VOID_RESULT_BODY)
         } else {
@@ -444,6 +445,49 @@ pub fn decompress(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    struct SizedRequest {
+        hint: (usize, Option<usize>),
+        clear: bool,
+    }
+
+    impl SerializableRequest for SizedRequest {
+        const OPCODE: request::RequestOpcode = request::RequestOpcode::Query;
+
+        fn serialized_size_hint(&self) -> (usize, Option<usize>) {
+            self.hint
+        }
+
+        fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
+            if self.clear {
+                buf.clear();
+            }
+            buf.push(42);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn frame_construction_checks_serializer_bounds_and_header() {
+        for hint in [(2, None), (0, Some(0))] {
+            assert!(matches!(
+                SerializedRequest::make(&SizedRequest { hint, clear: false }, None, false),
+                Err(CqlRequestSerializationError::InvalidSizeHint { actual: 1, .. })
+            ));
+        }
+        let mut request = SizedRequest {
+            hint: (1, Some(1)),
+            clear: true,
+        };
+        assert!(matches!(
+            SerializedRequest::make(&request, None, false),
+            Err(CqlRequestSerializationError::MissingFrameHeader)
+        ));
+        request.clear = false;
+        let mut frame = SerializedRequest::make(&request, None, true).unwrap();
+        frame.set_stream(0x1234);
+        assert_eq!(frame.get_data(), &[4, 2, 0x12, 0x34, 7, 0, 0, 0, 1, 42]);
+    }
 
     #[test]
     fn snappy_append_keeps_existing_bytes() {
