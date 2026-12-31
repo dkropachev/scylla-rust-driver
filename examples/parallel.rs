@@ -69,7 +69,11 @@ async fn run() -> Result<()> {
 
         let session = Arc::clone(&session);
         let insert = Arc::clone(&insert);
-        requests.spawn(async move { session.execute_unpaged(&insert, (a, 2 * a)).await });
+        requests.spawn(async move {
+            session
+                .execute_unpaged(&insert, (a, a.saturating_mul(2)))
+                .await
+        });
     }
 
     // Wait for the remaining requests and make sure none of them failed.

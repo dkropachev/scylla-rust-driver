@@ -63,8 +63,8 @@ async fn run() -> Result<()> {
     println!("├─────────┼──────────┼──────────────────");
     for event in tracing_info.events {
         println!(
-            "│{} │ {:6}µs │ {}",
-            &event.event_id.to_string()[0..8],
+            "│{:08x} │ {:6}µs │ {}",
+            event.event_id.as_fields().0,
             event.source_elapsed.unwrap_or(0),
             event.activity.as_deref().unwrap_or("?"),
         );

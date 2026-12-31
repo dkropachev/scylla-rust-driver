@@ -198,7 +198,9 @@ async fn run() -> Result<()> {
         .await?;
 
     for a in 0..REQUESTS {
-        let result = session.execute_unpaged(&insert, (a, 2 * a)).await?;
+        let result = session
+            .execute_unpaged(&insert, (a, a.saturating_mul(2)))
+            .await?;
 
         // The coordinator is the node that executed the request, so it tells us
         // where the load balancing policy actually sent it.

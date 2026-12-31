@@ -35,7 +35,7 @@ async fn run() -> Result<()> {
         session
             .query_unpaged(
                 "INSERT INTO examples_ks.select_paging (a, b, c) VALUES (?, ?, 'abc')",
-                (i, 2 * i),
+                (i, i.saturating_mul(2)),
             )
             .await?;
     }
