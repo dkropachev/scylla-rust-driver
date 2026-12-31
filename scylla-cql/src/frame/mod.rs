@@ -139,8 +139,12 @@ impl SerializedRequest {
     /// once a stream ID has been assigned.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_stream(&mut self, stream: i16) {
-        if let Some(slot) = self.data.get_mut(2..4) {
-            slot.copy_from_slice(&stream.to_be_bytes());
+        if let Some(slot) = self
+            .data
+            .get_mut(2..)
+            .and_then(<[u8]>::first_chunk_mut::<2>)
+        {
+            *slot = stream.to_be_bytes();
         }
     }
 

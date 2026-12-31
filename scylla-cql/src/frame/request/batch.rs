@@ -201,12 +201,14 @@ where
                     });
                 }
             };
-            if let Some(slot) = length_pos
-                .checked_add(2)
-                .and_then(|end| buf.get_mut(length_pos..end))
-            {
-                slot.copy_from_slice(&count.to_be_bytes());
-            }
+            let slot = buf
+                .get_mut(length_pos..)
+                .and_then(<[u8]>::first_chunk_mut::<2>)
+                .ok_or(BatchSerializationError::StatementSerialization {
+                    statement_idx: idx,
+                    error: BatchStatementSerializationError::MissingValueCount,
+                })?;
+            *slot = count.to_be_bytes();
 
             n_serialized_statements = n_serialized_statements.saturating_add(1);
         }

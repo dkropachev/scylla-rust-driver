@@ -268,20 +268,13 @@ impl<'buf> CellValueBuilder<'buf> {
     pub fn finish(self) -> Result<WrittenCellProof<'buf>, CellOverflowError> {
         match self.size_prefix {
             SizePrefix::Int => {
-                let value_len: i32 = self
+                let (header, contents) = self
                     .buf
-                    .len()
-                    .saturating_sub(self.starting_pos)
-                    .saturating_sub(4)
-                    .try_into()
-                    .map_err(|_| CellOverflowError)?;
-                if let Some(hdr) = self
-                    .starting_pos
-                    .checked_add(4)
-                    .and_then(|end| self.buf.get_mut(self.starting_pos..end))
-                {
-                    hdr.copy_from_slice(&value_len.to_be_bytes());
-                }
+                    .get_mut(self.starting_pos..)
+                    .and_then(<[u8]>::split_first_chunk_mut::<4>)
+                    .ok_or(CellOverflowError)?;
+                let value_len = i32::try_from(contents.len()).map_err(|_| CellOverflowError)?;
+                *header = value_len.to_be_bytes();
             }
             SizePrefix::UnsignedVint => Self::write_vint_size(self.buf, self.starting_pos)?,
             SizePrefix::Omitted => {}

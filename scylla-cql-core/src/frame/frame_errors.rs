@@ -106,6 +106,10 @@ pub enum BatchSerializationError {
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchStatementSerializationError {
+    /// The serialized statement no longer contains its value count field.
+    #[error("Missing value count field in serialized statement")]
+    MissingValueCount,
+
     /// Failed to serialize the CQL statement string.
     #[error("Failed to serialize unprepared statement's content: {0}")]
     StatementStringSerialization(#[source] TryFromIntError),
