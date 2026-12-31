@@ -35,9 +35,9 @@ pub(crate) const CONNECTION_ID: &str = "examples-client-routes";
 #[cpp_contracts_macros::contract(ensures(true))]
 async fn start_nlb(backend: SocketAddr) -> Result<RunningNlbFrontend> {
     NlbFrontend::builder()
-        .listen_addr("127.0.0.1:0".parse().unwrap())
+        .listen_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
         .backend(backend)
-        .build()
+        .build()?
         .run()
         .await
         .context("failed to start the load balancer")

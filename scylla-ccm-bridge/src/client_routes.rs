@@ -171,7 +171,7 @@ impl NodeChain {
             .listen_addr(nlb_listen_addr)
             .backend(proxy_addr)
             .proxy_protocol(true)
-            .build()
+            .build()?
             .run()
             .await
             .with_context(|| format!("Failed to start NLB for proxy {}", proxy_addr))?;
@@ -1146,13 +1146,16 @@ async fn build_dc_configs(
                 .map(|chain| chain.proxy_addr())
                 .collect();
 
-            let nlb_result = NlbFrontend::builder()
-                .listen_addr("127.0.0.1:0".parse().unwrap())
-                .backends(backends.iter().copied())
-                .proxy_protocol(true)
-                .build()
-                .run()
-                .await
+            let nlb_result = async {
+                NlbFrontend::builder()
+                    .listen_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
+                    .backends(backends.iter().copied())
+                    .proxy_protocol(true)
+                    .build()?
+                    .run()
+                    .await
+            }
+            .await
                 .with_context(|| format!("Failed to start per-DC contact-point NLB for DC {}", dc));
 
             let contact_point_nlb = match nlb_result {

@@ -2284,6 +2284,7 @@ mod tests {
             .backend(node_proxy_addr)
             .proxy_protocol(true)
             .build()
+            .unwrap()
             .run()
             .await
             .unwrap();

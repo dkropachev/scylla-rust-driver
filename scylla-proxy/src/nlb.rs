@@ -23,7 +23,7 @@
 //!     .backend("127.0.0.1:9042".parse().unwrap())
 //!     .backend("127.0.0.2:9042".parse().unwrap())
 //!     .backend("127.0.0.3:9042".parse().unwrap())
-//!     .build();
+//!     .build().unwrap();
 //!
 //! let running = nlb.run().await.unwrap();
 //! println!("NLB listening on {}", running.listen_addr());
@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use rand::seq::IndexedRandom;
 use tokio::io::{self, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
@@ -89,24 +90,26 @@ impl NlbFrontendBuilder {
 
     /// Build the [`NlbFrontend`].
     ///
-    /// # Panics
-    ///
-    /// Panics if no listen address or no backends have been set.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn build(self) -> NlbFrontend {
-        assert!(
-            self.listen_addr.is_some(),
-            "NlbFrontend requires a listen address"
-        );
-        assert!(
-            !self.backends.is_empty(),
-            "NlbFrontend requires at least one backend"
-        );
-        NlbFrontend {
-            listen_addr: self.listen_addr.unwrap(),
+    /// Returns an invalid input error if the listen address or backends are missing.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build(self) -> io::Result<NlbFrontend> {
+        let listen_addr = self.listen_addr.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "NlbFrontend requires a listen address",
+            )
+        })?;
+        if self.backends.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "NlbFrontend requires at least one backend",
+            ));
+        }
+        Ok(NlbFrontend {
+            listen_addr,
             backends: self.backends,
             proxy_protocol: self.proxy_protocol,
-        }
+        })
     }
 }
 
@@ -187,20 +190,18 @@ impl NlbFrontend {
     ) -> Result<(), io::Error> {
         // Pick a random backend.
         // Acquire the read lock only long enough to clone a SocketAddr.
-        let backend_addr = {
-            let backends = shared
-                .backends
-                .read()
-                .expect("NlbShared backends RwLock poisoned");
-            if backends.is_empty() {
-                return Err(io::Error::new(
+        let backend_addr = shared
+            .backends
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .choose(&mut rand::rng())
+            .copied()
+            .ok_or_else(|| {
+                io::Error::new(
                     io::ErrorKind::NotConnected,
                     "NLB has no backends configured",
-                ));
-            }
-            let idx = rand::random_range(0..backends.len());
-            backends[idx]
-        };
+                )
+            })?;
 
         debug!(
             "NLB routing connection from {} to backend {}",
@@ -240,7 +241,7 @@ impl NlbFrontend {
             r
         };
 
-        match tokio::try_join!(d2b, b2d) {
+        match futures::future::try_join(d2b, b2d).await {
             Ok((to_backend, to_driver)) => {
                 debug!(
                     "NLB connection {} -> {} finished: {} bytes to backend, {} bytes to driver",
@@ -307,10 +308,8 @@ impl RunningNlbFrontend {
     /// connections are unaffected (they are already piping data to the
     /// backend they were assigned at connection time).
     ///
-    /// # Panics
-    ///
-    /// Panics if the `RwLock` is poisoned (should never happen).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    /// An empty list refuses new connections until another update arrives.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_backends(&self, backends: Vec<SocketAddr>) {
         info!(
             "NLB on {} updating backends to: {:?}",
@@ -320,7 +319,7 @@ impl RunningNlbFrontend {
             .shared
             .backends
             .write()
-            .expect("NlbShared backends RwLock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = backends;
     }
 
@@ -344,6 +343,17 @@ mod tests {
     use tokio::net::TcpListener;
 
     /// Smoke test: NLB distributes connections across two backends.
+    #[test]
+    fn rejects_incomplete_configuration() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        for builder in [
+            NlbFrontend::builder().backend(addr),
+            NlbFrontend::builder().listen_addr(addr),
+        ] {
+            assert!(matches!(builder.build(), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+        }
+    }
+
     #[tokio::test]
     async fn test_nlb_random_balancing() {
         // Start two "backend" echo servers.
@@ -386,7 +396,8 @@ mod tests {
             .listen_addr("127.0.0.1:0".parse().unwrap())
             .backend(b1_addr)
             .backend(b2_addr)
-            .build();
+            .build()
+            .unwrap();
         let running = nlb.run().await.unwrap();
         let nlb_addr = running.listen_addr();
 
