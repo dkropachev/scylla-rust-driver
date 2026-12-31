@@ -453,20 +453,14 @@ pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
     let first = read_byte(buf)?;
     let extra = first.leading_ones();
-    let extra_usize = extra as usize;
-    let suffix = read_raw_bytes(extra_usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
-    let mut bytes = [0; 8];
-    if let Some(dst) = bytes.get_mut(8usize.saturating_sub(extra_usize)..) {
-        for (d, &s) in dst.iter_mut().zip(suffix.iter()) {
-            *d = s;
-        }
+    let suffix =
+        read_raw_bytes(extra as usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
+    // In the nine-byte form the eighth shift discards the 0xff escape.
+    let mut word = u64::from(first);
+    for &byte in suffix {
+        word = (word << 8) | u64::from(byte);
     }
-    if extra != 8
-        && let Some(slot) = bytes.get_mut(7usize.saturating_sub(extra_usize))
-    {
-        *slot = first;
-    }
-    Ok(vint_payload(u64::from_be_bytes(bytes), vint_flags(extra)))
+    Ok(vint_payload(word, vint_flags(extra)))
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
