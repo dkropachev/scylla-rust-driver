@@ -1975,7 +1975,10 @@ mod tests {
     #[tokio::test]
     async fn keyspace_switch_failure_removes_connection() {
         setup_tracing();
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         // Connections always open successfully; only the `USE KEYSPACE` query is manipulated.
         let rules_with_query_reaction = |query_reaction| {
@@ -2098,7 +2101,10 @@ mod tests {
     #[tokio::test]
     async fn unanswered_use_keyspace_times_out() {
         setup_tracing();
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let proxy = Proxy::builder()
             .with_node(
@@ -2229,7 +2235,10 @@ mod tests {
 
     #[tokio::test]
     async fn keyspace_setup_failure_preserves_pool_state() {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let make_rules = |shard_info: Option<ShardInfo>, keyspace_succeeds: bool| {
             let query_reaction = if keyspace_succeeds {
                 RequestReaction::forge_response(Arc::new(move |frame: RequestFrame| {
@@ -2407,7 +2416,10 @@ mod tests {
 
         // The node only has to accept the connections. They go over real sockets,
         // because port collisions are reported by the OS.
-        let connect_address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let connect_address = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let proxy = Proxy::builder()
             .with_node(
                 Node::builder()
@@ -2533,7 +2545,10 @@ mod tests {
     /// node is what makes shard mismatches reproducible without a real cluster - and independent
     /// of the cluster's shard count.
     async fn start_simulated_node(shard_info: ShardInfo) -> (RunningProxy, UntranslatedEndpoint) {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let rules = vec![
             // OPTIONS -> SUPPORTED, advertising the sharding info of the simulated node.
             RequestRule(
@@ -2867,7 +2882,7 @@ mod tests {
         *refiller.endpoint.write().unwrap() = UntranslatedEndpoint::Peer(PeerEndpoint {
             host_id,
             address: NodeAddr::Translatable(SocketAddr::new(
-                scylla_proxy::get_exclusive_local_address(),
+                scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
                 9042,
             )),
             datacenter: None,
@@ -2891,7 +2906,10 @@ mod tests {
     async fn unexpected_host_id_is_reported() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let make_rules = |host_id: Option<Uuid>| {
             vec![
                 RequestRule(

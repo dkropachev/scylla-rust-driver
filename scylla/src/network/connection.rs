@@ -3294,7 +3294,10 @@ mod tests {
 
     impl FixedConnectionPagingFixture {
         async fn setup(execute_rules: Vec<RequestRule>) -> Self {
-            let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+            let proxy_addr = SocketAddr::new(
+                scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+                9042,
+            );
 
             let proxy = Proxy::builder()
                 .with_node(
@@ -3725,7 +3728,10 @@ mod tests {
 
         let lwt_optimisation_entry = format!("{LWT_OPTIMIZATION_META_BIT_MASK_KEY}={MASK}");
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let config = HostConnectionConfig::default();
 
@@ -3807,7 +3813,10 @@ mod tests {
     async fn host_id_is_read_from_supported() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let config = HostConnectionConfig::default();
         let endpoint = UntranslatedEndpoint::ContactPoint(ResolvedContactPoint {
             address: proxy_addr,
@@ -3881,7 +3890,10 @@ mod tests {
 
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let (options_tx, mut options_rx) = mpsc::unbounded_channel();
         let answer_options_rule = RequestRule(
@@ -3989,7 +4001,10 @@ mod tests {
         const SEND_BUFFER_SIZE: usize = 65_536;
         const LINGER_DUR: Duration = Duration::from_secs(42);
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         // A dry-mode proxy that allows finishing creation of a Session.
         // It performs the whole handshake on all connections, but responds to all
@@ -4076,7 +4091,10 @@ mod tests {
 
     async fn orphaning_test_setup() -> (RunningProxy, Arc<super::Connection>, super::ErrorReceiver)
     {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let mk_rule = |marker: &str, reaction: RequestReaction| {
             RequestRule(

@@ -48,7 +48,10 @@ async fn observe_requests() {
     const IGNORED: &str = "UPDATE ks.t SET v = 1 WHERE k = 7";
     const USE: &str = "USE missing";
     const ABANDONED: &str = "SELECT * FROM ks.abandoned";
-    let address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let address = SocketAddr::new(
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+        9042,
+    );
     let (tx, mut log) = mpsc::unbounded_channel();
     let rule = |query: &str, reaction: RequestReaction| {
         RequestRule(

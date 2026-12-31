@@ -744,7 +744,10 @@ mod tests {
     /// It performs the whole handshake on all connections, applies `rules`, and
     /// responds to all other QUERY, PREPARE and EXECUTE requests with an error.
     async fn make_proxy(rules: Vec<RequestRule>) -> (SocketAddr, RunningProxy) {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let mut proxy_rules = dry_mode_handshake_rules();
         proxy_rules.extend(rules);

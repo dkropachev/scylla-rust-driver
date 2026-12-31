@@ -55,7 +55,10 @@ async fn peer_with_pool(
     pool_size: PoolSize,
 ) -> (Session, RunningProxy, Requests) {
     setup_tracing();
-    let address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let address = SocketAddr::new(
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+        9042,
+    );
     let (tx, requests) = mpsc::unbounded_channel();
     let mut rules = dry_mode_handshake_rules();
     rules.push(RequestRule(

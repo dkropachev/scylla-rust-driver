@@ -31,7 +31,10 @@ fn cluster_1_node() -> ClusterOptions {
 async fn setup_proxy_and_session(cluster: &Cluster) -> (Session, RunningProxy, ProtocolFeatures) {
     let node = cluster.nodes().iter().next().expect("No nodes in cluster");
     let real_addr = SocketAddr::new(node.broadcast_rpc_address(), node.native_transport_port());
-    let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let proxy_addr = SocketAddr::new(
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+        9042,
+    );
 
     let proxy = Proxy::new([Node::builder()
         .real_address(real_addr)

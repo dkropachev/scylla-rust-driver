@@ -283,7 +283,10 @@ async fn test_coordinator_shard_fallback() {
     setup_tracing();
 
     let real_uri = std::env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
-    let proxy_uri = format!("{}:9042", scylla_proxy::get_exclusive_local_address());
+    let proxy_uri = format!(
+        "{}:9042",
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address")
+    );
 
     let real_addr: SocketAddr = real_uri.parse().unwrap();
     let proxy_addr: SocketAddr = proxy_uri.parse().unwrap();

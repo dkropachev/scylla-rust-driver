@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc, time::Duration};
 
 use bytes::Bytes;
-use rand::{Rng, RngCore};
+use rand::{Rng, seq::IndexedRandom};
 use tokio::sync::mpsc;
 
 #[cfg(test)]
@@ -40,13 +40,15 @@ pub enum Condition {
     /// True iff the frame has the given opcode (and is a response).
     ResponseOpcode(ResponseOpcode),
 
+    /// An empty pattern matches any body.
     /// True iff the frame body contains the given byte slice, with case-sensitive comparison.
     BodyContainsCaseSensitive(Box<[u8]>),
 
+    /// An empty pattern matches any body.
     /// True iff the frame body contains the given byte slice, with case-insensitive comparison (ASCII only).
     BodyContainsCaseInsensitive(Box<[u8]>),
 
-    /// True with the given probability.
+    /// True with the given probability. Values outside [0, 1] and NaN never match.
     RandomWithProbability(f64),
 
     /// True for predefined number of evaluations, then always false.
@@ -80,7 +82,7 @@ pub(crate) struct EvaluationContext {
 }
 
 impl Condition {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn eval(&mut self, ctx: &EvaluationContext) -> bool {
         match self {
             Condition::True => true,
@@ -95,40 +97,35 @@ impl Condition {
 
             Condition::ConnectionSeqNo(no) => *no == ctx.connection_seq_no,
 
-            Condition::RequestOpcode(op1) => match ctx.opcode {
-                FrameOpcode::Request(op2) => *op1 == op2,
-                FrameOpcode::Response(_) => panic!(
-                    "Invalid type applied in rule condition: driver request opcode in cluster context"
-                ),
-            },
+            Condition::RequestOpcode(expected) => ctx.opcode == FrameOpcode::Request(*expected),
+            Condition::ResponseOpcode(expected) => ctx.opcode == FrameOpcode::Response(*expected),
 
-            Condition::ResponseOpcode(op1) => match ctx.opcode {
-                FrameOpcode::Request(_) => panic!(
-                    "Invalid type applied in rule condition: cluster response opcode in driver context"
-                ),
-                FrameOpcode::Response(op2) => *op1 == op2,
-            },
-
-            Condition::BodyContainsCaseSensitive(pattern) => ctx
-                .frame_body
-                .windows(pattern.len())
-                .any(|window| *window == **pattern),
-
-            Condition::BodyContainsCaseInsensitive(pattern) => std::str::from_utf8(pattern)
-                .map(|pattern_str| {
-                    ctx.frame_body.windows(pattern.len()).any(|window| {
-                        std::str::from_utf8(window)
-                            .map(|window_str| str::eq_ignore_ascii_case(window_str, pattern_str))
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false),
-            Condition::RandomWithProbability(probability) => rand::rng().random_bool(*probability),
+            Condition::BodyContainsCaseSensitive(pattern) => {
+                let Some(width) = std::num::NonZeroUsize::new(pattern.len()) else {
+                    return true;
+                };
+                ctx.frame_body
+                    .windows(width.get())
+                    .any(|window| window == pattern.as_ref())
+            }
+            Condition::BodyContainsCaseInsensitive(pattern) => {
+                let Some(width) = std::num::NonZeroUsize::new(pattern.len()) else {
+                    return true;
+                };
+                std::str::from_utf8(pattern).is_ok()
+                    && ctx
+                        .frame_body
+                        .windows(width.get())
+                        .any(|window| window.eq_ignore_ascii_case(pattern))
+            }
+            Condition::RandomWithProbability(probability) => {
+                (0.0..=1.0).contains(probability) && rand::rng().random_bool(*probability)
+            }
 
             Condition::TrueForLimitedTimes(times) => {
                 let val = *times > 0;
                 if val {
-                    *times -= 1;
+                    *times = times.saturating_sub(1);
                 }
                 val
             }
@@ -689,7 +686,7 @@ impl ResponseForger {
     pub fn random_error(&self) -> RequestReaction {
         self.random_error_with_delay(None)
     }
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn random_error_with_delay(&self, delay: Option<Duration>) -> RequestReaction {
         static ERRORS: &[fn() -> DbError] = &[
             example_db_errors::invalid,
@@ -711,7 +708,12 @@ impl ResponseForger {
             || example_db_errors::other(2137),
         ];
         RequestReaction::forge_with_error_lazy_delay(
-            Box::new(|| ERRORS[rand::rng().next_u32() as usize % ERRORS.len()]()),
+            Box::new(|| {
+                ERRORS
+                    .choose(&mut rand::rng())
+                    .copied()
+                    .unwrap_or(example_db_errors::invalid)()
+            }),
             delay,
         )
     }
@@ -887,4 +889,24 @@ fn condition_case_insensitive_matching() {
 
     assert!(condition_matching.eval(&ctx));
     assert!(!condition_nonmatching.eval(&ctx));
+}
+
+#[test]
+fn condition_handles_invalid_probabilities_empty_patterns_and_wrong_direction() {
+    let mut ctx = EvaluationContext {
+        connection_seq_no: 0,
+        opcode: FrameOpcode::Request(RequestOpcode::Options),
+        frame_body: Bytes::new(),
+        connection_has_events: false,
+        executed_query: None,
+    };
+    for probability in [f64::NAN, f64::INFINITY, -0.1, 0.0, 1.1] {
+        assert!(!Condition::RandomWithProbability(probability).eval(&ctx));
+    }
+    assert!(Condition::RandomWithProbability(1.0).eval(&ctx));
+    assert!(Condition::BodyContainsCaseSensitive(Box::default()).eval(&ctx));
+    assert!(Condition::BodyContainsCaseInsensitive(Box::default()).eval(&ctx));
+    assert!(!Condition::ResponseOpcode(ResponseOpcode::Result).eval(&ctx));
+    ctx.opcode = FrameOpcode::Response(ResponseOpcode::Result);
+    assert!(!Condition::RequestOpcode(RequestOpcode::Options).eval(&ctx));
 }

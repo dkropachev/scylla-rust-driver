@@ -334,7 +334,10 @@ mod tests {
     async fn test_custom_timeouts() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let (feedback_tx, mut feedback_rx) = mpsc::unbounded_channel();
 

@@ -188,7 +188,10 @@ async fn silent_prefix(timeout: Option<Duration>, reply_late: bool) -> scylla_pr
         RequestRule, ResponseFrame,
     };
 
-    let address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let address = SocketAddr::new(
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+        9042,
+    );
     let (tx, mut received) = mpsc::unbounded_channel();
     let reaction = if reply_late {
         RequestReaction::forge_response_with_delay(

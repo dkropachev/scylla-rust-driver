@@ -138,9 +138,9 @@ impl NodeChain {
     /// 3. Start the single-node `Proxy`, shutting down the NLB if startup fails
     #[cpp_contracts_macros::contract(ensures(true))]
     async fn start(real_addr: SocketAddr, node_id: u16) -> Result<Self, Error> {
-        let proxy_ip = get_exclusive_local_address();
+        let proxy_ip = get_exclusive_local_address()?;
         let proxy_addr = SocketAddr::new(proxy_ip, 9042);
-        let nlb_listen_addr = "127.0.0.1:0".parse().unwrap();
+        let nlb_listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
         Self::start_with_config(
             real_addr,

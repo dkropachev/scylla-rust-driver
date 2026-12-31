@@ -1950,61 +1950,59 @@ fn open_shard_aware_socket_to_real_node(
     Ok((socket, SocketAddr::new(unspecified_ip, source_port)))
 }
 
-// Returns next free IP address for another proxy instance.
-// Useful for concurrent testing.
-#[cpp_contracts_macros::contract(exits(unwind))]
-pub fn get_exclusive_local_address() -> IpAddr {
+/// Allocates a loopback address for concurrent tests. Invalid nextest slots
+/// and exhausted address pools are reported without wrapping the counter.
+#[cpp_contracts_macros::contract(ensures(true))]
+pub fn get_exclusive_local_address() -> std::io::Result<IpAddr> {
+    use std::io::{Error, ErrorKind};
     match std::env::var("NEXTEST_TEST_GLOBAL_SLOT") {
         Ok(slot) => {
-            let slot: u16 = slot
-                .parse()
-                .unwrap_or_else(|e| panic!("Invalid slot {e:?}"));
-            get_exclusive_local_address_nextest(slot)
+            static LAST_OCTET: AtomicU8 = AtomicU8::new(255);
+            let slot = slot
+                .parse::<u16>()
+                .map_err(|e| Error::new(ErrorKind::InvalidInput, e))?;
+            nextest_address(slot, &LAST_OCTET)
         }
-        Err(VarError::NotPresent) => get_exclusive_local_address_libtest(),
-        Err(VarError::NotUnicode(e)) => panic!("Invalid slot {e:?}"),
+        Err(VarError::NotPresent) => {
+            static NEXT: AtomicU32 = AtomicU32::new(4242);
+            let next = NEXT
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    if n > 0x00ff_ffff {
+                        None
+                    } else {
+                        n.checked_add(1)
+                    }
+                })
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::AddrNotAvailable,
+                        "loopback address pool exhausted",
+                    )
+                })?;
+            let [_, a, b, c] = next.to_be_bytes();
+            Ok(IpAddr::V4(Ipv4Addr::new(127, a, b, c)))
+        }
+        Err(err) => Err(Error::new(ErrorKind::InvalidInput, err)),
     }
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn get_exclusive_local_address_libtest() -> IpAddr {
-    // A big enough number reduces possibility of clashes with user-taken addresses:
-    static ADDRESS_LOWER_THREE_OCTETS: AtomicU32 = AtomicU32::new(4242);
-    let next_addr = ADDRESS_LOWER_THREE_OCTETS.fetch_add(1, Ordering::Relaxed);
-    if next_addr > (u32::MAX >> 8) {
-        panic!("Loopback address pool for tests depleted");
-    }
-    let next_addr_bytes = next_addr.to_le_bytes();
-    IpAddr::V4(Ipv4Addr::new(
-        127,
-        next_addr_bytes[2],
-        next_addr_bytes[1],
-        next_addr_bytes[0],
-    ))
-}
-
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn get_exclusive_local_address_nextest(slot: u16) -> IpAddr {
-    static ADDRESS_LOWER_OCTET: AtomicU8 = AtomicU8::new(255);
-    // This is a heuristic to avoid using low addresses, which I think have
-    // a higher chance of being taken.
-    const FREE_RANGES: u16 = 16;
-    let next_address_lower = ADDRESS_LOWER_OCTET.fetch_sub(1, Ordering::Relaxed);
-    if next_address_lower == 0 {
-        panic!("Loopback address pool for this test depleted");
-    }
-
-    let next_range_bytes: [u8; 2] = slot
-        .checked_add(FREE_RANGES)
-        .unwrap_or_else(|| panic!("Loopback address pool for tests depleted"))
-        .to_le_bytes();
-
-    IpAddr::V4(Ipv4Addr::new(
-        127,
-        next_range_bytes[1],
-        next_range_bytes[0],
-        next_address_lower,
-    ))
+#[cpp_contracts_macros::contract(ensures(true))]
+fn nextest_address(slot: u16, last: &AtomicU8) -> std::io::Result<IpAddr> {
+    use std::io::{Error, ErrorKind};
+    // Leave the first 16 ranges free to reduce clashes with other processes.
+    let [a, b] = slot
+        .checked_add(16)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "nextest slot out of range"))?
+        .to_be_bytes();
+    let c = last
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::AddrNotAvailable,
+                "nextest address pool exhausted",
+            )
+        })?;
+    Ok(IpAddr::V4(Ipv4Addr::new(127, a, b, c)))
 }
 
 #[cfg(test)]
@@ -2120,6 +2118,18 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn nextest_addresses_do_not_wrap() {
+        let last = AtomicU8::new(1);
+        assert!(nextest_address(u16::MAX, &last).is_err());
+        assert_eq!(
+            nextest_address(1, &last).unwrap(),
+            IpAddr::V4(Ipv4Addr::new(127, 0, 17, 1))
+        );
+        assert!(nextest_address(1, &last).is_err());
+        assert!(nextest_address(1, &last).is_err());
     }
 
     #[test]
@@ -2262,7 +2272,10 @@ mod tests {
     }
 
     fn next_local_address_with_port(port: u16) -> SocketAddr {
-        SocketAddr::new(get_exclusive_local_address(), port)
+        SocketAddr::new(
+            get_exclusive_local_address().expect("test loopback address"),
+            port,
+        )
     }
 
     async fn identity_proxy_does_not_mutate_frames(shard_awareness: ShardAwareness) {

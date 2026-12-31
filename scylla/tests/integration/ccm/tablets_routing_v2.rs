@@ -171,7 +171,7 @@ async fn run_proxied_test(
     }
 
     let proxy_addrs: [SocketAddr; 3] = std::array::from_fn(|_| {
-        format!("{}:9042", get_exclusive_local_address())
+        format!("{}:9042", get_exclusive_local_address().expect("test loopback address"))
             .parse()
             .unwrap()
     });
