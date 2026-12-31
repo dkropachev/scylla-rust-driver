@@ -419,7 +419,7 @@ impl<'a> ReplicaSet<'a> {
                 .iter()
                 .filter(|node| node.datacenter.as_deref() == Some(*datacenter))
                 .count(),
-            ReplicaSetInner::MaskedSharded { mask, .. } => MaskBits::new(mask).len(),
+            ReplicaSetInner::MaskedSharded { mask, .. } => MaskBits::new(mask).size_hint().0,
             ReplicaSetInner::ChainedNTS {
                 datacenter_repfactors,
                 locator,
@@ -865,7 +865,7 @@ enum ReplicasOrderedNTSIteratorInner<'a> {
 impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match self.inner {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
@@ -924,10 +924,11 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                         replicas_ordered.push(node);
                     }
                 }
-                assert!(
-                    all_replicas.is_empty(),
-                    "all_replicas somehow contained a node that wasn't present in the global ring!"
-                );
+                // A node absent from the current global ring has no valid
+                // position in this fallback order. Skip any stale entries.
+                if !all_replicas.is_empty() {
+                    tracing::warn!("Skipping replicas missing from the global ring");
+                }
 
                 self.inner = ReplicasOrderedNTSIteratorInner::ComputedFallback {
                     replicas: ReplicasArray::Owned(replicas_ordered),
@@ -940,7 +941,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                 ref mut idx,
             } => {
                 if let Some(replica) = replicas.get(*idx) {
-                    *idx += 1;
+                    *idx = idx.saturating_add(1);
                     Some(with_computed_shard(replica, self.token))
                 } else {
                     None

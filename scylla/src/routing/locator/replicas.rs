@@ -1,7 +1,7 @@
 use itertools::Either;
 
 use crate::cluster::{Node, NodeRef};
-use std::{ops::Index, sync::Arc};
+use std::sync::Arc;
 
 /// Container holding replicas, enabling unified use of both borrowed and owned `Node` sequences.
 ///
@@ -51,18 +51,6 @@ impl<'a> From<&'a [Arc<Node>]> for ReplicasArray<'a> {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn from(item: &'a [Arc<Node>]) -> Self {
         Self::Borrowed(item)
-    }
-}
-
-impl Index<usize> for ReplicasArray<'_> {
-    type Output = Arc<Node>;
-
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn index(&self, index: usize) -> &Self::Output {
-        match self {
-            ReplicasArray::Borrowed(b) => &b[index],
-            ReplicasArray::Owned(o) => o[index],
-        }
     }
 }
 

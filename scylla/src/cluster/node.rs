@@ -461,14 +461,14 @@ pub(crate) async fn resolve_hostname(
 /// redundant control-connection endpoints, which would otherwise waste retry
 /// attempts and bias the random initial-endpoint choice.
 ///
-/// Note that the obtained order (sorted by address) is irrelevant,
-/// because the driver randomizes the order of contact points before trying to connect.
+/// Keep the first occurrence. The driver randomizes the order before connecting.
 #[cpp_contracts_macros::contract(ensures(true))]
-fn dedup_contact_points(mut peers: Vec<ResolvedContactPoint>) -> Vec<ResolvedContactPoint> {
-    peers.sort_unstable();
-    peers.dedup();
-
+fn dedup_contact_points(peers: Vec<ResolvedContactPoint>) -> Vec<ResolvedContactPoint> {
+    let mut seen = std::collections::HashSet::new();
     peers
+        .into_iter()
+        .filter(|peer| seen.insert(peer.address))
+        .collect()
 }
 
 /// Transforms the given [`KnownNode`]s into [`ResolvedContactPoint`]s.

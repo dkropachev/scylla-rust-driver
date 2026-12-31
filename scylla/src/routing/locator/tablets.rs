@@ -419,6 +419,9 @@ impl TabletReplicas {
     fn index(all: &[(Arc<Node>, Shard)]) -> SmallVec<[u64; 3]> {
         let words = Self::mask_words(all.len());
         let mut dc_masks: SmallVec<[u64; 3]> = SmallVec::new();
+        if words == 0 {
+            return dc_masks;
+        }
         for (i, (node, _)) in all.iter().enumerate() {
             let Some(dc) = node.datacenter.as_deref() else {
                 continue;
@@ -766,7 +769,12 @@ impl Iterator for MaskBits<'_> {
     }
 }
 
-impl ExactSizeIterator for MaskBits<'_> {}
+impl ExactSizeIterator for MaskBits<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn len(&self) -> usize {
+        self.size_hint().0
+    }
+}
 
 /// Container for tablets of a single table.
 ///
@@ -874,8 +882,35 @@ impl TableTablets {
         let right_idx = self
             .tablet_list
             .partition_point(|t| t.first_token <= tablet.last_token);
-        self.tablet_list.drain(left_idx..right_idx);
-        self.tablet_list.insert(left_idx, tablet);
+        if left_idx == right_idx {
+            // Insert into a gap by shifting the suffix one place to the right.
+            self.tablet_list.push(tablet);
+            if let Some(suffix) = self.tablet_list.get_mut(left_idx..)
+                && !suffix.is_empty()
+            {
+                suffix.rotate_right(1);
+            }
+            return;
+        }
+
+        // Reuse the first overlapping slot. Move additional overlaps to
+        // the end for removal, shifting the surviving suffix only once.
+        let Some(suffix) = self.tablet_list.get_mut(left_idx..) else {
+            return;
+        };
+        let Some((first, rest)) = suffix.split_first_mut() else {
+            return;
+        };
+        let remove = right_idx.saturating_sub(left_idx).saturating_sub(1);
+        if remove > rest.len() || right_idx < left_idx {
+            return;
+        }
+        *first = tablet;
+        if remove != 0 {
+            rest.rotate_left(remove);
+            self.tablet_list
+                .truncate(self.tablet_list.len().saturating_sub(remove));
+        }
     }
 
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
