@@ -18,7 +18,7 @@ use rcgen::{
     SanType,
 };
 use scylla::client::session_builder::SessionBuilder;
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
 use std::path::Path;
@@ -59,7 +59,7 @@ pub(crate) async fn start(cluster_name: &str) -> Result<CiTlsCluster> {
 
     let mut cluster = Cluster::new(ClusterOptions {
         name: cluster_name.to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version()?,
         topology: Topology::simple([1]),
         ..Default::default()
     })

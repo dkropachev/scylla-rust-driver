@@ -7,7 +7,7 @@ use super::cli_wrapper::cluster::Ccm;
 use super::ip_allocator::NetPrefix;
 use super::logged_cmd::LoggedCmd;
 use super::node::{Node, NodeId, NodeStatus};
-use super::{IP_ALLOCATOR, ROOT_CCM_DIR, TEST_KEEP_CLUSTER_ON_FAILURE};
+use super::{TEST_KEEP_CLUSTER_ON_FAILURE, root_ccm_dir, with_allocator};
 
 #[cfg(feature = "driver")]
 use scylla::client::session_builder::SessionBuilder;
@@ -147,18 +147,23 @@ pub struct Cluster {
 impl Drop for Cluster {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
-        if !self.opts.keep_on_drop {
-            self.destroy_sync()
-                .expect("Automatic cluster descruction failed");
+        if std::thread::panicking() {
+            self.mark_as_failed();
         }
-
+        if !self.destroyed {
+            if self.opts.keep_on_drop {
+                return;
+            }
+            if let Err(error) = self.destroy_sync() {
+                // Do not recycle the subnet while its nodes may still be running.
+                tracing::error!("Automatic cluster destruction failed: {error:#}");
+                return;
+            }
+        }
         if self.allocated_prefix {
-            // Return the IP prefix to the pool.
-            IP_ALLOCATOR
-                .lock()
-                .expect("Failed to acquire IP_ALLOCATOR lock")
-                .free_ip_prefix(&self.opts.ip_prefix)
-                .expect("Failed to return ip prefix");
+            if let Err(error) = with_allocator(|a| a.free_ip_prefix(&self.opts.ip_prefix)) {
+                tracing::error!("Failed to release the cluster subnet: {error:#}");
+            }
         }
     }
 }
@@ -171,17 +176,7 @@ impl Cluster {
         opts.topology.validate_initial()?;
 
         let mut opts = opts.clone();
-        let allocated_prefix = if opts.ip_prefix.is_empty() {
-            opts.ip_prefix = IP_ALLOCATOR
-                .lock()
-                .expect("Failed to acquire IP_ALLOCATOR lock")
-                .alloc_ip_prefix()?;
-            true
-        } else {
-            false
-        };
-
-        let config_dir = TempDir::with_prefix_in(&opts.name, &*ROOT_CCM_DIR)
+        let mut config_dir = TempDir::with_prefix_in(&opts.name, root_ccm_dir()?)
             .context("Failed to create temp dir for the cluster")?;
         let config_dir_path = config_dir.path();
 
@@ -212,10 +207,14 @@ impl Cluster {
             },
         }
 
-        let lcmd = Arc::new(LoggedCmd::new());
-
+        let ccm_cmd = Ccm::new(config_dir.path(), Arc::new(LoggedCmd::new()))?;
+        let allocated_prefix = opts.ip_prefix.is_empty();
+        if allocated_prefix {
+            opts.ip_prefix = with_allocator(super::IpAllocator::alloc_ip_prefix)?;
+        }
+        config_dir.disable_cleanup(opts.keep_on_drop);
         let mut cluster = Cluster {
-            ccm_cmd: Ccm::new(config_dir.path(), Arc::clone(&lcmd)),
+            ccm_cmd,
             tmp_dir_guard: config_dir,
             nodes: NodeList::new(),
             opts: opts.clone(),
@@ -231,11 +230,11 @@ impl Cluster {
                         cluster
                             .nodes
                             .get_free_node_id()
-                            .expect("No available node id"),
+                            .context("No available node id")?,
                         datacenter.name().to_owned(),
                         rack.name().to_owned(),
                     );
-                    cluster.append_node(node_options);
+                    cluster.append_node(node_options)?;
                 }
             }
         }
@@ -376,8 +375,8 @@ impl Cluster {
         Ok(())
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn append_node(&mut self, node_options: NodeOptions) -> &mut Node {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn append_node(&mut self, node_options: NodeOptions) -> Result<&mut Node, Error> {
         let node_name = node_options.name();
         let node = Node::new(
             node_options,
@@ -386,7 +385,10 @@ impl Cluster {
         );
 
         self.nodes.push(node);
-        self.nodes.0.last_mut().unwrap()
+        self.nodes
+            .0
+            .last_mut()
+            .context("Node list empty after insertion")
     }
 
     /// Add a new node to the cluster in the given datacenter and rack.
@@ -397,7 +399,10 @@ impl Cluster {
         anyhow::ensure!(!datacenter.is_empty(), "the datacenter name is empty");
         anyhow::ensure!(!rack.is_empty(), "the rack name is empty");
 
-        let id = self.nodes.get_free_node_id().expect("No available node id");
+        let id = self
+            .nodes
+            .get_free_node_id()
+            .context("No available node id")?;
         let node_options =
             NodeOptions::from_cluster_opts(&self.opts, id, datacenter.to_owned(), rack.to_owned());
         // Pass the node's IP explicitly via `-i`. Without it, CCM
@@ -415,7 +420,7 @@ impl Cluster {
             )
             .run()
             .await?;
-        Ok(self.append_node(node_options))
+        self.append_node(node_options)
     }
 
     /// Stops the cluster.
@@ -435,7 +440,7 @@ impl Cluster {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn mark_as_failed(&mut self) {
         if *TEST_KEEP_CLUSTER_ON_FAILURE {
-            println!("Test failed, keep cluster alive, TEST_KEEP_CLUSTER_ON_FAILURE=true");
+            info!("Keeping cluster after test failure");
             self.set_keep_on_drop(true);
         }
     }
@@ -451,6 +456,15 @@ impl Cluster {
             self.ccm_cmd.cluster_remove().run_sync().map(|_| ())?;
         }
         Ok(())
+    }
+
+    /// Propagate cleanup failures to the test runner on normal completion.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) async fn finish_test(self) -> Result<(), Error> {
+        if self.opts.keep_on_drop {
+            return Ok(());
+        }
+        self.destroy().await
     }
 
     /// Destroys the cluster by removing it via CCM.

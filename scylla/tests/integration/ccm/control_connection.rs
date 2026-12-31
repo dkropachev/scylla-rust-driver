@@ -7,7 +7,7 @@ use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test};
 use tracing::{info, warn};
 
 use crate::utils::{
@@ -19,7 +19,7 @@ use crate::utils::{
 fn cluster_2_dcs() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_2_dcs".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1, 2]),
         ..ClusterOptions::default()
     }
@@ -125,5 +125,7 @@ async fn control_connection_moves_to_preferred_datacenter() {
             .expect("the control connection did not move to the preferred datacenter");
     }
 
-    run_ccm_test(cluster_2_dcs, test).await;
+    run_ccm_test(cluster_2_dcs, test)
+        .await
+        .expect("CCM test failed");
 }

@@ -15,12 +15,12 @@ use scylla_proxy::{
 use crate::utils::{RowsMetadataFlags, setup_tracing};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 fn cluster_1_node() -> ClusterOptions {
     ClusterOptions {
         name: "result_metadata_extension".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         ..ClusterOptions::default()
     }
@@ -266,5 +266,6 @@ async fn test_result_metadata_extension() {
         },
         test,
     )
-    .await;
+    .await
+    .expect("CCM test failed");
 }

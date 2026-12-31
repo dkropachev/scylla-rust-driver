@@ -20,7 +20,7 @@
 use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::client_routes::{ClientRoute, publish_client_routes};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
@@ -61,7 +61,7 @@ impl ClientRoutesCluster {
     pub(crate) async fn start() -> Result<Self> {
         let mut cluster = Cluster::new(ClusterOptions {
             name: "examples_client_routes".to_string(),
-            version: CLUSTER_VERSION.clone(),
+            version: cluster_version()?,
             topology: Topology::simple([1]),
             ..Default::default()
         })

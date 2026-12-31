@@ -14,13 +14,11 @@ pub mod topology;
 
 pub use ip_allocator::NetPrefix;
 
-use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use cluster::Cluster;
 use cluster::ClusterOptions;
-use futures::FutureExt;
 use ip_allocator::IpAllocator;
 use tracing::info;
 
@@ -34,12 +32,17 @@ use tracing::info;
 /// override is used verbatim, so it must be a full ccm version string -
 /// including the `release:` prefix (e.g. `release:2026.2.2`), or another ccm
 /// version scheme such as `unstable/master:<id>`.
-pub static CLUSTER_VERSION: LazyLock<String> = LazyLock::new(|| {
-    std::env::var("SCYLLA_TEST_CLUSTER").unwrap_or_else(|_| {
-        let file_contents = read_scylla_version_env();
-        format!("release:{}", parse_scylla_version(&file_contents))
-    })
-});
+#[cpp_contracts_macros::contract(ensures(true))]
+pub fn cluster_version() -> anyhow::Result<String> {
+    match std::env::var("SCYLLA_TEST_CLUSTER") {
+        Ok(version) => Ok(version),
+        Err(std::env::VarError::NotPresent) => {
+            let contents = std::fs::read_to_string(SCYLLA_VERSION_ENV_PATH)?;
+            Ok(format!("release:{}", parse_scylla_version(&contents)?))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// Path to `scylla_version.env`, resolved at compile time relative to this
 /// crate's manifest. The crate is test-only and always built from a checkout,
@@ -48,28 +51,15 @@ pub static CLUSTER_VERSION: LazyLock<String> = LazyLock::new(|| {
 /// directories.
 const SCYLLA_VERSION_ENV_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scylla_version.env");
 
-/// Reads `scylla_version.env`.
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn read_scylla_version_env() -> String {
-    std::fs::read_to_string(SCYLLA_VERSION_ENV_PATH).unwrap_or_else(|e| {
-        panic!("Failed to read the ScyllaDB version file `{SCYLLA_VERSION_ENV_PATH}`: {e}")
-    })
-}
-
-/// Extracts and validates the `SCYLLA_VERSION` value from the contents of
-/// `scylla_version.env`. Panics if the key is missing, the value is empty, or
-/// the version is not a full three-component version.
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn parse_scylla_version(file_contents: &str) -> &str {
+/// Only full numeric versions avoid CCM resolving the patch number on every invocation.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn parse_scylla_version(file_contents: &str) -> anyhow::Result<&str> {
     let version = file_contents
         .lines()
         .filter_map(|line| line.trim().strip_prefix("SCYLLA_VERSION="))
         .map(str::trim)
         .find(|value| !value.is_empty())
-        .expect(
-            "scylla_version.env must contain a non-empty `SCYLLA_VERSION=<version>` line \
-             (e.g. `SCYLLA_VERSION=2026.2.2`)",
-        );
+        .ok_or_else(|| anyhow::anyhow!("Missing SCYLLA_VERSION in scylla_version.env"))?;
 
     let mut components = version.split('.');
     let three_components = std::array::from_fn::<_, 3, _>(|_| components.next());
@@ -79,16 +69,11 @@ fn parse_scylla_version(file_contents: &str) -> &str {
                 !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit())
             })
         });
-    assert!(
+    anyhow::ensure!(
         valid,
-        "SCYLLA_VERSION in scylla_version.env must be a full three-component numeric version \
-         (e.g. `2026.2.2`), got `{version}`. A truncated version such as `2026.2` is accepted \
-         by ccm, but it makes every single ccm invocation - even against an already-running \
-         cluster - query AWS to resolve the latest patch number, which slows the tests down \
-         badly.",
+        "Expected a three-component numeric SCYLLA_VERSION, got {version}"
     );
-
-    version
+    Ok(version)
 }
 
 static TEST_KEEP_CLUSTER_ON_FAILURE: LazyLock<bool> = LazyLock::new(|| {
@@ -98,18 +83,23 @@ static TEST_KEEP_CLUSTER_ON_FAILURE: LazyLock<bool> = LazyLock::new(|| {
         .unwrap_or(false)
 });
 
-/// A global IP allocator for CCM tests. Each cluster requires a unique 127.x.x.x/24 subnet. For this, we implemented
-/// a global allocator which allows to allocate and free IP addresses. The allocator is thread safe, and can be used
-/// in test environment (the tests are run in parallel).
-static IP_ALLOCATOR: LazyLock<std::sync::Mutex<IpAllocator>> = LazyLock::new(|| {
-    let ip_allocator = IpAllocator::new().expect("Failed to create IP allocator");
-    std::sync::Mutex::new(ip_allocator)
-});
+/// Reserve each subnet once per process. A failed initializer can be retried.
+static IP_ALLOCATOR: std::sync::Mutex<Option<IpAllocator>> = std::sync::Mutex::new(None);
 
-/// CCM does not allow to have one active cluster within one config directory
-/// To have more than two active CCM cluster at the same time we isolate each cluster into separate
-/// config director, each config directory is created in `ROOT_CCM_DIR`.
-static ROOT_CCM_DIR: LazyLock<String> = LazyLock::new(|| {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn with_allocator<T>(f: impl FnOnce(&mut IpAllocator) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let mut guard = IP_ALLOCATOR
+        .lock()
+        .map_err(|_| anyhow::anyhow!("IP allocator lock poisoned"))?;
+    let allocator = match guard.as_mut() {
+        Some(allocator) => allocator,
+        None => guard.insert(IpAllocator::new()?),
+    };
+    f(allocator)
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn root_ccm_dir() -> anyhow::Result<PathBuf> {
     let cargo_manifest_dir = env!("CARGO_MANIFEST_DIR");
     let ccm_root_dir_env = std::env::var("CCM_ROOT_DIR");
     let ccm_root_dir = match ccm_root_dir_env {
@@ -123,13 +113,9 @@ static ROOT_CCM_DIR: LazyLock<String> = LazyLock::new(|| {
         }
     };
     let path = PathBuf::from(&ccm_root_dir);
-    if !path.try_exists().unwrap() {
-        info!("Directory {:?} not found, creating", path);
-        std::fs::create_dir_all(path).unwrap();
-    }
-
-    ccm_root_dir
-});
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
 
 /// Run a CCM test with default configuration.
 ///
@@ -155,11 +141,11 @@ static ROOT_CCM_DIR: LazyLock<String> = LazyLock::new(|| {
 ///     run_ccm_test(cluster_options, |cluster| async {
 ///         let session = cluster.make_session_builder().await.build().await.unwrap();
 ///         // test code here
-///     }).await;
+///     }).await.expect("CCM test failed");
 /// }
 /// ```
 #[cpp_contracts_macros::contract(ensures(true))]
-pub async fn run_ccm_test<C, T>(make_cluster_options: C, test_body: T)
+pub async fn run_ccm_test<C, T>(make_cluster_options: C, test_body: T) -> anyhow::Result<()>
 where
     C: FnOnce() -> ClusterOptions,
     T: AsyncFnOnce(&mut Cluster) -> (),
@@ -200,7 +186,7 @@ where
 ///         ClusterOptions::default,
 ///         configure_cluster,
 ///         test
-///     ).await;
+///     ).await.expect("CCM test failed");
 /// }
 /// ```
 #[cpp_contracts_macros::contract(ensures(true))]
@@ -208,67 +194,58 @@ pub async fn run_ccm_test_with_configuration<C, Conf, T>(
     make_cluster_options: C,
     configure: Conf,
     test_body: T,
-) where
+) -> anyhow::Result<()>
+where
     C: FnOnce() -> ClusterOptions,
     Conf: AsyncFnOnce(Cluster) -> Cluster,
     T: AsyncFnOnce(&mut Cluster) -> (),
 {
     let cluster_options = make_cluster_options();
-    let mut cluster = Cluster::new(cluster_options)
-        .await
-        .expect("Failed to create cluster");
+    let mut cluster = Cluster::new(cluster_options).await?;
     cluster
         .init()
         .await
-        .inspect_err(|_| cluster.mark_as_failed())
-        .expect("failed to initialize cluster");
+        .inspect_err(|_| cluster.mark_as_failed())?;
     cluster = configure(cluster).await;
     cluster
         .start(None)
         .await
-        .inspect_err(|_| cluster.mark_as_failed())
-        .expect("failed to start cluster");
+        .inspect_err(|_| cluster.mark_as_failed())?;
 
-    let result = AssertUnwindSafe(test_body(&mut cluster))
-        .catch_unwind()
-        .await;
-    match result {
-        Ok(()) => (),
-        Err(err) => {
-            cluster.mark_as_failed();
-            std::panic::resume_unwind(err);
-        }
-    }
+    test_body(&mut cluster).await;
+    cluster.finish_test().await
 }
 
 #[cfg(test)]
 mod tests {
     use super::parse_scylla_version;
-    use super::read_scylla_version_env;
 
     #[test]
     fn parses_version_ignoring_comments_and_blank_lines() {
         let contents = "# a comment\n\n#SCYLLA_VERSION=1.2.3\nMY_SCYLLA_VERSION=3.2.1\nSCYLLA_VERSION=2026.2.2\n";
-        assert_eq!(parse_scylla_version(contents), "2026.2.2");
+        assert_eq!(parse_scylla_version(contents).unwrap(), "2026.2.2");
     }
 
     #[test]
-    #[should_panic(expected = "three-component")]
     fn rejects_truncated_version() {
-        parse_scylla_version("SCYLLA_VERSION=2026.2\n");
+        assert!(parse_scylla_version("SCYLLA_VERSION=2026.2\n").is_err());
     }
 
     #[test]
-    #[should_panic(expected = "SCYLLA_VERSION")]
     fn rejects_missing_key() {
-        parse_scylla_version("# no version here\n#SCYLLA_VERSION=1.2.3\nMY_SCYLLA_VERSION=1.2.3\n");
+        assert!(
+            parse_scylla_version(
+                "# no version here\n#SCYLLA_VERSION=1.2.3\nMY_SCYLLA_VERSION=1.2.3\n"
+            )
+            .is_err()
+        );
     }
 
     /// The regression guard that matters: the checked-in file is found at the
     /// compile-time-resolved path and its contents parse.
     #[test]
     fn checked_in_env_file_parses() {
-        let contents = read_scylla_version_env();
-        parse_scylla_version(&contents);
+        let contents = std::fs::read_to_string(super::SCYLLA_VERSION_ENV_PATH).unwrap();
+        parse_scylla_version(&contents).unwrap();
     }
 }

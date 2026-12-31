@@ -1,14 +1,14 @@
 use crate::utils::setup_tracing;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test};
 
 use tracing::debug;
 
 fn cluster_1_node() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_1_node".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         ..ClusterOptions::default()
     }
@@ -33,5 +33,7 @@ async fn test_cluster_lifecycle1() {
             .unwrap();
         debug!("{:?}", rows);
     }
-    run_ccm_test(cluster_1_node, test).await;
+    run_ccm_test(cluster_1_node, test)
+        .await
+        .expect("CCM test failed");
 }

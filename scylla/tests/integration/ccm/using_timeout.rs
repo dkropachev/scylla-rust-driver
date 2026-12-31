@@ -29,7 +29,7 @@ use tracing::info;
 use crate::utils::setup_tracing;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 /// Custom server-side metadata timeout we force the driver to use, so that the
 /// `USING TIMEOUT` clause is deterministic and easy to assert on.
@@ -38,7 +38,7 @@ const CUSTOM_TIMEOUT: Duration = Duration::from_millis(2137);
 fn cluster_1_node() -> ClusterOptions {
     ClusterOptions {
         name: "using_timeout_no_shard_aware".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         ..ClusterOptions::default()
     }
@@ -172,5 +172,6 @@ async fn test_control_connection_using_timeout_without_shard_awareness() {
         },
         test,
     )
-    .await;
+    .await
+    .expect("CCM test failed");
 }

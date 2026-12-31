@@ -96,7 +96,7 @@ impl LoggedCmd {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn run_command_sync<A, B, C>(
         &self,
         command: C,
@@ -133,7 +133,7 @@ impl LoggedCmd {
             cmd.envs(env);
         }
 
-        let mut child = cmd.spawn().with_context(|| {
+        let child = cmd.spawn().with_context(|| {
             format!("failed to spawn child process for command {command_with_args}",)
         })?;
         tracing::info!(
@@ -142,16 +142,21 @@ impl LoggedCmd {
             command_with_args,
         );
 
-        let status = child.wait();
+        // Drain both pipes while waiting. Waiting first can deadlock if the
+        // command fills a pipe before exiting.
+        let output = child
+            .wait_with_output()
+            .context("Waiting for CCM command")?;
+        let status = Ok(output.status);
 
         Self::stream_reader_sync(
-            child.stdout.take().expect("Failed to capture stdout"),
+            output.stdout.as_slice(),
             format!("{:15} -> ", format!("stdout[{}]", run_id)),
             None,
         );
         let mut stderr_buf = Vec::new();
         Self::stream_reader_sync(
-            child.stderr.take().expect("Failed to capture stderr"),
+            output.stderr.as_slice(),
             format!("{:15} -> ", format!("stderr[{}]", run_id)),
             Some(&mut stderr_buf),
         );
@@ -212,19 +217,19 @@ impl LoggedCmd {
         );
 
         let stdout_task = Self::stream_reader(
-            child.stdout.take().expect("Failed to capture stdout"),
+            child.stdout.take().context("Failed to capture stdout")?,
             format!("{:15} -> ", format!("stdout[{}]", run_id)),
             None,
         );
 
         let mut stderr: Vec<u8> = Vec::new();
         let stderr_task = Self::stream_reader(
-            child.stderr.take().expect("Failed to capture stderr"),
+            child.stderr.take().context("Failed to capture stderr")?,
             format!("{:15} -> ", format!("stderr[{}]", run_id)),
             Some(&mut stderr),
         );
 
-        let (_, _, status) = tokio::join!(stdout_task, stderr_task, child.wait());
+        let (_, _, status) = futures::future::join3(stdout_task, stderr_task, child.wait()).await;
         LoggedCmd::process_child_result(status, allow_failure, run_id, stderr, command_with_args)
     }
 
@@ -440,6 +445,18 @@ mod tests {
         use super::setup_tracing_collected_logs;
         use crate::logged_cmd::{LoggedCmd, RunOptions};
         use std::collections::HashMap;
+
+        #[cfg(unix)]
+        #[test]
+        fn drains_large_output_before_child_exit() {
+            LoggedCmd::new()
+                .run_command_sync(
+                    "sh",
+                    ["-c", "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2"],
+                    RunOptions::new(),
+                )
+                .unwrap();
+        }
 
         #[test]
         fn test_run_command_success() {

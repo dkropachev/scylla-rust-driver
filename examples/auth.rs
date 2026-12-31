@@ -19,7 +19,7 @@ use scylla::errors::{
     ConnectionError, ConnectionPoolError, ConnectionSetupRequestErrorKind, DbError, MetadataError,
     NewSessionError,
 };
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
 
@@ -42,7 +42,7 @@ async fn run() -> Result<()> {
     // this is the block you replace with your own contact points.
     let mut cluster = Cluster::new(ClusterOptions {
         name: "examples_auth".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version()?,
         topology: Topology::simple([1]),
         ..Default::default()
     })

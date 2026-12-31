@@ -47,7 +47,7 @@ use scylla_proxy::{
 
 use tokio::sync::mpsc;
 
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::{Datacenter, Rack, Topology};
 
@@ -64,7 +64,7 @@ const TABLETS_ROUTING_V2_EXTENSION: &str = "TABLETS_ROUTING_V2_EXPERIMENTAL_V2";
 fn cluster_3_nodes() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_tablets_routing_v2".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         // The keyspaces use RF=2. ScyllaDB versions without rack lists only accept that as
         // RF-rack-valid with exactly two racks.
         topology: Topology::new([Datacenter::new(

@@ -452,7 +452,7 @@ async fn test_tls_session_tickets() {
                 .lock()
                 .unwrap()
                 .entry(real_ip)
-                .or_insert_with(get_exclusive_local_address);
+                .or_insert_with(|| get_exclusive_local_address().expect("test loopback address"));
             // The driver verifies the contact point against the proxy IP, and discovered
             // peers against their (translated, also proxy) IPs; include the real IP too so
             // the same cert works regardless of which address is used for verification.

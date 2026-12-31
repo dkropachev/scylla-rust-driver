@@ -22,7 +22,7 @@ use crate::utils::{
     CapturedLogs, HEALTHCHECK_QUERY, run_capturing_logs, setup_tracing,
     wait_until_all_shards_are_connected,
 };
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::client_routes::{
     ClientRoutesCluster, FeedbackItem, NodePort, drain_feedback, run_client_routes_test,
 };
@@ -50,7 +50,7 @@ const CONNECTION_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 fn cluster_3_nodes() -> ClusterOptions {
     ClusterOptions {
         name: "client_routes_3_nodes".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([3]),
         ..ClusterOptions::default()
     }
@@ -59,7 +59,7 @@ fn cluster_3_nodes() -> ClusterOptions {
 fn cluster_2dc_2_2() -> ClusterOptions {
     ClusterOptions {
         name: "client_routes_2dc".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([2, 2]),
         ..ClusterOptions::default()
     }
@@ -68,7 +68,7 @@ fn cluster_2dc_2_2() -> ClusterOptions {
 fn cluster_1_node_4_shards() -> ClusterOptions {
     ClusterOptions {
         name: "client_routes_4_shards".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         smp: 4,
         memory: 2048,

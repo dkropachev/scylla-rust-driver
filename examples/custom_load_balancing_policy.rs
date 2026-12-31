@@ -16,7 +16,7 @@ use scylla::cluster::ClusterState;
 use scylla::cluster::NodeRef;
 use scylla::policies::load_balancing::{LoadBalancingPolicy, RoutingInfo};
 use scylla::routing::Shard;
-use scylla_ccm_bridge::CLUSTER_VERSION;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
 use std::collections::HashSet;
@@ -94,7 +94,7 @@ async fn run() -> Result<()> {
     // this is the block you replace with your own contact points.
     let mut cluster = Cluster::new(ClusterOptions {
         name: "examples_custom_lbp".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version()?,
         // Two datacenters, so that preferring one of them means something.
         topology: Topology::simple([2, 2]),
         ..Default::default()

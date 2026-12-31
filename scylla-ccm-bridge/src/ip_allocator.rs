@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::env::VarError;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -90,7 +90,7 @@ impl Default for NetPrefix {
 /// A local subnet identifier (127.x.y.0/24).
 /// The local subnet is identified by two octets x and y.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub(super) struct LocalSubnetIdentifier(u8, u8);
 
 impl From<LocalSubnetIdentifier> for Ipv4Addr {
@@ -122,7 +122,7 @@ impl From<Ipv4Addr> for LocalSubnetIdentifier {
 /// `None` after calling `alloc_ip_prefix` (and then `Some` again after `free_ip_prefix`).
 pub(super) enum IpAllocator {
     FileBased {
-        used_ips: BTreeSet<LocalSubnetIdentifier>,
+        used_ips: HashSet<LocalSubnetIdentifier>,
     },
     Nextest(Option<LocalSubnetIdentifier>),
 }
@@ -151,13 +151,13 @@ impl IpAllocator {
                 Ok(Self::Nextest(Some(nextest_subnet)))
             }
             Err(VarError::NotPresent) => {
-                let mut used_ips: BTreeSet<LocalSubnetIdentifier> = BTreeSet::new();
+                let mut used_ips: HashSet<LocalSubnetIdentifier> = HashSet::new();
                 let file =
                     File::open("/proc/net/tcp").context("Failed to open /proc/net/tcp file")?;
                 let mut lines = BufReader::new(file).lines();
                 let _header_line = lines
                     .next()
-                    .context("Failed to read the header line from /proc/net/tcp")?;
+                    .context("Failed to read the header line from /proc/net/tcp")??;
                 for line_res in lines {
                     let line = line_res.context("Failed to read a line from /proc/net/tcp")?;
                     line.split_whitespace()
@@ -183,7 +183,7 @@ impl IpAllocator {
     }
 
     /// Removes a free IP prefix from the pool of local subnets (127.x.x.x/24) and returns it to the caller.
-    /// The IP prefix should be later returned via [`IpAllocator::return_ip_prefix`].
+    /// The IP prefix should be later returned via [`IpAllocator::free_ip_prefix`].
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn alloc_ip_prefix(&mut self) -> Result<NetPrefix, Error> {
         match self {
@@ -194,8 +194,7 @@ impl IpAllocator {
                             continue;
                         }
                         let subnet_id = LocalSubnetIdentifier(a, b);
-                        if !used_ips.contains(&subnet_id) {
-                            used_ips.insert(subnet_id);
+                        if used_ips.insert(subnet_id) {
                             return Ok(subnet_id.into());
                         }
                     }

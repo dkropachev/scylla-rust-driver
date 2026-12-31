@@ -13,16 +13,16 @@ pub(crate) struct Ccm {
 }
 
 impl Ccm {
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub(crate) fn new(config_dir: impl AsRef<Path>, cmd: Arc<LoggedCmd>) -> Self {
-        Self {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn new(config_dir: impl AsRef<Path>, cmd: Arc<LoggedCmd>) -> anyhow::Result<Self> {
+        Ok(Self {
             config_dir: config_dir
                 .as_ref()
                 .to_str()
-                .expect("Config dir not representable as str")
+                .ok_or_else(|| anyhow::anyhow!("Config directory is not UTF-8"))?
                 .to_string(),
             cmd,
-        }
+        })
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
