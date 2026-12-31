@@ -3644,3 +3644,20 @@ fn codec_udt_field_order_and_absence() {
     let mut fields = deserialize::<super::UdtIterator>(&typ, &truncated).unwrap();
     assert!(fields.nth(2).unwrap().1.is_err());
 }
+
+#[test]
+fn wrong_collection_metadata_returns_type_errors_without_type_check() {
+    let typ = ColumnType::Native(Int);
+    let value = Some(FrameSlice::new_empty());
+    for error in [
+        ListlikeIterator::<i32>::deserialize(&typ, value).unwrap_err(),
+        VectorIterator::<i32>::deserialize(&typ, value).unwrap_err(),
+        MapIterator::<i32, i32>::deserialize(&typ, value).unwrap_err(),
+        Vec::<i32>::deserialize(&typ, value).unwrap_err(),
+        super::UdtIterator::deserialize(&typ, value).unwrap_err(),
+        <(i32,)>::deserialize(&typ, value).unwrap_err(),
+        <(i32,)>::deserialize(&ColumnType::Tuple(vec![]), value).unwrap_err(),
+    ] {
+        assert!(error.downcast_ref::<TypeCheckError>().is_some());
+    }
+}

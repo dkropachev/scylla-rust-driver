@@ -276,17 +276,23 @@ macro_rules! impl_tuple {
                 }
             }
 
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn deserialize(mut row: ColumnIterator<'frame, 'metadata>) -> Result<Self, DeserializationError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
 
+                let cql_cols = row.columns_remaining();
+                let wrong_count = || mk_deser_err::<Self>(
+                    BuiltinDeserializationErrorKind::WrongColumnCount { rust_cols: TUPLE_LEN, cql_cols }
+                );
+                if cql_cols != TUPLE_LEN {
+                    return Err(wrong_count());
+                }
+                // The empty tuple checks the count but consumes no columns.
+                let _ = &mut row;
                 let ret = (
                     $({
-                        let column = row.next().unwrap_or_else(|| unreachable!(
-                            "Typecheck should have prevented this scenario! Column count mismatch: rust type {}, cql row {}",
-                            TUPLE_LEN,
-                            $idx
-                        )).map_err(deser_error_replace_rust_name::<Self>)?;
+                        let column = row.next().ok_or_else(wrong_count)?
+                            .map_err(deser_error_replace_rust_name::<Self>)?;
 
                         <$Ti as DeserializeValue<'frame, 'metadata>>::deserialize(column.spec.typ(), column.slice)
                             .map_err(|err| mk_deser_err::<Self>(BuiltinDeserializationErrorKind::ColumnDeserializationFailed {
@@ -295,11 +301,6 @@ macro_rules! impl_tuple {
                                 err,
                             }))?
                     },)*
-                );
-                assert!(
-                    row.next().is_none(),
-                    "Typecheck should have prevented this scenario! Column count mismatch: rust type {}, cql row is bigger",
-                    TUPLE_LEN,
                 );
                 Ok(ret)
             }
@@ -517,6 +518,8 @@ fn mk_deser_err_named(
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinDeserializationErrorKind {
+    /// The row has a different number of columns than the tuple.
+    WrongColumnCount { rust_cols: usize, cql_cols: usize },
     /// The column metadata differs from the layout expected by the decoder.
     InvalidMetadata { name: String, reason: &'static str },
     /// One of the columns failed to deserialize.
@@ -549,6 +552,12 @@ impl Display for BuiltinDeserializationErrorKind {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WrongColumnCount {
+                rust_cols,
+                cql_cols,
+            } => {
+                write!(f, "expected {rust_cols} columns, got {cql_cols}")
+            }
             Self::InvalidMetadata { name, reason } => write!(f, "column {name} {reason}"),
             BuiltinDeserializationErrorKind::ColumnDeserializationFailed {
                 column_index,

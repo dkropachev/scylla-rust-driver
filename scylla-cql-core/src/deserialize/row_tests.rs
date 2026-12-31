@@ -321,3 +321,18 @@ fn metadata_does_not_bound_deserialized_rows() {
         deserialize::<(&[u8], &str)>(row_typ, &bytes)
     };
 }
+
+#[test]
+fn tuple_decode_checks_column_count_without_type_check() {
+    let specs = [spec("i", ColumnType::Native(NativeType::Int))];
+    let row = ColumnIterator::new(&specs, FrameSlice::new_empty());
+    for (error, expected) in [
+        (<()>::deserialize(row.clone()).unwrap_err(), 0),
+        (<(i32, i32)>::deserialize(row).unwrap_err(), 2),
+    ] {
+        assert_matches!(
+            error.downcast_ref::<BuiltinDeserializationError>().unwrap().kind,
+            BuiltinDeserializationErrorKind::WrongColumnCount { rust_cols, cql_cols: 1 } if rust_cols == expected
+        );
+    }
+}

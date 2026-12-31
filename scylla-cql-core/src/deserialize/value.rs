@@ -1062,7 +1062,7 @@ where
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1076,7 +1076,10 @@ where
             typ: CollectionType::Set(elem_typ),
         }) = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                SetOrListTypeCheckErrorKind::NotSetOrList,
+            )));
         };
 
         let Some(mut v) = v else {
@@ -1158,7 +1161,7 @@ where
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1175,7 +1178,10 @@ where
                     .and_then(VectorIterator::into_vec)
                     .map_err(deser_error_replace_rust_name::<Self>)
             }
-            _ => unreachable!("Should be prevented by typecheck"),
+            _ => Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                BuiltinTypeCheckErrorKind::NotDeserializableToVec,
+            ))),
         }
     }
 }
@@ -1323,7 +1329,7 @@ where
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1333,7 +1339,10 @@ where
             dimensions,
         } = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                VectorTypeCheckErrorKind::NotVector,
+            )));
         };
 
         let v = ensure_not_null_frame_slice::<Self>(typ, v)?;
@@ -1599,7 +1608,7 @@ where
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1609,7 +1618,10 @@ where
             typ: CollectionType::Map(k_typ, v_typ),
         } = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                MapTypeCheckErrorKind::NotMap,
+            )));
         };
 
         let Some(mut v) = v else {
@@ -1625,7 +1637,10 @@ where
             )
         })?;
 
-        Ok(Self::new(typ, k_typ, v_typ, 2 * count, v))
+        let cells = count.checked_mul(2).ok_or_else(|| {
+            mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
+        })?;
+        Ok(Self::new(typ, k_typ, v_typ, cells, v))
     }
 }
 
@@ -1818,12 +1833,11 @@ macro_rules! impl_tuple {
                 Ok(())
             }
 
-            #[cpp_contracts_macros::contract(exits(unwind))]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn deserialize(typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>) -> Result<Self, DeserializationError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
-                // Safety: we are allowed to assume that type_check() was already called.
                 let [$($idf),*] = ensure_tuple_type::<($($Ti,)*), TUPLE_LEN>(typ)
-                    .expect("Type check should have prevented this!");
+                    .map_err(DeserializationError::new)?;
 
                 let mut v = ensure_not_null_frame_slice::<Self>(typ, v)?;
                 // The empty tuple still checks for null but reads no fields.
@@ -1969,7 +1983,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for UdtIterator<'fra
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1984,7 +1998,10 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for UdtIterator<'fra
                 udt.keyspace.as_ref(),
             ),
             _ => {
-                unreachable!("Typecheck should have prevented this scenario!")
+                return Err(DeserializationError::new(mk_typck_err::<Self>(
+                    typ,
+                    UdtTypeCheckErrorKind::NotUdt,
+                )));
             }
         };
         Ok(Self::new(fields, type_name, keyspace, v))
