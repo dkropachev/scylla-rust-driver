@@ -586,3 +586,59 @@ fn ref_value_list() {
         ]
     );
 }
+
+#[test]
+fn unfinished_cell_rejected_before_iteration() {
+    for partial in [false, true] {
+        let err = SerializedValues::from_closure(|writer| {
+            writer.make_cell_writer().set_null();
+            let cell = writer.make_cell_writer();
+            if partial {
+                cell.into_value_builder().append_bytes(&[1, 2, 3]);
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_matches!(
+            get_ser_err(&err).kind,
+            BuiltinSerializationErrorKind::InvalidCellEncoding
+        );
+    }
+}
+
+#[test]
+fn interrupted_append_preserves_existing_row() {
+    struct Interrupted;
+    impl SerializeValue for Interrupted {
+        fn serialize<'b>(
+            &self,
+            _: &ColumnType,
+            writer: CellWriter<'b>,
+        ) -> Result<WrittenCellProof<'b>, SerializationError> {
+            writer.into_value_builder().append_bytes(&[1]);
+            panic!("custom serializer failed")
+        }
+    }
+    let typ = ColumnType::Native(NativeType::Int);
+    let mut row = SerializedValues::new();
+    row.add_value(&1i32, &typ).unwrap();
+    let before = row.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        row.add_value(&Interrupted, &typ)
+    }));
+    assert!(result.is_err());
+    assert_eq!(row, before);
+    row.add_value(&2i32, &typ).unwrap();
+    assert_eq!(row.iter().count(), 2);
+}
+
+#[test]
+fn invalid_internal_row_never_resumes_at_a_payload() {
+    let row = SerializedValues {
+        serialized_values: vec![255, 255, 255, 253, 0, 0, 0, 0],
+        element_count: 1,
+    };
+    let mut iter = row.iter();
+    assert_eq!(iter.next(), None);
+    assert_eq!(iter.next(), None);
+}
