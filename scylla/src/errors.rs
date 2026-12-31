@@ -366,6 +366,10 @@ pub enum TracingError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MetadataError {
+    /// A previous explicit refresh still awaits a fresh metadata snapshot.
+    #[error("A metadata refresh is already pending")]
+    RefreshAlreadyPending,
+
     //TODO(2.0): Change this to `ConnectionError`. Control connection no longer uses a connection pool.
     /// Control connection pool error.
     #[error("Control connection pool error: {0}")]

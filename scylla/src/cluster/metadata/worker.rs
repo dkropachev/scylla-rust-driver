@@ -1275,7 +1275,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_server_event(
         updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         event: Event,
@@ -1307,7 +1307,10 @@ impl MetadataWorker {
                     | SchemaChangeEvent::Aggregate { keyspace_name, .. } => {
                         (keyspace_name, LastKeyspaceChange::Altered)
                     }
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => {
+                        plan.note_full_needed();
+                        return ControlFlow::Continue(());
+                    }
                 };
                 plan.note_schema(keyspace_name, last_change);
             }
@@ -1323,7 +1326,10 @@ impl MetadataWorker {
                         connection_ids,
                         host_ids,
                     } => connection_ids.into_iter().zip(host_ids).collect(),
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => {
+                        plan.note_full_needed();
+                        return ControlFlow::Continue(());
+                    }
                 };
                 plan.note_client_routes(ClientRoutesFetchRequest { pairs })
             }
@@ -1376,7 +1382,7 @@ impl MetadataWorker {
                             return ControlFlow::Break(());
                         }
                     }
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => plan.note_full_needed(),
                 }
 
                 // A node's `rpc_address` can change while the node itself is
@@ -1385,7 +1391,7 @@ impl MetadataWorker {
                 // events it produces are this DOWN/UP pair.
                 plan.note_topology();
             }
-            _ => unreachable!("clippy testifies that the match is exhaustive"),
+            _ => plan.note_full_needed(),
         };
         ControlFlow::Continue(())
     }
@@ -1440,10 +1446,17 @@ impl MetadataWorker {
     ///
     /// Upholds the `pending_request` invariant: both loops take the pending request
     /// before awaiting the next one, so there can never be one already stored.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn set_pending_request(&mut self, request: RefreshRequest) {
-        debug_assert!(self.pending_request.is_none());
-        self.pending_request = Some(request);
+        if self.pending_request.is_some() {
+            // A running fetch may predate the second request. Never answer
+            // it with stale metadata or discard the first caller's sender.
+            let _ = request
+                .response_chan
+                .send(Err(MetadataError::RefreshAlreadyPending));
+        } else {
+            self.pending_request = Some(request);
+        }
     }
 
     /// Merges an update into the pending one, to be picked up by the cluster worker.
