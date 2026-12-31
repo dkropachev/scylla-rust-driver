@@ -1458,10 +1458,11 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
         self
     }
 
-    /// If true, the driver will inject a delay controlled by [SessionBuilder::write_coalescing_delay()]
-    /// before flushing data to the socket.
-    /// This gives the driver an opportunity to collect more write requests
-    /// and write them in a single syscall, increasing the efficiency.
+    /// If enabled, the writer waits for [SessionBuilder::write_coalescing_delay()]
+    /// when a batch has fewer than 64 requests and no next request is
+    /// immediately available. It checks the queue once more after the delay
+    /// and flushes if the queue is still empty. A full batch of 64 requests
+    /// flushes without this delay.
     ///
     /// However, this optimization may worsen latency if the rate of requests
     /// issued by the application is low, but otherwise the application is
