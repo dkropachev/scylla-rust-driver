@@ -295,9 +295,16 @@ impl StreamSlots {
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn allocate(&self) -> Option<AllocatedStream<'_>> {
         for (block_index, block) in self.used.iter().enumerate() {
+            // Never issue an id outside the wire range, even if storage grows.
+            if block_index >= MAX_IN_FLIGHT_REQUESTS / BLOCK_BITS {
+                break;
+            }
             let mut used = block.load(atomic::Ordering::Relaxed);
-            while used != u64::MAX {
+            loop {
                 let offset = used.trailing_ones();
+                if offset >= u64::BITS {
+                    break;
+                }
                 let bit = stream_mask(offset);
                 #[cfg(test)]
                 tests::allocation::before_claim(self, bit);
