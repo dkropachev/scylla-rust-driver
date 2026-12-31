@@ -1685,9 +1685,13 @@ impl ProxyWorker {
                             executed_query,
                         };
                         let mut guard = lock_state(&request_rules);
-                        if let Some(i) = guard.iter_mut().position(|rule| rule.0.eval(&ctx))
-                            && let Some(request_rule) = guard.get(i)
-                        {
+                        let mut i = 0usize;
+                        while let Some(request_rule) = guard.get_mut(i) {
+                            if !request_rule.0.eval(&ctx) {
+                                // A successful lookup puts i below the slice length.
+                                i = i.saturating_add(1);
+                                continue;
+                            }
                             debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", request_rule);
                             debug!("-> To request: {:?}", ctx.opcode);
@@ -1827,9 +1831,13 @@ impl ProxyWorker {
                             executed_query: None,
                         };
                         let mut guard = lock_state(&response_rules);
-                        if let Some(i) = guard.iter_mut().position(|rule| rule.0.eval(&ctx))
-                            && let Some(response_rule) = guard.get(i)
-                        {
+                        let mut i = 0usize;
+                        while let Some(response_rule) = guard.get_mut(i) {
+                            if !response_rule.0.eval(&ctx) {
+                                // A successful lookup puts i below the slice length.
+                                i = i.saturating_add(1);
+                                continue;
+                            }
                             debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", response_rule);
                             debug!("-> To response: {:?}", ctx.opcode);
