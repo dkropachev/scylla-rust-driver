@@ -7,7 +7,7 @@ use crate::frame::{
 use crate::prepared_statements::{ConnectionPreparedStatements, PreparedStatements};
 use crate::{RequestOpcode, TargetShard, proxy_protocol};
 use bytes::Bytes;
-use compression::no_compression;
+pub(crate) use compression::no_compression;
 use itertools::Either;
 use scylla_cql::frame::types::read_string_multimap;
 use std::collections::HashMap;
@@ -1224,7 +1224,6 @@ impl Doorkeeper {
 }
 
 mod compression {
-    use std::error::Error;
     use std::sync::{Arc, OnceLock};
 
     use bytes::Bytes;
@@ -1240,9 +1239,9 @@ mod compression {
     #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, thiserror::Error)]
     pub(crate) enum CompressionError {
-        /// Body Snap compression failed.
-        #[error("Snap compression error: {0}")]
-        SnapCompressError(#[source] Arc<dyn Error + Sync + Send>),
+        /// The compressor rejected the request body.
+        #[error("Frame compression failed: {0}")]
+        Compression(#[from] CqlRequestSerializationError),
 
         /// Frame is to be compressed, but no compression was negotiated for the connection.
         #[error("Frame is to be compressed, but no compression negotiated for connection.")]
@@ -1304,7 +1303,7 @@ mod compression {
             self.0.get().copied()
         }
 
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn maybe_compress_body(
             &self,
             flags: u8,
@@ -1313,12 +1312,7 @@ mod compression {
             match (flags & flag::COMPRESSION != 0, self.get().flatten()) {
                 (true, Some(compression)) => {
                     let mut buf = Vec::new();
-                    compress_append(body, compression, &mut buf).map_err(|err| {
-                        let CqlRequestSerializationError::SnapCompressError(err) = err else {
-                            unreachable!("BUG: compress_append returned variant different than SnapCompressError")
-                        };
-                        CompressionError::SnapCompressError(err)
-                    })?;
+                    compress_append(body, compression, &mut buf)?;
                     Ok(Some(Bytes::from(buf)))
                 }
                 (true, None) => Err(CompressionError::NoCompressionNegotiated),
@@ -1358,13 +1352,9 @@ mod compression {
         )
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mock_compression_reader(compression: Option<Compression>) -> CompressionReader {
-        CompressionReader(Arc::new({
-            let once = OnceLock::new();
-            once.set(compression).unwrap();
-            once
-        }))
+        CompressionReader(Arc::new(OnceLock::from(compression)))
     }
 
     // Compression explicitly turned off.
@@ -1986,7 +1976,7 @@ mod tests {
     use super::compression::no_compression;
     use super::*;
     use crate::errors::ReadFrameError;
-    use crate::frame::{FrameType, read_frame, read_request_frame, read_response_frame};
+    use crate::frame::{read_request_frame, read_response_frame};
     use crate::nlb::NlbFrontend;
     use crate::proxy::compression::with_compression;
     use crate::{
@@ -3326,10 +3316,10 @@ mod tests {
             .unwrap();
 
             let received_request =
-                read_frame(server_socket_ref, FrameType::Request, &no_compression())
+                read_request_frame(server_socket_ref, &no_compression())
                     .await
                     .unwrap();
-            assert_eq!(received_request.1, FrameOpcode::Request(req_opcode));
+            assert_eq!(received_request.opcode, req_opcode);
 
             write_frame(
                 params.for_response(),
@@ -3342,10 +3332,10 @@ mod tests {
             .unwrap();
 
             let received_response =
-                read_frame(client_socket_ref, FrameType::Response, &no_compression())
+                read_response_frame(client_socket_ref, &no_compression())
                     .await
                     .unwrap();
-            assert_eq!(received_response.1, FrameOpcode::Response(resp_opcode));
+            assert_eq!(received_response.opcode, resp_opcode);
         }
 
         // Messages before REGISTER should be fed back to channels

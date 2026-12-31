@@ -31,6 +31,8 @@ pub enum ForgedRowsError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ReadFrameError {
+    #[error("Unrecognized frame opcode {0:#x}")]
+    InvalidOpcode(u8),
     #[error("Failed to read frame header: {0}")]
     Header(#[from] FrameHeaderParseError),
     #[error("Failed to decompress frame: {0}")]

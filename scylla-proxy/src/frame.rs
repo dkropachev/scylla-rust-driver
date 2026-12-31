@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use bytes::{BufMut, Bytes, BytesMut};
-use scylla_cql::frame::flag;
 use scylla_cql::frame::frame_errors::FrameHeaderParseError;
 use scylla_cql::frame::protocol_features::ProtocolFeatures;
 pub use scylla_cql::frame::request::RequestOpcode;
@@ -14,6 +13,7 @@ use scylla_cql::frame::response::result::{
     ColumnSpec, MetadataSerializationError, Prepared, PreparedMetadata, ResultMetadata,
 };
 use scylla_cql::frame::types;
+use scylla_cql::frame::{MAX_BODY_SIZE, flag};
 use scylla_cql::serialize::RowWriter;
 use scylla_cql::serialize::row::{RowSerializationContext, SerializeRow};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -139,12 +139,12 @@ impl RequestFrame {
         .await
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         &self,
         features: &ProtocolFeatures,
     ) -> Result<Request<'_>, RequestDeserializationError> {
-        Request::deserialize(&mut &self.body[..], self.opcode, features)
+        Request::deserialize(&mut self.body.as_ref(), self.opcode, features)
     }
 }
 #[cpp_contracts_macros::contract_derives(ensures(true))]
@@ -465,27 +465,36 @@ pub(crate) async fn write_frame(
     )]
     use bytes::Buf;
 
+    let too_large = || {
+        tokio::io::Error::new(
+            tokio::io::ErrorKind::InvalidInput,
+            "frame body exceeds 256 MiB",
+        )
+    };
+    if body.len() > MAX_BODY_SIZE {
+        return Err(too_large());
+    }
     let compressed_body = compression
         .maybe_compress_body(params.flags, body)
         .map_err(tokio::io::Error::other)?;
 
     let body = compressed_body.as_deref().unwrap_or(body);
 
-    let mut header = [0; HEADER_SIZE];
-
-    header[0] = params.version;
-    header[1] = params.flags;
-    header[2..=3].copy_from_slice(&params.stream.to_be_bytes());
-    header[4] = match opcode {
+    if body.len() > MAX_BODY_SIZE {
+        return Err(too_large());
+    }
+    let [hi, lo] = params.stream.to_be_bytes();
+    let opcode = match opcode {
         FrameOpcode::Request(op) => op as u8,
         FrameOpcode::Response(op) => op as u8,
     };
-    header[5..9].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    let [a, b, c, d] = (body.len() as u32).to_be_bytes();
+    let header = [params.version, params.flags, hi, lo, opcode, a, b, c, d];
 
     // One (vectored) write instead of two, so that a frame doesn't get split
     // into two TCP segments.
     writer
-        .write_all_buf(&mut Buf::chain(&header[..], body))
+        .write_all_buf(&mut Buf::chain(header.as_slice(), body))
         .await?;
     writer.flush().await?;
     Ok(())
@@ -497,14 +506,14 @@ pub(crate) async fn write_frame(
 /// that were actually read from the socket (i.e. the compressed length, if the frame
 /// was compressed).
 #[cpp_contracts_macros::contract(ensures(true))]
-pub(crate) async fn read_frame(
+async fn read_frame<Opcode: TryFrom<u8>>(
     reader: &mut (impl AsyncRead + Unpin),
     frame_type: FrameType,
     compression: &CompressionReader,
-) -> Result<(FrameParams, FrameOpcode, Bytes, usize), ReadFrameError> {
+) -> Result<(FrameParams, Opcode, Bytes, usize), ReadFrameError> {
     let mut raw_header = [0u8; HEADER_SIZE];
     reader
-        .read_exact(&mut raw_header[..])
+        .read_exact(&mut raw_header)
         .await
         .map_err(FrameHeaderParseError::HeaderIoError)?;
 
@@ -535,17 +544,11 @@ pub(crate) async fn read_frame(
         stream,
     };
 
-    let opcode = match frame_type {
-        FrameType::Request => FrameOpcode::Request(
-            RequestOpcode::try_from(opcode).map_err(|_| FrameHeaderParseError::FrameFromServer)?,
-        ),
-        FrameType::Response => FrameOpcode::Response(
-            ResponseOpcode::try_from(opcode).map_err(|_| FrameHeaderParseError::FrameFromClient)?,
-        ),
-    };
-
+    let opcode = Opcode::try_from(opcode).map_err(|_| ReadFrameError::InvalidOpcode(opcode))?;
     let length = u32::from_be_bytes(length) as usize;
-
+    if length > MAX_BODY_SIZE {
+        return Err(FrameHeaderParseError::BodyTooLarge(length).into());
+    }
     let mut body = Vec::with_capacity(length).limit(length);
 
     while body.has_remaining_mut() {
@@ -576,10 +579,7 @@ pub(crate) async fn read_request_frame(
         .await
         .map(|(params, opcode, body, wire_body_len)| RequestFrame {
             params,
-            opcode: match opcode {
-                FrameOpcode::Request(op) => op,
-                FrameOpcode::Response(_) => unreachable!(),
-            },
+            opcode,
             body,
             wire_body_len,
         })
@@ -594,11 +594,40 @@ pub(crate) async fn read_response_frame(
         .await
         .map(|(params, opcode, body, wire_body_len)| ResponseFrame {
             params,
-            opcode: match opcode {
-                FrameOpcode::Request(_) => unreachable!(),
-                FrameOpcode::Response(op) => op,
-            },
+            opcode,
             body,
             wire_body_len,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::no_compression;
+
+    #[tokio::test]
+    async fn rejects_oversized_frame_before_reading_body() {
+        let raw = [4, 0, 0, 1, RequestOpcode::Options as u8, 0x10, 0, 0, 1];
+        let err = read_request_frame(&mut raw.as_slice(), &no_compression())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ReadFrameError::Header(FrameHeaderParseError::BodyTooLarge(n)) if n == MAX_BODY_SIZE + 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn opcode_and_direction_errors_are_distinct() {
+        let raw = [4, 0, 0, 1, 0xff, 0, 0, 0, 0];
+        assert!(matches!(
+            read_request_frame(&mut raw.as_slice(), &no_compression()).await,
+            Err(ReadFrameError::InvalidOpcode(0xff))
+        ));
+        assert!(matches!(
+            read_response_frame(&mut raw.as_slice(), &no_compression()).await,
+            Err(ReadFrameError::Header(
+                FrameHeaderParseError::FrameFromClient
+            ))
+        ));
+    }
 }

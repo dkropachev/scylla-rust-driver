@@ -64,16 +64,17 @@ pub(crate) async fn read_header(stream: &mut (impl AsyncRead + Unpin)) -> io::Re
     let mut fixed_part = [0u8; 16];
     // The first byte is checked alone, so that a client that sends a CQL frame instead
     // (likely shorter than the header) is rejected rather than awaited forever.
-    stream.read_exact(&mut fixed_part[..1]).await?;
-    if fixed_part[0] != SIGNATURE[0] {
+    let (first, rest) = fixed_part.split_first_mut().ok_or_else(not_a_header)?;
+    *first = stream.read_u8().await?;
+    if *first != SIGNATURE[0] {
         return Err(not_a_header());
     }
-    stream.read_exact(&mut fixed_part[1..]).await?;
-    if fixed_part[..12] != SIGNATURE || fixed_part[12] != VERSION_2_PROXY {
+    stream.read_exact(rest).await?;
+    let [signature @ .., command, family, hi, lo] = fixed_part;
+    if signature != SIGNATURE || command != VERSION_2_PROXY {
         return Err(not_a_header());
     }
-    let family = fixed_part[13];
-    let length = u16::from_be_bytes([fixed_part[14], fixed_part[15]]);
+    let length = u16::from_be_bytes([hi, lo]);
 
     let mut addresses = vec![0u8; length.into()];
     stream.read_exact(&mut addresses).await?;

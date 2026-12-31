@@ -31,9 +31,9 @@ use response::ResponseOpcode;
 
 const HEADER_SIZE: usize = 9;
 
-// CQL v4 §2.5. Also limit the *uncompressed* body independently so the
-// decoder never reserves an unbounded amount based on the codec prefix.
-const MAX_BODY_SIZE: usize = 256 * 1024 * 1024;
+/// Maximum frame body length in bytes (CQL v4 §2.5).
+/// Applies independently to the wire representation and the decompressed body.
+pub const MAX_BODY_SIZE: usize = 256 * 1024 * 1024;
 
 #[cpp_contracts_macros::contract(
     ensures(if n > 268435456usize { result.tag == 0 } else { result.tag == 1 && result.Some == n })
