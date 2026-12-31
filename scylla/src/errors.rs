@@ -1084,9 +1084,7 @@ pub enum RequestAttemptError {
     DbError(DbError, String),
 
     /// Received an unexpected response from the server.
-    #[error(
-        "Received unexpected response from the server: {0}. Expected RESULT or ERROR response."
-    )]
+    #[error("Received unexpected response from the server (opcode kind {0})")]
     UnexpectedResponse(CqlResponseKind),
 
     /// Prepared statement id changed after repreparation.

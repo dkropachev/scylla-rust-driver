@@ -747,7 +747,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: READY. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind READY)
 |   Retry decision: RetrySameTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.1:19042
@@ -882,7 +882,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: EVENT. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind EVENT)
 |   Retry decision: RetryNextTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.3:19042
@@ -961,7 +961,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: SUPPORTED. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind SUPPORTED)
 |   Retry decision: RetryNextTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.2:19042
