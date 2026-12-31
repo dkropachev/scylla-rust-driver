@@ -1229,9 +1229,7 @@ impl PoolRefiller {
             return;
         }
 
-        let conn = Arc::new(connection);
-        self.connection_errors
-            .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
+        let conn = track_connection(connection, error_receiver, &self.connection_errors);
         shard_conns.push(conn);
         self.update_shared_conns(None);
         self.trace_addition(shard_id, active_connection_count.saturating_add(1));
@@ -1265,7 +1263,7 @@ impl PoolRefiller {
 
         // Update sharding and optionally reshard
         let shard_info = connection.get_shard_info().as_ref();
-        let sharder = shard_info.map(|s| s.get_sharder());
+        let sharder = shard_info.map(crate::routing::ShardInfo::get_sharder);
         let shard_id = shard_info.map_or(0, |s| s.shard as usize);
 
         // If the connection was opened with advanced shard awareness - i.e. from a source
@@ -1326,7 +1324,7 @@ impl PoolRefiller {
             // We will retry in the next iteration,
             // for now put it into the excess connection
             // pool.
-            let conn = Arc::new(connection);
+            let conn = track_connection(connection, error_receiver, &self.connection_errors);
             trace!(
                 "[{}] Storing excess connection {:p} for shard {}",
                 endpoint,
@@ -1334,8 +1332,6 @@ impl PoolRefiller {
                 shard_id,
             );
 
-            self.connection_errors
-                .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
             self.excess_connections.push(conn);
 
             let excess_connection_limit = self.excess_connection_limit();
@@ -1832,6 +1828,21 @@ impl PoolRefiller {
             PoolSize::PerHost(_) => 0,
         }
     }
+}
+
+// Register exactly one weak observer before publishing a new connection.
+// The observer cannot keep a retired connection alive. The pool polls it
+// only after construction, so it never sees a partially initialized Arc.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn track_connection(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+    errors: &FuturesUnordered<futures::future::BoxFuture<'static, BrokenConnectionEvent>>,
+) -> Arc<Connection> {
+    Arc::new_cyclic(|observer| {
+        errors.push(wait_for_error(observer.clone(), error_receiver).boxed());
+        connection
+    })
 }
 
 struct BrokenConnectionEvent {
