@@ -441,7 +441,7 @@ pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     if width == 1 {
         return buf.put_u8(v as u8);
     }
-    if width == 9 {
+    if width >= 9 {
         buf.put_u8(0xff);
         return buf.put_uint(v, 8);
     }
