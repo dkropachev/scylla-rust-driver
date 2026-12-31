@@ -1134,6 +1134,10 @@ pub enum RequestAttemptError {
         "Unpaged query returned a non-empty paging state! This is a driver-side or server-side bug."
     )]
     NonfinishedPagingState,
+
+    /// The configured generator could not produce a timestamp for this request.
+    #[error("Failed to generate a client timestamp")]
+    Timestamp(#[from] crate::policies::timestamp_generator::TimestampOutOfRange),
 }
 
 impl From<response::error::Error> for RequestAttemptError {

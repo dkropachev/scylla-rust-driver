@@ -3136,7 +3136,8 @@ impl Session {
 
                 // Those errors should not happen, but if they did, something is
                 // really wrong. Let's return early.
-                RequestAttemptError::SerializationError(_)
+                RequestAttemptError::Timestamp(_)
+                | RequestAttemptError::SerializationError(_)
                 | RequestAttemptError::CqlRequestSerialization(_)
                 | RequestAttemptError::UnexpectedResponse(_)
                 | RequestAttemptError::RepreparedIdChanged { .. }

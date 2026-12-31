@@ -344,6 +344,7 @@ impl RetrySession for DefaultRetrySession {
             | RequestAttemptError::RepreparedIdChanged { .. }
             | RequestAttemptError::RepreparedMetadataChanged
             | RequestAttemptError::RepreparedIdMissingInBatch
+            | RequestAttemptError::Timestamp(_)
             | RequestAttemptError::SerializationError(_)
             | RequestAttemptError::UnexpectedResponse(_) => RetryCandidate::Never,
         };

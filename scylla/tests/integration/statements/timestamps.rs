@@ -5,7 +5,7 @@ use std::{
 
 use rand::random;
 use scylla::{
-    policies::timestamp_generator::TimestampGenerator,
+    policies::timestamp_generator::{TimestampGenerator, TimestampOutOfRange},
     statement::{
         Statement,
         batch::{Batch, BatchType},
@@ -156,13 +156,13 @@ async fn test_timestamp_generator() {
     }
 
     impl TimestampGenerator for LocalTimestampGenerator {
-        fn next_timestamp(&self) -> i64 {
+        fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange> {
             // A `u64` shifted right by one is in `0..=i64::MAX`.
             // Thus, the timestamp is always positive.
             // Do not use `abs()`: it overflows on `i64::MIN`.
             let timestamp = (random::<u64>() >> 1) as i64;
             self.generated_timestamps.lock().unwrap().insert(timestamp);
-            timestamp
+            Ok(timestamp)
         }
     }
 

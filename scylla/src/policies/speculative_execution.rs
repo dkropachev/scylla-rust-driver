@@ -172,7 +172,8 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
                 #[deny(clippy::wildcard_enum_match_arm)]
                 match e {
                     // Errors that will almost certainly appear for other nodes as well
-                    RequestAttemptError::SerializationError(_)
+                    RequestAttemptError::Timestamp(_)
+                    | RequestAttemptError::SerializationError(_)
                     | RequestAttemptError::CqlRequestSerialization(_)
                     | RequestAttemptError::BodyExtensionsParseError(_)
                     | RequestAttemptError::CqlResultParseError(_)

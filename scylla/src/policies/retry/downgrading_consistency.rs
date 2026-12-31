@@ -264,6 +264,7 @@ impl RetrySession for DowngradingConsistencyRetrySession {
             | RequestAttemptError::RepreparedIdChanged { .. }
             | RequestAttemptError::RepreparedMetadataChanged
             | RequestAttemptError::RepreparedIdMissingInBatch
+            | RequestAttemptError::Timestamp(_)
             | RequestAttemptError::SerializationError(_)
             | RequestAttemptError::UnexpectedResponse(_) => RetryDecision::DontRetry,
         }

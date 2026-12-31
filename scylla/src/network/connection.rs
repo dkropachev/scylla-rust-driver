@@ -582,6 +582,18 @@ impl Default for ConnectionConfig {
 }
 
 impl HostConnectionConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn request_timestamp(&self, explicit: Option<i64>) -> Result<Option<i64>, RequestAttemptError> {
+        if explicit.is_some() {
+            return Ok(explicit);
+        }
+        Ok(self
+            .timestamp_generator
+            .as_ref()
+            .map(|generator| generator.next_timestamp())
+            .transpose()?)
+    }
+
     #[cfg_attr(
         not(any(feature = "openssl-010", feature = "rustls-023")),
         cpp_contracts_macros::contract(ensures(result == (self.tls_config.tag == 1)))
@@ -1290,13 +1302,7 @@ impl Connection {
         page_size: Option<PageSize>,
         paging_state: PagingState,
     ) -> Result<QueryResponse, RequestAttemptError> {
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = statement.get_timestamp().or_else(get_timestamp_from_gen);
+        let timestamp = self.config.request_timestamp(statement.get_timestamp())?;
 
         let query_frame = query::Query {
             contents: Cow::Borrowed(&statement.contents),
@@ -1441,15 +1447,9 @@ impl Connection {
         args: &ExecuteArgs<'_>,
     ) -> Result<QueryResponse, RequestAttemptError> {
         let prepared_statement = args.prepared_statement;
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = prepared_statement
-            .get_timestamp()
-            .or_else(get_timestamp_from_gen);
+        let timestamp = self
+            .config
+            .request_timestamp(prepared_statement.get_timestamp())?;
 
         // On a connection that negotiated TABLETS_ROUTING_V2 the server reads exactly one
         // tablet-version block byte after the query parameters for every EXECUTE. Enforce
@@ -1646,13 +1646,7 @@ impl Connection {
 
         let values = RawBatchValuesAdapter::new(values, contexts);
 
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = batch.get_timestamp().or_else(get_timestamp_from_gen);
+        let timestamp = self.config.request_timestamp(batch.get_timestamp())?;
 
         // On a connection that negotiated TABLETS_ROUTING_V2, the server
         // requires a routing hint on every BATCH.
@@ -1828,11 +1822,7 @@ impl Connection {
             contents: Cow::Owned(contents),
             parameters: query::QueryParameters {
                 consistency: INTERNAL_STATEMENT_CONSISTENCY,
-                timestamp: self
-                    .config
-                    .timestamp_generator
-                    .as_ref()
-                    .map(|g| g.next_timestamp()),
+                timestamp: self.config.request_timestamp(None)?,
                 ..Default::default()
             },
         };
@@ -3265,6 +3255,32 @@ mod tests {
     struct FixedConnectionPagingFixture {
         proxy: scylla_proxy::RunningProxy,
         connection: Arc<super::Connection>,
+    }
+
+    #[test]
+    fn explicit_timestamp_bypasses_generator_failure() {
+        use crate::policies::timestamp_generator::{TimestampGenerator, TimestampOutOfRange};
+        struct Exhausted;
+        impl TimestampGenerator for Exhausted {
+            fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange> {
+                Err(TimestampOutOfRange)
+            }
+        }
+        let config = HostConnectionConfig {
+            timestamp_generator: Some(Arc::new(Exhausted)),
+            ..Default::default()
+        };
+        assert_eq!(config.request_timestamp(Some(42)).unwrap(), Some(42));
+        assert!(matches!(
+            config.request_timestamp(None),
+            Err(crate::errors::RequestAttemptError::Timestamp(_))
+        ));
+        assert_eq!(
+            HostConnectionConfig::default()
+                .request_timestamp(None)
+                .unwrap(),
+            None
+        );
     }
 
     impl FixedConnectionPagingFixture {

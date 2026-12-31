@@ -3667,6 +3667,7 @@ mod latency_awareness {
                 RequestAttemptError::CqlRequestSerialization(_)
                 | RequestAttemptError::BrokenConnectionError(_)
                 | RequestAttemptError::UnableToAllocStreamId
+                | RequestAttemptError::Timestamp(_)
                 | RequestAttemptError::SerializationError(_) => false,
 
                 // "slow" errors, i.e. ones that are returned after considerable time of query being run
