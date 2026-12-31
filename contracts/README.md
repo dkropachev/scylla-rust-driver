@@ -78,10 +78,22 @@ driver source code and live offline dual-kernel AnTT discharge (`antt check --no
 - **Fail-Closed External Boundaries (`extern_contract!`) & Offline `--verify-dep` (`#503`, `#74` D-6)**:
   - All 4 core driver crates (`scylla-cql-core`, `scylla-cql`, `scylla`, `scylla-macros`) declare crate-level `cpp_contracts_macros::extern_contract!` boundary tables mapped 1:1 to validated entries in [`boundaries.toml`](boundaries.toml) (`16` entries, `0` violations).
   - Under `extern_boundaries.enforced == true`, all 4 crates verify with **`0` undeclared external calls** (and omitting any declared external crate fails closed with `Violated: C-2 extern_contract! fail-closed: undeclared external crate call(s)`).
-  - **Offline `--verify-dep` pure-Rust dependency verification (`--network none`)**:
-    - `lz4_flex`: **`150 / 150`** verified (`150 conditional`, `0` unsupported, `0` unproved, `0` violated, `0` tool errors).
-    - `rand_pcg`: **`48 / 48`** verified (`31 proved` + `17 conditional`, `0` unsupported, `0` unproved, `0` violated, `0` tool errors).
-    - Both run in CI on every PR (`verify-dep-lz4-flex.json`, `verify-dep-rand-pcg.json`), shrinking the `#340` unverified third-party surface by `198` verified upstream dependency functions (while `snap` (`81 cond` + `14 unsup`) and `either` (`42 proved` + `131 cond` + `2 unsup`) honestly report their `unsafe` functions as `unsupported`).
+  - **Offline `--verify-dep` pure-Rust dependency verification (`--network none`, `#93` D-13 — `10` crates / `719 / 719` verified upstream dependency functions, `270 proved` + `449 conditional`, `0` unsupported/unproved/violated)**:
+    - `lz4_flex` (`scylla-cql`): **`150 / 150`** (`0 proved` + `150 conditional`)
+    - `zerofrom` (`scylla-cql`): **`48 / 48`** (`19 proved` + `29 conditional`)
+    - `rand_pcg` (`scylla`): **`48 / 48`** (`31 proved` + `17 conditional`)
+    - `rand_core` (`scylla`): **`84 / 84`** (`16 proved` + `68 conditional`)
+    - `thiserror` (`scylla`): **`10 / 10`** (`7 proved` + `3 conditional`)
+    - `futures-io` (`futures_io`, `scylla`): **`37 / 37`** (`0 proved` + `37 conditional`)
+    - `tokio-rustls` (`tokio_rustls`, `scylla --features rustls-023`): **`106 / 106`** (`0 proved` + `106 conditional`)
+    - `untrusted` (`scylla --features rustls-023`): **`32 / 32`** (`17 proved` + `15 conditional`)
+    - `secrecy` (`scylla-cql-core --features secrecy-10`): **`19 / 19`** (`0 proved` + `19 conditional`)
+    - `num-conv` (`num_conv`, `scylla-cql-core --features time-03`): **`185 / 185`** (`180 proved` + `5 conditional`)
+    - All 10 crates run in CI on every PR across 4 grouped offline `--verify-dep` reports (`verify-dep-scylla-cql.json`, `verify-dep-scylla-core.json`, `verify-dep-rustls.json`, `verify-dep-cql-opt.json`) with non-empty target assertions (`> 0` extracted targets per crate), shrinking the `#340` unverified third-party surface by `719` verified upstream dependency functions.
+    - **Honest audit of remaining dependencies outside safe-Rust `--verify-dep`**:
+      - *Partially verified with `unsafe` / non-structural MIR functions honestly reported as `unsupported`*: `uuid` (`277 cond` + `13 unsup`), `snap` (`81 cond` + `14 unsup`), `either` (`42 proved` + `131 cond` + `2 unsup`), `rand_chacha` (`9 proved` + `93 cond` + `27 unsup`), `histogram` (`395 cond` + `4 unsup`), `bigdecimal` (`1,093 cond` + `2 unsup`).
+      - *Heavy low-level `unsafe` primitives outside safe-Rust structural MIR*: `bytes` (`154` `unsafe` tokens), `smallvec` (`86`), `arc-swap` (`71`), `time` (`272`), plus C FFI (`openssl` / `aws-lc-sys`).
+      - *Pinned nightly `rustc_middle` extraction limits (`nightly-2026-08-20`)*: `time-core` (GAT `DefaultOutput::Output` projection normalization ICE) and `rustls-webpki` (`inhabitedness` ICE).
 - **Functional specification vs structural exit-only breakdown (D-3, `#71`)**:
   - **Non-trivial functional contracts (`requires`/`ensures`/`modifies`/`ordering`/`progress`)**: **`166`** verified annotations spanning all 4 critical driver subsystems (CQL wire & codecs: `checked_request_body_size`, `ProtocolFeatures::{prepared_flags_contain_lwt_mark, is_tablets_v1_supported, is_tablets_v2_supported, is_scylla_metadata_id_supported}`, vint/zigzag/cursor/bitmask codecs; routing & sharding: `Token::new`, `Sharder::{new, shard_of, shard_of_source_port}`, `ShardInfo::get_sharder`, `is_valid_shard_id`, `pack_tablet_version_block`, `first_candidate`; connection & stream slots: `stream_id`, `stream_mask`, `claim_bit`, `won_claim`, `clear_bit`, `StreamSlots::segment_size`, `AllocatedStream::poll_response`; policies, statements & session config: `DefaultRetrySession`, `DowngradingConsistencyRetrySession`, `DefaultPolicyBuilder`, `HostFilter`/`SpeculativeExecutionPolicy`/`RetryPolicy`/`DefaultPolicy` `as_any`, `Statement`/`Batch`/`PreparedStatement` config state machines, `defaults::speculative_execution_policy`).
   - **Exit-only structural safety contracts (D-4, `#72`)**: `2,338` panic-free `ensures(true)` + `114` `exits(unwind)` (down from `224` workspace-wide; runtime library crates `scylla-cql-core/src`, `scylla-cql/src`, `scylla/src` reduced from `163` to an audited floor of **`47`** fn-level `exits(unwind)` + **`6`** `#[contract_derives(exits(unwind))]`, enforced by CI non-regression ceiling).
