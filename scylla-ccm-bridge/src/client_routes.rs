@@ -1568,10 +1568,14 @@ mod tests {
 
     #[tokio::test]
     async fn start_does_not_leave_proxy_running_when_nlb_start_fails() {
-        let reserved_proxy_addr = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reserved_proxy_addr = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
+            .await
+            .unwrap();
         let proxy_addr = reserved_proxy_addr.local_addr().unwrap();
         drop(reserved_proxy_addr);
-        let occupied_nlb = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let occupied_nlb = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
+            .await
+            .unwrap();
         let nlb_addr = occupied_nlb.local_addr().unwrap();
         let real_addr = "127.0.0.1:9042".parse().unwrap();
 
@@ -1599,9 +1603,13 @@ mod tests {
 
     #[tokio::test]
     async fn start_shuts_down_nlb_when_proxy_start_fails() {
-        let occupied_proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let occupied_proxy = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
+            .await
+            .unwrap();
         let proxy_addr = occupied_proxy.local_addr().unwrap();
-        let reserved_nlb_addr = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reserved_nlb_addr = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
+            .await
+            .unwrap();
         let nlb_addr = reserved_nlb_addr.local_addr().unwrap();
         drop(reserved_nlb_addr);
         let real_addr = "127.0.0.1:9042".parse().unwrap();
@@ -1615,9 +1623,12 @@ mod tests {
         )
         .await;
 
+        let error = result
+            .err()
+            .expect("occupied proxy address should fail to bind");
         assert!(
-            result.is_err(),
-            "occupied proxy address should fail to bind"
+            format!("{error:#}").contains("Failed to start proxy for real node"),
+            "expected proxy startup context, got: {error:#}"
         );
         assert!(
             TcpListener::bind(nlb_addr).await.is_ok(),
