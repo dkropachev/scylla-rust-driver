@@ -128,11 +128,26 @@ The runtime boundary identifies task spawning and interval creation as calls
 that can panic. A failed contract needs investigation. Several callers can
 depend on the same failed callee.
 
+## Reading compiled artifact reports
+
+The M2 job inspects five library crates in each profile. Its certificate
+checks artifact accounting. The candidate ceiling counts potential matches
+between MIR and compiler output. Only an actual correspondence proof could
+establish preservation for a given function. The aggregate job leaves
+all executable obligations unproved and contributes zero preservation
+proofs to the scorecard. CI checks the minimum candidate count separately.
+The combined report can complete successfully with an unproved executable
+outcome. Independent release approval cannot establish code generation
+correctness.
+
 ## Historical verification status
 
 The figures below describe the earlier experiment with verifier `2005354b`.
-They do not describe the stricter audit above. The original regression baseline
-remains in place.
+Use the pinned verifier and the checks above for current measurements.
+The original scorecard classified 3,151 potential matches as preservation
+proofs. The updated scorecard tracks this measurement separately under
+`rust_m2_candidate_ceiling_per_profile_min`. A decrease fails CI. The
+preservation count requires a proof for each function.
 
 Every verdict is backed by fresh `rustc_driver` MIR extraction from actual
 driver source code and live offline dual-kernel AnTT discharge (`antt check --no-cache` +
@@ -153,13 +168,9 @@ driver source code and live offline dual-kernel AnTT discharge (`antt check --no
     - `benchmarks` (`lib` + 3 `benches`): `131 / 131` (`9 proved` + `122 conditional`)
     - `examples` (all 27 `examples`): `82 / 82` (`34 proved` + `48 conditional`)
     - `generate-book-tests` (`bin`): `8 / 8`; `find-stale-test-keyspaces` (`bin`): `1 / 1`; `analyze-errors-size` (`bin`): `1 / 1`
-- **Generic Rust M2 Executable Assurance (`contracts exec rust`, `#505`, `#506` C4-3, `#75` D-7)**:
-  - Live offline M2 inspection across ALL 5 library crates (`scylla-cql-core`, `scylla-cql`, `scylla`, `scylla-proxy`, `scylla-ccm-bridge`) under BOTH `rust-dev` and `rust-release`, totaling `120` LLVM IR files, `120` `.rlib` object members, `5,172` LSDA unwind tables, `31,581` decoded x86-64 machine-code functions, **`6,710` `executable=conditional`** (including `23` LSDA-backed acyclic unwind leaves and `238` bounded loops with verified strictly-decreasing MIR ranks), and **`892` honestly reported `#341` `executable=unproved`** (down from `1,124`; remaining unsafe/unbounded/inlined/FFI targets tracked in `dkropachev/cpp-contracts#506`), each sealed with a passing dual-kernel AnTT certificate `rust_m2_cert.rust_m2_executable_accounting_ok` (`allow_axioms = false`, `allow_holes = false`, `progress_discharged_by_safety = false`):
-    - **`scylla-cql-core`**: `32` LLVM IR (`16` dev + `16` rel), `32` `.rlib`, `426` LSDA, `3,900` x86-64 fns, **`1,980` `executable=conditional`** (`1,194` dev + `786` rel; `5` LSDA unwind leaves + `50` bounded loops), `410` `#341` `executable=unproved` (`1` dev + `409` rel).
-    - **`scylla-cql`**: `19` LLVM IR (`9` dev + `10` rel), `19` `.rlib`, `253` LSDA, `1,974` x86-64 fns, **`496` `executable=conditional`** (`248` dev + `248` rel; `2` LSDA unwind leaves + `36` bounded loops), `12` `#341` `executable=unproved`.
-    - **`scylla`**: `32` LLVM IR (`16` dev + `16` rel), `32` `.rlib`, `3,941` LSDA, `21,958` x86-64 fns, **`3,552` `executable=conditional`** (`1,776` dev + `1,776` rel; `14` LSDA unwind leaves + `126` bounded loops), `352` `#341` `executable=unproved`.
-    - **`scylla-proxy`**: `19` LLVM IR (`9` dev + `10` rel), `19` `.rlib`, `335` LSDA, `2,052` x86-64 fns, **`422` `executable=conditional`** (`211` dev + `211` rel; `2` LSDA unwind leaves + `10` bounded loops), `62` `#341` `executable=unproved`.
-    - **`scylla-ccm-bridge`**: `18` LLVM IR (`8` dev + `10` rel), `18` `.rlib`, `217` LSDA, `1,697` x86-64 fns, **`260` `executable=conditional`** (`130` dev + `130` rel; `16` bounded loops), `56` `#341` `executable=unproved`.
+- The historical M2 job counted 6,710 candidates across both profiles and
+  892 other MIR entries. Its certificate checked the arithmetic. All 7,602
+  entries lacked per-function translation proofs.
 - **Three-Tier Progress Summary (`#504`, `#73` D-5, `#92` D-12, `progress.discharged_by_safety = false` across all targets)**:
   - **Tier 0 (`proved`, zero premises)**: **`891`** workspace-wide (`rust-dev` and `rust-release`, monotonic CI floor `>= 891`), including **`109`** explicit source-linked `decreases(iter.len)` loop-rank proofs across CQL wire/vint/batch/row codecs, tablet/replica/partitioner/topology/metadata loops, stream-slot allocators, connection decode/prepare loops, and metrics loops, verified against MIR `loop_progress.strictly_decreasing_vars` and `asynchronous/Temporal.antt::descend`.
   - **Tier 2 (`conditional`, explicit `progress(assumes(...), eventually(...))`)**: **`127`** verified core async driver state machines (`127` omission lassos, `254` proved dual-kernel AnTT theorems, monotonic CI floor `>= 127`), covering `scylla-cql` frame I/O (`2`) and `scylla` connection/router/handshake/auth/prepare, control connection & establisher, cluster/metadata workers & fetchers, node pool init & DNS resolution, execution/speculative fibers, `in_flight`/`limits`/`session_builder`, `pager`, and `stream_slots` (`125`) — each discharged via `asynchronous/Temporal.antt::compose` with omission counterexamples (`Temporal.antt::propagate`) and coroutine reachability checks (`0` violated).

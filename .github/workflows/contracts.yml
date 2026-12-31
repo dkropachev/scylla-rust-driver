@@ -468,6 +468,7 @@ jobs:
                 --package "$M2_PKG" --profiles rust-dev,rust-release \
                 --json > /dev/null
               test -f "$RPT"
+              jq -e --arg pkg "$M2_PKG" -f /driver/contracts/check-artifacts.jq "$RPT"
               test "$(jq -r ".antt_receipt.verdict" "$RPT")" = "passed"
               test "$(jq -r ".antt_receipt.allow_axioms_used" "$RPT")" = "false"
               test "$(jq -r ".antt_receipt.allow_holes_used" "$RPT")" = "false"
@@ -684,7 +685,7 @@ jobs:
               rpt="reports/exec-${m2_pkg}.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg pkg "$m2_pkg" '
-                  "- **M2 `exec rust` (\($pkg), `rust-dev`+`rust-release`)**: llvm_ir=`\(.total_llvm_ir_files)` | rlib=`\(.total_rlib_members)` | lsda=`\(.total_lsda_tables)` | x86_64=`\(.total_x86_decoded_functions)` | `executable=conditional`=`\(.total_leaf_conditional)` | `#341` `executable=unproved`=`\(.total_unproved_341)` | cert=`\(.antt_receipt.verdict)`"
+                  "- **M2 `exec rust` (\($pkg), `rust-dev`+`rust-release`)**: llvm_ir=`\(.total_llvm_ir_files)` | rlib=`\(.total_rlib_members)` | lsda=`\(.total_lsda_tables)` | x86_64=`\(.total_x86_decoded_functions)` | candidate ceiling=`\(.total_candidate_ceiling)` | `#341` `executable=unproved`=`\(.total_unproved_341)` | cert=`\(.antt_receipt.verdict)`"
                 ' "$rpt"
               fi
             done
