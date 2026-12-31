@@ -9,22 +9,29 @@ use crate::Flavor;
 
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct StructAttrs {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` is specified.
-    #[darling(default)]
     skip_name_checks: bool,
+}
+
+impl FromAttributes for StructAttrs {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonStructAttrs for StructAttrs {
@@ -33,29 +40,38 @@ impl DeserializeCommonStructAttrs for StructAttrs {
     }
 }
 
-#[derive(FromField)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct Field {
     // If true, then the field is not parsed at all, but it is initialized
     // with Default::default() instead. All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // If set, then deserialization will look for the column with given name
     // and deserialize it to this Rust field, instead of just using the Rust
     // field name.
-    #[darling(default)]
     rename: Option<String>,
 
     // If true, then - if this column is present but set to null - it will be
     // initialized to Default::default().
-    #[darling(default)]
     default_when_null: bool,
 
-    #[darling(with = "crate::parser::require_ident")]
     ident: syn::Ident,
     ty: syn::Type,
+}
+
+impl FromField for Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_field(field: &syn::Field) -> darling::Result<Self> {
+        let ident = crate::parser::require_ident(field.ident.clone())?;
+        let mut options = crate::parser::Options::parse(&field.attrs);
+        let value = Self {
+            skip: options.read("skip"),
+            rename: options.read("rename"),
+            default_when_null: options.read("default_when_null"),
+            ident,
+            ty: field.ty.clone(),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonFieldAttrs for Field {

@@ -7,21 +7,15 @@ use syn::parse_quote;
 
 use crate::Flavor;
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct Attributes {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the UDT field names.
     // UDT fields will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` flavor is specified.
-    #[darling(default)]
     skip_name_checks: bool,
 
     // If true, then the type checking code will require that the UDT does not
@@ -30,8 +24,21 @@ struct Attributes {
     // they will be sent as NULLs (if they are in the middle of the UDT) or not
     // sent at all (if they are in the prefix of the UDT), which means that
     // the DB will interpret them as NULLs anyway.
-    #[darling(default)]
     forbid_excess_udt_fields: bool,
+}
+
+impl FromAttributes for Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+            forbid_excess_udt_fields: options.read("forbid_excess_udt_fields"),
+        };
+        options.finish(value)
+    }
 }
 
 impl Attributes {
@@ -67,9 +74,6 @@ impl Field {
     }
 }
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the UDT field with this particular name
     // instead of the Rust field name.
@@ -77,19 +81,28 @@ struct FieldAttributes {
 
     // If true, then the field is not serialized at all, but simply ignored.
     // All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // If true, then - if this field is missing from the UDT fields metadata
     // - it will be ignored during serialization.
-    #[darling(default)]
-    #[darling(rename = "allow_missing")]
     ignore_missing: bool,
 
     // Used for deserialization only. Ignored in serialization.
-    #[darling(default)]
-    #[darling(rename = "default_when_null")]
     _default_when_null: bool,
+}
+
+impl FromAttributes for FieldAttributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            rename: options.read("rename"),
+            skip: options.read("skip"),
+            ignore_missing: options.read("allow_missing"),
+            _default_when_null: options.read("default_when_null"),
+        };
+        options.finish(value)
+    }
 }
 
 struct Context {

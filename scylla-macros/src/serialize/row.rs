@@ -8,22 +8,29 @@ use syn::parse_quote;
 
 use crate::Flavor;
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct Attributes {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` flavor is specified.
-    #[darling(default)]
     skip_name_checks: bool,
+}
+
+impl FromAttributes for Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+        };
+        options.finish(value)
+    }
 }
 
 impl Attributes {
@@ -52,9 +59,6 @@ impl Field {
     }
 }
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the column with this particular name
     // instead of the Rust field name.
@@ -63,18 +67,28 @@ struct FieldAttributes {
     // If set, then the field is inlined into the struct, that is, it is
     // serialized using `SerializeRow`, with the serialized fields flattened
     // into (possibly multiple) columns as if they were in the parent struct.
-    #[darling(default)]
     flatten: bool,
 
     // If true, then the field is not serialized at all, but simply ignored.
     // All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // Used for deserialization only. Ignored in serialization.
-    #[darling(default)]
-    #[darling(rename = "default_when_null")]
     _default_when_null: bool,
+}
+
+impl FromAttributes for FieldAttributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            rename: options.read("rename"),
+            flatten: options.read("flatten"),
+            skip: options.read("skip"),
+            _default_when_null: options.read("default_when_null"),
+        };
+        options.finish(value)
+    }
 }
 
 struct Context {

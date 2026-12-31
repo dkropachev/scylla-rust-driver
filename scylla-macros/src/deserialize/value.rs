@@ -10,29 +10,36 @@ use crate::Flavor;
 
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
-#[derive(FromAttributes)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct StructAttrs {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the UDT field names.
     // UDT fields will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` is specified.
-    #[darling(default)]
     skip_name_checks: bool,
 
     // If true, then the type checking code will require that the UDT does not
     // contain excess fields at its suffix. Otherwise, if UDT has some fields
     // at its suffix that do not correspond to Rust struct's fields,
     // they will be ignored. With true, an error will be raised.
-    #[darling(default)]
     forbid_excess_udt_fields: bool,
+}
+
+impl FromAttributes for StructAttrs {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+            forbid_excess_udt_fields: options.read("forbid_excess_udt_fields"),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonStructAttrs for StructAttrs {
@@ -41,35 +48,43 @@ impl DeserializeCommonStructAttrs for StructAttrs {
     }
 }
 
-#[derive(FromField)]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
-#[darling(attributes(scylla))]
 struct Field {
     // If true, then the field is not parsed at all, but it is initialized
     // with Default::default() instead. All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // If true, then - if this field is missing from the UDT fields metadata
     // - it will be initialized to Default::default().
-    #[darling(default)]
-    #[darling(rename = "allow_missing")]
     default_when_missing: bool,
 
     // If true, then - if this field is present among UDT fields metadata
     // but at the same time missing from serialized data or set to null
     // - it will be initialized to Default::default().
-    #[darling(default)]
     default_when_null: bool,
 
     // If set, then deserializes from the UDT field with this particular name
     // instead of the Rust field name.
-    #[darling(default)]
     rename: Option<String>,
 
-    #[darling(with = "crate::parser::require_ident")]
     ident: syn::Ident,
     ty: syn::Type,
+}
+
+impl FromField for Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_field(field: &syn::Field) -> darling::Result<Self> {
+        let ident = crate::parser::require_ident(field.ident.clone())?;
+        let mut options = crate::parser::Options::parse(&field.attrs);
+        let value = Self {
+            skip: options.read("skip"),
+            default_when_missing: options.read("allow_missing"),
+            default_when_null: options.read("default_when_null"),
+            rename: options.read("rename"),
+            ident,
+            ty: field.ty.clone(),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonFieldAttrs for Field {
