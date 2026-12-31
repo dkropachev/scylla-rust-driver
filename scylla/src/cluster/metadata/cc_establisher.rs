@@ -703,10 +703,10 @@ impl TopologyUpdateGuard<Vec<Peer>> {
 /// Peers of equal locality are shuffled, so that control connections of many
 /// sessions spread over the cluster.
 #[cpp_contracts_macros::contract(ensures(true))]
-fn order_peers_for_cc(peers: &mut [UntranslatedEndpoint], preference: &NodeLocationPreference) {
+fn order_peers_for_cc(peers: &mut Vec<UntranslatedEndpoint>, preference: &NodeLocationPreference) {
     peers.shuffle(&mut rng());
     // The sort is stable, so it keeps the shuffled order within each locality.
-    peers.sort_by_key(|peer| Locality::of_endpoint(peer, preference));
+    crate::utils::stable_order::by_key(peers, |peer| Locality::of_endpoint(peer, preference));
 }
 
 /// Where a peer is with respect to a [`NodeLocationPreference`],
@@ -801,7 +801,7 @@ mod tests {
         // The input is ordered from the least preferred, and peers are shuffled
         // before sorting, so a few rounds make a missing sort fail reliably.
         for _ in 0..20 {
-            let mut peers = [peer("dc2", "r1"), peer("dc1", "r2"), peer("dc1", "r1")];
+            let mut peers = vec![peer("dc2", "r1"), peer("dc1", "r2"), peer("dc1", "r1")];
             order_peers_for_cc(&mut peers, &preference);
 
             let mut rest = &peers[..];

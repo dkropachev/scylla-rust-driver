@@ -22,7 +22,7 @@ impl<ElemT> TokenRing<ElemT> {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(ring_iter: impl Iterator<Item = (Token, ElemT)>) -> TokenRing<ElemT> {
         let mut ring: Vec<(Token, ElemT)> = ring_iter.collect();
-        ring.sort_by_key(|a| a.0);
+        crate::utils::stable_order::by_key(&mut ring, |a| a.0);
         TokenRing { ring }
     }
 

@@ -474,7 +474,7 @@ impl ClusterState {
         // The ring of `self` is sorted by token, so the new one is sorted too
         // to be compared with it entry by entry. `ReplicaLocator::new` would
         // sort it anyway.
-        ring.sort_by_key(|(token, _)| *token);
+        crate::utils::stable_order::by_key(&mut ring, |(token, _)| *token);
 
         // The ring holds only nodes with tokens, so the nodes are compared
         // separately: a zero-token node may have appeared or gone.
@@ -540,7 +540,7 @@ impl ClusterState {
 
         // Peers come in arbitrary order. Sorting makes the choice among peers
         // with a duplicate host id (see below) stable across refreshes.
-        peers.sort_by_key(|peer| peer.address);
+        crate::utils::stable_order::by_key(&mut peers, |peer| peer.address);
 
         for peer in peers {
             // Take existing Arc<Node> if possible, otherwise create new one.
