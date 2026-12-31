@@ -171,22 +171,49 @@ jobs:
               reports="/driver/build/verify/verify-workspace-${PROFILE}.json"
               if [ "$PROFILE" = "rust-dev" ]; then
                 "$CLI" --container never --root /driver \
-                  --output /driver/build/verify/verify-dep-lz4-flex.json \
+                  --output /driver/build/verify/verify-dep-scylla-cql.json \
                   verify --manifest-path /driver/Cargo.toml \
-                  --package scylla-cql --verify-dep lz4_flex --profile rust-dev \
+                  --package scylla-cql --verify-dep lz4_flex,zerofrom --profile rust-dev \
                   --target-dir /driver/build/cargo-target \
                   --cache-dir /driver/build/contracts-cache \
                   --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                   --json > /dev/null
                 "$CLI" --container never --root /driver \
-                  --output /driver/build/verify/verify-dep-rand-pcg.json \
+                  --output /driver/build/verify/verify-dep-scylla-core.json \
                   verify --manifest-path /driver/Cargo.toml \
-                  --package scylla --verify-dep rand_pcg --profile rust-dev \
+                  --package scylla --verify-dep rand_pcg,rand_core,thiserror,futures-io --profile rust-dev \
                   --target-dir /driver/build/cargo-target \
                   --cache-dir /driver/build/contracts-cache \
                   --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                   --json > /dev/null
-                reports="$reports /driver/build/verify/verify-dep-lz4-flex.json /driver/build/verify/verify-dep-rand-pcg.json"
+                "$CLI" --container never --root /driver \
+                  --output /driver/build/verify/verify-dep-rustls.json \
+                  verify --manifest-path /driver/Cargo.toml \
+                  --package scylla --features rustls-023 --verify-dep tokio-rustls,untrusted --profile rust-dev \
+                  --target-dir /driver/build/cargo-target \
+                  --cache-dir /driver/build/contracts-cache \
+                  --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
+                  --json > /dev/null
+                "$CLI" --container never --root /driver \
+                  --output /driver/build/verify/verify-dep-cql-opt.json \
+                  verify --manifest-path /driver/Cargo.toml \
+                  --package scylla-cql-core --features secrecy-10,time-03 --verify-dep secrecy,num-conv --profile rust-dev \
+                  --target-dir /driver/build/cargo-target \
+                  --cache-dir /driver/build/contracts-cache \
+                  --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
+                  --json > /dev/null
+                reports="$reports /driver/build/verify/verify-dep-scylla-cql.json /driver/build/verify/verify-dep-scylla-core.json /driver/build/verify/verify-dep-rustls.json /driver/build/verify/verify-dep-cql-opt.json"
+                # Ensure every --verify-dep crate actually extracted >0 targets (never silently skipped)
+                for pair in \
+                  "scylla-cql:lz4_flex" "scylla-cql:zerofrom" \
+                  "scylla-core:rand_pcg" "scylla-core:rand_core" "scylla-core:thiserror" "scylla-core:futures_io" \
+                  "rustls:tokio_rustls" "rustls:untrusted" \
+                  "cql-opt:secrecy" "cql-opt:num_conv"; do
+                  grp="${pair%%:*}"
+                  dep="${pair##*:}"
+                  cnt=$(jq -r --arg dep "$dep" "[ .verdicts[] | select(.qualified_name | startswith(\$dep + \"::\")) ] | length" "/driver/build/verify/verify-dep-${grp}.json")
+                  test "$cnt" -gt 0
+                done
               fi
               for rpt in $reports; do
                 jq -se -f /driver/contracts/check-report.jq "$rpt" > /dev/null
@@ -561,7 +588,7 @@ jobs:
           {
             echo "## ScyllaDB Rust Driver Source-Linked Verification Summary"
             echo ""
-            for label in workspace-rust-dev workspace-rust-release dep-lz4-flex dep-rand-pcg; do
+            for label in workspace-rust-dev workspace-rust-release dep-scylla-cql dep-scylla-core dep-rustls dep-cql-opt; do
               rpt="reports/verify-$label.json"
               if [ -f "$rpt" ]; then
                 jq -r --arg label "$label" '
@@ -579,7 +606,11 @@ jobs:
                 ' "$rpt"
               fi
             done
-            for pair in "dep-lz4-flex:lz4_flex" "dep-rand-pcg:rand_pcg"; do
+            for pair in \
+              "dep-scylla-cql:lz4_flex" "dep-scylla-cql:zerofrom" \
+              "dep-scylla-core:rand_pcg" "dep-scylla-core:rand_core" "dep-scylla-core:thiserror" "dep-scylla-core:futures_io" \
+              "dep-rustls:tokio_rustls" "dep-rustls:untrusted" \
+              "dep-cql-opt:secrecy" "dep-cql-opt:num_conv"; do
               lbl="${pair%%:*}"
               dep="${pair##*:}"
               rpt="reports/verify-$lbl.json"

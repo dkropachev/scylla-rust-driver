@@ -188,8 +188,8 @@ target_patterns = [
     "scylla_cql::frame::compress*",
     "scylla_cql::frame::decompress*",
 ]
-rationale = "CQL frame compression and decompression delegate to external lz4_flex and snap crates whose implementations are outside first-party verification."
-strongest_achievable_guarantee = "Conditional framing, 256 MiB body-bound enforcement, and malformed-input rejection assuming external codec memory safety and error reporting."
+rationale = "CQL frame compression and decompression delegate to external lz4_flex and snap crates; lz4_flex (150/150) is verified offline via --verify-dep while snap contains unsafe blocks (81 conditional + 14 unsupported) outside safe-Rust structural MIR verification."
+strongest_achievable_guarantee = "Conditional framing, 256 MiB body-bound enforcement, offline --verify-dep verification of lz4_flex (150/150), and malformed-input rejection assuming external snap codec memory safety and error reporting."
 issues = [
     "dkropachev/cpp-contracts#219",
     "dkropachev/cpp-contracts#267",
@@ -232,8 +232,8 @@ target_patterns = [
     "rand::*",
     "histogram::*",
 ]
-rationale = "Optional CQL value adapters and supporting utility crates are third-party dependencies (~63k external call edges) without machine-checked AnTT proofs."
-strongest_achievable_guarantee = "Conditional CQL serialization, buffer-bound, and codec correctness assuming documented third-party crate contracts."
+rationale = "Optional CQL value adapters and supporting utility crates are third-party dependencies (~63k external call edges); pure-Rust crates (rand_pcg, rand_core, thiserror, futures-io, zerofrom, secrecy, num-conv) are verified offline via --verify-dep while unsafe-containing crates (bytes, smallvec, arc-swap, uuid, histogram, chrono, time, num-bigint, bigdecimal) remain outside safe-Rust structural MIR verification."
+strongest_achievable_guarantee = "Conditional CQL serialization, buffer-bound, and codec correctness backed by offline --verify-dep proofs for 10 pure-Rust dependency crates (719/719) and documented third-party contracts for unsafe crates."
 issues = [
     "dkropachev/cpp-contracts#219",
     "dkropachev/cpp-contracts#267",
@@ -270,8 +270,8 @@ target_patterns = [
     "tokio_rustls::*",
     "scylla::network::tls::*",
 ]
-rationale = "TLS handshakes, certificate verification, and stream encryption delegate to external openssl/libssl/libcrypto C FFI or rustls crates outside first-party source verification."
-strongest_achievable_guarantee = "Conditional driver TLS setup handoff and configuration dispatch under external TLS library ABI/crypto assumptions."
+rationale = "TLS handshakes, certificate verification, and stream encryption delegate to external openssl/libssl/libcrypto C FFI or rustls crates; pure-Rust tokio-rustls (106/106) and untrusted (32/32) are verified offline via --verify-dep while OpenSSL C FFI, aws-lc-rs/ring crypto, and rustls unsafe/FFI layers remain outside first-party source verification."
+strongest_achievable_guarantee = "Conditional driver TLS setup handoff and configuration dispatch backed by offline --verify-dep proofs of tokio-rustls and untrusted under external TLS/crypto ABI assumptions."
 issues = [
     "dkropachev/cpp-contracts#219",
     "dkropachev/cpp-contracts#267",
