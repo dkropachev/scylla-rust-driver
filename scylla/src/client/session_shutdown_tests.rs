@@ -100,6 +100,32 @@ async fn connect() -> (Arc<Session>, RunningProxy) {
     (Arc::new(session), proxy)
 }
 
+#[tokio::test]
+async fn empty_connection_iterators_return_pool_errors() {
+    use crate::errors::{PrepareError, SchemaAgreementError};
+    use crate::statement::unprepared::Statement;
+
+    let (session, _proxy) = connect().await;
+    assert_matches!(
+        Session::prepare_on_all(
+            &Statement::new(SLOW_QUERY),
+            &session.get_cluster_state(),
+            &mut std::iter::empty(),
+        )
+        .await,
+        Err(PrepareError::ConnectionPoolError(
+            ConnectionPoolError::NoWorkingConnections
+        ))
+    );
+    assert_matches!(
+        session.read_node_schema_version(std::iter::empty()).await,
+        Err(SchemaAgreementError::ConnectionPoolError(
+            ConnectionPoolError::NoWorkingConnections
+        ))
+    );
+    session.shutdown().await;
+}
+
 /// Starts `SLOW_QUERY` in a new task, and waits until the session counts it as in flight.
 async fn start_slow_request(
     session: &Arc<Session>,

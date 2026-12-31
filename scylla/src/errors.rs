@@ -618,6 +618,10 @@ pub enum BadKeyspaceName {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ConnectionPoolError {
+    /// The selected pool yielded no connections to attempt the operation on.
+    #[error("No working connections available")]
+    NoWorkingConnections,
+
     /// A connection pool is broken. Includes an error of a last connection.
     #[error("The pool is broken; Last connection failed with: {last_connection_error}")]
     Broken {

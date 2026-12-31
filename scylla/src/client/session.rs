@@ -607,7 +607,8 @@ impl SessionConfig {
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn add_known_nodes(&mut self, hostnames: impl IntoIterator<Item = impl AsRef<str>>) {
         for hostname in hostnames {
-            self.add_known_node(hostname);
+            self.known_nodes
+                .push(KnownNode::Hostname(hostname.as_ref().to_string()));
         }
     }
 
@@ -628,7 +629,7 @@ impl SessionConfig {
         node_addrs: impl IntoIterator<Item = impl Borrow<SocketAddr>>,
     ) {
         for address in node_addrs {
-            self.add_known_node_addr(*address.borrow());
+            self.known_nodes.push(KnownNode::Address(*address.borrow()));
         }
     }
 }
@@ -2249,11 +2250,10 @@ impl Session {
 
         let mut raw_prepared_statements_results_iter = raw_prepared_statements_results.into_iter();
 
-        // Safety: We pass a nonempty iterator, so there will be at least one result.
         let first_ok_or_error = raw_prepared_statements_results_iter
             .by_ref()
             .find_or_first(|res| res.is_ok())
-            .unwrap(); // Safety: there is at least one connection.
+            .ok_or(ConnectionPoolError::NoWorkingConnections)?;
 
         let mut prepared: PreparedStatement = first_ok_or_error
             .map_err(|first_attempt| PrepareError::AllAttemptsFailed { first_attempt })?
@@ -2959,10 +2959,11 @@ impl Session {
         let traces_events_stmt = self.get_tracing_events_statement();
 
         // Using non-public do_query_unpaged allows us to avoid cloning.
-        let (traces_session_res, traces_events_res) = tokio::try_join!(
+        let (traces_session_res, traces_events_res) = futures::future::try_join(
             self.do_query_unpaged(request_token, traces_session_stmt, (tracing_id,)),
-            self.do_query_unpaged(request_token, traces_events_stmt, (tracing_id,))
-        )?;
+            self.do_query_unpaged(request_token, traces_events_stmt, (tracing_id,)),
+        )
+        .await?;
 
         // Get tracing info
         let maybe_tracing_info: Option<TracingInfo> = traces_session_res
@@ -3373,11 +3374,10 @@ impl Session {
             .map(|(_, result)| result)
             .try_collect()?;
 
-        // unwrap is safe because iterator is still not empty.
         let local_version = match versions_results
             .iter()
             .find_or_first(|r| matches!(r, SchemaNodeResult::Success(_)))
-            .unwrap()
+            .ok_or(ConnectionPoolError::NoWorkingConnections)?
         {
             SchemaNodeResult::Success(v) => *v,
             SchemaNodeResult::BrokenConnection(err) => {
@@ -3407,7 +3407,7 @@ impl Session {
     ///   as Ok(SchemaNodeResult::BrokenConnection(...)).
     /// - Otherwise there is some other type of error on some connection. First such error will be returned as Err(...).
     ///
-    /// `connections_to_node` iterator must be non-empty!
+    /// An empty iterator returns [`ConnectionPoolError::NoWorkingConnections`].
     #[cpp_contracts_macros::contract(ensures(true))]
     async fn read_node_schema_version(
         &self,
@@ -3432,14 +3432,12 @@ impl Session {
                 }
             }
         }
-        // The iterator was guaranteed to be nonempty, so there must have been at least one error.
-        // It means at least one of `first_broken_connection_err` and `first_unrecoverable_err` is Some.
         if let Some(err) = first_unignorable_err {
             return Err(err);
         }
 
         Ok(SchemaNodeResult::BrokenConnection(
-            first_broken_connection_err.unwrap(),
+            first_broken_connection_err.ok_or(ConnectionPoolError::NoWorkingConnections)?,
         ))
     }
 
