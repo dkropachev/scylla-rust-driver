@@ -70,7 +70,7 @@
       "rust_m2_rlib_members": 111,
       "rust_m2_total_candidate_ceiling": 6908,
       "rust_m2_unproved_341": 7798,
-      "rust_m2_x86_decoded_functions": 31931
+      "rust_m2_x86_decoded_functions": 31929
     },
     "l4_matrix_pilots": 0,
     "l4_matrix_replayed_receipts": 5,
@@ -86,20 +86,20 @@
     "profile_pairs": 0,
     "skipped": 0
   },
-  "fingerprint": "cae7cf15f7a91675bea392df14f7f95a4973a920cc7cd2bea36fbb28d054c508",
+  "fingerprint": "889b2e15670301d9be02a6ca8e62a92abf4c86fc23c5647241e6ce6b33c29a24",
   "integrity": {
     "all_timing_and_memory_budgets_passed": false,
     "cold_elapsed_ms": 0.0,
-    "warm_cache_hit_rate": 0.402,
-    "warm_elapsed_ms": 207814.307,
-    "warm_peak_memory_kib": 2177212
+    "warm_cache_hit_rate": 0.96,
+    "warm_elapsed_ms": 68201.127,
+    "warm_peak_memory_kib": 2216628
   },
   "kind": "verification-coverage-scorecard",
   "language": "rust",
   "progress": {
     "discharged_by_safety": false,
-    "tier0_and_tier1_progress_facts": 1180,
-    "tier0_per_profile_min": 1010,
+    "tier0_and_tier1_progress_facts": 1249,
+    "tier0_per_profile_min": 1079,
     "tier1_per_profile_min": 170,
     "tier2_antt_theorems": 254,
     "tier2_omission_lassos": 127,
