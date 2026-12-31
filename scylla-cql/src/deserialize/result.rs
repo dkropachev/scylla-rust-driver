@@ -56,10 +56,10 @@ impl RawRowLendingIterator {
     pub fn next(&mut self) -> Option<Result<ColumnIterator<'_, '_>, DeserializationError>> {
         self.remaining = self.remaining.checked_sub(1)?;
 
-        // First create the slice encompassing the whole frame.
-        let mut remaining_frame = FrameSlice::new(&self.raw_rows);
-        // Then slice it to encompass the remaining suffix of the frame.
-        *remaining_frame.as_slice_mut() = remaining_frame.as_slice().get(self.at..).unwrap_or(&[]);
+        let mut remaining_frame = FrameSlice::new(&self.raw_rows)
+            .split_at_checked(self.at)
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(FrameSlice::new_empty);
         // Ideally, we would prefer to preserve the FrameSlice between calls to `next()`,
         // but borrowing from oneself is impossible, so we have to recreate it this way.
 

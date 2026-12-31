@@ -1,5 +1,7 @@
 //! Defines `FrameSlice`, a borrowed reference to a part of the frame.
 
+use std::num::NonZeroUsize;
+
 use bytes::Bytes;
 
 use crate::deserialize::value::DeserializeValue;
@@ -113,11 +115,18 @@ impl<'frame> FrameSlice<'frame> {
         self.frame_subslice
     }
 
-    /// Returns a mutable reference to the subslice.
+    // Only advance within the frame. Replacing the subslice with unrelated
+    // data would invalidate the precondition of Bytes::slice_ref in to_bytes.
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn as_slice_mut(&mut self) -> &mut &'frame [u8] {
-        &mut self.frame_subslice
+    pub(super) fn read_int_length(&mut self) -> Result<usize, LowLevelDeserializationError> {
+        types::read_int_length(&mut self.frame_subslice)
+    }
+
+    #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(super) fn read_unsigned_vint(&mut self) -> Result<u64, std::io::Error> {
+        types::unsigned_vint_decode(&mut self.frame_subslice)
     }
 
     /// Returns a reference to the Bytes object which encompasses the whole frame slice.
@@ -156,7 +165,7 @@ impl<'frame> FrameSlice<'frame> {
     /// greater than the slice's length.
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn split_at_checked(self, mid: usize) -> Option<(Self, Self)> {
+    pub fn split_at_checked(self, mid: usize) -> Option<(Self, Self)> {
         let (left, right) = self.frame_subslice.split_at_checked(mid)?;
         Some((
             Self {
@@ -170,44 +179,18 @@ impl<'frame> FrameSlice<'frame> {
         ))
     }
 
-    /// Splits this slice in two at `mid` bytes, both over the same original frame.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `mid` is greater than the slice's length, as
-    /// [`slice::split_at`] does.
-    #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn split_at(self, mid: usize) -> (Self, Self) {
-        let (left, right) = self.frame_subslice.split_at(mid);
-        (
-            Self {
-                frame_subslice: left,
-                original_frame: self.original_frame,
-            },
-            Self {
-                frame_subslice: right,
-                original_frame: self.original_frame,
-            },
-        )
-    }
-
     /// Returns an iterator over `chunk_size`-byte chunks of this slice, each as
     /// a [`FrameSlice`] over the same original frame. A trailing remainder
     /// shorter than `chunk_size` is not yielded, as for [`slice::chunks_exact`].
-    ///
-    /// # Panics
-    ///
-    /// Panics if `chunk_size` is 0.
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn chunks_exact(
         self,
-        chunk_size: usize,
+        chunk_size: NonZeroUsize,
     ) -> impl ExactSizeIterator<Item = FrameSlice<'frame>> {
         let original_frame = self.original_frame;
         self.frame_subslice
-            .chunks_exact(chunk_size)
+            .chunks_exact(chunk_size.get())
             .map(move |frame_subslice| Self {
                 frame_subslice,
                 original_frame,
@@ -334,6 +317,32 @@ mod tests {
             }
         }
         bytes.freeze()
+    }
+
+    #[test]
+    fn checked_splits_and_chunks_preserve_backing_storage() {
+        let bytes = Bytes::from_static(b"abcde");
+        let frame = FrameSlice::new(&bytes);
+        assert!(frame.split_at_checked(usize::MAX).is_none());
+        assert!(frame.split_at_checked(0).unwrap().0.to_bytes().is_empty());
+        assert!(
+            frame
+                .split_at_checked(bytes.len())
+                .unwrap()
+                .1
+                .to_bytes()
+                .is_empty()
+        );
+        let (left, right) = frame.split_at_checked(2).unwrap();
+        assert_eq!(left.to_bytes(), &b"ab"[..]);
+        assert_eq!(right.to_bytes().as_ptr(), bytes[2..].as_ptr());
+        let mut chunks = frame.chunks_exact(std::num::NonZeroUsize::new(2).unwrap());
+        assert_eq!(chunks.next().unwrap().to_bytes(), &b"ab"[..]);
+        assert_eq!(
+            chunks.next().unwrap().to_bytes().as_ptr(),
+            bytes[2..].as_ptr()
+        );
+        assert!(chunks.next().is_none());
     }
 
     #[test]

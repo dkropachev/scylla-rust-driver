@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{BuildHasher, Hash},
     net::IpAddr,
+    num::NonZeroUsize,
     sync::Arc,
 };
 
@@ -1082,7 +1083,7 @@ where
             return Ok(Self::empty(typ, elem_typ));
         };
 
-        let count = types::read_int_length(v.as_slice_mut()).map_err(|err| {
+        let count = v.read_int_length().map_err(|err| {
             mk_deser_err::<Self>(
                 typ,
                 SetOrListDeserializationErrorKind::LengthDeserializationFailed(
@@ -1361,7 +1362,7 @@ where
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn into_vec(mut self) -> Result<Vec<T>, DeserializationError> {
         // A zero length would make `chunks_exact` panic.
-        let Some(element_length) = self.element_length.filter(|&len| len > 0) else {
+        let Some(element_length) = self.element_length.and_then(NonZeroUsize::new) else {
             return collect_exact_vec(self);
         };
 
@@ -1372,12 +1373,12 @@ where
             .slice
             .as_slice()
             .len()
-            .checked_div(element_length)
+            .checked_div(element_length.get())
             .unwrap_or(0)
             .min(self.remaining);
         let Some((run, rest)) = self
             .slice
-            .split_at_checked(bulk.saturating_mul(element_length))
+            .split_at_checked(bulk.saturating_mul(element_length.get()))
         else {
             return collect_exact_vec(self);
         };
@@ -1428,7 +1429,7 @@ where
     #[cpp_contracts_macros::contract(ensures(true))]
     fn next_variable_length_elem(&mut self) -> Option<<Self as Iterator>::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let size = types::unsigned_vint_decode(self.slice.as_slice_mut()).map_err(|err| {
+        let size = self.slice.read_unsigned_vint().map_err(|err| {
             mk_deser_err::<Self>(
                 self.collection_type,
                 BuiltinDeserializationErrorKind::RawCqlBytesReadError(
@@ -1615,7 +1616,7 @@ where
             return Ok(Self::empty(typ, k_typ, v_typ));
         };
 
-        let count = types::read_int_length(v.as_slice_mut()).map_err(|err| {
+        let count = v.read_int_length().map_err(|err| {
             mk_deser_err::<Self>(
                 typ,
                 MapDeserializationErrorKind::LengthDeserializationFailed(
