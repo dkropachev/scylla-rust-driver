@@ -275,7 +275,7 @@ impl ControlConnection {
 
 #[derive(DeserializeRow)]
 #[scylla(crate = "scylla_cql")]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NodeInfoRow {
     host_id: Option<Uuid>,
     #[scylla(rename = "rpc_address")]
@@ -288,7 +288,7 @@ struct NodeInfoRow {
 
 #[derive(DeserializeRow)]
 #[scylla(crate = "scylla_cql")]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct LocalNodeInfoRow {
     host_id: Option<Uuid>,
     #[scylla(rename = "rpc_address")]
@@ -525,7 +525,7 @@ impl ControlConnection {
 /// Represents an entry of `system.client_routes` table, in a more raw form (ports as i32).
 #[derive(DeserializeRow)]
 #[scylla(crate = "crate")]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ClientRoutesEntry {
     // PRIMARY KEY (connection_id, host_id)
     pub(crate) connection_id: String,
@@ -1035,7 +1035,7 @@ impl ControlConnection {
 
 #[derive(DeserializeRow, Debug)]
 #[scylla(crate = "crate")]
-#[cpp_contracts_macros::contract_derives(exits(unwind))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UdtRow {
     keyspace_name: String,
     type_name: String,
