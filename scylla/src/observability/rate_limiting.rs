@@ -58,8 +58,7 @@ impl RateLimiter {
         let epoch = *EPOCH.get_or_init(|| instant);
         match instant.checked_duration_since(epoch) {
             Some(since_epoch) => Self::saturating_nanos(since_epoch),
-            // Can't overflow, because the operand is non-negative.
-            None => -Self::saturating_nanos(epoch.duration_since(instant)),
+            None => Self::saturating_nanos(epoch.duration_since(instant)).saturating_neg(),
         }
     }
 

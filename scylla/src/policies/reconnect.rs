@@ -176,7 +176,7 @@ impl ExponentialReconnectPolicy {
         min: Duration,
         max: Duration,
     ) -> Result<Self, InvalidReconnectPolicy> {
-        if min.is_zero() || min > max {
+        if min.is_zero() || max.is_zero() || min > max {
             return Err(InvalidReconnectPolicy::BackoffLimits);
         }
         Ok(Self {
