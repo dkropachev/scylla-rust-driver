@@ -37,10 +37,7 @@ impl Error {
         out.push(TokenTree::Punct(bang));
         let mut msg = Literal::string(&self.message);
         msg.set_span(self.span);
-        let mut group = Group::new(
-            Delimiter::Parenthesis,
-            TokenStream::from(TokenTree::Literal(msg)),
-        );
+        let mut group = Group::new(Delimiter::Parenthesis, TokenStream::from(TokenTree::Literal(msg)));
         group.set_span(self.span);
         out.push(TokenTree::Group(group));
         let mut semi = Punct::new(';', Spacing::Alone);
@@ -54,6 +51,7 @@ impl Error {
 enum TokKind {
     Ident(String),
     IntLit(String),
+    FloatLit(String),
     Index(usize),
     BoolLit(bool),
     Op(String),
@@ -82,26 +80,27 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
                     "false" => TokKind::BoolLit(false),
                     _ => TokKind::Ident(s),
                 };
-                out.push(Tok {
-                    kind,
-                    span: id.span(),
-                });
+                out.push(Tok { kind, span: id.span() });
                 i += 1;
             }
             TokenTree::Literal(lit) => {
                 let s = lit.to_string();
-                if !is_valid_int_literal(&s) {
+                if is_valid_int_literal(&s) {
+                    out.push(Tok {
+                        kind: TokKind::IntLit(s),
+                        span: lit.span(),
+                    });
+                } else if is_valid_float_literal(&s) {
+                    out.push(Tok {
+                        kind: TokKind::FloatLit(s),
+                        span: lit.span(),
+                    });
+                } else {
                     return Err(Error::new(
                         lit.span(),
-                        format!(
-                            "unsupported literal in contract expression: `{s}` (expected unsigned integer or bool)"
-                        ),
+                        format!("unsupported literal in contract expression: `{s}` (expected integer, float, or bool)"),
                     ));
                 }
-                out.push(Tok {
-                    kind: TokKind::IntLit(s),
-                    span: lit.span(),
-                });
                 i += 1;
             }
             TokenTree::Group(g) => {
@@ -119,25 +118,11 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
                         out.extend(inner);
                     }
                     Delimiter::Bracket => {
-                        let [
-                            Tok {
-                                kind: TokKind::IntLit(value),
-                                ..
-                            },
-                        ] = inner.as_slice()
-                        else {
-                            return Err(Error::new(
-                                g.span(),
-                                "contract index must be a decimal constant",
-                            ));
+                        let [Tok { kind: TokKind::IntLit(value), .. }] = inner.as_slice() else {
+                            return Err(Error::new(g.span(), "contract index must be a decimal constant"));
                         };
-                        let index = value
-                            .parse()
-                            .map_err(|_| Error::new(g.span(), "invalid array index"))?;
-                        out.push(Tok {
-                            kind: TokKind::Index(index),
-                            span: g.span(),
-                        });
+                        let index = value.parse().map_err(|_| Error::new(g.span(), "invalid array index"))?;
+                        out.push(Tok { kind: TokKind::Index(index), span: g.span() });
                     }
                 }
                 i += 1;
@@ -146,18 +131,12 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
                 let ch = p.as_char();
                 let sp = p.span();
                 if ch == ',' {
-                    out.push(Tok {
-                        kind: TokKind::Comma,
-                        span: sp,
-                    });
+                    out.push(Tok { kind: TokKind::Comma, span: sp });
                     i += 1;
                     continue;
                 }
                 if ch == '.' {
-                    out.push(Tok {
-                        kind: TokKind::Dot,
-                        span: sp,
-                    });
+                    out.push(Tok { kind: TokKind::Dot, span: sp });
                     i += 1;
                     continue;
                 }
@@ -165,17 +144,10 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
                 if p.spacing() == Spacing::Joint && i + 1 < trees.len() {
                     if let TokenTree::Punct(p2) = &trees[i + 1] {
                         let c2 = p2.as_char();
-                        if ch == '='
-                            && c2 == '='
-                            && p2.spacing() == Spacing::Joint
-                            && i + 2 < trees.len()
-                        {
+                        if ch == '=' && c2 == '=' && p2.spacing() == Spacing::Joint && i + 2 < trees.len() {
                             if let TokenTree::Punct(p3) = &trees[i + 2] {
                                 if p3.as_char() == '>' {
-                                    out.push(Tok {
-                                        kind: TokKind::Op("==>".into()),
-                                        span: sp,
-                                    });
+                                    out.push(Tok { kind: TokKind::Op("==>".into()), span: sp });
                                     i += 3;
                                     continue;
                                 }
@@ -194,23 +166,14 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
                             _ => None,
                         };
                         if let Some(op) = two {
-                            out.push(Tok {
-                                kind: TokKind::Op(op.into()),
-                                span: sp,
-                            });
+                            out.push(Tok { kind: TokKind::Op(op.into()), span: sp });
                             i += 2;
                             continue;
                         }
                     }
                 }
-                if matches!(
-                    ch,
-                    '+' | '-' | '*' | '/' | '%' | '<' | '>' | '!' | '&' | '^' | '|'
-                ) {
-                    out.push(Tok {
-                        kind: TokKind::Op(ch.to_string()),
-                        span: sp,
-                    });
+                if matches!(ch, '+' | '-' | '*' | '/' | '%' | '<' | '>' | '!' | '&' | '^' | '|') {
+                    out.push(Tok { kind: TokKind::Op(ch.to_string()), span: sp });
                     i += 1;
                     continue;
                 }
@@ -226,26 +189,31 @@ fn tokenize(stream: TokenStream) -> Result<Vec<Tok>, Error> {
 
 fn is_valid_int_literal(raw: &str) -> bool {
     let suffixes = [
-        "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+        "u8", "u16", "u32", "u64", "u128", "usize",
+        "i8", "i16", "i32", "i64", "i128", "isize",
     ];
-    let trimmed = suffixes
-        .iter()
-        .find_map(|s| raw.strip_suffix(s))
+    let trimmed = suffixes.iter().find_map(|s| raw.strip_suffix(s)).unwrap_or(raw);
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(hex) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_') && hex.chars().any(|c| c.is_ascii_hexdigit())
+    } else {
+        trimmed.chars().all(|c| c.is_ascii_digit() || c == '_') && trimmed.chars().any(|c| c.is_ascii_digit())
+    }
+}
+
+fn is_valid_float_literal(raw: &str) -> bool {
+    let trimmed = raw
+        .strip_suffix("f64")
+        .or_else(|| raw.strip_suffix("f32"))
         .unwrap_or(raw);
     if trimmed.is_empty() {
         return false;
     }
-    if let Some(hex) = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-    {
-        !hex.is_empty()
-            && hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_')
-            && hex.chars().any(|c| c.is_ascii_hexdigit())
-    } else {
-        trimmed.chars().all(|c| c.is_ascii_digit() || c == '_')
-            && trimmed.chars().any(|c| c.is_ascii_digit())
-    }
+    let clean: String = trimmed.chars().filter(|&c| c != '_').collect();
+    (clean.contains('.') || clean.contains('e') || clean.contains('E'))
+        && clean.parse::<f64>().is_ok_and(|v| v.is_finite())
 }
 
 struct ExprParser<'a> {
@@ -279,10 +247,7 @@ impl<'a> ExprParser<'a> {
         if self.toks.is_empty() {
             return Err(Error::new(
                 self.fallback_span,
-                format!(
-                    "empty `{}` clause: expected a boolean contract expression",
-                    self.phase
-                ),
+                format!("empty `{}` clause: expected a boolean contract expression", self.phase),
             ));
         }
         let expr = self.parse_expr(0)?;
@@ -314,11 +279,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_expr(&mut self, min_prec: u8) -> Result<String, Error> {
         let mut lhs = self.parse_prefix()?;
-        while let Some(Tok {
-            kind: TokKind::Op(op),
-            ..
-        }) = self.peek()
-        {
+        while let Some(Tok { kind: TokKind::Op(op), .. }) = self.peek() {
             let Some((prec, right_assoc)) = Self::precedence(op) else {
                 break;
             };
@@ -335,9 +296,9 @@ impl<'a> ExprParser<'a> {
     }
 
     fn parse_prefix(&mut self) -> Result<String, Error> {
-        let tok = self.peek().ok_or_else(|| {
-            Error::new(self.next_span(), "expected expression in contract clause")
-        })?;
+        let tok = self
+            .peek()
+            .ok_or_else(|| Error::new(self.next_span(), "expected expression in contract clause"))?;
         let mut expr = match &tok.kind {
             TokKind::Op(op) if matches!(op.as_str(), "!" | "-" | "+") => {
                 let op_str = op.clone();
@@ -349,7 +310,7 @@ impl<'a> ExprParser<'a> {
                 self.pos += 1;
                 if *b { "true".into() } else { "false".into() }
             }
-            TokKind::IntLit(lit) => {
+            TokKind::IntLit(lit) | TokKind::FloatLit(lit) => {
                 self.pos += 1;
                 lit.clone()
             }
@@ -375,18 +336,7 @@ impl<'a> ExprParser<'a> {
                 let sp = tok.span;
                 if matches!(
                     name.as_str(),
-                    "let"
-                        | "fn"
-                        | "loop"
-                        | "while"
-                        | "for"
-                        | "match"
-                        | "return"
-                        | "unsafe"
-                        | "async"
-                        | "await"
-                        | "struct"
-                        | "impl"
+                    "let" | "fn" | "loop" | "while" | "for" | "match" | "return" | "unsafe" | "async" | "await" | "struct" | "impl"
                 ) {
                     return Err(Error::new(
                         sp,
@@ -394,11 +344,7 @@ impl<'a> ExprParser<'a> {
                     ));
                 }
                 self.pos += 1;
-                if let Some(Tok {
-                    kind: TokKind::LParen(args),
-                    span: call_span,
-                }) = self.peek()
-                {
+                if let Some(Tok { kind: TokKind::LParen(args), span: call_span }) = self.peek() {
                     self.pos += 1;
                     self.parse_special_call(&name, sp, args, *call_span)?
                 } else {
@@ -419,65 +365,48 @@ impl<'a> ExprParser<'a> {
             }
         };
 
-        if let Some(Tok {
-            kind: TokKind::Index(index),
-            ..
-        }) = self.peek()
-        {
+        if let Some(Tok { kind: TokKind::Index(index), .. }) = self.peek() {
             expr = format!("{expr}[{index}]");
             self.pos += 1;
         }
         // Named scalar fields, tuple-struct indices (`.0`), and explicit wrapping methods.
-        while let Some(Tok {
-            kind: TokKind::Dot,
-            span: dot_span,
-        }) = self.peek()
-        {
+        while let Some(Tok { kind: TokKind::Dot, span: dot_span }) = self.peek() {
             let dot_sp = *dot_span;
             self.pos += 1;
-            if let Some(Tok {
-                kind: TokKind::IntLit(index),
-                ..
-            }) = self.peek()
-            {
+            if let Some(Tok { kind: TokKind::IntLit(index), .. }) = self.peek() {
                 let idx = index.clone();
                 self.pos += 1;
                 expr = format!("{expr}.{idx}");
                 continue;
             }
-            let Some(Tok {
-                kind: TokKind::Ident(method),
-                span: m_span,
-            }) = self.peek()
-            else {
-                return Err(Error::new(
-                    dot_sp,
-                    "expected field or method name after `.` in contract expression",
-                ));
+            let Some(Tok { kind: TokKind::Ident(method), span: m_span }) = self.peek() else {
+                return Err(Error::new(dot_sp, "expected field or method name after `.` in contract expression"));
             };
             let method_name = method.clone();
             let method_sp = *m_span;
-            if !matches!(
-                self.toks.get(self.pos + 1),
-                Some(Tok {
-                    kind: TokKind::LParen(_),
-                    ..
-                })
-            ) {
+            if !matches!(self.toks.get(self.pos + 1), Some(Tok { kind: TokKind::LParen(_), .. })) {
                 self.pos += 1;
                 expr = format!("{expr}.{method_name}");
                 continue;
             }
             if matches!(
                 method_name.as_str(),
-                "cast_unsigned" | "len" | "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err"
+                "cast_unsigned"
+                    | "len"
+                    | "is_empty"
+                    | "is_some"
+                    | "is_none"
+                    | "is_ok"
+                    | "is_err"
+                    | "as_nanos"
+                    | "as_micros"
+                    | "as_millis"
+                    | "as_secs"
+                    | "is_finite"
+                    | "is_nan"
             ) {
-                if !matches!(self.toks.get(self.pos + 1), Some(Tok { kind: TokKind::LParen(args), .. }) if args.is_empty())
-                {
-                    return Err(Error::new(
-                        method_sp,
-                        format!("{method_name} takes no arguments"),
-                    ));
+                if !matches!(self.toks.get(self.pos + 1), Some(Tok { kind: TokKind::LParen(args), .. }) if args.is_empty()) {
+                    return Err(Error::new(method_sp, format!("{method_name} takes no arguments")));
                 }
                 self.pos += 2;
                 expr = format!("{expr}.{method_name}()");
@@ -496,20 +425,13 @@ impl<'a> ExprParser<'a> {
                 return Err(Error::new(
                     method_sp,
                     format!(
-                        "unsupported method `.{method_name}(...)` in contract expression (supported: cast_unsigned, len, is_empty, is_some, is_none, is_ok, is_err, contains, contains_key, get, has, wrapping_add, wrapping_sub, wrapping_mul)"
+                        "unsupported method `.{method_name}(...)` in contract expression (supported: cast_unsigned, len, is_empty, is_some, is_none, is_ok, is_err, as_nanos, as_micros, as_millis, as_secs, is_finite, is_nan, contains, contains_key, get, has, wrapping_add, wrapping_sub, wrapping_mul)"
                     ),
                 ));
             }
             self.pos += 1;
-            let Some(Tok {
-                kind: TokKind::LParen(args),
-                span: arg_span,
-            }) = self.peek()
-            else {
-                return Err(Error::new(
-                    method_sp,
-                    format!("expected `(rhs)` after `.{method_name}`"),
-                ));
+            let Some(Tok { kind: TokKind::LParen(args), span: arg_span }) = self.peek() else {
+                return Err(Error::new(method_sp, format!("expected `(rhs)` after `.{method_name}`")));
             };
             let arg_sp = *arg_span;
             self.pos += 1;
@@ -527,13 +449,7 @@ impl<'a> ExprParser<'a> {
         Ok(expr)
     }
 
-    fn parse_special_call(
-        &self,
-        name: &str,
-        name_span: Span,
-        args: &[Tok],
-        arg_span: Span,
-    ) -> Result<String, Error> {
+    fn parse_special_call(&self, name: &str, name_span: Span, args: &[Tok], arg_span: Span) -> Result<String, Error> {
         if name == "none" {
             if !args.is_empty() {
                 return Err(Error::new(arg_span, "`none()` takes no arguments"));
@@ -546,9 +462,7 @@ impl<'a> ExprParser<'a> {
         ) {
             return Err(Error::new(
                 name_span,
-                format!(
-                    "unsupported call `{name}(...)` in contract expression (supported: old, math, machine, serialize, deserialize, ok, err, some, none)"
-                ),
+                format!("unsupported call `{name}(...)` in contract expression (supported: old, math, machine, serialize, deserialize, ok, err, some, none)"),
             ));
         }
         if name == "old" && (self.phase != "ensures" || self.in_old) {
@@ -570,15 +484,8 @@ impl<'a> ExprParser<'a> {
 
     fn parse_if_expr(&mut self) -> Result<String, Error> {
         let cond = self.parse_expr(0)?;
-        let Some(Tok {
-            kind: TokKind::LBrace(then_toks),
-            span: then_span,
-        }) = self.peek()
-        else {
-            return Err(Error::new(
-                self.next_span(),
-                "expected `{ ... }` branch after `if` condition",
-            ));
+        let Some(Tok { kind: TokKind::LBrace(then_toks), span: then_span }) = self.peek() else {
+            return Err(Error::new(self.next_span(), "expected `{ ... }` branch after `if` condition"));
         };
         let then_sp = *then_span;
         self.pos += 1;
@@ -591,10 +498,7 @@ impl<'a> ExprParser<'a> {
         };
         let then_expr = then_parser.parse_full()?;
         match self.peek() {
-            Some(Tok {
-                kind: TokKind::Ident(kw),
-                ..
-            }) if kw == "else" => {
+            Some(Tok { kind: TokKind::Ident(kw), .. }) if kw == "else" => {
                 self.pos += 1;
             }
             _ => {
@@ -604,15 +508,8 @@ impl<'a> ExprParser<'a> {
                 ));
             }
         }
-        let Some(Tok {
-            kind: TokKind::LBrace(else_toks),
-            span: else_span,
-        }) = self.peek()
-        else {
-            return Err(Error::new(
-                self.next_span(),
-                "expected `{ ... }` after `else`",
-            ));
+        let Some(Tok { kind: TokKind::LBrace(else_toks), span: else_span }) = self.peek() else {
+            return Err(Error::new(self.next_span(), "expected `{ ... }` after `else`"));
         };
         let else_sp = *else_span;
         self.pos += 1;
@@ -624,9 +521,7 @@ impl<'a> ExprParser<'a> {
             fallback_span: else_sp,
         };
         let else_expr = else_parser.parse_full()?;
-        Ok(format!(
-            "(if {cond} {{ {then_expr} }} else {{ {else_expr} }})"
-        ))
+        Ok(format!("(if {cond} {{ {then_expr} }} else {{ {else_expr} }})"))
     }
 }
 
@@ -730,31 +625,20 @@ fn parse_progress_clause(group: &Group) -> Result<ParsedProgressClause, Error> {
             }
             "eventually" => {
                 let toks = tokenize(sub_g.stream())?;
-                let [
-                    Tok {
-                        kind: TokKind::Ident(state),
-                        ..
-                    },
-                ] = toks.as_slice()
-                else {
+                let [Tok { kind: TokKind::Ident(state), .. }] = toks.as_slice() else {
                     return Err(Error::new(
                         sub_g.span(),
                         "`eventually(...)` requires one target state identifier (e.g. `Completed`, `Returned`, `RespondedOrClosed`)",
                     ));
                 };
                 if eventually.replace(state.clone()).is_some() {
-                    return Err(Error::new(
-                        key_span,
-                        "duplicate `eventually(...)` in `progress(...)`",
-                    ));
+                    return Err(Error::new(key_span, "duplicate `eventually(...)` in `progress(...)`"));
                 }
             }
             other => {
                 return Err(Error::new(
                     key_span,
-                    format!(
-                        "unknown sub-clause `{other}` in `progress(...)` (expected `assumes` or `eventually`)"
-                    ),
+                    format!("unknown sub-clause `{other}` in `progress(...)` (expected `assumes` or `eventually`)"),
                 ));
             }
         }
@@ -871,10 +755,7 @@ fn parse_unsafe_boundary_clause(group: &Group) -> Result<ParsedUnsafeBoundary, E
         match key.as_str() {
             "id" => {
                 if id.replace(val).is_some() {
-                    return Err(Error::new(
-                        key_span,
-                        "duplicate `id` in `unsafe_boundary(...)`",
-                    ));
+                    return Err(Error::new(key_span, "duplicate `id` in `unsafe_boundary(...)`"));
                 }
             }
             "safety" => {
@@ -888,9 +769,7 @@ fn parse_unsafe_boundary_clause(group: &Group) -> Result<ParsedUnsafeBoundary, E
             other => {
                 return Err(Error::new(
                     key_span,
-                    format!(
-                        "unknown field `{other}` in `unsafe_boundary(...)` (expected `id` or `safety`)"
-                    ),
+                    format!("unknown field `{other}` in `unsafe_boundary(...)` (expected `id` or `safety`)"),
                 ));
             }
         }
@@ -978,9 +857,7 @@ fn parse_exclude_derive_clause(group: &Group) -> Result<Vec<ParsedExcludedDerive
                 other => {
                     return Err(Error::new(
                         key_span,
-                        format!(
-                            "unknown field `{other}` in `exclude(...)` (expected `reason` or `fix`)"
-                        ),
+                        format!("unknown field `{other}` in `exclude(...)` (expected `reason` or `fix`)"),
                     ));
                 }
             }
@@ -993,10 +870,7 @@ fn parse_exclude_derive_clause(group: &Group) -> Result<Vec<ParsedExcludedDerive
             {
                 i += 2;
                 let Some(TokenTree::Ident(seg)) = trees.get(i) else {
-                    return Err(Error::new(
-                        key_span,
-                        "expected path segment after `::` in `exclude(...)`",
-                    ));
+                    return Err(Error::new(key_span, "expected path segment after `::` in `exclude(...)`"));
                 };
                 path.push_str("::");
                 path.push_str(&seg.to_string());
@@ -1097,22 +971,10 @@ fn parse_clauses_inner(attr: TokenStream, allow_exclude: bool) -> Result<ParsedC
         match clause_name.as_str() {
             "ordering" => {
                 let tokens = tokenize(group.stream())?;
-                let [
-                    Tok {
-                        kind: TokKind::Ident(name),
-                        ..
-                    },
-                ] = tokens.as_slice()
-                else {
-                    return Err(Error::new(
-                        group.span(),
-                        "ordering requires one atomic ordering",
-                    ));
+                let [Tok { kind: TokKind::Ident(name), .. }] = tokens.as_slice() else {
+                    return Err(Error::new(group.span(), "ordering requires one atomic ordering"));
                 };
-                if !matches!(
-                    name.as_str(),
-                    "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst"
-                ) {
+                if !matches!(name.as_str(), "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst") {
                     return Err(Error::new(group.span(), "unknown atomic ordering"));
                 }
                 if ordering.replace(name.clone()).is_some() {
@@ -1121,17 +983,8 @@ fn parse_clauses_inner(attr: TokenStream, allow_exclude: bool) -> Result<ParsedC
             }
             "modifies" => {
                 let tokens = tokenize(group.stream())?;
-                let [
-                    Tok {
-                        kind: TokKind::Ident(name),
-                        ..
-                    },
-                ] = tokens.as_slice()
-                else {
-                    return Err(Error::new(
-                        group.span(),
-                        "modifies requires one parameter name",
-                    ));
+                let [Tok { kind: TokKind::Ident(name), .. }] = tokens.as_slice() else {
+                    return Err(Error::new(group.span(), "modifies requires one parameter name"));
                 };
                 if modifies.contains(name) {
                     return Err(Error::new(group.span(), "duplicate modifies parameter"));
@@ -1164,23 +1017,11 @@ fn parse_clauses_inner(attr: TokenStream, allow_exclude: bool) -> Result<ParsedC
             }
             "exits" => {
                 let tokens = tokenize(group.stream())?;
-                let [
-                    Tok {
-                        kind: TokKind::Ident(mode),
-                        ..
-                    },
-                ] = tokens.as_slice()
-                else {
-                    return Err(Error::new(
-                        group.span(),
-                        "exits requires one exit mode (`unwind`)",
-                    ));
+                let [Tok { kind: TokKind::Ident(mode), .. }] = tokens.as_slice() else {
+                    return Err(Error::new(group.span(), "exits requires one exit mode (`unwind`)"));
                 };
                 if mode != "unwind" {
-                    return Err(Error::new(
-                        group.span(),
-                        "unknown exits mode (expected `unwind`)",
-                    ));
+                    return Err(Error::new(group.span(), "unknown exits mode (expected `unwind`)"));
                 }
                 if exits.replace(mode.clone()).is_some() {
                     return Err(Error::new(group.span(), "duplicate exits clause"));
@@ -1203,10 +1044,7 @@ fn parse_clauses_inner(attr: TokenStream, allow_exclude: bool) -> Result<ParsedC
             "unsafe_boundary" => {
                 let parsed = parse_unsafe_boundary_clause(group)?;
                 if unsafe_boundary.replace(parsed).is_some() {
-                    return Err(Error::new(
-                        clause_span,
-                        "duplicate `unsafe_boundary(...)` clause",
-                    ));
+                    return Err(Error::new(clause_span, "duplicate `unsafe_boundary(...)` clause"));
                 }
             }
             "exclude" if allow_exclude => {
@@ -1221,9 +1059,7 @@ fn parse_clauses_inner(attr: TokenStream, allow_exclude: bool) -> Result<ParsedC
             other => {
                 return Err(Error::new(
                     clause_span,
-                    format!(
-                        "unknown contract clause `{other}` (expected `requires`, `modifies`, `ordering`, `exits`, `unsafe_boundary`, or `ensures`)"
-                    ),
+                    format!("unknown contract clause `{other}` (expected `requires`, `modifies`, `ordering`, `exits`, `unsafe_boundary`, or `ensures`)"),
                 ));
             }
         }
@@ -1602,16 +1438,17 @@ pub fn contract_derives(attr: TokenStream, item: TokenStream) -> TokenStream {
     if let Err(err) = validate_derive_target_item(&item) {
         return err.into_compile_error();
     }
-    let metadata =
-        encode_metadata(&clauses).replacen("cpp-contracts:", "cpp-contracts-derives:", 1);
+    let metadata = encode_metadata(&clauses).replacen(
+        "cpp-contracts:",
+        "cpp-contracts-derives:",
+        1,
+    );
     let mut output = build_doc_attr(&metadata);
     output.extend(item);
     output
 }
 
-fn parse_trait_contract_block(
-    input: TokenStream,
-) -> Result<(String, Vec<(String, ParsedClauses)>), Error> {
+fn parse_trait_contract_block(input: TokenStream) -> Result<(String, Vec<(String, ParsedClauses)>), Error> {
     let trees = flatten_none_groups(&input);
     let mut i = 0;
     match trees.get(i) {
@@ -1631,10 +1468,7 @@ fn parse_trait_contract_block(
     }
     // Parse trait path (e.g. `core::fmt::Debug` or `yoke::Yokeable`)
     let mut trait_path = String::new();
-    let path_span = trees
-        .get(i)
-        .map(|t| t.span())
-        .unwrap_or_else(Span::call_site);
+    let path_span = trees.get(i).map(|t| t.span()).unwrap_or_else(Span::call_site);
     while let Some(tok) = trees.get(i) {
         match tok {
             TokenTree::Ident(seg) => {
@@ -1681,10 +1515,7 @@ fn parse_trait_contract_block(
         }
     }
     if trait_path.is_empty() || trait_path.ends_with("::") {
-        return Err(Error::new(
-            path_span,
-            "invalid trait path in `trait_contract!`",
-        ));
+        return Err(Error::new(path_span, "invalid trait path in `trait_contract!`"));
     }
     let body_group = match trees.get(i) {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => g,
@@ -1720,14 +1551,17 @@ fn parse_trait_contract_block(
                         if attr_g.delimiter() == Delimiter::Bracket {
                             if is_contract_attr(attr_g) {
                                 let attr_trees = flatten_none_groups(&attr_g.stream());
-                                let Some(arg_g) = attr_trees.iter().find_map(|t| match t {
-                                    TokenTree::Group(g)
-                                        if g.delimiter() == Delimiter::Parenthesis =>
-                                    {
-                                        Some(g)
-                                    }
-                                    _ => None,
-                                }) else {
+                                let Some(arg_g) = attr_trees
+                                    .iter()
+                                    .find_map(|t| match t {
+                                        TokenTree::Group(g)
+                                            if g.delimiter() == Delimiter::Parenthesis =>
+                                        {
+                                            Some(g)
+                                        }
+                                        _ => None,
+                                    })
+                                else {
                                     return Err(Error::new(
                                         attr_g.span(),
                                         "`#[contract(...)]` in `trait_contract!` requires arguments",
@@ -1875,22 +1709,199 @@ pub fn trait_contract(input: TokenStream) -> TokenStream {
 }
 
 /// Declare an explicit `#340` external crate or FFI boundary specification bound
-/// to a validated entry in `contracts/boundaries.toml` (#503 C-2).
+struct ParsedExternBoundary {
+    id: String,
+    safety: String,
+    may_panic: Vec<String>,
+}
+
+fn parse_string_array(group: &Group, key: &str) -> Result<Vec<String>, Error> {
+    let trees = flatten_none_groups(&group.stream());
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < trees.len() {
+        match &trees[i] {
+            TokenTree::Literal(lit) => {
+                let s = unquote_string_literal(&lit.to_string(), lit.span())?;
+                if s.trim().is_empty() {
+                    return Err(Error::new(
+                        lit.span(),
+                        format!("entries in `{key}` must be non-empty string literals"),
+                    ));
+                }
+                items.push(s);
+                i += 1;
+            }
+            other => {
+                return Err(Error::new(
+                    other.span(),
+                    format!("expected string literal inside `{key} = [...]`"),
+                ));
+            }
+        }
+        if let Some(tok) = trees.get(i) {
+            match tok {
+                TokenTree::Punct(p) if p.as_char() == ',' => i += 1,
+                other => {
+                    return Err(Error::new(
+                        other.span(),
+                        format!("expected `,` between entries in `{key} = [...]`"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(items)
+}
+
+fn parse_extern_boundary_clause(group: &Group) -> Result<ParsedExternBoundary, Error> {
+    let trees = flatten_none_groups(&group.stream());
+    let mut id: Option<String> = None;
+    let mut safety: Option<String> = None;
+    let mut may_panic: Option<Vec<String>> = None;
+    let mut i = 0;
+    while i < trees.len() {
+        let (key, key_span) = match &trees[i] {
+            TokenTree::Ident(ident) => (ident.to_string(), ident.span()),
+            other => {
+                return Err(Error::new(
+                    other.span(),
+                    "expected `id = \"...\"`, `safety = \"...\"`, or `may_panic = [...]` inside `#[boundary(...)]`",
+                ));
+            }
+        };
+        i += 1;
+        match trees.get(i) {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => i += 1,
+            Some(other) => {
+                return Err(Error::new(
+                    other.span(),
+                    format!("expected `=` after `{key}` in `#[boundary(...)]`"),
+                ));
+            }
+            None => {
+                return Err(Error::new(
+                    key_span,
+                    format!("expected `=` after `{key}` in `#[boundary(...)]`"),
+                ));
+            }
+        }
+        match key.as_str() {
+            "id" | "safety" => {
+                let val = match trees.get(i) {
+                    Some(TokenTree::Literal(lit)) => {
+                        let s = unquote_string_literal(&lit.to_string(), lit.span())?;
+                        if s.trim().is_empty() {
+                            return Err(Error::new(
+                                lit.span(),
+                                format!("`{key}` in `#[boundary(...)]` must be non-empty"),
+                            ));
+                        }
+                        i += 1;
+                        s
+                    }
+                    Some(other) => {
+                        return Err(Error::new(
+                            other.span(),
+                            format!("expected string literal for `{key}` in `#[boundary(...)]`"),
+                        ));
+                    }
+                    None => {
+                        return Err(Error::new(
+                            key_span,
+                            format!("expected string literal for `{key}` in `#[boundary(...)]`"),
+                        ));
+                    }
+                };
+                if key == "id" {
+                    if id.replace(val).is_some() {
+                        return Err(Error::new(key_span, "duplicate `id` in `#[boundary(...)]`"));
+                    }
+                } else if safety.replace(val).is_some() {
+                    return Err(Error::new(
+                        key_span,
+                        "duplicate `safety` in `#[boundary(...)]`",
+                    ));
+                }
+            }
+            "may_panic" => {
+                let list = match trees.get(i) {
+                    Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => {
+                        i += 1;
+                        parse_string_array(g, "may_panic")?
+                    }
+                    Some(other) => {
+                        return Err(Error::new(
+                            other.span(),
+                            "expected `[...]` string list for `may_panic` in `#[boundary(...)]`",
+                        ));
+                    }
+                    None => {
+                        return Err(Error::new(
+                            key_span,
+                            "expected `[...]` string list for `may_panic` in `#[boundary(...)]`",
+                        ));
+                    }
+                };
+                if may_panic.replace(list).is_some() {
+                    return Err(Error::new(
+                        key_span,
+                        "duplicate `may_panic` in `#[boundary(...)]`",
+                    ));
+                }
+            }
+            _ => {
+                return Err(Error::new(
+                    key_span,
+                    format!("unknown key `{key}` in `#[boundary(...)]` (expected `id`, `safety`, or `may_panic`)"),
+                ));
+            }
+        }
+        if let Some(tok) = trees.get(i) {
+            match tok {
+                TokenTree::Punct(p) if p.as_char() == ',' => i += 1,
+                other => {
+                    return Err(Error::new(
+                        other.span(),
+                        "expected `,` between fields in `#[boundary(...)]`",
+                    ));
+                }
+            }
+        }
+    }
+    let id = id.ok_or_else(|| Error::new(group.span(), "`#[boundary(...)]` requires `id = \"...\"`"))?;
+    let safety = safety.ok_or_else(|| {
+        Error::new(group.span(), "`#[boundary(...)]` requires `safety = \"...\"`")
+    })?;
+    Ok(ParsedExternBoundary {
+        id,
+        safety,
+        may_panic: may_panic.unwrap_or_default(),
+    })
+}
+
+/// Declare crate-level or function-level external boundaries for third-party crates,
+/// mapping each external crate or function path to a validated entry in
+/// `contracts/boundaries.toml` (#503 C-2).
 ///
 /// Example:
 /// ```ignore
 /// cpp_contracts_macros::extern_contract! {
-///     #[boundary(id = "ffi/tls-openssl-and-rustls", safety = "OpenSSL C FFI")]
+///     #[boundary(
+///         id = "ffi/tls-openssl-and-rustls",
+///         safety = "OpenSSL C FFI",
+///         may_panic = ["openssl::ssl::SslConnector::builder"]
+///     )]
 ///     extern crate openssl;
 /// }
 /// ```
 #[proc_macro]
 pub fn extern_contract(input: TokenStream) -> TokenStream {
     let trees = flatten_none_groups(&input);
-    let mut entries: Vec<(String, String, String, String)> = Vec::new(); // (kind, target, id, safety)
+    let mut entries: Vec<(String, String, ParsedExternBoundary)> = Vec::new();
     let mut i = 0;
     while i < trees.len() {
-        let mut boundary: Option<ParsedUnsafeBoundary> = None;
+        let mut boundary: Option<ParsedExternBoundary> = None;
         while i < trees.len() {
             if let TokenTree::Punct(p) = &trees[i] {
                 if p.as_char() == '#' {
@@ -1916,7 +1927,7 @@ pub fn extern_contract(input: TokenStream) -> TokenStream {
                                     )
                                     .into_compile_error();
                                 };
-                                match parse_unsafe_boundary_clause(arg_g) {
+                                match parse_extern_boundary_clause(arg_g) {
                                     Ok(parsed) => {
                                         if boundary.replace(parsed).is_some() {
                                             return Error::new(
@@ -1938,10 +1949,7 @@ pub fn extern_contract(input: TokenStream) -> TokenStream {
             break;
         }
         let Some(ub) = boundary else {
-            let sp = trees
-                .get(i)
-                .map(|t| t.span())
-                .unwrap_or_else(Span::call_site);
+            let sp = trees.get(i).map(|t| t.span()).unwrap_or_else(Span::call_site);
             return Error::new(
                 sp,
                 "`extern_contract!` entry requires `#[boundary(id = \"...\", safety = \"...\")]`",
@@ -1958,11 +1966,8 @@ pub fn extern_contract(input: TokenStream) -> TokenStream {
                         ("crate", sp)
                     }
                     Some(other) => {
-                        return Error::new(
-                            other.span(),
-                            "expected `crate` after `extern` in `extern_contract!`",
-                        )
-                        .into_compile_error();
+                        return Error::new(other.span(), "expected `crate` after `extern` in `extern_contract!`")
+                            .into_compile_error();
                     }
                     None => {
                         return Error::new(id.span(), "expected `crate <name>;` after `extern`")
@@ -2012,7 +2017,7 @@ pub fn extern_contract(input: TokenStream) -> TokenStream {
             return Error::new(target_span, "empty target in `extern_contract!`")
                 .into_compile_error();
         }
-        entries.push((kind.to_string(), target, ub.id, ub.safety));
+        entries.push((kind.to_string(), target, ub));
     }
     if entries.is_empty() {
         return Error::new(
@@ -2023,12 +2028,18 @@ pub fn extern_contract(input: TokenStream) -> TokenStream {
     }
     let items_json = entries
         .iter()
-        .map(|(k, t, id, safety)| {
+        .map(|(k, t, ub)| {
+            let may_panic_json = ub
+                .may_panic
+                .iter()
+                .map(|p| json_escape(p))
+                .collect::<Vec<_>>()
+                .join(",");
             format!(
-                r#"{{"id":{},"kind":{},"safety":{},"target":{}}}"#,
-                json_escape(id),
+                r#"{{"id":{},"kind":{},"may_panic":[{may_panic_json}],"safety":{},"target":{}}}"#,
+                json_escape(&ub.id),
                 json_escape(k),
-                json_escape(safety),
+                json_escape(&ub.safety),
                 json_escape(t)
             )
         })
