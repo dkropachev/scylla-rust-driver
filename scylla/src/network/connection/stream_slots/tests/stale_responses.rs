@@ -91,7 +91,7 @@ async fn premature_timeout_release_misdelivers_even_without_duplicates() {
     // Negative control. Simulate a cleanup policy that recycles the ID on
     // timeout alone, before any response has arrived.
     {
-        let mut slot = streams.slot(0).lock().unwrap();
+        let mut slot = streams.slot(0).unwrap().lock().unwrap();
         assert!(matches!(*slot, SlotState::Orphaned));
         streams.orphans.lock().unwrap().remove(0);
         *slot = SlotState::Free;

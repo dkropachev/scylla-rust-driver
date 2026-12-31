@@ -923,6 +923,10 @@ impl BrokenConnectionError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BrokenConnectionErrorKind {
+    /// A completed response future was polled a second time.
+    #[error("Response was already taken")]
+    ResponseAlreadyTaken,
+
     /// Driver sent a keepalive request to the database, but the request timed out.
     #[error("Timed out while waiting for response to keepalive request on connection to node {0}")]
     KeepaliveTimeout(IpAddr),

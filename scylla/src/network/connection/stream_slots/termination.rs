@@ -95,7 +95,7 @@ async fn write_failure_reaches_the_waiter_and_releases_the_slot() {
     assert!(poll!(&mut worker).is_ready());
     assert!(handle.submit_channel.is_closed());
     assert!(matches!(
-        *handle.streams.slot(0).lock().unwrap(),
+        *handle.streams.slot(0).unwrap().lock().unwrap(),
         SlotState::Ready(Err(_))
     ));
     let Poll::Ready(Err(InternalRequestError::BrokenConnection(error))) = poll!(&mut request)
@@ -107,7 +107,7 @@ async fn write_failure_reaches_the_waiter_and_releases_the_slot() {
         Some(BrokenConnectionErrorKind::WriteError(e)) if e.kind() == io::ErrorKind::BrokenPipe
     ));
     assert!(matches!(
-        *handle.streams.slot(0).lock().unwrap(),
+        *handle.streams.slot(0).unwrap().lock().unwrap(),
         SlotState::Free
     ));
     assert_eq!(handle.streams.used[0].load(Ordering::Relaxed), 0);
@@ -178,7 +178,7 @@ async fn process_exit_truncates_request_cleanup() {
     ));
     assert_eq!(&frame, b"\x04\0\0\0\x05\0\0\0\0"); // OPTIONS on stream 0
     assert!(matches!(
-        *handle.streams.slot(0).lock().unwrap(),
+        *handle.streams.slot(0).unwrap().lock().unwrap(),
         SlotState::Waiting(_)
     ));
     checkpoint("sent");
@@ -189,7 +189,7 @@ async fn process_exit_truncates_request_cleanup() {
         .unwrap();
     assert!(poll!(&mut worker).is_pending());
     assert!(matches!(
-        *handle.streams.slot(0).lock().unwrap(),
+        *handle.streams.slot(0).unwrap().lock().unwrap(),
         SlotState::Ready(Ok(_))
     ));
     checkpoint("published");
@@ -201,7 +201,7 @@ async fn process_exit_truncates_request_cleanup() {
 
     assert!(matches!(poll!(&mut request), Poll::Ready(Ok(_))));
     assert!(matches!(
-        *handle.streams.slot(0).lock().unwrap(),
+        *handle.streams.slot(0).unwrap().lock().unwrap(),
         SlotState::Free
     ));
     assert_eq!(handle.streams.used[0].load(Ordering::Relaxed), 0);

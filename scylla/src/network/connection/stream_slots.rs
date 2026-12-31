@@ -17,6 +17,15 @@ use std::time::Duration;
 use tokio::sync::{AcquireError, Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::Instant;
 
+// Slot transitions publish a complete enum value at a time. Cleanup must
+// still release permits and wake waiters after a callback unwinds.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn lock_state<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Number of stream ids usable on one connection, i.e. the maximum number of
 /// requests in flight on it. Every id in `0..MAX_IN_FLIGHT_REQUESTS` is
 /// allocatable; none is reserved.
@@ -135,15 +144,18 @@ impl KeyspaceOrder {
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
-    fn register(&self, id: i16, access: OwnedSemaphorePermit) {
-        let mut in_flight = self.in_flight.lock().unwrap();
+    fn register(&self, id: i16, access: OwnedSemaphorePermit) -> bool {
+        let mut in_flight = lock_state(&self.in_flight);
         // fail_all can race a sender that already reserved channel capacity.
         // If close already drained the map, the scan or allocation itself
         // will publish the terminal error for this stream.
         if !self.permits.is_closed() {
-            let previous = in_flight.insert(id, access);
-            debug_assert!(previous.is_none());
+            let std::collections::hash_map::Entry::Vacant(entry) = in_flight.entry(id) else {
+                return false;
+            };
+            entry.insert(access);
         }
+        true
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -155,7 +167,7 @@ impl KeyspaceOrder {
         if self.permits.available_permits() == Self::CAPACITY {
             return;
         }
-        let access = self.in_flight.lock().unwrap().remove(&id);
+        let access = lock_state(&self.in_flight).remove(&id);
         // Releasing access can wake arbitrary code. Hold no mutex here.
         drop(access);
     }
@@ -163,7 +175,7 @@ impl KeyspaceOrder {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn close(&self) {
         self.permits.close();
-        let in_flight = std::mem::take(&mut *self.in_flight.lock().unwrap());
+        let in_flight = std::mem::take(&mut *lock_state(&self.in_flight));
         drop(in_flight);
     }
 }
@@ -265,7 +277,12 @@ impl StreamSlots {
         access: OwnedSemaphorePermit,
     ) -> Option<ResponseFuture<'a>> {
         let stream = self.allocate()?;
-        self.keyspace.register(stream.id, access);
+        if !self.keyspace.register(stream.id, access) {
+            // Nothing went on the wire. No late response is possible.
+            *lock_state(stream.slot) = SlotState::Free;
+            stream.release();
+            return None;
+        }
         request.set_stream(stream.id);
         permit.send(request);
         Some(ResponseFuture {
@@ -289,12 +306,18 @@ impl StreamSlots {
                 let previous = claim_bit(block, bit);
                 if won_claim(previous, bit) {
                     let id = stream_id(block_index, offset);
+                    let Some(slot) = self.slot(id) else {
+                        clear_bit(block, !bit);
+                        return None;
+                    };
                     {
-                        let mut state = self.slot(id).lock().unwrap();
-                        debug_assert!(
-                            matches!(*state, SlotState::Free),
-                            "stream id {id} allocated while its slot is in use"
-                        );
+                        let mut state = lock_state(slot);
+                        if !matches!(*state, SlotState::Free) {
+                            // Preserve the occupied reservation. Only its
+                            // original owner may release it.
+                            used |= bit;
+                            continue;
+                        }
                         // `slot` can create the segment. The fence comes after it,
                         // and `closed` is read under the slot lock. See `fail_all`.
                         atomic::fence(atomic::Ordering::SeqCst);
@@ -304,7 +327,12 @@ impl StreamSlots {
                             None => SlotState::Waiting(None),
                         };
                     }
-                    return Some(AllocatedStream { streams: self, id });
+                    return Some(AllocatedStream {
+                        streams: self,
+                        slot,
+                        id,
+                        released: false,
+                    });
                 }
                 // Remember every id seen in use, including the bit we just lost.
                 // The low run of ones grows on each loss, so we try at most
@@ -356,11 +384,16 @@ impl StreamSlots {
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
-    fn slot(&self, id: i16) -> &StdMutex<SlotState> {
+    fn slot(&self, id: i16) -> Option<&StdMutex<SlotState>> {
         let (segment, index) = Self::locate(id);
+        if segment >= SEGMENT_COUNT {
+            return None;
+        }
         let segment_size = Self::segment_size(segment);
-        &self.segments[segment]
-            .get_or_init(|| (0..segment_size).map(|_| Default::default()).collect())[index]
+        self.segments
+            .get(segment)?
+            .get_or_init(|| (0..segment_size).map(|_| Default::default()).collect())
+            .get(index)
     }
 
     /// Hands the response over to the request that was sent on stream `id`.
@@ -368,10 +401,15 @@ impl StreamSlots {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn complete(&self, id: i16, response: TaskResponse) -> bool {
         let (segment, index) = Self::locate(id);
-        let Some(slot) = self.segments[segment].get().map(|slots| &slots[index]) else {
+        let Some(slot) = self
+            .segments
+            .get(segment)
+            .and_then(OnceLock::get)
+            .and_then(|slots| slots.get(index))
+        else {
             return false;
         };
-        let mut state = slot.lock().unwrap();
+        let mut state = lock_state(slot);
         match std::mem::take(&mut *state) {
             SlotState::Waiting(waker) => {
                 *state = SlotState::Ready(Ok(response));
@@ -382,7 +420,7 @@ impl StreamSlots {
                 true
             }
             SlotState::Orphaned => {
-                self.orphans.lock().unwrap().remove(id);
+                lock_state(&self.orphans).remove(id);
                 drop(state);
                 self.release(id);
                 true
@@ -436,7 +474,7 @@ impl StreamSlots {
             .filter_map(OnceLock::get)
             .flat_map(|slots| slots.iter());
         for slot in slots {
-            let mut state = slot.lock().unwrap();
+            let mut state = lock_state(slot);
             if let SlotState::Waiting(waker) = &mut *state {
                 let waker = waker.take();
                 *state = SlotState::Ready(Err(error.clone()));
@@ -457,7 +495,7 @@ impl StreamSlots {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn remaining_lifetime(&self, limit: Duration) -> Option<Duration> {
-        let tracker = self.orphans.lock().unwrap();
+        let tracker = lock_state(&self.orphans);
         let (since, _) = tracker.by_orphaning_times.first()?;
         Some(limit.saturating_sub(since.elapsed()))
     }
@@ -497,9 +535,7 @@ impl StreamSlots {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn old_orphans_count(&self) -> usize {
-        self.orphans
-            .lock()
-            .unwrap()
+        lock_state(&self.orphans)
             .orphans_older_than(OLD_AGE_ORPHAN_THRESHOLD)
     }
 }
@@ -519,12 +555,11 @@ impl Future for ResponseFuture<'_> {
     type Output = Result<TaskResponse, BrokenConnectionError>;
 
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let stream = self
-            .stream
-            .take()
-            .expect("response polled after completion");
+        let Some(stream) = self.stream.take() else {
+            return Poll::Ready(Err(BrokenConnectionErrorKind::ResponseAlreadyTaken.into()));
+        };
         let response = stream.poll_response(cx);
         if response.is_pending() {
             self.stream = Some(stream);
@@ -541,7 +576,9 @@ impl Future for ResponseFuture<'_> {
 /// the response may still arrive, or releases it.
 struct AllocatedStream<'a> {
     streams: &'a StreamSlots,
+    slot: &'a StdMutex<SlotState>,
     id: i16,
+    released: bool,
 }
 
 impl AllocatedStream<'_> {
@@ -561,40 +598,47 @@ impl AllocatedStream<'_> {
         &self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<TaskResponse, BrokenConnectionError>> {
-        let mut state = self.streams.slot(self.id).lock().unwrap();
+        // A custom waker can run code on clone or drop. Declare it before
+        // the guard so neither callback runs under the slot mutex.
+        let next = cx.waker().clone();
+        let mut state = lock_state(self.slot);
         if let SlotState::Waiting(waker) = &mut *state {
-            match waker {
-                Some(waker) => waker.clone_from(cx.waker()),
-                None => *waker = Some(cx.waker().clone()),
-            }
+            let old = waker.replace(next);
+            drop(state);
+            drop(old);
             return Poll::Pending;
         }
         // This stream owns the slot. Only it can make the slot `Free` or
         // `Orphaned`, so the state is `Ready` if it is not `Waiting`.
         let SlotState::Ready(response) = std::mem::take(&mut *state) else {
-            unreachable!("stream slot polled while not allocated");
+            return Poll::Ready(Err(
+                BrokenConnectionErrorKind::UnexpectedStreamId(self.id).into()
+            ));
         };
         Poll::Ready(response)
     }
 
     /// Releases the stream id once its response is taken.
     #[cpp_contracts_macros::contract(ensures(true))]
-    fn release(self) {
-        let (streams, id) = (self.streams, self.id);
-        // The slot is `Free` already, so `Drop` doesn't need to lock it.
-        std::mem::forget(self);
-        streams.release(id);
+    fn release(mut self) {
+        // Disarm cancellation before publishing the free bit. This slot
+        // can belong to a new request immediately after release.
+        self.released = true;
+        self.streams.release(self.id);
     }
 }
 
 impl Drop for AllocatedStream<'_> {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
-        let mut state = self.streams.slot(self.id).lock().unwrap();
+        if self.released {
+            return;
+        }
+        let mut state = lock_state(self.slot);
         if needs_orphan_tracking(&state) {
             // The reader releases the stream id when the response arrives.
             *state = SlotState::Orphaned;
-            self.streams.orphans.lock().unwrap().insert(self.id);
+            lock_state(&self.streams.orphans).insert(self.id);
             // Never invoke a wake callback with either mutex held.
             drop(state);
             self.streams.notify_orphan();
@@ -636,7 +680,9 @@ impl OrphanageTracker {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn orphans_older_than(&self, age: std::time::Duration) -> usize {
-        let minimal_age = Instant::now() - age;
+        let Some(minimal_age) = Instant::now().checked_sub(age) else {
+            return 0;
+        };
         self.by_orphaning_times
             .range(..(minimal_age, i16::MAX))
             .count() // This has linear time complexity, but in terms of
@@ -961,7 +1007,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "response polled after completion")]
     async fn stream_slots_reject_poll_after_completion() {
         setup_tracing();
         let streams = StreamSlots::new();
@@ -970,8 +1015,81 @@ mod tests {
         assert!(streams.complete(0, task_response(Bytes::new())));
         assert!(futures::poll!(&mut response).is_ready());
         // The stream id is released, and another request can own it now.
-        let _other = channel.submit(&streams, 0);
-        let _ = futures::poll!(&mut response);
+        let mut other = channel.submit(&streams, 0);
+        let Poll::Ready(Err(error)) = futures::poll!(&mut response) else {
+            panic!("expected a completed response error");
+        };
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(BrokenConnectionErrorKind::ResponseAlreadyTaken)
+        ));
+        assert!(futures::poll!(&mut other).is_pending());
+        assert!(streams.complete(0, task_response(Bytes::new())));
+        assert!(matches!(futures::poll!(&mut other), Poll::Ready(Ok(_))));
+    }
+
+    #[tokio::test]
+    async fn duplicate_registration_keeps_the_original_permit() {
+        let order = super::KeyspaceOrder::new();
+        let first = order
+            .acquire(super::KeyspaceRequest::Prepare)
+            .await
+            .unwrap();
+        let next = order
+            .acquire(super::KeyspaceRequest::Prepare)
+            .await
+            .unwrap();
+        assert!(order.register(0, first));
+        assert!(!order.register(0, next));
+        assert_eq!(
+            order.permits.available_permits(),
+            super::KeyspaceOrder::CAPACITY - 1
+        );
+        order.received(0);
+        assert_eq!(
+            order.permits.available_permits(),
+            super::KeyspaceOrder::CAPACITY
+        );
+    }
+
+    #[test]
+    fn poisoned_slot_can_still_be_completed_and_reused() {
+        let streams = StreamSlots::new();
+        let slot = streams.slot(0).unwrap();
+        assert!(
+            std::panic::catch_unwind(|| {
+                let _guard = slot.lock().unwrap();
+                panic!("poison slot");
+            })
+            .is_err()
+        );
+        let stream = streams.allocate().unwrap();
+        assert_eq!(stream.id, 0);
+        assert!(streams.complete(0, task_response(Bytes::new())));
+        drop(stream);
+        assert_eq!(streams.allocate().unwrap().id, 0);
+    }
+
+    #[test]
+    fn invalid_slot_ids_do_not_create_segments() {
+        let streams = StreamSlots::new();
+        for id in [-1, i16::MIN] {
+            assert!(streams.slot(id).is_none());
+            assert!(!streams.complete(id, task_response(Bytes::new())));
+        }
+        assert!(
+            streams
+                .segments
+                .iter()
+                .all(|segment| segment.get().is_none())
+        );
+    }
+
+    #[test]
+    fn orphan_age_above_clock_range_is_empty() {
+        let mut orphans = super::OrphanageTracker::new();
+        orphans.insert(1);
+        assert_eq!(orphans.orphans_older_than(std::time::Duration::MAX), 0);
     }
 
     #[test]
