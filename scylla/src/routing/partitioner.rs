@@ -160,7 +160,7 @@ impl Partitioner for Murmur3Partitioner {
 
 /// Hasher for [Murmur3Partitioner].
 pub struct Murmur3PartitionerHasher {
-    total_len: usize,
+    total_len: u64,
     buf: [u8; Self::BUF_CAPACITY],
     h1: Wrapping<i64>,
     h2: Wrapping<i64>,
@@ -239,47 +239,34 @@ impl sealed::Sealed for Murmur3PartitionerHasher {}
 // point 1. is executed. Points 2. and 3. are exclusively done in `finish()`,
 // so they don't mutate the state.
 impl PartitionerHasher for Murmur3PartitionerHasher {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn write(&mut self, mut pk_part: &[u8]) {
-        let mut buf_len = self.total_len % Self::BUF_CAPACITY;
-        self.total_len += pk_part.len();
+        // The length mixed into the final token is a 64-bit word. Its low
+        // four bits always give the occupied prefix, even across a wrap.
+        let buffered = self.total_len as usize % Self::BUF_CAPACITY;
+        self.total_len = self.total_len.wrapping_add(pk_part.len() as u64);
 
-        // If the buffer is nonempty and can be filled completely, so that we can fetch two i64s from it,
-        // fill it and hash its contents, then make it empty.
-        if buf_len > 0 && Self::BUF_CAPACITY - buf_len <= pk_part.len() {
-            // First phase: populate buffer until full, then consume two i64s.
-            let to_write = Ord::min(Self::BUF_CAPACITY - buf_len, pk_part.len());
-            self.buf[buf_len..buf_len + to_write].copy_from_slice(&pk_part[..to_write]);
-            pk_part = &pk_part[to_write..];
-            buf_len += to_write;
-
-            debug_assert_eq!(buf_len, Self::BUF_CAPACITY);
-            // consume 16 bytes from internal buf
-            let (k1, k2) = Self::fetch_16_bytes_from_buf(&self.buf);
-            self.hash_16_bytes(k1, k2);
-            buf_len = 0;
-        }
-
-        // If there were enough data, now we have an empty buffer. Further data, if enough, can be hence
-        // hashed directly from the external buffer.
-        if buf_len == 0 {
-            // Second phase: fast path for big values.
-            while let Some((block, rest)) = pk_part.split_first_chunk::<{ Self::BUF_CAPACITY }>() {
-                let (k1, k2) = Self::fetch_16_bytes_from_buf(block);
-                self.hash_16_bytes(k1, k2);
+        if buffered != 0 {
+            for slot in self.buf.iter_mut().skip(buffered) {
+                let Some((&byte, rest)) = pk_part.split_first() else {
+                    return;
+                };
+                *slot = byte;
                 pk_part = rest;
             }
+            let (k1, k2) = Self::fetch_16_bytes_from_buf(&self.buf);
+            self.hash_16_bytes(k1, k2);
         }
 
-        // Third phase: move remaining bytes to the buffer.
-        debug_assert!(pk_part.len() < Self::BUF_CAPACITY - buf_len);
-        let to_write = pk_part.len();
-        self.buf[buf_len..buf_len + to_write].copy_from_slice(&pk_part[..to_write]);
-        pk_part = &pk_part[to_write..];
-        buf_len += to_write;
-        debug_assert!(pk_part.is_empty());
+        while let Some((block, rest)) = pk_part.split_first_chunk::<{ Self::BUF_CAPACITY }>() {
+            let (k1, k2) = Self::fetch_16_bytes_from_buf(block);
+            self.hash_16_bytes(k1, k2);
+            pk_part = rest;
+        }
 
-        debug_assert!(buf_len < Self::BUF_CAPACITY);
+        for (slot, &byte) in self.buf.iter_mut().zip(pk_part) {
+            *slot = byte;
+        }
     }
 
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
@@ -290,7 +277,7 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
         let mut k1 = Wrapping(0_i64);
         let mut k2 = Wrapping(0_i64);
 
-        let buf_len = self.total_len % Self::BUF_CAPACITY;
+        let buf_len = self.total_len as usize % Self::BUF_CAPACITY;
 
         if buf_len > 8 {
             for i in (8..buf_len).rev() {
@@ -483,6 +470,21 @@ mod tests {
         ] {
             assert_correct_murmur3_hash(s.0, s.1);
         }
+    }
+
+    #[test]
+    fn streaming_length_wrap_preserves_partial_block_alignment() {
+        let mut streaming = Murmur3Partitioner.build_hasher();
+        streaming.write(&[1; 15]);
+        streaming.total_len = u64::MAX;
+        streaming.write(&[2, 3]);
+        let mut reference = Murmur3Partitioner.build_hasher();
+        reference.write(&[1; 15]);
+        reference.write(&[2, 3]);
+        assert_eq!(streaming.total_len, 1);
+        assert_eq!(streaming.buf, reference.buf);
+        assert_eq!(streaming.h1, reference.h1);
+        assert_eq!(streaming.h2, reference.h2);
     }
 
     fn assert_correct_cdc_hash(pk: &'static str, expected_hash: i64) {
