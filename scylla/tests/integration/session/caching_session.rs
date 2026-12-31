@@ -151,7 +151,7 @@ async fn test_batch() {
         .ddl("CREATE TABLE IF NOT EXISTS test_batch_table (a int, b int, primary key (a, b))")
         .await
         .unwrap();
-    let session: CachingSession = CachingSession::from(session, 2);
+    let session: CachingSession = CachingSession::from(session, 2usize.try_into().unwrap());
 
     let unprepared_insert_a_b: &str = "insert into test_batch_table (a, b) values (?, ?)";
     let unprepared_insert_a_7: &str = "insert into test_batch_table (a, b) values (?, 7)";
@@ -331,7 +331,8 @@ async fn test_caching_session_statement_cache() {
                 .await
                 .unwrap();
 
-            let caching_session: CachingSession = CachingSession::from(session, 100);
+            let caching_session: CachingSession =
+                CachingSession::from(session, 100usize.try_into().unwrap());
 
             const BATCH_SIZE: usize = 4;
             let mut batch = Batch::new(BatchType::Logged);
@@ -519,7 +520,7 @@ async fn check_cache_identity(
             .unwrap();
     }
     session.use_keyspace(&spaces[0], false).await.unwrap();
-    let cache: CachingSession = CachingSession::from(session, 1);
+    let cache: CachingSession = CachingSession::from(session, 1usize.try_into().unwrap());
     let session = cache.get_session();
     let state = session.get_cluster_state();
     let nodes = state.get_nodes_info();

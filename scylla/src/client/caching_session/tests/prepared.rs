@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_misses_preserve_capacity_and_owned_handles() {
     let (address, proxy, prepares) = make_test_table_proxy().await;
-    let cache: Arc<CachingSession> = Arc::new(CachingSession::from(connect(address).await, 1));
+    let cache: Arc<CachingSession> = Arc::new(CachingSession::from(
+        connect(address).await,
+        1usize.try_into().unwrap(),
+    ));
     let start = Arc::new(tokio::sync::Barrier::new(12));
     let mut tasks = tokio::task::JoinSet::new();
     for i in 0..12 {

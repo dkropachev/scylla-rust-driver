@@ -14,6 +14,7 @@ use futures::future::try_join_all;
 use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::BuildHasher;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use crate::client::pager::QueryPager;
@@ -64,18 +65,12 @@ where
 {
     /// Builds a [`CachingSession`] from a [`Session`] and a cache size.
     ///
-    /// # Panics
-    ///
-    /// Panics if `cache_size` is 0.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn from(session: Session, cache_size: usize) -> Self {
-        assert!(
-            cache_size > 0,
-            "prepared statement cache capacity must be greater than 0"
-        );
+    /// Use [`NonZeroUsize::new`] to validate a capacity.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn from(session: Session, cache_size: NonZeroUsize) -> Self {
         Self {
             session: Arc::new(session),
-            max_capacity: cache_size,
+            max_capacity: cache_size.get(),
             cache: Default::default(),
             publication: Mutex::new(()),
             use_cached_metadata: false,
@@ -88,20 +83,14 @@ where
     S: BuildHasher + Clone,
 {
     /// Builds a [`CachingSession`] from a [`Session`], a cache size,
-    /// and a [`BuildHasher`], using a customer hasher.
+    /// and a [`BuildHasher`], using a custom hasher.
     ///
-    /// # Panics
-    ///
-    /// Panics if `cache_size` is 0.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn with_hasher(session: Session, cache_size: usize, hasher: S) -> Self {
-        assert!(
-            cache_size > 0,
-            "prepared statement cache capacity must be greater than 0"
-        );
+    /// Use [`NonZeroUsize::new`] to validate a capacity.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn with_hasher(session: Session, cache_size: NonZeroUsize, hasher: S) -> Self {
         Self {
             session: Arc::new(session),
-            max_capacity: cache_size,
+            max_capacity: cache_size.get(),
             cache: DashMap::with_hasher(hasher),
             publication: Mutex::new(()),
             use_cached_metadata: false,
@@ -251,11 +240,20 @@ where
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn publish(&self, query: String, entry: CacheEntry) {
-        let _guard = self.publication.lock().unwrap();
+        // The mutex serializes writers and stores no data. A previous
+        // writer may have evicted an entry before unwinding.
+        let _guard = self
+            .publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.cache.len() == self.max_capacity && !self.cache.contains_key(&query) {
             // Positive capacity implies a victim exists. Drop the iterator
             // and its shard guard before trying to lock the victim for removal.
-            let victim = self.cache.iter().next().unwrap().key().clone();
+            let victim = self.cache.iter().next().map(|item| item.key().clone());
+            let Some(victim) = victim else {
+                // Skip caching if we cannot make room.
+                return;
+            };
             self.cache.remove(&victim);
         }
         self.cache.insert(query, entry);
@@ -298,7 +296,7 @@ pub const DEFAULT_MAX_CAPACITY: usize = 128;
 ///     .build()
 ///     .await?;
 /// let caching_session: CachingSession = CachingSessionBuilder::new(session)
-///     .max_capacity(2137)
+///     .max_capacity(2137usize.try_into()?)
 ///     .build();
 /// # Ok(())
 /// # }
@@ -340,16 +338,10 @@ where
 {
     /// Configures maximum capacity of the prepared statements cache.
     ///
-    /// # Panics
-    ///
-    /// Panics if the configured maximum capacity is 0.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn max_capacity(mut self, max_capacity: usize) -> Self {
-        assert!(
-            max_capacity > 0,
-            "prepared statement cache capacity must be greater than 0"
-        );
-        self.max_capacity = max_capacity;
+    /// Use [`NonZeroUsize::new`] to validate a capacity.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn max_capacity(mut self, max_capacity: NonZeroUsize) -> Self {
+        self.max_capacity = max_capacity.get();
         self
     }
 
@@ -483,7 +475,8 @@ mod tests {
     async fn test_full() {
         setup_tracing();
         let (proxy_addr, proxy, _prepares) = make_test_table_proxy().await;
-        let session: CachingSession = CachingSession::from(connect(proxy_addr).await, 2);
+        let session: CachingSession =
+            CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
 
         let first_query = "SELECT * FROM test_table";
         let middle_query = "INSERT INTO test_table(a, b) VALUES (?, ?)";
@@ -522,7 +515,8 @@ mod tests {
     async fn test_execute_cached() {
         setup_tracing();
         let (proxy_addr, proxy, mut prepares) = make_test_table_proxy().await;
-        let session: CachingSession = CachingSession::from(connect(proxy_addr).await, 2);
+        let session: CachingSession =
+            CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
 
         // Checks that the session prepared each of `statements` once, and
         // nothing else. Then clears the cache.
@@ -639,11 +633,11 @@ mod tests {
         let (proxy_addr, proxy) = make_minimal_proxy().await;
 
         let _: CachingSession<std::collections::hash_map::RandomState> =
-            CachingSession::from(connect(proxy_addr).await, 2);
+            CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
         let _: CachingSession<CustomBuildHasher> =
-            CachingSession::from(connect(proxy_addr).await, 2);
+            CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
         let _: CachingSession<CustomBuildHasher> =
-            CachingSession::with_hasher(connect(proxy_addr).await, 2, Default::default());
+            CachingSession::with_hasher(connect(proxy_addr).await, 2usize.try_into().unwrap(), Default::default());
 
         let _ = proxy.finish().await;
     }
@@ -692,7 +686,8 @@ mod tests {
             ),
         ])
         .await;
-        let session: CachingSession = CachingSession::from(connect(proxy_addr).await, 100);
+        let session: CachingSession =
+            CachingSession::from(connect(proxy_addr).await, 100usize.try_into().unwrap());
 
         let cases = [
             (Consistency::One, SerialConsistency::Serial, 1000, 10),
@@ -859,7 +854,7 @@ mod tests {
             const MAX_CAPACITY: usize = 42;
             let session = connect(proxy_addr).await;
             let mut builder = CachingSessionBuilder::new(session);
-            builder = builder.max_capacity(MAX_CAPACITY);
+            builder = builder.max_capacity(MAX_CAPACITY.try_into().unwrap());
             let caching_session: CachingSession = builder.build();
 
             assert_eq!(caching_session.max_capacity, MAX_CAPACITY);
@@ -894,32 +889,26 @@ mod tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "prepared statement cache capacity must be greater than 0")]
-    async fn test_builder_zero_capacity_panics() {
-        setup_tracing();
-        let (proxy_addr, proxy) = make_minimal_proxy().await;
-        let session = connect(proxy_addr).await;
-        let _ = CachingSessionBuilder::new(session).max_capacity(0);
-        let _ = proxy.finish().await;
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "prepared statement cache capacity must be greater than 0")]
-    async fn test_from_zero_capacity_panics() {
-        setup_tracing();
-        let (proxy_addr, proxy) = make_minimal_proxy().await;
-        let session = connect(proxy_addr).await;
-        let _: CachingSession = CachingSession::from(session, 0);
-        let _ = proxy.finish().await;
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "prepared statement cache capacity must be greater than 0")]
-    async fn test_with_hasher_zero_capacity_panics() {
-        setup_tracing();
-        let (proxy_addr, proxy) = make_minimal_proxy().await;
-        let session = connect(proxy_addr).await;
-        let _ = CachingSession::with_hasher(session, 0, RandomState::new());
+    async fn minimum_capacity_survives_poisoned_publication_lock() {
+        let (addr, proxy, _prepares) = make_test_table_proxy().await;
+        let cache: CachingSession = CachingSessionBuilder::new(connect(addr).await)
+            .max_capacity(std::num::NonZeroUsize::MIN)
+            .build();
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = cache.publication.lock().unwrap();
+                panic!("writer interrupted");
+            }))
+            .is_err()
+        );
+        for query in [
+            "SELECT * FROM test_table",
+            "UPDATE test_table SET b = ? WHERE a = 1",
+        ] {
+            cache.add_prepared_statement(&query.into()).await.unwrap();
+            assert_eq!(cache.cache.len(), 1);
+            assert!(cache.cache.contains_key(query));
+        }
         let _ = proxy.finish().await;
     }
 }

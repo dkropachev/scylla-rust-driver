@@ -335,7 +335,8 @@ async fn test_prepared_partitioner() {
 
     // A CachingSession must set the partitioner both when it prepares a statement,
     // and when it serves the statement from its cache.
-    let caching_session: CachingSession = CachingSession::from(session, 100);
+    let caching_session: CachingSession =
+        CachingSession::from(session, 100usize.try_into().unwrap());
     let verify_partitioner = || async {
         let query = Statement::new("SELECT a FROM t2_scylla_cdc_log WHERE \"cdc$stream_id\" = ?");
         let prepared = caching_session
