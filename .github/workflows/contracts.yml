@@ -163,6 +163,10 @@ jobs:
                   > /driver/build/verify/features-plan-dev.json
                 "$CLI" --root /driver features plan --profile release --format json \
                   > /driver/build/verify/features-plan-release.json
+                RUSTUP_TOOLCHAIN=stable "$CLI" --container never --root /driver verify-macros \
+                  --target-dir /driver/build/probe-target --verify-expanded-mir \
+                  --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" --out /driver/build/verify/macros.json
+                jq -e -f /driver/contracts/check-macros.jq /driver/build/verify/macros.json
                 "$CLI" --root /driver inventory \
                   --driver "$CPP_CONTRACTS_DRIVER_BIN" \
                   --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
@@ -176,7 +180,7 @@ jobs:
               "$CLI" --container never --root /driver \
                 --output "/driver/build/verify/verify-workspace-${PROFILE}.json" \
                 verify --manifest-path /driver/Cargo.toml \
-                --all-targets --cargo-check --profile "$PROFILE" \
+                --all-targets --cargo-check --check-error-sources --profile "$PROFILE" \
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
                 --budget-report "/driver/build/verify/budget-workspace-${PROFILE}.json" \
@@ -230,7 +234,9 @@ jobs:
                 done
               fi
               for rpt in $reports; do
-                jq -se -f /driver/contracts/check-report.jq "$rpt" > /dev/null
+                deps=false
+                case "$rpt" in */verify-dep-*) deps=true ;; esac
+                jq -se --argjson deps "$deps" -f /driver/contracts/check-report.jq "$rpt"
               done
               if [ "$PROFILE" = "rust-dev" ]; then
                 jq "(.verdicts) as \$v | {
@@ -252,10 +258,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import glob, re, sys
-          MAX_WORKSPACE_UNWIND = 114
-          MAX_RUNTIME_FN_UNWIND = 47
-          MAX_RUNTIME_DERIVE_UNWIND = 6
-          MIN_WORKSPACE_FUNCTIONAL = 540
+          MAX_WORKSPACE_UNWIND = 0
+          MAX_RUNTIME_FN_UNWIND = 0
+          MAX_RUNTIME_DERIVE_UNWIND = 0
+          MIN_WORKSPACE_FUNCTIONAL = 555
           func = unwind = rt_unwind = rt_derives_unwind = 0
           for p in sorted(glob.glob("driver/**/*.rs", recursive=True)):
               if "/target/" in p or "/build/" in p or "/vendor/" in p or "contract_mutations.rs" in p:
@@ -373,7 +379,7 @@ jobs:
               "$CLI" --container never --root /driver \
                 --output "$RAW" \
                 verify --manifest-path /driver/Cargo.toml \
-                --feature-plan --cargo-check --profile "$PROFILE" --shard "$SHARD" \
+                --feature-plan --cargo-check --check-error-sources --profile "$PROFILE" --shard "$SHARD" \
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
                 --budget-report "$BUDGET" \

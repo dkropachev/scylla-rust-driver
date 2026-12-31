@@ -23,6 +23,13 @@ jobs check the downloaded binaries against the build's SHA-256 manifest and
 mount them read-only. Each job extracts its own evidence from the pinned driver
 checkout. No proof reports or MIR caches travel with the tools.
 
+The inventory job compiles 24 derive probes and checks the generated methods
+against fresh MIR. Missing or duplicate probes, failed kernels, admitted
+axioms or holes, and unwind exemptions fail the job. Workspace and feature
+jobs check error sources and reject unwind exemptions in the source reports.
+Dependency checks allow upstream unwind boundaries. The separate source scan
+requires at least 555 functional contracts and zero unwind exemptions.
+
 The inventory job runs the boundary checks, both feature plans and both
 coverage profiles alongside the dev and release source jobs. It uses separate
 Cargo target directories and publishes its own reports for the combined summary.

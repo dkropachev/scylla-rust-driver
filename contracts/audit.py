@@ -44,11 +44,25 @@ def main():
         else:
             result.check_returncode()
 
+    def check_report(path, rules):
+        nonlocal failed
+        flags = "-se" if rules == "check-report.jq" else "-e"
+        result = subprocess.run(
+            ["jq", flags, "-f", ROOT / "contracts" / rules, path],
+            stdout=subprocess.DEVNULL,
+        )
+        if result.returncode in (1, 5):
+            print(f"Evidence check failed for {path.name}", file=sys.stderr)
+            failed = True
+        else:
+            result.check_returncode()
+
     macros = output / "macros.json"
     run(
         "verify-macros", "--target-dir", build / "probe-target",
         "--verify-expanded-mir", "--driver-bin", driver, "--out", macros,
     )
+    check_report(macros, "check-macros.jq")
     probes = json.loads(macros.read_text())
     if not probes["expanded_mir_requested"] or not probes["outcomes"]:
         raise ValueError("Missing expanded MIR audit")
@@ -71,6 +85,7 @@ def main():
             "--target-dir", build / "cargo-target", "--driver-bin", driver,
             "--check-error-sources", "--no-cache", "--json",
         )
+        check_report(path, "check-report.jq")
         report = json.loads(path.read_text())
         rows = report["verdicts"]
         if not rows or len(rows) != report["target_count"] or report["profile"].split(":")[0] != name:
