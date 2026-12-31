@@ -363,14 +363,10 @@ impl PartitionerHasher for CDCPartitionerHasher {
         match &mut self.state {
             CDCPartitionerHasherState::Feeding { len, buf } => {
                 // We feed the buffer until it's full.
-                let copied_len = Ord::min(pk_part.len(), Self::BUF_CAPACITY.saturating_sub(*len));
-                if let Some(end) = len.checked_add(copied_len)
-                    && let Some(dst) = buf.get_mut(*len..end)
-                    && let Some(src) = pk_part.get(..copied_len)
-                {
-                    dst.copy_from_slice(src);
+                for (slot, &byte) in buf.iter_mut().skip(*len).zip(pk_part) {
+                    *slot = byte;
+                    *len = len.saturating_add(1);
                 }
-                *len = len.saturating_add(copied_len);
 
                 // If the buffer is full, we can compute and fix the token.
                 if *len == Self::BUF_CAPACITY {

@@ -1839,9 +1839,12 @@ impl Connection {
     ) -> Result<(), UseKeyspaceError> {
         match query_response.response {
             Response::Result(result::Result::SetKeyspace(set_keyspace)) => {
+                let folded = |byte: u8| byte.to_ascii_lowercase();
                 if !set_keyspace
                     .keyspace_name
-                    .eq_ignore_ascii_case(keyspace_name.as_str())
+                    .bytes()
+                    .map(folded)
+                    .eq(keyspace_name.as_str().bytes().map(folded))
                 {
                     let expected_keyspace_name_lowercase = keyspace_name.as_str().to_lowercase();
                     let result_keyspace_name_lowercase = set_keyspace.keyspace_name.to_lowercase();

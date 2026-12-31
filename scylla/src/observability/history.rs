@@ -371,9 +371,9 @@ pub enum AttemptResult {
 impl From<&HistoryCollectorData> for StructuredHistory {
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn from(data: &HistoryCollectorData) -> StructuredHistory {
-        let mut attempts: BTreeMap<AttemptId, AttemptHistory> = BTreeMap::new();
+        let mut attempts: BTreeMap<AttemptId, Option<AttemptHistory>> = BTreeMap::new();
         let mut requests: BTreeMap<RequestId, RequestHistory> = BTreeMap::new();
-        let mut fibers: BTreeMap<SpeculativeId, FiberHistory> = BTreeMap::new();
+        let mut fibers: BTreeMap<SpeculativeId, Option<FiberHistory>> = BTreeMap::new();
 
         // Collect basic data about requests, attempts and speculative fibers
         for (event, event_time) in &data.events {
@@ -381,20 +381,20 @@ impl From<&HistoryCollectorData> for StructuredHistory {
                 HistoryEvent::NewAttempt(attempt_id, _, _, node_addr) => {
                     attempts.insert(
                         *attempt_id,
-                        AttemptHistory {
+                        Some(AttemptHistory {
                             send_time: *event_time,
                             node_addr: *node_addr,
                             result: None,
-                        },
+                        }),
                     );
                 }
                 HistoryEvent::AttemptSuccess(attempt_id) => {
-                    if let Some(attempt) = attempts.get_mut(attempt_id) {
+                    if let Some(attempt) = attempts.get_mut(attempt_id).and_then(Option::as_mut) {
                         attempt.result = Some(AttemptResult::Success(*event_time));
                     }
                 }
                 HistoryEvent::AttemptError(attempt_id, error, retry_decision) => {
-                    match attempts.get_mut(attempt_id) {
+                    match attempts.get_mut(attempt_id).and_then(Option::as_mut) {
                         Some(attempt) => {
                             if attempt.result.is_some() {
                                 warn!(
@@ -442,10 +442,10 @@ impl From<&HistoryCollectorData> for StructuredHistory {
                 HistoryEvent::NewSpeculativeFiber(speculative_id, _) => {
                     fibers.insert(
                         *speculative_id,
-                        FiberHistory {
+                        Some(FiberHistory {
                             start_time: *event_time,
                             attempts: Vec::new(),
-                        },
+                        }),
                     );
                 }
             }
@@ -454,11 +454,11 @@ impl From<&HistoryCollectorData> for StructuredHistory {
         // Move attempts to their speculative fibers
         for (event, _) in &data.events {
             if let HistoryEvent::NewAttempt(attempt_id, request_id, speculative_id, _) = event
-                && let Some(attempt) = attempts.remove(attempt_id)
+                && let Some(attempt) = attempts.get_mut(attempt_id).and_then(Option::take)
             {
                 match speculative_id {
                     Some(spec_id) => {
-                        if let Some(spec_fiber) = fibers.get_mut(spec_id) {
+                        if let Some(spec_fiber) = fibers.get_mut(spec_id).and_then(Option::as_mut) {
                             spec_fiber.attempts.push(attempt);
                         }
                     }
@@ -474,7 +474,7 @@ impl From<&HistoryCollectorData> for StructuredHistory {
         // Move speculative fibers to their requests
         for (event, _) in &data.events {
             if let HistoryEvent::NewSpeculativeFiber(speculative_id, request_id) = event
-                && let Some(fiber) = fibers.remove(speculative_id)
+                && let Some(fiber) = fibers.get_mut(speculative_id).and_then(Option::take)
                 && let Some(request) = requests.get_mut(request_id)
             {
                 request.speculative_fibers.push(fiber);
