@@ -15,9 +15,13 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -115,7 +119,10 @@ async fn main() -> Result<()> {
     // so the driver performs a few attempts with sleeps in between.
     let session: Session = SessionBuilder::new()
         .known_node(uri)
-        .tracing_info_fetch_attempts(NonZeroU32::new(8).unwrap())
+        .tracing_info_fetch_attempts(
+            NonZeroU32::new(8)
+                .ok_or_else(|| anyhow::anyhow!("Tracing attempts must be nonzero"))?,
+        )
         .tracing_info_fetch_interval(Duration::from_millis(100))
         .tracing_info_fetch_consistency(Consistency::One)
         .build()

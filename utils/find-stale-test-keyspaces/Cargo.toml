@@ -9,7 +9,6 @@ license = "MIT OR Apache-2.0"
 cpp-contracts-macros = { path = "../../contracts/vendor/cpp-contracts-macros" }
 scylla = { path = "../../scylla" }
 tokio = { version = "1.34", features = ["rt", "rt-multi-thread", "macros"] }
-futures = "0.3.6"
 
 [package.metadata.cargo-semver-checks.lints]
 workspace = true

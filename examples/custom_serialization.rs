@@ -10,14 +10,18 @@ use scylla::serialize::value::SerializeValue;
 use scylla::serialize::writers::{CellWriter, WrittenCellProof};
 use std::env;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
 
-    let session: Session = SessionBuilder::new().known_node(uri).build().await.unwrap();
+    let session: Session = SessionBuilder::new().known_node(uri).build().await?;
 
     session.query_unpaged("CREATE KEYSPACE IF NOT EXISTS examples_ks WITH REPLICATION = {'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}", &[]).await?;
 
@@ -44,7 +48,7 @@ async fn main() -> Result<()> {
     }
 
     // SerializeRow can be derived for a struct of statement values.
-    #[cpp_contracts_macros::contract_derives(exits(unwind))]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(scylla::SerializeRow)]
     struct MyRow<'a> {
         k: i32,
@@ -64,7 +68,7 @@ async fn main() -> Result<()> {
         .await?;
 
     // You can also use type generics:
-    #[cpp_contracts_macros::contract_derives(exits(unwind))]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(scylla::SerializeRow)]
     struct MyTypeWithGenerics<S: scylla::serialize::value::SerializeValue> {
         k: i32,

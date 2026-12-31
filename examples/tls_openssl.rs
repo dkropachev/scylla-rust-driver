@@ -14,9 +14,13 @@ use scylla::client::session::{OpenSsl010Config, Session};
 #[path = "ci/tls_cluster.rs"]
 mod ci_tls_cluster;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example
     // can run unattended in CI, against a cluster nobody had to configure by

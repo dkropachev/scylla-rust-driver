@@ -2,7 +2,6 @@
 
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
-use scylla::value::Row;
 use std::env;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,9 +31,13 @@ impl Service<scylla::statement::unprepared::Statement> for SessionService {
     }
 }
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> anyhow::Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -47,26 +50,10 @@ async fn main() -> anyhow::Result<()> {
         .await?
         .into_rows_result()?;
 
-    let print_text = |t: &Option<scylla::value::CqlValue>| {
-        t.as_ref()
-            .unwrap_or(&scylla::value::CqlValue::Text("<null>".to_string()))
-            .as_text()
-            .unwrap_or(&"<null>".to_string())
-            .clone()
-    };
-
-    println!(
-        "Tables:\n{}",
-        rows_result
-            .rows::<Row>()?
-            .map(|r| r.map(|r| format!(
-                "\t{}.{}",
-                print_text(&r.columns[0]),
-                print_text(&r.columns[1])
-            )))
-            .collect::<Result<Vec<String>, _>>()
-            .unwrap()
-            .join("\n")
-    );
+    println!("Tables:");
+    for row in rows_result.rows::<(String, String)>()? {
+        let (keyspace, table) = row?;
+        println!("\t{keyspace}.{table}");
+    }
     Ok(())
 }

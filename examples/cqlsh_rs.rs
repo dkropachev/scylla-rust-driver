@@ -147,16 +147,17 @@ const CQL_KEYWORDS: &[&str] = &[
 impl Completer for CqlHelper {
     type Candidate = Pair;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn complete(
         &self,
         line: &str,
         pos: usize,
         _ctx: &Context<'_>,
     ) -> Result<(usize, Vec<Pair>), ReadlineError> {
-        if !line.is_empty() {
-            let start: usize = line[..pos].rfind(' ').map_or(0, |p| p + 1);
-            let prefix = &line[start..pos].to_uppercase();
+        if let Some(before) = line.get(..pos) {
+            let word = before.rsplit_once(' ').map_or(before, |(_, word)| word);
+            let start = before.len().saturating_sub(word.len());
+            let prefix = &word.to_uppercase();
             // NOTICE: yes, linear, but still fast enough for a cli
             // TODO:
             //  * completion from schema information
@@ -181,13 +182,12 @@ impl Completer for CqlHelper {
     }
 }
 
-#[expect(clippy::result_large_err)]
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn print_result(result: QueryResult) -> Result<(), IntoRowsResultError> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn print_result(result: QueryResult) -> Result<()> {
     match result.into_rows_result() {
         Ok(rows_result) => {
-            for row in rows_result.rows::<Row>().unwrap() {
-                let row = row.unwrap();
+            for row in rows_result.rows::<Row>()? {
+                let row = row?;
                 for column in &row.columns {
                     print!("|");
                     print!(
@@ -206,13 +206,17 @@ fn print_result(result: QueryResult) -> Result<(), IntoRowsResultError> {
             println!("OK");
             Ok(())
         }
-        Err(e) => Err(e),
+        Err(e) => Err(e.into()),
     }
 }
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");

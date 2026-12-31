@@ -9,12 +9,16 @@ use tracing::info;
 // To run this example, and view logged messages, RUST_LOG env var needs to be set
 // This can be done using shell command presented below
 // RUST_LOG=info cargo run --example logging_via_tracing
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     // Install global collector configured based on RUST_LOG env var
     // This collector will receive logs from the driver
-    tracing_subscriber::fmt::init();
+    tracing_subscriber::fmt::try_init().map_err(anyhow::Error::from_boxed)?;
 
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
     info!("Connecting to {}", uri);

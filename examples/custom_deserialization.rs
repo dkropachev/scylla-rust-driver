@@ -9,9 +9,13 @@ use scylla::deserialize::value::DeserializeValue;
 use scylla::frame::response::result::ColumnType;
 use std::env;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -70,7 +74,7 @@ async fn main() -> Result<()> {
         .into_rows_result()?;
 
     // DeserializeRow can be derived for a struct representing a whole row.
-    #[cpp_contracts_macros::contract_derives(exits(unwind))]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, DeserializeRow)]
     struct MyRow<'a> {
         // Field name must correspond to the CQL column's name.
@@ -78,7 +82,7 @@ async fn main() -> Result<()> {
     }
 
     let row = rows_result.single_row::<MyRow>()?;
-    assert_eq!(row.v, MyType("asdf"));
+    anyhow::ensure!(row.v == MyType("asdf"), "Unexpected deserialized value");
 
     println!("Ok.");
 

@@ -10,9 +10,13 @@ use scylla::client::session_builder::SessionBuilder;
 use scylla::value::Row;
 use std::env;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -66,7 +70,7 @@ async fn main() -> Result<()> {
 
     // Or as custom structs that derive DeserializeRow
     #[expect(unused)]
-    #[cpp_contracts_macros::contract_derives(exits(unwind))]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, DeserializeRow)]
     struct RowData {
         a: i32,
@@ -88,9 +92,18 @@ async fn main() -> Result<()> {
         .await?
         .rows_stream::<Row>()?;
     while let Some(row) = iter.next().await.transpose()? {
-        let a = row.columns[0].as_ref().unwrap().as_int().unwrap();
-        let b = row.columns[1].as_ref().unwrap().as_int().unwrap();
-        let c = row.columns[2].as_ref().unwrap().as_text().unwrap();
+        let [Some(a), Some(b), Some(c)] = row.columns.as_slice() else {
+            anyhow::bail!("Expected three non-null columns");
+        };
+        let a = a
+            .as_int()
+            .ok_or_else(|| anyhow::anyhow!("Expected an integer in a"))?;
+        let b = b
+            .as_int()
+            .ok_or_else(|| anyhow::anyhow!("Expected an integer in b"))?;
+        let c = c
+            .as_text()
+            .ok_or_else(|| anyhow::anyhow!("Expected text in c"))?;
         println!("a, b, c: {a}, {b}, {c}");
     }
 

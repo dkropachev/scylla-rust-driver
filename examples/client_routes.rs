@@ -14,9 +14,13 @@ use scylla::client::client_routes::{ClientRoutesConfig, ClientRoutesProxy};
 use scylla::client::session_builder::ClientRoutesSessionBuilder;
 use uuid::Uuid;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     tracing_subscriber::fmt::init();
 
     // --- CI setup ---------------------------------------------------------

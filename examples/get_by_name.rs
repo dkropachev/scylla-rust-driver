@@ -6,9 +6,13 @@ use scylla::client::session_builder::SessionBuilder;
 use scylla::value::Row;
 use std::env;
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     tracing_subscriber::fmt::init();
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2".to_string());
 
@@ -51,14 +55,20 @@ async fn main() -> Result<()> {
         .get_by_name("value")
         .ok_or_else(|| anyhow!("No value column found"))?;
     let rows = rows_result
-        .rows::<Row>()
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+        .rows::<Row>()?
+        .collect::<Result<Vec<_>, _>>()?;
     println!("ck           |  value");
     println!("---------------------");
     for row in rows {
-        println!("{:?} | {:?}", row.columns[ck_idx], row.columns[value_idx]);
+        println!(
+            "{:?} | {:?}",
+            row.columns
+                .get(ck_idx)
+                .ok_or_else(|| anyhow!("Missing ck value"))?,
+            row.columns
+                .get(value_idx)
+                .ok_or_else(|| anyhow!("Missing value column"))?
+        );
     }
 
     Ok(())
