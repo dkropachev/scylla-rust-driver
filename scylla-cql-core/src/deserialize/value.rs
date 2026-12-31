@@ -593,6 +593,7 @@ fn decode_duration(
         };
     }
 
+    let input_len = val.len();
     let months_i64 = types::vint_decode(val).map_err(|err| {
         mk_err!(BuiltinDeserializationErrorKind::BadDate {
             date_field: "months",
@@ -617,6 +618,13 @@ fn decode_duration(
             err: err.into()
         })
     })?;
+
+    if !val.is_empty() {
+        return Err(mk_err!(BuiltinDeserializationErrorKind::ByteLengthMismatch {
+            expected: input_len - val.len(),
+            got: input_len,
+        }));
+    }
 
     Ok(CqlDuration {
         months,
@@ -2264,7 +2272,9 @@ impl<'frame> ExactSizeIterator for FixedLengthBytesSequenceIterator<'frame> {}
 
 /// Iterates over a sequence of `[bytes]` items from a frame subslice.
 ///
-/// The `[bytes]` items are parsed until the end of subslice is reached.
+/// The `[bytes]` items are parsed until the end of the subslice or the first
+/// malformed item. A malformed item yields one error and ends iteration because
+/// the next boundary is unknown.
 #[derive(Clone, Copy, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BytesSequenceIterator<'frame> {
@@ -2295,10 +2305,16 @@ impl<'frame> Iterator for BytesSequenceIterator<'frame> {
         if self.slice.as_slice().is_empty() {
             None
         } else {
-            Some(self.slice.read_cql_bytes())
+            let item = self.slice.read_cql_bytes();
+            if item.is_err() {
+                self.slice = FrameSlice::new_empty();
+            }
+            Some(item)
         }
     }
 }
+
+impl std::iter::FusedIterator for BytesSequenceIterator<'_> {}
 
 // Error facilities
 

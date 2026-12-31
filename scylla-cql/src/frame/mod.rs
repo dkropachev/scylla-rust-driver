@@ -353,6 +353,7 @@ pub fn parse_response_body_extensions(
 
 /// Compresses the request body using the specified compression algorithm,
 /// appending the compressed data to the provided output buffer.
+/// An error leaves the existing bytes and length unchanged.
 #[cpp_contracts_macros::contract(ensures(result.is_err() ==> out.len() == old(out.len())))]
 pub fn compress_append(
     uncomp_body: &[u8],
@@ -379,9 +380,13 @@ pub fn compress_append(
             };
             out.resize(new_len, 0);
             let dst = out.get_mut(old_size..).unwrap_or(&mut []);
-            let compressed_size = snap::raw::Encoder::new()
-                .compress(uncomp_body, dst)
-                .map_err(|err| CqlRequestSerializationError::SnapCompressError(Arc::new(err)))?;
+            let compressed_size = match snap::raw::Encoder::new().compress(uncomp_body, dst) {
+                Ok(size) => size,
+                Err(err) => {
+                    out.truncate(old_size);
+                    return Err(CqlRequestSerializationError::SnapCompressError(Arc::new(err)));
+                }
+            };
             if compressed_size > MAX_BODY_SIZE {
                 out.truncate(old_size);
                 return Err(CqlRequestSerializationError::BodyTooLarge(compressed_size));
@@ -439,6 +444,16 @@ pub fn decompress(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn snappy_append_keeps_existing_bytes() {
+        for payload in [&b""[..], b"compressed payload"] {
+            let mut out = b"header".to_vec();
+            compress_append(payload, Compression::Snappy, &mut out).unwrap();
+            assert_eq!(&out[..6], b"header");
+            assert_eq!(decompress(&out[6..], Compression::Snappy).unwrap(), payload);
+        }
+    }
 
     #[test]
     fn test_lz4_compress() {

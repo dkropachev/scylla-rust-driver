@@ -29,6 +29,32 @@ use super::{
 };
 
 #[test]
+fn malformed_bytes_end_iteration_after_one_error() {
+    for tail in [&[0, 0, 0][..], &[0, 0, 0, 2, 1], &[127, 255, 255, 255]] {
+        let mut frame = vec![0, 0, 0, 1, 42, 255, 255, 255, 255];
+        frame.extend_from_slice(tail);
+        let mut iter = super::BytesSequenceIterator::from(FrameSlice::new_borrowed(&frame));
+        assert_eq!(iter.next().unwrap().unwrap().unwrap().as_slice(), &[42]);
+        assert_matches!(iter.next(), Some(Ok(None)));
+        assert_matches!(iter.next(), Some(Err(_)));
+        assert_matches!(iter.next(), None);
+        assert_matches!(iter.next(), None);
+    }
+}
+
+#[test]
+fn duration_requires_exactly_three_vints() {
+    let typ = ColumnType::Native(Duration);
+    assert!(deserialize::<CqlDuration>(&typ, &make_bytes(&[0, 0, 0])).is_ok());
+    for cell in [&[0, 0][..], &[0, 0, 0, 99], &[0, 0, 0, 0, 0]] {
+        assert_matches!(
+            deserialize::<CqlDuration>(&typ, &make_bytes(cell)),
+            Err(TestDeserializeError::Deserialization(_))
+        );
+    }
+}
+
+#[test]
 fn test_deserialize_bytes() {
     const ORIGINAL_BYTES: &[u8] = &[1, 5, 2, 4, 3];
 
