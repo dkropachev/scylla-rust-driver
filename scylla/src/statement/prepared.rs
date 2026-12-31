@@ -1112,6 +1112,98 @@ mod tests {
     }
 
     #[test]
+    fn partition_key_sequence_controls_bytes_and_token() {
+        use crate::routing::partitioner::PartitionerName;
+
+        setup_tracing();
+        let meta = make_meta(
+            [NativeType::Blob, NativeType::Int, NativeType::Int].map(ColumnType::Native),
+            [2, 0],
+        );
+        let mut values = SerializedValues::new();
+        values
+            .add_value(&vec![0x81_u8; 8], &ColumnType::Native(NativeType::Blob))
+            .unwrap();
+        for n in [23_i32, -17] {
+            values
+                .add_value(&n, &ColumnType::Native(NativeType::Int))
+                .unwrap();
+        }
+        let key = PartitionKey::new(&meta, &values).unwrap();
+        let mut encoded = Vec::new();
+        key.write_encoded_partition_key(&mut |chunk| encoded.extend_from_slice(chunk))
+            .unwrap();
+        assert_eq!(
+            encoded,
+            [
+                0, 4, 255, 255, 255, 239, 0, 0, 8, 129, 129, 129, 129, 129, 129, 129, 129, 0
+            ]
+        );
+        assert_eq!(
+            key.calculate_token(&PartitionerName::Murmur3)
+                .unwrap()
+                .value(),
+            -4_364_077_770_776_998_647
+        );
+    }
+
+    #[test]
+    fn nine_reversed_components_cover_every_murmur_tail_length() {
+        use crate::routing::partitioner::{Murmur3Partitioner, Partitioner, PartitionerName};
+
+        setup_tracing();
+        // Nine values exceed the inline key capacity. Eight seven-byte
+        // components and a variable final component yield 83..98 bytes.
+        // The two kernels check these signed words in Placement.antt.
+        let expected = [
+            7_438_905_943_360_442_260,
+            4_903_198_475_122_233_452,
+            8_028_394_456_563_405_395,
+            -7_806_323_199_459_600_809,
+            -7_640_995_959_455_387_324,
+            6_628_341_282_427_342_228,
+            -4_542_532_956_847_206_899,
+            -7_944_278_328_838_700_844,
+            5_084_492_642_017_301_471,
+            -7_500_454_262_112_074_511,
+            3_736_182_863_481_945_650,
+            -2_100_693_539_818_136_686,
+            7_093_427_073_806_801_190,
+            -3_709_199_946_266_657_759,
+            -348_797_011_160_973_884,
+            -3_333_790_654_986_207_152,
+        ];
+        let blob = ColumnType::Native(NativeType::Blob);
+        let meta = make_meta(vec![blob.clone(); 9], (0..9).rev());
+        for (n, word) in expected.into_iter().enumerate() {
+            let mut values = SerializedValues::new();
+            let mut encoded = Vec::new();
+            for i in (0..9).rev() {
+                let len = if i == 8 { n } else { 7 };
+                values.add_value(&vec![128_u8 + i; len], &blob).unwrap();
+            }
+            for i in 0..9 {
+                let len = if i == 8 { n } else { 7 };
+                encoded.extend(u16::try_from(len).unwrap().to_be_bytes());
+                encoded.extend(std::iter::repeat_n(128_u8 + i, len));
+                encoded.push(0);
+            }
+            let key = PartitionKey::new(&meta, &values).unwrap();
+            let mut actual = Vec::new();
+            key.write_encoded_partition_key(&mut |chunk| actual.extend_from_slice(chunk))
+                .unwrap();
+            assert_eq!(actual, encoded);
+            assert_eq!(Murmur3Partitioner.hash_one(&encoded).value(), word);
+            assert_eq!(
+                key.calculate_token(&PartitionerName::Murmur3)
+                    .unwrap()
+                    .value(),
+                word
+            );
+        }
+    }
+
+    #[test]
     fn test_column_specs_guard_debug() {
         use crate::frame::response::result::ResultMetadata;
         use crate::statement::prepared::PreparedStatement;

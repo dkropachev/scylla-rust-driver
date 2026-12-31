@@ -554,3 +554,52 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod routing_boundaries {
+    use super::*;
+    use crate::test_utils::setup_tracing;
+
+    #[test]
+    fn cdc_consumes_only_the_first_word_and_normalizes_its_minimum() {
+        setup_tracing();
+        for input in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX] {
+            let word = input.to_be_bytes();
+            let expected = if input == i64::MIN { i64::MAX } else { input };
+            for split in 0..8 {
+                let mut stream = CDCPartitioner.build_hasher();
+                stream.write(&word[..split]);
+                assert_eq!(stream.finish().value(), i64::MIN);
+                stream.write(&word[split..]);
+                stream.write(&[0xff; 9]);
+                assert_eq!(stream.finish().value(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn composite_length_prefixes_are_unsigned_and_checked() {
+        use crate::frame::response::result::{ColumnType, NativeType};
+        setup_tracing();
+        for n in [255usize, 256, 65535, 65536] {
+            let mut values = SerializedValues::new();
+            let bytes = vec![0x81_u8; n];
+            values
+                .add_value(&bytes, &ColumnType::Native(NativeType::Blob))
+                .unwrap();
+            values
+                .add_value(&-17_i32, &ColumnType::Native(NativeType::Int))
+                .unwrap();
+            let token = calculate_token_for_partition_key(&values, &PartitionerName::Murmur3);
+            match u16::try_from(n) {
+                Ok(len) => {
+                    let mut expected = len.to_be_bytes().to_vec();
+                    expected.extend(bytes);
+                    expected.extend([0, 0, 4, 255, 255, 255, 239, 0]);
+                    assert_eq!(token.unwrap(), Murmur3Partitioner.hash_one(&expected));
+                }
+                Err(_) => assert_eq!(token, Err(TokenCalculationError::ValueTooLong(n))),
+            }
+        }
+    }
+}

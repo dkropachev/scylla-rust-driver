@@ -8,10 +8,10 @@ use crate::routing::Shard;
 enum PlanState<'a> {
     Created,
     PickedNone, // This always means an abnormal situation: it means that no nodes satisfied locality/node filter requirements.
-    Picked((NodeRef<'a>, Option<Shard>)),
+    Picked((NodeRef<'a>, Shard)),
     Fallback {
         iter: FallbackPlan<'a>,
-        target_to_filter_out: (NodeRef<'a>, Option<Shard>),
+        target_to_filter_out: (NodeRef<'a>, Shard),
     },
 }
 
@@ -121,8 +121,9 @@ impl<'a> Iterator for Plan<'a> {
             PlanState::Created => {
                 let picked = self.policy.pick(self.routing_info, self.cluster);
                 if let Some(picked) = picked {
-                    self.state = PlanState::Picked(picked);
-                    Some(Self::with_random_shard_if_unknown(picked))
+                    let target = Self::with_random_shard_if_unknown(picked);
+                    self.state = PlanState::Picked(target);
+                    Some(target)
                 } else {
                     // `pick()` returned None, which semantically means that a first node cannot be computed _cheaply_.
                     // This, however, does not imply that fallback would return an empty plan, too.
@@ -132,11 +133,12 @@ impl<'a> Iterator for Plan<'a> {
                     let mut iter = self.policy.fallback(self.routing_info, self.cluster);
                     let first_fallback_node = iter.next();
                     if let Some(node) = first_fallback_node {
+                        let target = Self::with_random_shard_if_unknown(node);
                         self.state = PlanState::Fallback {
                             iter,
-                            target_to_filter_out: node,
+                            target_to_filter_out: target,
                         };
-                        Some(Self::with_random_shard_if_unknown(node))
+                        Some(target)
                     } else {
                         error!(
                             "Load balancing policy returned an empty plan! The query cannot be executed. Routing info: {:?}",
@@ -159,12 +161,15 @@ impl<'a> Iterator for Plan<'a> {
                 iter,
                 target_to_filter_out: node_to_filter_out,
             } => {
-                for node in iter {
-                    if node == *node_to_filter_out {
+                for (node, shard) in iter {
+                    // A random shard can coincide with a specific replica.
+                    // Preserve other explicit shards on the same host.
+                    if node == node_to_filter_out.0
+                        && shard.is_none_or(|s| s == node_to_filter_out.1)
+                    {
                         continue;
-                    } else {
-                        return Some(Self::with_random_shard_if_unknown(node));
                     }
+                    return Some(Self::with_random_shard_if_unknown((node, shard)));
                 }
 
                 None
@@ -249,5 +254,59 @@ mod tests {
             Vec::from_iter(plan.map(|(node, shard)| (node.clone(), shard))),
             policy.expected_nodes
         );
+    }
+}
+
+#[cfg(test)]
+mod mixed_shards {
+    use super::*;
+    use crate::cluster::{Node, Topology};
+    use crate::routing::locator::test::{create_locator, mock_metadata_for_token_aware_tests};
+    use crate::test_utils::setup_tracing;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct Mixed(Arc<Node>, Option<Shard>);
+
+    impl LoadBalancingPolicy for Mixed {
+        fn name(&self) -> String {
+            "Mixed".into()
+        }
+
+        fn pick<'a>(
+            &'a self,
+            _: &'a RoutingInfo,
+            _: &'a ClusterState,
+        ) -> Option<(NodeRef<'a>, Option<Shard>)> {
+            Some((&self.0, self.1))
+        }
+
+        fn fallback<'a>(&'a self, _: &'a RoutingInfo, _: &'a ClusterState) -> FallbackPlan<'a> {
+            Box::new(
+                [None, Some(0), Some(1)]
+                    .into_iter()
+                    .map(|shard| (&self.0, shard)),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn random_shard_collision_keeps_other_explicit_shards() {
+        setup_tracing();
+        let locator = create_locator(&mock_metadata_for_token_aware_tests());
+        let host = locator.unique_nodes_in_global_ring()[0].clone();
+        let state = ClusterState {
+            topology: Arc::new(Topology::new(Default::default())),
+            keyspaces: Default::default(),
+            locator,
+            cluster_name: None,
+        };
+        for first in [None, Some(0)] {
+            let policy = Mixed(host.clone(), first);
+            let shards = Plan::new(&policy, &RoutingInfo::default(), &state)
+                .map(|(_, shard)| shard)
+                .collect::<Vec<_>>();
+            assert_eq!(shards, [0, 1]);
+        }
     }
 }

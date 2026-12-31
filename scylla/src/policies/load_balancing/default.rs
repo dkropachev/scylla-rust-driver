@@ -14,13 +14,12 @@ use crate::{
     routing::locator::ReplicaSet,
     routing::{Shard, Token},
 };
-use itertools::{Either, Itertools};
+use itertools::Either;
 use rand::{Rng, prelude::SliceRandom, rng};
 use rand_pcg::Pcg32;
-use std::hash::{Hash, Hasher};
+use std::collections::HashSet;
 use std::{fmt, sync::Arc, time::Duration};
 use tracing::debug;
-use uuid::Uuid;
 
 const WARNING_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -527,52 +526,10 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
             Either::Right(std::iter::empty())
         };
 
-        /// *Plan* should return unique elements. It is not however obvious what it means,
-        /// because some nodes in the plan may have shards and some may not.
-        ///
-        /// This helper structure defines equality of plan elements.
-        /// How the comparison works:
-        /// - If at least one of elements is shard-less, then compare just nodes.
-        /// - If both elements have shards, then compare both nodes and shards.
-        ///
-        /// Why is it implemented this way?
-        /// Driver should not attempt to send a request to the same destination twice.
-        /// If a plan element doesn't have shard specified, then a random shard will be
-        /// chosen by the driver. If the plan also contains the same node but with
-        /// a shard present, and we randomly choose the same shard for the shard-less element,
-        /// then we have duplication.
-        ///
-        /// Example: plan is `[(Node1, Some(1)), (Node1, None)]` - if the driver uses
-        /// the second element and randomly chooses shard 1, then we have duplication.
-        ///
-        /// On the other hand, if a plan has a duplicate node, but with different shards,
-        /// then we want to use both elements - so we can't just make the list unique by node,
-        /// and so this struct was created.
-        struct DefaultPolicyTargetComparator {
-            host_id: Uuid,
-            shard: Option<Shard>,
-        }
-
-        impl PartialEq for DefaultPolicyTargetComparator {
-            #[cpp_contracts_macros::contract(ensures(true))]
-            fn eq(&self, other: &Self) -> bool {
-                match (self.shard, other.shard) {
-                    (_, None) | (None, _) => self.host_id.eq(&other.host_id),
-                    (Some(shard_left), Some(shard_right)) => {
-                        self.host_id.eq(&other.host_id) && shard_left.eq(&shard_right)
-                    }
-                }
-            }
-        }
-
-        impl Eq for DefaultPolicyTargetComparator {}
-
-        impl Hash for DefaultPolicyTargetComparator {
-            #[cpp_contracts_macros::contract(ensures(true))]
-            fn hash<H: Hasher>(&self, state: &mut H) {
-                self.host_id.hash(state);
-            }
-        }
+        // Only the first group contains explicit shards. Keep each
+        // distinct replica and reserve its host against a later random
+        // shard. Treating None as a wildcard in Eq is not transitive.
+        let mut seen = HashSet::new();
 
         // Construct a fallback plan as a composition of:
         // - local rack alive replicas,
@@ -589,9 +546,11 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
             .chain(maybe_remote_nodes)
             .chain(maybe_down_local_nodes)
             .chain(maybe_down_nodes)
-            .unique_by(|(node, shard)| DefaultPolicyTargetComparator {
-                host_id: node.host_id,
-                shard: *shard,
+            .filter(move |(node, shard)| {
+                if shard.is_some() {
+                    seen.insert((node.host_id, None));
+                }
+                seen.insert((node.host_id, *shard))
             });
 
         // If latency awareness is enabled, wrap the plan by applying latency penalisation:
