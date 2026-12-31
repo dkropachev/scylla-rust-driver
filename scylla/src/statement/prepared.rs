@@ -73,6 +73,20 @@ impl<'statement> RawPreparedStatement<'statement> {
         &self.prepared_response.id
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn matches_bindings(&self, previous: &PreparedStatement) -> bool {
+        let new = &self.prepared_response.prepared_metadata;
+        let old = previous.get_prepared_metadata();
+        new.col_count == old.col_count
+            && new.col_specs == old.col_specs
+            && new.pk_indexes.len() == old.pk_indexes.len()
+            && new
+                .pk_indexes
+                .iter()
+                .zip(&old.pk_indexes)
+                .all(|(a, b)| a.index == b.index && a.sequence == b.sequence)
+    }
+
     #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub(crate) fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
@@ -164,8 +178,10 @@ impl RawPreparedStatement<'_> {
 /// in CQL protocol (v4 or v5) to update it. The most typical reason for it to become stale
 /// is when one of bind markers is UDT, and you add a field to this UDT. If you then try
 /// to insert a value containing this new field, driver will return an error. You will need to drop
-/// the statement and prepare it again. Note that inserting UDT values not containing the new field
-/// will continue to work.
+/// the statement and prepare it again. If repreparation detects a different bind layout, it
+/// returns [RepreparedMetadataChanged](crate::errors::RequestAttemptError::RepreparedMetadataChanged)
+/// without resending the old values. Another client can reprepare first without notifying this
+/// driver, so discard old handles and caches when changing bind types.
 /// More obscure way to make prepared metadata stale is to drop a column (that is one of bind markers)
 /// and re-add it with a different type.
 /// This is not allowed by Cassandra, but is by Scylla.

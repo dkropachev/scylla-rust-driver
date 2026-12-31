@@ -132,6 +132,10 @@ pub enum PrepareError {
     )]
     PreparedStatementIdsMismatch,
 
+    /// Successful preparations disagree about bind variables or partition key positions.
+    #[error("Incompatible bind metadata between successful preparations")]
+    PreparedMetadataMismatch,
+
     /// The session is shut down. It does not accept new requests.
     #[error(transparent)]
     SessionShutDown(#[from] SessionShutDownError),
@@ -1103,6 +1107,10 @@ pub enum RequestAttemptError {
         /// when the statement was reprepared.
         reprepared_id: Vec<u8>,
     },
+
+    /// The bind variables or partition key positions changed. Prepare and bind again.
+    #[error("Prepared bind metadata changed. Prepare the statement and bind the values again")]
+    RepreparedMetadataChanged,
 
     /// Driver tried to reprepare a statement in the batch, but the reprepared
     /// statement's id is not included in the batch.
