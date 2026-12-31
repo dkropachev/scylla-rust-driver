@@ -23,13 +23,20 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, error, info, trace, warn};
 
-// Used to notify the user that the proxy finished - this happens when all Senders are dropped.
-type FinishWaiter = mpsc::Receiver<()>;
-type FinishGuard = mpsc::Sender<()>;
+// The running handle owns the only sender. Dropping it also cancels
+// doorkeepers still discovering shards and workers created during shutdown.
+type TerminateNotifier = tokio::sync::watch::Receiver<()>;
+type TerminateSignaler = tokio::sync::watch::Sender<()>;
 
-// Used to tell all the proxy workers to stop when the user requests that with [RunningProxy::finish()].
-type TerminateNotifier = tokio::sync::broadcast::Receiver<()>;
-type TerminateSignaler = tokio::sync::broadcast::Sender<()>;
+/// Poll the stop condition first, including when both futures are ready.
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn until_stopped<T>(stop: impl Future, work: impl Future<Output = T>) -> Option<T> {
+    use futures::future::{Either, select};
+    match select(std::pin::pin!(stop), std::pin::pin!(work)).await {
+        Either::Left(_) => None,
+        Either::Right((value, _)) => Some(value),
+    }
+}
 
 // Used to tell all proxy workers working on same connection to stop when
 // a rule being applied has connection drop set, or when the driver or the node
@@ -395,8 +402,7 @@ impl Proxy {
     /// Returns a [RunningProxy] handle that can be used to stop the proxy or change the rules.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn run(self) -> Result<RunningProxy, DoorkeeperError> {
-        let (terminate_signaler, _t) = tokio::sync::broadcast::channel(1);
-        let (finish_guard, finish_waiter) = mpsc::channel(1);
+        let (terminate_signaler, terminate_notifier) = tokio::sync::watch::channel(());
 
         let (error_propagator, error_sink) = mpsc::unbounded_channel();
         let prepared_statements = PreparedStatements::default();
@@ -426,8 +432,7 @@ impl Proxy {
                 let doorkeeper = {
                     Doorkeeper::spawn(
                         node,
-                        terminate_signaler.clone(),
-                        finish_guard.clone(),
+                        terminate_notifier.clone(),
                         error_propagator.clone(),
                         cc_event_sender,
                         prepared_statements.clone(),
@@ -450,7 +455,6 @@ impl Proxy {
 
         Ok(RunningProxy {
             terminate_signaler,
-            finish_waiter,
             running_nodes,
             error_sink,
             transport_factory,
@@ -640,7 +644,6 @@ impl RunningNode {
 /// A handle that can be used to stop the proxy or change the rules.
 pub struct RunningProxy {
     terminate_signaler: TerminateSignaler,
-    finish_waiter: FinishWaiter,
     pub running_nodes: Vec<RunningNode>,
     error_sink: ErrorSink,
     transport_factory: Arc<TransportFactory>,
@@ -692,33 +695,15 @@ impl RunningProxy {
     /// Returns the first error that occurred in proxy.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn finish(mut self) -> Result<(), ProxyError> {
-        self.terminate_signaler.send(()).map_err(|err| {
-            ProxyError::AwaitFinishFailure(format!(
-                "Send error in terminate_signaler: {err} (bug!)"
-            ))
-        })?;
-        info!("Sent finish signal to proxy workers.");
-
-        // This to make sure that also workers not-yet-spawned when terminate signal was sent will terminate.
-        std::mem::drop(self.terminate_signaler);
-
-        if self.finish_waiter.recv().await.is_some() {
-            return Err(ProxyError::AwaitFinishFailure(
-                "unexpected worker completion message".into(),
-            ));
+        drop(self.terminate_signaler);
+        // Each worker, including delayed rule actions, owns a sender until
+        // its work is complete. Drain all failures before returning the first.
+        let mut first = None;
+        while let Some(error) = self.error_sink.recv().await {
+            first.get_or_insert(error);
         }
         info!("All workers have finished.");
-
-        match self.error_sink.try_recv() {
-            Ok(err) => Err(err),
-            Err(TryRecvError::Disconnected) => Ok(()),
-            Err(TryRecvError::Empty) => {
-                // As we have already awaited finish of all workers, there must be a logic bug.
-                Err(ProxyError::AwaitFinishFailure(
-                    "worker error channel still open after shutdown".into(),
-                ))
-            }
-        }
+        first.map_or(Ok(()), Err)
     }
 }
 
@@ -750,8 +735,7 @@ pub(crate) fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
 struct Doorkeeper {
     node: InternalNode,
     listener: TcpListener,
-    terminate_signaler: TerminateSignaler,
-    finish_guard: FinishGuard,
+    terminate_notifier: TerminateNotifier,
     shards_count: Option<u16>,
     error_propagator: ErrorPropagator,
     cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
@@ -767,8 +751,7 @@ impl Doorkeeper {
     #[cpp_contracts_macros::contract(ensures(true))]
     async fn spawn(
         node: InternalNode,
-        terminate_signaler: TerminateSignaler,
-        finish_guard: FinishGuard,
+        terminate_notifier: TerminateNotifier,
         error_propagator: ErrorPropagator,
         cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
         prepared_statements: PreparedStatements,
@@ -804,8 +787,7 @@ impl Doorkeeper {
             shards_count: None, // temporarily, until Doorkeeper examines its ShardAwareness
             node,
             listener,
-            terminate_signaler,
-            finish_guard,
+            terminate_notifier,
             error_propagator,
             cc_event_sender,
             prepared_statements,
@@ -818,28 +800,34 @@ impl Doorkeeper {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     async fn run(mut self) {
-        self.update_shards_count().await;
-        let mut own_terminate_notifier = self.terminate_signaler.subscribe();
+        let mut stop = self.terminate_notifier.clone();
+        if until_stopped(stop.changed(), self.update_shards_count())
+            .await
+            .is_none()
+        {
+            return;
+        }
         let mut connection_no: usize = 0;
-        loop {
-            tokio::select! {
-                res = self.accept_connection(connection_no) => {
-                    match res {
-                        Ok(()) => connection_no += 1,
-                        Err(err) => {
-                            error!(
-                                "Error in doorkeeper with addr {} for node {}: {}",
-                                self.node.proxy_addr(),
-                                DisplayableRealAddrOption(self.node.real_addr()),
-                                err
-                            );
-                            let _ = self.error_propagator.send(err.into());
-                            break;
-                        },
-                    }
-                },
-                _terminate = own_terminate_notifier.recv() => break
+        while let Some(result) =
+            until_stopped(stop.changed(), self.accept_connection(connection_no)).await
+        {
+            if let Err(err) = result {
+                error!(
+                    "Error in doorkeeper with addr {} for node {}: {}",
+                    self.node.proxy_addr(),
+                    DisplayableRealAddrOption(self.node.real_addr()),
+                    err
+                );
+                let _ = self.error_propagator.send(err.into());
+                break;
             }
+            let Some(next) = connection_no.checked_add(1) else {
+                let _ = self
+                    .error_propagator
+                    .send(DoorkeeperError::ConnectionLimit.into());
+                break;
+            };
+            connection_no = next;
         }
         debug!(
             "Doorkeeper exits: proxy {}, node {}.",
@@ -899,8 +887,7 @@ impl Doorkeeper {
         // or from the frames they pass on), and a later subscriber would miss it.
         let (connection_close_tx, _) = broadcast::channel::<()>(2);
         let new_worker = || ProxyWorker {
-            terminate_notifier: self.terminate_signaler.subscribe(),
-            finish_guard: self.finish_guard.clone(),
+            terminate_notifier: self.terminate_notifier.clone(),
             connection_close_notifier: connection_close_tx.subscribe(),
             error_propagator: self.error_propagator.clone(),
             driver_addr,
@@ -927,7 +914,7 @@ impl Doorkeeper {
         {
             let worker = new_worker();
             let conn_close_sub = connection_close_tx.subscribe();
-            let term_sub = self.terminate_signaler.subscribe();
+            let term_sub = self.terminate_notifier.clone();
             crate::spawn(async move {
                 worker
                     .sender_to_driver(
@@ -974,7 +961,7 @@ impl Doorkeeper {
             {
                 let worker = new_worker();
                 let conn_close_sub = connection_close_tx.subscribe();
-                let term_sub = self.terminate_signaler.subscribe();
+                let term_sub = self.terminate_notifier.clone();
                 crate::spawn(async move {
                     worker
                         .sender_to_cluster(
@@ -1395,7 +1382,6 @@ pub(crate) use compression::{CompressionReader, CompressionWriter};
 
 struct ProxyWorker {
     terminate_notifier: TerminateNotifier,
-    finish_guard: FinishGuard,
     connection_close_notifier: ConnectionCloseNotifier,
     error_propagator: ErrorPropagator,
     driver_addr: SocketAddr,
@@ -1415,7 +1401,6 @@ impl ProxyWorker {
             DisplayableShard(self.shard),
             duty
         );
-        std::mem::drop(self.finish_guard);
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -1426,24 +1411,14 @@ impl ProxyWorker {
     ) {
         let fut = f(self.driver_addr, self.proxy_addr, self.real_addr);
 
-        // Biased is necessary here. We have many workers. It is possible
-        // for one worker to stop, drop sender half of the connection, Scylla
-        // then send a possible remaining response to the reader half, and closes
-        // the reader half. Reader worker then notices that the server disconnected.
-        // If before each poll of the worker future we check the notifiers, this should
-        // not be possible at all - at least with the current thread runtime that the tests
-        // use. With the multi-threaded runtime it is possible in theory, but so improbable
-        // that I don't think we need to worry about that.
-        tokio::select! {
-            biased;
-            _ = self.terminate_notifier.recv() => (),
-            _ = self.connection_close_notifier.recv() => (),
-            result = fut => {
-                if let Err(err) = result {
-                    // error_propagator could be a field
-                    let _ = self.error_propagator.send(err);
-                }
-            }
+        // Shutdown and connection closure take priority over late socket errors.
+        if let Some(Some(Err(err))) = until_stopped(
+            self.terminate_notifier.changed(),
+            until_stopped(self.connection_close_notifier.recv(), fut),
+        )
+        .await
+        {
+            let _ = self.error_propagator.send(err);
         }
         self.exit(worker_name);
     }
@@ -1499,7 +1474,7 @@ impl ProxyWorker {
         self.run_until_interrupted(
             "receiver_from_cluster",
             async move |driver_addr, _proxy_addr, real_addr| {
-                let real_addr = real_addr.expect("BUG: no real_addr in cluster worker");
+                let real_addr = real_addr.ok_or(ProxyError::SimulatedNode)?;
                 loop {
                     let frame = frame::read_response_frame(&mut read_half, &compression)
                         .await
@@ -1534,7 +1509,7 @@ impl ProxyWorker {
         mut write_half: impl AsyncWrite + Unpin,
         mut responses_rx: mpsc::UnboundedReceiver<ResponseFrame>,
         mut connection_close_notifier: ConnectionCloseNotifier,
-        mut terminate_notifier: TerminateNotifier,
+        terminate_notifier: TerminateNotifier,
         compression: CompressionReader,
     ) {
         let shard = self.shard;
@@ -1543,7 +1518,7 @@ impl ProxyWorker {
             async move |driver_addr, proxy_addr, _real_addr| {
                 loop {
                     let Some(response) = responses_rx.recv().await else {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Response processor had exited");
@@ -1559,7 +1534,7 @@ impl ProxyWorker {
                         &response.opcode
                     );
                     if response.write(&mut write_half, &compression).await.is_err() {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Driver dropped connection");
@@ -1579,17 +1554,17 @@ impl ProxyWorker {
         mut write_half: impl AsyncWrite + Unpin,
         mut requests_rx: mpsc::UnboundedReceiver<RequestFrame>,
         mut connection_close_notifier: ConnectionCloseNotifier,
-        mut terminate_notifier: TerminateNotifier,
+        terminate_notifier: TerminateNotifier,
         compression: CompressionReader,
     ) {
         let shard = self.shard;
         self.run_until_interrupted(
             "sender_to_cluster",
             async move |_driver_addr, proxy_addr, real_addr| {
-                let real_addr = real_addr.expect("BUG: no real_addr in cluster worker");
+                let real_addr = real_addr.ok_or(ProxyError::SimulatedNode)?;
                 loop {
                     let Some(request) = requests_rx.recv().await else {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Request processor had exited");
@@ -1606,7 +1581,7 @@ impl ProxyWorker {
                     );
 
                     if request.write(&mut write_half, &compression).await.is_err() {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Node {} dropped connection", real_addr);
@@ -1639,7 +1614,9 @@ impl ProxyWorker {
         let (driver_addr, real_addr) = (self.driver_addr, self.real_addr);
         let registered = Arc::clone(&event_registered_flag);
         let cc_senders = Arc::clone(&cc_event_sender);
+        let _completion = self.error_propagator.clone();
         let errors = self.error_propagator.clone();
+        let stop = self.terminate_notifier.clone();
         self.run_until_interrupted("request_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match requests_rx.recv().await {
@@ -1763,8 +1740,12 @@ impl ProxyWorker {
                                     }
                                 };
 
-                                crate::spawn(async {
-                                    futures::join!(pass_action, forge_action, drop_action);
+                                let mut stop = stop.clone();
+                                let completion = errors.clone();
+                                crate::spawn(async move {
+                                    let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                    let _ = until_stopped(stop.changed(), work).await;
+                                    drop(completion);
                                 });
 
                                 continue 'mainloop; // only one rule can be applied to one frame
@@ -1809,6 +1790,7 @@ impl ProxyWorker {
     ) {
         let shard = self.shard;
         let errors = self.error_propagator.clone();
+        let stop = self.terminate_notifier.clone();
         self.run_until_interrupted("response_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match responses_rx.recv().await {
@@ -1893,15 +1875,19 @@ impl ProxyWorker {
                                         info!(
                                             "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
                                             driver_addr,
-                                            real_addr.expect("BUG: response rules are unavailable for dry-mode proxy!"),
+                                            DisplayableRealAddrOption(real_addr),
                                             DisplayableShard(shard)
                                         );
                                         let _ = connection_close_signaler_clone.send(());
                                     }
                                 };
 
-                                crate::spawn(async {
-                                    futures::join!(pass_action, forge_action, drop_action);
+                                let mut stop = stop.clone();
+                                let completion = errors.clone();
+                                crate::spawn(async move {
+                                    let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                    let _ = until_stopped(stop.changed(), work).await;
+                                    drop(completion);
                                 });
 
                                 continue 'mainloop;
@@ -2049,6 +2035,35 @@ mod tests {
             assert_eq!(socket.local_addr().unwrap(), bind_addr);
             assert_eq!(socket.local_addr().unwrap().is_ipv4(), real_addr.is_ipv4());
         }
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_stalled_shard_discovery() {
+        let localhost = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = TcpListener::bind(localhost).await.unwrap();
+        let node = Node::new(
+            listener.local_addr().unwrap(),
+            localhost,
+            ShardAwareness::QueryNode,
+            None,
+            None,
+        );
+        let proxy = Proxy::new([node]).run().await.unwrap();
+        let (_stalled, _) = listener.accept().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), proxy.finish())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_before_first_worker_poll() {
+        let node = Node::new_dry_mode(SocketAddr::from(([127, 0, 0, 1], 0)), None);
+        let proxy = Proxy::new([node]).run().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), proxy.finish())
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[test]

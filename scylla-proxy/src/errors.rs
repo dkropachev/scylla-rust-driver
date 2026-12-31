@@ -42,6 +42,8 @@ pub enum ReadFrameError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum DoorkeeperError {
+    #[error("Proxy connection identifier space exhausted")]
+    ConnectionLimit,
     #[error("Listen on {0} failed with {1}")]
     Listen(SocketAddr, #[source] std::io::Error),
     #[error("Connection attempt from driver to proxy {0} failed with {1}")]
@@ -90,8 +92,6 @@ pub enum ProxyError {
     Doorkeeper(#[source] DoorkeeperError),
     #[error("Worker failed: {0}")]
     Worker(#[source] WorkerError),
-    #[error("Could not await proxy finish: {0}")]
-    AwaitFinishFailure(String),
     #[error("All error reporting channels have already been closed")]
     SanityCheckFailure,
 }
