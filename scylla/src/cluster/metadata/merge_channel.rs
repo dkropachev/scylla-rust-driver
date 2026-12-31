@@ -18,15 +18,10 @@
 //!
 //! # Implementation notes
 //!
-//! - The slot is guarded by a [`std::sync::Mutex`], not a `tokio` one: the
-//!   critical section is purely synchronous (it never awaits). Lock poisoning
-//!   is handled the same way as elsewhere in this crate - with `unwrap()`. The
-//!   only code inside the critical section that can panic is the
-//!   caller-provided merge closure; the producer of this channel is a driver
-//!   worker task, so a panicking closure means the worker is already dead and
-//!   the session is unusable. Propagating the poison as a panic to the consumer
-//!   is then strictly better than silently continuing with a possibly
-//!   half-merged update.
+//! - The slot is guarded by a [`std::sync::Mutex`]. The critical section
+//!   never awaits. If a merge unwinds, the sender wakes the consumer and
+//!   both endpoints treat the poisoned slot as closed. This prevents a
+//!   partially merged update from reaching the cluster worker.
 //! - Wakeups go through [`tokio::sync::Notify`].
 //! - Endpoint liveness is tracked with explicit `AtomicBool` flags rather than
 //!   `Arc::strong_count`. `Arc`'s refcount is only decremented *after* our
@@ -63,10 +58,9 @@ pub(crate) struct Receiver<T> {
     shared: Arc<Shared<T>>,
 }
 
-/// Returned by [`Sender::modify`] when the [`Receiver`] has been dropped,
-/// so that no update can ever be observed again.
+/// Returned when the receiver is gone or a previous merge unwound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("the receiving end of the channel has been dropped")]
+#[error("the metadata channel is closed")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct SendError;
 
@@ -87,6 +81,19 @@ pub(crate) fn merge_channel<T>() -> (Sender<T>, Receiver<T>) {
     )
 }
 
+// Declared before the lock guard so that an unwinding merge releases and
+// poisons the slot before notifying a parked receiver.
+struct NotifyOnExit<'a>(Option<&'a Notify>);
+
+impl Drop for NotifyOnExit<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn drop(&mut self) {
+        if let Some(notify) = self.0 {
+            notify.notify_one();
+        }
+    }
+}
+
 impl<T> Sender<T> {
     /// Merges an update into the pending value.
     ///
@@ -99,8 +106,8 @@ impl<T> Sender<T> {
     /// emitted: there would be nothing for the receiver to take, and a spurious
     /// wakeup would only make it re-check the slot and park again.
     ///
-    /// Returns [`SendError`] if the receiver has been dropped. In that case `f`
-    /// is not applied at all.
+    /// Returns [`SendError`] if the receiver is gone or the slot is poisoned.
+    /// In either case `f` is not applied.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn modify<F>(&mut self, f: F) -> Result<(), SendError>
     where
@@ -110,14 +117,11 @@ impl<T> Sender<T> {
             return Err(SendError);
         }
 
-        let has_value = {
-            let mut slot = self.shared.slot.lock().unwrap();
-            f(&mut slot);
-            slot.is_some()
-        };
-
-        if has_value {
-            self.shared.notify.notify_one();
+        let mut wake = NotifyOnExit(Some(&self.shared.notify));
+        let mut slot = self.shared.slot.lock().map_err(|_| SendError)?;
+        f(&mut slot);
+        if slot.is_none() {
+            wake.0 = None;
         }
         Ok(())
     }
@@ -138,12 +142,12 @@ impl<T> Receiver<T> {
     #[cfg_attr(not(test), expect(dead_code,))]
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn try_recv(&mut self) -> Option<T> {
-        self.shared.slot.lock().unwrap().take()
+        self.shared.slot.lock().ok()?.take()
     }
 
     /// Takes the pending value, awaiting until one is available.
     ///
-    /// Returns `None` once the sender has been dropped *and* the slot is empty,
+    /// Returns `None` if the slot is poisoned or the sender has been dropped *and* the slot is empty,
     /// so an update produced right before the sender was dropped is still
     /// delivered.
     ///
@@ -157,7 +161,7 @@ impl<T> Receiver<T> {
         // `Notified` future (which borrows `notify`) does not conflict with the
         // `&mut self` receiver.
         let shared: &Shared<T> = &self.shared;
-        let take = || shared.slot.lock().unwrap().take();
+        let take = || shared.slot.lock().ok().map(|mut slot| slot.take());
 
         loop {
             let mut notified = std::pin::pin!(shared.notify.notified());
@@ -165,7 +169,7 @@ impl<T> Receiver<T> {
             // concurrent `modify` either is seen below or wakes us up.
             notified.as_mut().enable();
 
-            if let Some(value) = take() {
+            if let Some(value) = take()? {
                 return Some(value);
             }
 
@@ -173,7 +177,7 @@ impl<T> Receiver<T> {
                 // The sender fills the slot before setting the flag, but we
                 // read the slot before the flag - so re-check it once more to
                 // avoid losing that last update.
-                return take();
+                return take()?;
             }
 
             notified.as_mut().await;
@@ -191,6 +195,42 @@ impl<T> Drop for Receiver<T> {
 #[cfg(test)]
 mod tests {
     use super::{SendError, merge_channel};
+
+    #[tokio::test]
+    async fn unwinding_merge_closes_the_channel_and_wakes_the_receiver() {
+        let (mut tx, mut rx) = merge_channel::<u32>();
+        let mut recv = std::pin::pin!(rx.recv());
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::task::{Context, Wake, Waker};
+        struct Flag(AtomicBool);
+        impl Wake for Flag {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let flag = Arc::new(Flag(AtomicBool::new(false)));
+        let waker = Waker::from(Arc::clone(&flag));
+        assert!(
+            recv.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        assert!(!flag.0.load(Ordering::Acquire));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = tx.modify(|slot| {
+                *slot = Some(7);
+                panic!("merge interrupted");
+            });
+        }));
+        assert!(result.is_err());
+        assert!(flag.0.load(Ordering::Acquire));
+        assert_eq!(recv.await, None);
+        assert_eq!(
+            tx.modify(|_| panic!("closed channel called merge")),
+            Err(SendError)
+        );
+    }
 
     #[tokio::test]
     async fn merges_updates_sent_before_recv() {
