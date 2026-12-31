@@ -105,6 +105,14 @@ jobs:
           rustup toolchain install nightly-2026-08-20 --profile minimal --component rustc-dev --component llvm-tools-preview --component rust-src
           wait "$pull_pid"
           test "$(docker image inspect "$PROOF_IMAGE" --format '{{.Id}}')" = "$PROOF_IMAGE_ID"
+      - name: Restore/save incremental AnTT proof cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: driver/build/contracts-cache
+          key: contracts-cache-ws-${{ matrix.profile }}-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-${{ needs.revision.outputs.sha }}
+          restore-keys: |
+            contracts-cache-ws-${{ matrix.profile }}-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-
+            contracts-cache-ws-${{ matrix.profile }}-${{ needs.revision.outputs.verifier }}-
       - *checkout-verifier
       - &download-tools
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -310,6 +318,14 @@ jobs:
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
       - *prepare-driver
+      - name: Restore/save incremental AnTT proof cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: driver/build/contracts-cache
+          key: contracts-cache-fim-${{ matrix.slug }}-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-${{ needs.revision.outputs.sha }}
+          restore-keys: |
+            contracts-cache-fim-${{ matrix.slug }}-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-
+            contracts-cache-fim-${{ matrix.slug }}-${{ needs.revision.outputs.verifier }}-
       - *checkout-verifier
       - *download-tools
       - *check-tools
@@ -457,6 +473,14 @@ jobs:
           path: driver
           ref: ${{ needs.revision.outputs.sha }}
       - *prepare-driver
+      - name: Restore/save incremental AnTT proof cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: driver/build/contracts-cache
+          key: contracts-cache-neg-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-${{ needs.revision.outputs.sha }}
+          restore-keys: |
+            contracts-cache-neg-${{ needs.revision.outputs.verifier }}-${{ hashFiles('driver/contracts/baseline.lock') }}-
+            contracts-cache-neg-${{ needs.revision.outputs.verifier }}-
       - *checkout-verifier
       - *download-tools
       - *check-tools
@@ -568,7 +592,7 @@ jobs:
 
   summary:
     name: Publish combined verification summary
-    needs: [revision, runtime, verify-workspace, verify-feature-plan, exec-m2, negative-controls]
+    needs: [revision, build-verifier, runtime, verify-workspace, verify-feature-plan, exec-m2, negative-controls]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -583,6 +607,17 @@ jobs:
           pattern: scylla-contracts-*-${{ env.ATTEMPT }}
           path: reports
           merge-multiple: true
+      - if: needs.build-verifier.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build-verifier.outputs.artifact }}
+          path: verifier-tools
+      - name: Check verifier CLI binary
+        if: needs.build-verifier.result == 'success'
+        working-directory: verifier-tools
+        run: |
+          sha256sum --check SHA256SUMS
+          chmod +x contracts cpp-contracts-rustc-driver
       - name: Publish verification summary
         run: |
           {
@@ -687,3 +722,51 @@ jobs:
           test "$FIM_RESULT" = "success"
           test "$M2_RESULT" = "success"
           test "$NEG_RESULT" = "success"
+      - name: Run native contracts scorecard (--fail-on-regression) and report --combine
+        run: |
+          CLI="$GITHUB_WORKSPACE/verifier-tools/contracts"
+          "$CLI" --root driver scorecard \
+            --verify reports/verify-workspace-rust-dev.json \
+            --matrix reports/exec-scylla-cql-core.json \
+            --matrix reports/exec-scylla-cql.json \
+            --matrix reports/exec-scylla.json \
+            --matrix reports/exec-scylla-proxy.json \
+            --matrix reports/exec-scylla-ccm-bridge.json \
+            --baseline driver/contracts/scorecard-baseline.json \
+            --fail-on-regression \
+            --format json \
+            --output reports/scorecard.json
+          {
+            echo ""
+            "$CLI" --root driver scorecard \
+              --verify reports/verify-workspace-rust-dev.json \
+              --matrix reports/exec-scylla-cql-core.json \
+              --matrix reports/exec-scylla-cql.json \
+              --matrix reports/exec-scylla.json \
+              --matrix reports/exec-scylla-proxy.json \
+              --matrix reports/exec-scylla-ccm-bridge.json \
+              --baseline driver/contracts/scorecard-baseline.json \
+              --fail-on-regression \
+              --format markdown
+            echo ""
+            "$CLI" --root driver report \
+              --require-success \
+              --combine \
+              reports/verify-workspace-rust-dev.json \
+              reports/verify-workspace-rust-release.json \
+              reports/exec-scylla-cql-core.json \
+              reports/exec-scylla-cql.json \
+              reports/exec-scylla.json \
+              reports/exec-scylla-proxy.json \
+              reports/exec-scylla-ccm-bridge.json \
+              --format markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload sealed scorecard artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scylla-contracts-scorecard-${{ env.ATTEMPT }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            reports/scorecard.json

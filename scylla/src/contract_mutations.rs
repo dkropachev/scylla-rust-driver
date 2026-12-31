@@ -176,11 +176,7 @@ fn non_decreasing_loop(mut remaining: u64) -> u64 {
     ensures(result >= 1 && if len == 0 { result == 1 } else { result == (len - 1) / 64 + 1 })
 )]
 fn wrong_mask_words(len: usize) -> usize {
-    if len == 0 {
-        0
-    } else {
-        (len - 1) / 64 + 1
-    }
+    if len == 0 { 0 } else { (len - 1) / 64 + 1 }
 }
 
 /// Negative control for `ensures(result.is_ok())` (#91 / D-11):
