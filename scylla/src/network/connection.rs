@@ -1010,7 +1010,11 @@ impl Connection {
                 let (mut response, mut auth_session) = authenticator_provider
                     .start_authentication_session(authenticator)
                     .await
-                    .map_err(|e| err(ConnectionSetupRequestErrorKind::StartAuthSessionError(e)))?;
+                    .map_err(|_| {
+                        err(ConnectionSetupRequestErrorKind::StartAuthSessionError(
+                            "[redacted]".into(),
+                        ))
+                    })?;
 
                 loop {
                     match self.authenticate_response(response).await? {
@@ -1018,10 +1022,10 @@ impl Connection {
                             response = auth_session
                                 .evaluate_challenge(challenge.authenticate_message.as_deref())
                                 .await
-                                .map_err(|e| {
+                                .map_err(|_| {
                                     err(
                                         ConnectionSetupRequestErrorKind::AuthChallengeEvaluationError(
-                                            e,
+                                            "[redacted]".into(),
                                         ),
                                     )
                                 })?;
@@ -1030,8 +1034,10 @@ impl Connection {
                             auth_session
                                 .success(success.success_message.as_deref())
                                 .await
-                                .map_err(|e| {
-                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(e))
+                                .map_err(|_| {
+                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(
+                                        "[redacted]".into(),
+                                    ))
                                 })?;
                             break;
                         }
@@ -1042,6 +1048,50 @@ impl Connection {
         }
 
         Ok(())
+    }
+
+    // Neither the free-form reason nor additional fields of unexpected DB
+    // errors are safe to include in a diagnostic after sending credentials.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn redacted_setup_error(&self, error: DbError) -> ConnectionSetupRequestErrorKind {
+        let error = match error {
+            DbError::AuthenticationError
+            | DbError::Unauthorized
+            | DbError::ServerError
+            | DbError::ProtocolError
+            | DbError::Overloaded => error,
+            _ => DbError::Other(error.code(&self.features.protocol_features)),
+        };
+        ConnectionSetupRequestErrorKind::DbError(error, "[redacted]".into())
+    }
+
+    // AUTH_RESPONSE and the subsequent REGISTER can receive echoed
+    // credentials even in warning extensions or on unexpected opcodes.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn send_sensitive_request(
+        &self,
+        request: &impl SerializableRequest,
+        compress: bool,
+    ) -> Result<QueryResponse, InternalRequestError> {
+        let request = self.serialize_request(request, compress, false)?;
+        let task_response = self.router_handle.send_request(request).await?;
+        Ok(Self::decode_response(
+            task_response,
+            self.router_handle.compression.get().copied(),
+            &self.features.protocol_features,
+            None,
+            false,
+        )?)
     }
 
     #[cpp_contracts_macros::contract(
@@ -1064,7 +1114,7 @@ impl Connection {
         };
 
         let req_result = self
-            .send_request(&request::AuthResponse { response }, false, false, None)
+            .send_sensitive_request(&request::AuthResponse { response }, false)
             .await;
 
         // Extract non-error response to AUTH_RESPONSE request and tidy up errors.
@@ -1076,8 +1126,8 @@ impl Connection {
                 Response::AuthChallenge(auth_challenge) => {
                     NonErrorAuthResponse::AuthChallenge(auth_challenge)
                 }
-                Response::Error(Error { error, reason }) => {
-                    return Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)));
+                Response::Error(Error { error, .. }) => {
+                    return Err(err(self.redacted_setup_error(error)));
                 }
                 _ => {
                     return Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
@@ -1773,12 +1823,10 @@ impl Connection {
         };
 
         // Extract the response and tidy up the errors.
-        match self.send_request(&register_frame, true, false, None).await {
+        match self.send_sensitive_request(&register_frame, true).await {
             Ok(r) => match r.response {
                 Response::Ready => Ok(()),
-                Response::Error(Error { error, reason }) => {
-                    Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)))
-                }
+                Response::Error(Error { error, .. }) => Err(err(self.redacted_setup_error(error))),
                 _ => Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
                     r.response.to_response_kind(),
                 ))),
@@ -1862,19 +1910,31 @@ impl Connection {
         features: &ProtocolFeatures,
         cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
     ) -> Result<QueryResponse, ResponseParseError> {
+        Self::decode_response(task_response, compression, features, cached_metadata, true)
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
+    fn decode_response(
+        task_response: TaskResponse,
+        compression: Option<Compression>,
+        features: &ProtocolFeatures,
+        cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
+        log_warnings: bool,
+    ) -> Result<QueryResponse, ResponseParseError> {
         let body_with_ext = frame::parse_response_body_extensions(
             task_response.params.flags,
             compression,
             task_response.body,
         )?;
 
-        for warn_description in &body_with_ext.warnings {
-            warn!(
-                warning = warn_description.as_str(),
-                "Response from the database contains a warning",
-            );
+        if log_warnings {
+            for warn_description in &body_with_ext.warnings {
+                warn!(
+                    warning = warn_description.as_str(),
+                    "Response from the database contains a warning",
+                );
+            }
         }
-
         let response = Response::deserialize(
             features,
             task_response.opcode,
@@ -2357,7 +2417,7 @@ impl Connection {
             Ok(r) => match r.response {
                 Response::Event(event) => event,
                 _ => {
-                    error!("Expected to receive Event response, got {:?}", r.response);
+                    error!("Expected to receive Event response");
                     return Err(CqlEventHandlingError::UnexpectedResponse(
                         r.response.to_response_kind(),
                     ));

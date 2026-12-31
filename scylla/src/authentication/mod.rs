@@ -6,6 +6,10 @@ use bytes::{BufMut, BytesMut};
 pub use crate::frame::Authenticator;
 
 /// Type to represent an authentication error message.
+///
+/// Providers must keep authentication data out of their own diagnostics.
+/// Connection setup preserves the failed stage and redacts this text, which
+/// may include sensitive information from the provider or peer.
 pub type AuthError = String;
 
 /// Trait used to represent a user-defined custom authentication.
