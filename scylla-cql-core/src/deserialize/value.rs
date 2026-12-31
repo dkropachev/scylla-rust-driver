@@ -628,9 +628,12 @@ fn decode_duration(typ: &ColumnType, val: &mut &[u8]) -> Result<CqlDuration, Des
     })?;
 
     if !val.is_empty() {
+        let Some(consumed) = input_len.checked_sub(val.len()) else {
+            return Err(mk_err!(BuiltinDeserializationErrorKind::ValueOverflow));
+        };
         return Err(mk_err!(
             BuiltinDeserializationErrorKind::ByteLengthMismatch {
-                expected: input_len - val.len(),
+                expected: consumed,
                 got: input_len,
             }
         ));
