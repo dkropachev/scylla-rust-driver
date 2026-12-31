@@ -842,26 +842,24 @@ impl CqlTimestamp {
     /// Do not use `now()` to measure elapsed time;
     /// use [`std::time::Instant`] for that purpose instead.
     ///
-    /// # Panics
-    ///
-    /// Panics if the system clock is so far removed from the Unix epoch
-    /// (in either direction) that it cannot be represented as `i64` milliseconds.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn now() -> Self {
-        match SystemTime::now().duration_since(UNIX_EPOCH) {
-            Ok(d) => Self(
-                i64::try_from(d.as_millis())
-                    .expect("system clock is too far past the Unix epoch to fit in a CqlTimestamp"),
-            ),
-            Err(e) => {
-                let ms = i64::try_from(e.duration().as_millis()).expect(
-                    "system clock is too far before the Unix epoch to fit in a CqlTimestamp",
-                );
-                // `ms` is the result of converting a `u128` (always non-negative) into `i64`,
-                // so it is in the range [0, i64::MAX]. Negating it therefore cannot overflow.
-                Self(-ms)
-            }
-        }
+    /// Returns [`ValueOverflow`] if the clock is outside the CQL timestamp range.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn now() -> Result<Self, ValueOverflow> {
+        Self::try_from(SystemTime::now())
+    }
+
+    /// Adds whole milliseconds, returning `None` if the result is out of range.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn checked_add(self, duration: std::time::Duration) -> Option<Self> {
+        let millis = u64::try_from(duration.as_millis()).ok()?;
+        self.0.checked_add_unsigned(millis).map(Self)
+    }
+
+    /// Subtracts whole milliseconds, returning `None` if the result is out of range.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn checked_sub(self, duration: std::time::Duration) -> Option<Self> {
+        let millis = u64::try_from(duration.as_millis()).ok()?;
+        self.0.checked_sub_unsigned(millis).map(Self)
     }
 
     /// Returns the amount of time elapsed from `earlier` to `self`.
@@ -893,53 +891,18 @@ impl CqlTimestamp {
     }
 }
 
-impl std::ops::Add<std::time::Duration> for CqlTimestamp {
-    type Output = CqlTimestamp;
+impl TryFrom<SystemTime> for CqlTimestamp {
+    type Error = ValueOverflow;
 
-    /// # Panics
-    ///
-    /// Panics if the resulting timestamp would overflow `i64` milliseconds.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn add(self, rhs: std::time::Duration) -> CqlTimestamp {
-        let rhs_ms = i128::try_from(rhs.as_millis()).unwrap_or(i128::MAX);
-        let result = i128::from(self.0) + rhs_ms;
-        CqlTimestamp(i64::try_from(result).expect("overflow when adding Duration to CqlTimestamp"))
-    }
-}
-
-impl std::ops::AddAssign<std::time::Duration> for CqlTimestamp {
-    /// # Panics
-    ///
-    /// Panics if the resulting timestamp would overflow `i64` milliseconds.
+    /// Truncates fractional milliseconds toward the Unix epoch.
     #[cpp_contracts_macros::contract(ensures(true))]
-    fn add_assign(&mut self, rhs: std::time::Duration) {
-        *self = *self + rhs;
-    }
-}
-
-impl std::ops::Sub<std::time::Duration> for CqlTimestamp {
-    type Output = CqlTimestamp;
-
-    /// # Panics
-    ///
-    /// Panics if the resulting timestamp would overflow `i64` milliseconds.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn sub(self, rhs: std::time::Duration) -> CqlTimestamp {
-        let rhs_ms = i128::try_from(rhs.as_millis()).unwrap_or(i128::MAX);
-        let result = i128::from(self.0) - rhs_ms;
-        CqlTimestamp(
-            i64::try_from(result).expect("overflow when subtracting Duration from CqlTimestamp"),
-        )
-    }
-}
-
-impl std::ops::SubAssign<std::time::Duration> for CqlTimestamp {
-    /// # Panics
-    ///
-    /// Panics if the resulting timestamp would overflow `i64` milliseconds.
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn sub_assign(&mut self, rhs: std::time::Duration) {
-        *self = *self - rhs;
+    fn try_from(time: SystemTime) -> Result<Self, Self::Error> {
+        let epoch = Self(0);
+        match time.duration_since(UNIX_EPOCH) {
+            Ok(delta) => epoch.checked_add(delta),
+            Err(error) => epoch.checked_sub(error.duration()),
+        }
+        .ok_or(ValueOverflow)
     }
 }
 
@@ -1786,58 +1749,54 @@ mod tests {
     }
 
     #[test]
-    fn cql_timestamp_add_duration() {
-        let epoch = CqlTimestamp(0);
-        assert_eq!(epoch + Duration::from_millis(1_000), CqlTimestamp(1_000));
-        assert_eq!(epoch + Duration::from_secs(1), CqlTimestamp(1_000));
+    fn cql_timestamp_from_system_time() {
+        assert_eq!(CqlTimestamp::try_from(UNIX_EPOCH), Ok(CqlTimestamp(0)));
+        let delta = Duration::from_micros(1_999);
+        assert_eq!(
+            CqlTimestamp::try_from(UNIX_EPOCH + delta),
+            Ok(CqlTimestamp(1))
+        );
+        assert_eq!(
+            CqlTimestamp::try_from(UNIX_EPOCH - delta),
+            Ok(CqlTimestamp(-1))
+        );
+    }
 
+    #[test]
+    fn cql_timestamp_checked_arithmetic() {
         let t = CqlTimestamp(1_000);
-        assert_eq!(t + Duration::from_millis(500), CqlTimestamp(1_500));
-    }
-
-    #[test]
-    #[should_panic]
-    fn cql_timestamp_add_duration_panics_on_overflow() {
-        let _ = CqlTimestamp::MAX + Duration::from_millis(1);
-    }
-
-    #[test]
-    fn cql_timestamp_add_duration_does_not_panic_when_result_fits() {
         assert_eq!(
-            CqlTimestamp::MIN + Duration::from_millis(u64::MAX),
-            CqlTimestamp::MAX
+            t.checked_add(Duration::from_millis(500)),
+            Some(CqlTimestamp(1_500))
         );
-    }
-
-    #[test]
-    fn cql_timestamp_sub_duration() {
-        let t = CqlTimestamp(2_000);
-        assert_eq!(t - Duration::from_millis(500), CqlTimestamp(1_500));
-        assert_eq!(t - Duration::from_secs(1), CqlTimestamp(1_000));
-        assert_eq!(t - Duration::from_millis(2_000), CqlTimestamp(0));
-    }
-
-    #[test]
-    #[should_panic]
-    fn cql_timestamp_sub_duration_panics_on_overflow() {
-        let _ = CqlTimestamp::MIN - Duration::from_millis(1);
-    }
-
-    #[test]
-    fn cql_timestamp_sub_duration_does_not_panic_when_result_fits() {
         assert_eq!(
-            CqlTimestamp::MAX - Duration::from_millis(u64::MAX),
-            CqlTimestamp::MIN
+            t.checked_sub(Duration::from_millis(500)),
+            Some(CqlTimestamp(500))
         );
+        assert_eq!(
+            t.checked_add(Duration::from_secs(1)),
+            Some(CqlTimestamp(2_000))
+        );
+        assert_eq!(t.checked_sub(Duration::from_secs(1)), Some(CqlTimestamp(0)));
+        assert_eq!(t.checked_add(Duration::from_micros(999)), Some(t));
+        assert_eq!(t.checked_sub(Duration::from_micros(999)), Some(t));
     }
 
     #[test]
-    fn cql_timestamp_add_assign_and_sub_assign() {
-        let mut t = CqlTimestamp(1_000);
-        t += Duration::from_millis(500);
-        assert_eq!(t, CqlTimestamp(1_500));
-        t -= Duration::from_millis(1_500);
-        assert_eq!(t, CqlTimestamp(0));
+    fn cql_timestamp_checked_arithmetic_limits() {
+        let min = CqlTimestamp::MIN;
+        let max = CqlTimestamp::MAX;
+        let span = Duration::from_millis(u64::MAX);
+        assert_eq!(min.checked_add(span), Some(max));
+        assert_eq!(max.checked_sub(span), Some(min));
+        assert_eq!(
+            CqlTimestamp(0).checked_sub(Duration::from_millis(1 << 63)),
+            Some(min)
+        );
+        assert_eq!(min.checked_sub(Duration::from_millis(1)), None);
+        assert_eq!(max.checked_add(Duration::from_millis(1)), None);
+        assert_eq!(min.checked_add(Duration::MAX), None);
+        assert_eq!(max.checked_sub(Duration::MAX), None);
     }
 
     #[test]
