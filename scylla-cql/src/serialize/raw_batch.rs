@@ -60,21 +60,21 @@ pub trait RawBatchValuesIterator<'a> {
 // An implementation used by `scylla-proxy`
 impl RawBatchValues for Vec<SerializedValues> {
     type RawBatchValuesIter<'r>
-        = std::slice::Iter<'r, SerializedValues>
+        = &'r [SerializedValues]
     where
         Self: 'r;
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::RawBatchValuesIter<'_> {
-        self.iter()
+        self.as_slice()
     }
 }
 
-impl<'r> RawBatchValuesIterator<'r> for std::slice::Iter<'r, SerializedValues> {
+impl<'r> RawBatchValuesIterator<'r> for &'r [SerializedValues] {
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_next(&mut self, writer: &mut RowWriter) -> Option<Result<(), SerializationError>> {
-        self.next().map(|sv| {
+        self.split_off_first().map(|sv| {
             writer.append_serialize_row(sv);
             Ok(())
         })
@@ -82,19 +82,19 @@ impl<'r> RawBatchValuesIterator<'r> for std::slice::Iter<'r, SerializedValues> {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty_next(&mut self) -> Option<bool> {
-        self.next().map(|sv| sv.is_empty())
+        self.split_off_first().map(|sv| sv.is_empty())
     }
 
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_next(&mut self) -> Option<()> {
-        self.next().map(|_| ())
+        self.split_off_first().map(|_| ())
     }
 
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn count(self) -> usize {
-        self.size_hint().0
+        self.len()
     }
 }
 
