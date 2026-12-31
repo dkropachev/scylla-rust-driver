@@ -373,6 +373,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
             });
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn type_check(
                 typ: &#macro_internal::ColumnType,
             ) -> ::std::result::Result<(), #macro_internal::TypeCheckError> {
@@ -383,9 +384,9 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                 let too_few_fields = || #macro_internal::mk_value_typck_err::<Self>(
                     typ,
                     #macro_internal::DeserUdtTypeCheckErrorKind::TooFewFields {
-                        required_fields: ::std::vec![
-                            #(stringify!(#required_fields_names),)*
-                        ],
+                        required_fields: ::std::vec::Vec::from([
+                            #(::std::stringify!(#required_fields_names),)*
+                        ]),
                         present_fields: ::std::iter::Iterator::collect(::std::iter::Iterator::map(fields.iter(), |(name, _typ)| ::std::clone::Clone::clone(name).into_owned())),
                     }
                 );
@@ -474,11 +475,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         } else {
             parse_quote! {
                 {
-                    ::std::panic!(
-                        "type check should have prevented this scenario - field name mismatch! Rust field name {}, CQL field name {}",
-                        #cql_name_literal,
-                        cql_field_name
-                    );
+                    return ::std::result::Result::Err(#macro_internal::invalid_udt_metadata::<Self>(typ, #cql_name_literal, "is out of order"));
                 }
             }
         };
@@ -501,8 +498,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
             default_value
         } else {
             parse_quote! {
-                // Type check has ensured that there are enough CQL UDT fields.
-                ::std::panic!("Too few CQL UDT fields - type check should have prevented this scenario!")
+                return ::std::result::Result::Err(#macro_internal::invalid_udt_metadata::<Self>(typ, #cql_name_literal, "is missing"))
             }
         };
 
@@ -558,6 +554,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
             parse_quote!(#macro_internal::UdtIterator<#frame_lifetime, #metadata_lifetime>);
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn deserialize(
                 typ: &#metadata_lifetime #macro_internal::ColumnType<#metadata_lifetime>,
                 v: ::std::option::Option<#macro_internal::FrameSlice<#frame_lifetime>>,
@@ -614,9 +611,6 @@ impl TypeCheckUnorderedGenerator<'_> {
             let visited_flag = Self::visited_flag_variable(field);
             let typ = field.deserialize_target();
             let cql_name_literal = field.cql_name_literal();
-            let decrement_if_required: Option<syn::Stmt> = field
-                .is_required()
-                .then(|| parse_quote! {remaining_required_cql_fields -= 1;});
 
             parse_quote! {
                 {
@@ -630,7 +624,6 @@ impl TypeCheckUnorderedGenerator<'_> {
                                 }
                             ))?;
                         #visited_flag = true;
-                        #decrement_if_required
                     } else {
                         return ::std::result::Result::Err(
                             #macro_internal::mk_value_typck_err::<Self>(
@@ -682,9 +675,10 @@ impl TypeCheckUnorderedGenerator<'_> {
             .iter()
             .filter(|f| !f.skip)
             .map(|f| f.cql_name_literal());
-        let required_cql_field_count = rust_fields.iter().filter(|f| f.is_required()).count();
-        let required_cql_field_count_lit =
-            syn::LitInt::new(&required_cql_field_count.to_string(), Span::call_site());
+        let required_flags = rust_fields
+            .iter()
+            .filter(|f| f.is_required())
+            .map(Self::visited_flag_variable);
         let extract_cql_fields_expr = self.0.generate_extract_fields_from_type(parse_quote!(typ));
 
         // If UDT contains a field with an unknown name, an error is raised iff
@@ -709,15 +703,13 @@ impl TypeCheckUnorderedGenerator<'_> {
         };
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn type_check(
                 typ: &#macro_internal::ColumnType,
             ) -> ::std::result::Result<(), #macro_internal::TypeCheckError> {
                 // Extract information about the field types from the UDT
                 // type definition.
                 let cql_fields = #extract_cql_fields_expr;
-
-                // Counts down how many required fields are remaining
-                let mut remaining_required_cql_fields: ::std::primitive::usize = #required_cql_field_count_lit;
 
                 // For each required field, generate a "visited" boolean flag
                 #(#visited_field_declarations)*
@@ -730,10 +722,10 @@ impl TypeCheckUnorderedGenerator<'_> {
                     }
                 }
 
-                if remaining_required_cql_fields > 0 {
+                if !(true #(&& #required_flags)*) {
                     // If there are some missing required fields, generate an error
                     // which contains missing field names
-                    let mut missing_fields = ::std::vec::Vec::<&'static str>::with_capacity(remaining_required_cql_fields);
+                    let mut missing_fields = ::std::vec::Vec::<&'static str>::new();
                     #(#append_name_blocks)*
                     return ::std::result::Result::Err(
                         #macro_internal::mk_value_typck_err::<Self>(
@@ -778,12 +770,10 @@ impl DeserializeUnorderedGenerator<'_> {
                 #deserialize_field.unwrap_or_else(|| #default_value)
             }
         } else {
+            let macro_internal = self.0.struct_attrs().macro_internal_path();
             let cql_name_literal = field.cql_name_literal();
             parse_quote! {
-                #deserialize_field.unwrap_or_else(|| ::std::panic!(
-                    "field {} missing in UDT - type check should have prevented this!",
-                    #cql_name_literal
-                ))
+                #deserialize_field.ok_or_else(|| #macro_internal::invalid_udt_metadata::<Self>(typ, #cql_name_literal, "is missing"))?
             }
         }
     }
@@ -825,11 +815,9 @@ impl DeserializeUnorderedGenerator<'_> {
 
             parse_quote! {
                 {
-                    assert!(
-                        #deserialize_field.is_none(),
-                        "duplicated field {} - type check should have prevented this!",
-                        stringify!(#deserialize_field)
-                    );
+                    if #deserialize_field.is_some() {
+                        return ::std::result::Result::Err(#macro_internal::invalid_udt_metadata::<Self>(typ, #cql_name_literal, "is duplicated"));
+                    }
 
                     // The value can be either
                     // - None - missing from the serialized representation
@@ -880,6 +868,7 @@ impl DeserializeUnorderedGenerator<'_> {
         // TODO: Allow collecting unrecognized fields into some special field
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn deserialize(
                 typ: &#metadata_lifetime #macro_internal::ColumnType<#metadata_lifetime>,
                 v: ::std::option::Option<#macro_internal::FrameSlice<#frame_lifetime>>,

@@ -517,6 +517,8 @@ fn mk_deser_err_named(
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinDeserializationErrorKind {
+    /// The column metadata differs from the layout expected by the decoder.
+    InvalidMetadata { name: String, reason: &'static str },
     /// One of the columns failed to deserialize.
     ColumnDeserializationFailed {
         /// Index of the column that failed to deserialize.
@@ -547,6 +549,7 @@ impl Display for BuiltinDeserializationErrorKind {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidMetadata { name, reason } => write!(f, "column {name} {reason}"),
             BuiltinDeserializationErrorKind::ColumnDeserializationFailed {
                 column_index,
                 column_name,

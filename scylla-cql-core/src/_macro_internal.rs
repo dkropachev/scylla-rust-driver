@@ -1,5 +1,6 @@
 pub use crate::frame::response::result::{ColumnSpec, ColumnType};
 pub use crate::{DeserializeRow, DeserializeValue, SerializeRow, SerializeValue};
+pub use cpp_contracts_macros::contract;
 
 pub use crate::deserialize::row::{
     BuiltinDeserializationError as BuiltinRowDeserializationError,
@@ -33,6 +34,31 @@ pub use crate::serialize::value::{
 };
 pub use crate::serialize::writers::WrittenCellProof;
 pub use crate::serialize::{CellValueBuilder, CellWriter, RowWriter, SerializationError};
+
+#[cold]
+#[cpp_contracts_macros::contract(ensures(true))]
+pub fn invalid_row_metadata<T>(name: &str, reason: &'static str) -> DeserializationError {
+    mk_row_deser_err::<T>(BuiltinRowDeserializationErrorKind::InvalidMetadata {
+        name: name.to_owned(),
+        reason,
+    })
+}
+
+#[cold]
+#[cpp_contracts_macros::contract(ensures(true))]
+pub fn invalid_udt_metadata<T>(
+    typ: &ColumnType,
+    name: &str,
+    reason: &'static str,
+) -> DeserializationError {
+    mk_value_deser_err::<T>(
+        typ,
+        UdtDeserializationErrorKind::InvalidMetadata {
+            name: name.to_owned(),
+            reason,
+        },
+    )
+}
 
 /// Represents a set of values that can be sent along a CQL statement when serializing by name
 ///

@@ -1,5 +1,6 @@
 use darling::{FromAttributes, FromField};
 use proc_macro2::Span;
+use syn::ext::IdentExt;
 use syn::parse_quote;
 
 pub(crate) mod row;
@@ -240,7 +241,7 @@ fn generate_pair_of_unique_lifetimes_for_impl(
     fn lifetime_occupied(generics: &syn::Generics, lifetime_name: &str) -> bool {
         generics
             .lifetimes()
-            .any(|l| l.lifetime.to_string() == lifetime_name)
+            .any(|l| l.lifetime.ident.unraw() == lifetime_name.trim_start_matches('\''))
     }
 
     while lifetime_occupied(generics, &constraint_lifetime_name) {

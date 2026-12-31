@@ -2079,10 +2079,10 @@ impl<'frame, 'metadata, T: DeserializeValue<'frame, 'metadata>> DeserializeValue
     }
 }
 
-impl<'frame, 'metadata, T: 'frame + ToOwned + ?Sized> DeserializeValue<'frame, 'metadata>
-    for Cow<'frame, T>
+impl<'frame: 'a, 'metadata, 'a, T: 'a + ToOwned + ?Sized> DeserializeValue<'frame, 'metadata>
+    for Cow<'a, T>
 where
-    &'frame T: DeserializeValue<'frame, 'metadata>,
+    &'a T: DeserializeValue<'frame, 'metadata>,
 {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
@@ -2305,11 +2305,13 @@ impl<'frame> Iterator for BytesSequenceIterator<'frame> {
         if self.slice.as_slice().is_empty() {
             None
         } else {
-            let item = self.slice.read_cql_bytes();
-            if item.is_err() {
-                self.slice = FrameSlice::new_empty();
+            match self.slice.read_cql_bytes() {
+                Ok(bytes) => Some(Ok(bytes)),
+                Err(error) => {
+                    self.slice = FrameSlice::new_empty();
+                    Some(Err(error))
+                }
             }
-            Some(item)
         }
     }
 }
@@ -2980,6 +2982,8 @@ impl From<TupleDeserializationErrorKind> for BuiltinDeserializationErrorKind {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UdtDeserializationErrorKind {
+    /// The field metadata differs from the layout expected by the decoder.
+    InvalidMetadata { name: String, reason: &'static str },
     /// One of the fields failed to deserialize.
     FieldDeserializationFailed {
         /// Name of the field which failed to deserialize.
@@ -2994,6 +2998,7 @@ impl Display for UdtDeserializationErrorKind {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidMetadata { name, reason } => write!(f, "field {name} {reason}"),
             UdtDeserializationErrorKind::FieldDeserializationFailed { field_name, err } => {
                 write!(f, "field {field_name} failed to deserialize: {err}")
             }

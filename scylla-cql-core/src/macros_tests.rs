@@ -5028,3 +5028,67 @@ mod derive_macros_integration {
         }
     }
 }
+
+mod derive_boundaries {
+    use crate::deserialize::FrameSlice;
+    use crate::deserialize::row::{ColumnIterator, DeserializeRow};
+    use crate::deserialize::value::DeserializeValue;
+    use crate::frame::response::result::{
+        ColumnSpec, ColumnType, NativeType, TableSpec, UserDefinedType,
+    };
+    use std::borrow::Cow;
+
+    #[allow(non_camel_case_types)]
+    #[derive(
+        crate::DeserializeRow, crate::DeserializeValue, crate::SerializeRow, crate::SerializeValue,
+    )]
+    #[scylla(crate = crate)]
+    struct r#type<'r#lifetime, 'scylla_ser_partial> {
+        r#match: &'r#lifetime str,
+        r#fn: Cow<'scylla_ser_partial, str>,
+    }
+
+    fn text_column(name: &'static str) -> ColumnSpec<'static> {
+        ColumnSpec::borrowed(
+            name,
+            ColumnType::Native(NativeType::Text),
+            TableSpec::borrowed("ks", "t"),
+        )
+    }
+
+    #[test]
+    fn raw_names_and_borrowed_fields_decode_from_row_metadata() {
+        let specs = [text_column("match"), text_column("fn")];
+        let frame = FrameSlice::new_borrowed(b"\0\0\0\x01a\0\0\0\x01b");
+        <r#type as DeserializeRow>::type_check(&specs).unwrap();
+        let value =
+            <r#type as DeserializeRow>::deserialize(ColumnIterator::new(&specs, frame)).unwrap();
+        assert_eq!(value.r#match, "a");
+        assert!(matches!(value.r#fn, Cow::Borrowed("b")));
+    }
+
+    #[test]
+    fn mismatched_metadata_returns_errors_even_when_type_check_is_skipped() {
+        let frame = FrameSlice::new_borrowed(b"\0\0\0\x01a\0\0\0\x01b");
+        for names in [vec!["match", "match"], vec!["fn"], vec!["unknown"]] {
+            let specs = names.iter().copied().map(text_column).collect::<Vec<_>>();
+            assert!(
+                <r#type as DeserializeRow>::deserialize(ColumnIterator::new(&specs, frame))
+                    .is_err()
+            );
+            let typ = ColumnType::UserDefinedType {
+                frozen: false,
+                definition: UserDefinedType {
+                    name: "udt".into(),
+                    keyspace: "ks".into(),
+                    field_types: names
+                        .into_iter()
+                        .map(|n| (n.into(), ColumnType::Native(NativeType::Text)))
+                        .collect(),
+                }
+                .into(),
+            };
+            assert!(<r#type as DeserializeValue>::deserialize(&typ, Some(frame)).is_err());
+        }
+    }
+}
