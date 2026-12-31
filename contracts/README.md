@@ -21,6 +21,12 @@ jobs check the downloaded binaries against the build's SHA-256 manifest and
 mount them read-only. Each job extracts its own evidence from the pinned driver
 checkout. No proof reports or MIR caches travel with the tools.
 
+The workspace and feature-plan jobs use `verify --cargo-check` for source
+proofs in both profiles. Each selected target still produces fresh MIR.
+These steps skip final code generation and linking for ordinary targets.
+The sealed suite name ends in `:cargo-check`. Omit the flag to check
+linking as well. Coverage, dependency verification and M2 still use full builds.
+
 ## Running generic source-linked verification
 
 Build the generic verifier CLI (`contracts-cli`) and `cpp-contracts-rustc-driver`

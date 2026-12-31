@@ -171,7 +171,7 @@ jobs:
               "$CLI" --container never --root /driver \
                 --output "/driver/build/verify/verify-workspace-${PROFILE}.json" \
                 verify --manifest-path /driver/Cargo.toml \
-                --all-targets --profile "$PROFILE" \
+                --all-targets --cargo-check --profile "$PROFILE" \
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
                 --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
@@ -367,7 +367,7 @@ jobs:
               "$CLI" --container never --root /driver \
                 --output "$RAW" \
                 verify --manifest-path /driver/Cargo.toml \
-                --feature-plan --profile "$PROFILE" --shard "$SHARD" \
+                --feature-plan --cargo-check --profile "$PROFILE" --shard "$SHARD" \
                 --target-dir /driver/build/cargo-target \
                 --cache-dir /driver/build/contracts-cache \
                 --budget-report "$BUDGET" \
