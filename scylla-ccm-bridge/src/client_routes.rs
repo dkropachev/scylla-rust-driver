@@ -34,7 +34,7 @@
 //! adding a node = start a new proxy; removing = finish one, without disrupting
 //! others.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZero;
 use std::panic::AssertUnwindSafe;
@@ -49,7 +49,6 @@ use scylla::client::PoolSize;
 use scylla::client::client_routes::{ClientRoutesConfig, ClientRoutesProxy};
 use scylla::client::session::Session;
 use scylla::client::session_builder::{ClientRoutesSessionBuilder, SessionBuilder};
-use scylla::errors::NewSessionError;
 use scylla::policies::host_filter::AllowListHostFilter;
 use scylla_proxy::nlb::{NlbFrontend, RunningNlbFrontend};
 use scylla_proxy::{
@@ -271,7 +270,7 @@ pub struct ClientRoutesCluster {
     /// The underlying CCM cluster.
     cluster: Cluster,
     /// Per-DC configuration, keyed by datacenter name.
-    dc_configs: BTreeMap<String, DcConfig>,
+    dc_configs: HashMap<String, DcConfig>,
     /// Mapping from CCM node ID to its Scylla host_id UUID.
     host_ids: HashMap<NodeId, Uuid>,
     /// The port of the nodes that the proxy chains lead to.
@@ -367,8 +366,8 @@ impl ClientRoutesCluster {
     ///
     /// Creates one [`ClientRoutesProxy`] per DC (each with its DC-specific
     /// connection ID) and uses the per-DC contact-point NLB as the contact point.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn make_session_builder(&self) -> ClientRoutesSessionBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn make_session_builder(&self) -> Result<ClientRoutesSessionBuilder, Error> {
         let (proxies, contact_points): (Vec<_>, Vec<_>) = self
             .dc_configs
             .values()
@@ -380,8 +379,9 @@ impl ClientRoutesCluster {
             })
             .unzip();
 
-        let config = ClientRoutesConfig::new(proxies).expect("valid config");
-        ClientRoutesSessionBuilder::new(config).known_nodes(contact_points)
+        let config =
+            ClientRoutesConfig::new(proxies).context("Invalid client routes configuration")?;
+        Ok(ClientRoutesSessionBuilder::new(config).known_nodes(contact_points))
     }
 
     /// Set up QUERY feedback rules on proxy nodes.
@@ -404,7 +404,7 @@ impl ClientRoutesCluster {
     /// Returns a map from `NodeId` to the feedback receiver for that node.
     /// Each call replaces previous rules/senders, so new requests go to new
     /// channels. This allows "fresh" counting per test phase.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn setup_request_feedback(
         &mut self,
         condition: Condition,
@@ -420,8 +420,9 @@ impl ClientRoutesCluster {
                     RequestReaction::noop().with_feedback_when_performed(tx),
                 );
 
-                // Each proxy has exactly 1 node (index 0).
-                chain.running_proxy.running_nodes[0].change_request_rules(Some(vec![rule]));
+                for node in &mut chain.running_proxy.running_nodes {
+                    node.change_request_rules(Some(vec![rule.clone()]));
+                }
 
                 receivers.insert(node_id, rx);
             }
@@ -553,7 +554,7 @@ impl ClientRoutesCluster {
                 .cluster
                 .nodes_mut()
                 .get_mut_by_id(node_id)
-                .expect("node must exist");
+                .with_context(|| format!("Missing node {node_id}"))?;
             node.decommission()
                 .await
                 .with_context(|| format!("Failed to decommission node {}", node_id))?;
@@ -643,24 +644,18 @@ impl ClientRoutesCluster {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn restart_node_chain(&mut self, node_id: NodeId) -> Result<(), Error> {
         // Find which DC this node belongs to.
-        let dc = self
+        let node = self
             .cluster
             .nodes()
             .get_by_id(node_id)
-            .map(|n| n.datacenter().to_owned())
-            .with_context(|| format!("Node {} not found in cluster", node_id))?;
-
-        let real_addr = self
-            .node_port
-            .address_of(self.cluster.nodes().get_by_id(node_id).unwrap());
-
-        // Shut down the old chain if still present (it may already have
-        // been removed by stop_node_chain).
-        if let Some(old_chain) = self
+            .with_context(|| format!("Node {node_id} not found in cluster"))?;
+        let dc = node.datacenter().to_owned();
+        let real_addr = self.node_port.address_of(node);
+        let config = self
             .dc_configs
             .get_mut(&dc)
-            .and_then(|dc| dc.per_node_chains.remove(&node_id))
-        {
+            .with_context(|| format!("Missing DC {dc}"))?;
+        if let Some(old_chain) = config.per_node_chains.remove(&node_id) {
             old_chain.shutdown().await;
         }
 
@@ -674,10 +669,7 @@ impl ClientRoutesCluster {
             new_chain.nlb_addr(),
         );
 
-        self.dc_configs
-            .get_mut(&dc)
-            .expect("DC must exist")
-            .per_node_chains
+        config.per_node_chains
             .insert(node_id, new_chain);
 
         // Re-post routes so the driver picks up the new NLB port.
@@ -756,7 +748,7 @@ impl ClientRoutesCluster {
             .cluster
             .nodes()
             .get_by_id(new_node_id)
-            .expect("just added node must exist");
+            .with_context(|| format!("Missing new node {new_node_id}"))?;
         let real_ip = node_ref.broadcast_rpc_address();
         let real_addr = SocketAddr::new(real_ip, node_ref.native_transport_port());
         let chain_addr = self.node_port.address_of(node_ref);
@@ -800,10 +792,9 @@ impl ClientRoutesCluster {
     /// arrays — one entry per target node, using each node's DC-specific
     /// connection ID paired with its host UUID.
     ///
-    /// Panics if any `node_id` is missing from `self.host_ids` or does not
-    /// belong to any DC.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn build_event_body_for_nodes(&self, target_node_ids: &[NodeId]) -> Bytes {
+    /// Returns an error for missing nodes or datacenters and oversized CQL fields.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build_event_body_for_nodes(&self, target_node_ids: &[NodeId]) -> Result<Bytes, Error> {
         let mut connection_ids: Vec<String> = Vec::new();
         let mut host_id_strings: Vec<String> = Vec::new();
 
@@ -811,13 +802,13 @@ impl ClientRoutesCluster {
             let uuid = self
                 .host_ids
                 .get(&node_id)
-                .unwrap_or_else(|| panic!("Node {} not found in host_ids", node_id));
+                .with_context(|| format!("Node {} not found in host_ids", node_id))?;
 
             let dc_cfg = self
                 .dc_configs
                 .values()
                 .find(|dc| dc.per_node_chains.contains_key(&node_id))
-                .unwrap_or_else(|| panic!("Node {} not found in any DC", node_id));
+                .with_context(|| format!("Node {} not found in any DC", node_id))?;
 
             connection_ids.push(dc_cfg.connection_id.clone());
             host_id_strings.push(uuid.to_string());
@@ -840,38 +831,17 @@ impl ClientRoutesCluster {
     /// Returns a map from `NodeId` to the feedback receiver. The test should
     /// await a message on *any* receiver (only the proxy hosting the control
     /// connection will produce one).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn setup_event_requery_detection(
         &mut self,
     ) -> HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>> {
-        let mut receivers = HashMap::new();
-
-        for dc_cfg in self.dc_configs.values_mut() {
-            for (&node_id, chain) in dc_cfg.per_node_chains.iter_mut() {
-                let (tx, rx) = mpsc::unbounded_channel();
-
-                // Detect the driver's re-query of system.client_routes after
-                // receiving the injected event. The driver uses PREPARE+EXECUTE;
-                // the EXECUTE body contains the serialized connection_id string
-                // (e.g. "rust-driver-test-dc1") as a query parameter.
-                let requery_condition = Condition::RequestOpcode(RequestOpcode::Execute)
-                    .and(Condition::ConnectionRegisteredAnyEvent)
-                    .and(Condition::BodyContainsCaseSensitive(
-                        CONNECTION_ID_BASE.as_bytes().to_vec().into_boxed_slice(),
-                    ));
-
-                let requery_rule = RequestRule(
-                    requery_condition,
-                    RequestReaction::noop().with_feedback_when_performed(tx),
-                );
-
-                chain.running_proxy.running_nodes[0].change_request_rules(Some(vec![requery_rule]));
-
-                receivers.insert(node_id, rx);
-            }
-        }
-
-        receivers
+        self.setup_request_feedback(
+            Condition::RequestOpcode(RequestOpcode::Execute)
+                .and(Condition::ConnectionRegisteredAnyEvent)
+                .and(Condition::BodyContainsCaseSensitive(
+                    CONNECTION_ID_BASE.as_bytes().to_vec().into_boxed_slice(),
+                )),
+        )
     }
 
     /// Inject a well-formed `CLIENT_ROUTES_CHANGE` event into the control
@@ -882,15 +852,17 @@ impl ClientRoutesCluster {
     ///
     /// Returns the number of proxy nodes that successfully injected the event
     /// (expected to be 1 — only the CC's proxy has a registered sender).
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn inject_event(&self, target_node_ids: &[NodeId]) -> usize {
-        let event_body = self.build_event_body_for_nodes(target_node_ids);
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn inject_event(&self, target_node_ids: &[NodeId]) -> Result<usize, Error> {
+        let event_body = self.build_event_body_for_nodes(target_node_ids)?;
 
-        let mut injected = 0;
+        let mut injected = 0usize;
         for dc_cfg in self.dc_configs.values() {
             for chain in dc_cfg.per_node_chains.values() {
-                if chain.running_proxy.running_nodes[0].inject_event_to_cc(event_body.clone()) {
-                    injected += 1;
+                for node in &chain.running_proxy.running_nodes {
+                    if node.inject_event_to_cc(event_body.clone()) {
+                        injected = injected.saturating_add(1);
+                    }
                 }
             }
         }
@@ -899,7 +871,7 @@ impl ClientRoutesCluster {
             "inject_event: injected CLIENT_ROUTES_CHANGE on {} proxy node(s) for target nodes {:?}",
             injected, target_node_ids,
         );
-        injected
+        Ok(injected)
     }
 
     /// Set up metadata-refresh detection rules on all proxy nodes for
@@ -920,38 +892,17 @@ impl ClientRoutesCluster {
     /// [`inject_malformed_event`](Self::inject_malformed_event).
     ///
     /// Returns a map from `NodeId` to the feedback receiver.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn setup_malformed_event_requery_detection(
         &mut self,
     ) -> HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>> {
-        let mut receivers = HashMap::new();
-
-        for dc_cfg in self.dc_configs.values_mut() {
-            for (&node_id, chain) in dc_cfg.per_node_chains.iter_mut() {
-                let (tx, rx) = mpsc::unbounded_channel();
-
-                // Detect the metadata refresh (EXECUTE for
-                // system.client_routes on the new control connection).
-                // The EXECUTE body contains the serialized connection_id
-                // string as a query parameter.
-                let requery_condition = Condition::RequestOpcode(RequestOpcode::Execute)
-                    .and(Condition::ConnectionRegisteredAnyEvent)
-                    .and(Condition::BodyContainsCaseSensitive(
-                        CONNECTION_ID_BASE.as_bytes().to_vec().into_boxed_slice(),
-                    ));
-
-                let requery_rule = RequestRule(
-                    requery_condition,
-                    RequestReaction::noop().with_feedback_when_performed(tx),
-                );
-
-                chain.running_proxy.running_nodes[0].change_request_rules(Some(vec![requery_rule]));
-
-                receivers.insert(node_id, rx);
-            }
-        }
-
-        receivers
+        self.setup_request_feedback(
+            Condition::RequestOpcode(RequestOpcode::Execute)
+                .and(Condition::ConnectionRegisteredAnyEvent)
+                .and(Condition::BodyContainsCaseSensitive(
+                    CONNECTION_ID_BASE.as_bytes().to_vec().into_boxed_slice(),
+                )),
+        )
     }
 
     /// Inject a malformed `CLIENT_ROUTES_CHANGE` event into the control
@@ -964,8 +915,8 @@ impl ClientRoutesCluster {
     ///
     /// Returns the number of proxy nodes that successfully injected the event
     /// (expected to be 1).
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn inject_malformed_event(&self) -> usize {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn inject_malformed_event(&self) -> Result<usize, Error> {
         let malformed_body = build_client_routes_change_body(
             &[
                 "bogus-conn-1".to_string(),
@@ -976,13 +927,15 @@ impl ClientRoutesCluster {
                 "00000000-0000-0000-0000-000000000001".to_string(),
                 "00000000-0000-0000-0000-000000000002".to_string(),
             ],
-        );
+        )?;
 
-        let mut injected = 0;
+        let mut injected = 0usize;
         for dc_cfg in self.dc_configs.values() {
             for chain in dc_cfg.per_node_chains.values() {
-                if chain.running_proxy.running_nodes[0].inject_event_to_cc(malformed_body.clone()) {
-                    injected += 1;
+                for node in &chain.running_proxy.running_nodes {
+                    if node.inject_event_to_cc(malformed_body.clone()) {
+                        injected = injected.saturating_add(1);
+                    }
                 }
             }
         }
@@ -991,7 +944,7 @@ impl ClientRoutesCluster {
             "inject_malformed_event: injected malformed CLIENT_ROUTES_CHANGE on {} proxy node(s)",
             injected,
         );
-        injected
+        Ok(injected)
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -1005,10 +958,14 @@ impl ClientRoutesCluster {
             .find_map(|dc| dc.per_node_chains.keys().copied().choose(&mut rand::rng()));
 
         let Some(node_id) = active_id else {
-            panic!("No active nodes with proxy chains found to post routes");
+            bail!("No active nodes with proxy chains found to post routes");
         };
 
-        let node = self.cluster.nodes().get_by_id(node_id).unwrap();
+        let node = self
+            .cluster
+            .nodes()
+            .get_by_id(node_id)
+            .context("Missing active node")?;
 
         let node_ip = node.broadcast_rpc_address();
         publish_client_routes(node_ip, &routes)
@@ -1054,12 +1011,13 @@ impl ClientRoutesCluster {
 
     /// Shut down all proxy chains and per-DC contact-point NLBs.
     #[cpp_contracts_macros::contract(ensures(true))]
-    async fn shutdown_all(self) {
+    async fn shutdown_all(self) -> Result<(), Error> {
         for (dc, dc_cfg) in self.dc_configs {
             debug!("Shutting down DC {}", dc);
             dc_cfg.shutdown().await;
         }
         info!("All proxy chains and NLBs shut down");
+        self.cluster.finish_test().await
     }
 }
 
@@ -1082,36 +1040,20 @@ impl ClientRoutesCluster {
 async fn build_dc_configs(
     cluster: &Cluster,
     node_port: NodePort,
-) -> Result<BTreeMap<String, DcConfig>, Error> {
-    // Group nodes by DC: DC name -> {(NodeId, address that the chain leads to)}.
-    let dc_nodes: BTreeMap<&str, Vec<(NodeId, SocketAddr)>> =
-        cluster
-            .nodes()
-            .iter()
-            .fold(BTreeMap::new(), |mut acc, node| {
-                acc.entry(node.datacenter())
-                    .or_default()
-                    .push((node.id(), node_port.address_of(node)));
-                acc
-            });
-
-    // Start all per-node proxy chains concurrently (across all DCs).
-    let chain_futs: Vec<_> = dc_nodes
-        .iter()
-        .flat_map(|(&dc, nodes)| {
-            nodes
-                .iter()
-                .copied()
-                .map(move |(node_id, real_addr)| async move {
-                    let chain = NodeChain::start(real_addr, node_id)
-                        .await
-                        .with_context(|| {
-                            format!("Failed to start chain for DC {} node {}", dc, node_id)
-                        })?;
-                    Ok::<_, Error>((dc, node_id, chain))
-                })
-        })
-        .collect();
+) -> Result<HashMap<String, DcConfig>, Error> {
+    // Start all per-node proxy chains concurrently. Group only the completed
+    // chains so a failed startup can shut down every successful sibling.
+    let chain_futs = cluster.nodes().iter().map(|node| {
+        let dc = node.datacenter();
+        let node_id = node.id();
+        let real_addr = node_port.address_of(node);
+        async move {
+            let chain = NodeChain::start(real_addr, node_id)
+                .await
+                .with_context(|| format!("Failed to start chain for DC {dc} node {node_id}"))?;
+            Ok::<_, Error>((dc, node_id, chain))
+        }
+    });
 
     let chain_results: Vec<_> = futures::future::join_all(chain_futs).await;
 
@@ -1125,13 +1067,13 @@ async fn build_dc_configs(
                 Err(_) => {}
             }
         }
-        return Err(first_err.unwrap());
+        return Err(first_err.context("Missing setup failure")?);
     }
 
     // All chains started successfully — group by DC.
-    let mut dc_chains: BTreeMap<&str, HashMap<NodeId, NodeChain>> = BTreeMap::new();
+    let mut dc_chains: HashMap<&str, HashMap<NodeId, NodeChain>> = HashMap::new();
     for result in chain_results {
-        let (dc, node_id, chain) = result.unwrap();
+        let (dc, node_id, chain) = result?;
         dc_chains.entry(dc).or_default().insert(node_id, chain);
     }
 
@@ -1201,10 +1143,10 @@ async fn build_dc_configs(
                 Err(_) => {}
             }
         }
-        return Err(first_err.unwrap());
+        return Err(first_err.context("Missing setup failure")?);
     }
 
-    Ok(nlb_results.into_iter().map(|r| r.unwrap()).collect())
+    nlb_results.into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1259,7 +1201,7 @@ async fn client_routes_table_exists(cluster: &Cluster) -> Result<bool, Error> {
 /// pools will be empty and the session will not be able to execute queries.
 /// This is done by the AllowListHostFilter with an empty allowlist.
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, NewSessionError> {
+async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, Error> {
     SessionBuilder::new()
         .known_node_addr(contact_point)
         // The following settings are here to make the session lighter,
@@ -1268,14 +1210,15 @@ async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, NewSes
         // Contact points will always be Untranslatable, which is always accepted
         // by the AllowListHostFilter, so we don't need to create the allowlist.
         .host_filter(Arc::new(
-            AllowListHostFilter::new(std::iter::empty::<&str>()).unwrap(),
+            AllowListHostFilter::new(std::iter::empty::<&str>())?,
         ))
         .fetch_schema_metadata(false)
         .keyspaces_to_fetch(std::iter::empty::<String>())
-        .pool_size(PoolSize::PerHost(NonZero::new(1).unwrap()))
+        .pool_size(PoolSize::PerHost(NonZero::<usize>::MIN))
         .disallow_shard_aware_port(true)
         .build()
         .await
+        .context("Opening metadata session")
 }
 
 /// Uses the driver's cluster metadata (via `Session::get_cluster_state()`) to
@@ -1359,8 +1302,8 @@ async fn discover_single_host_id(addr: SocketAddr) -> Result<Uuid, Error> {
                 }
                 // If the target node isn't in metadata, fall back to looking
                 // for any single node (the session only knows one contact point).
-                if nodes_info.len() == 1 {
-                    return Ok(nodes_info[0].host_id);
+                if let [only] = nodes_info {
+                    return Ok(only.host_id);
                 }
                 last_err = Some(anyhow::anyhow!(
                     "Node {} not found in session metadata ({} nodes known)",
@@ -1393,7 +1336,7 @@ async fn discover_single_host_id(addr: SocketAddr) -> Result<Uuid, Error> {
 ///
 /// This is non-blocking: it drains whatever is currently buffered in each
 /// channel. Call this after all queries have completed and a short delay.
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn drain_feedback(
     receivers: &mut HashMap<NodeId, mpsc::UnboundedReceiver<FeedbackItem>>,
 ) -> (HashMap<NodeId, usize>, usize) {
@@ -1403,10 +1346,10 @@ pub fn drain_feedback(
     for (&node_id, rx) in receivers.iter_mut() {
         let mut count = 0usize;
         while let Ok(_feedback) = rx.try_recv() {
-            count += 1;
+            count = count.saturating_add(1);
         }
         per_node.insert(node_id, count);
-        total += count;
+        total = total.saturating_add(count);
     }
 
     (per_node, total)
@@ -1425,16 +1368,19 @@ pub fn drain_feedback(
 /// [string_list: connection_ids]      -- affected connection IDs
 /// [string_list: host_ids]            -- affected host IDs (UUID strings)
 /// ```
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn build_client_routes_change_body(connection_ids: &[String], host_ids: &[String]) -> Bytes {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn build_client_routes_change_body(
+    connection_ids: &[String],
+    host_ids: &[String],
+) -> Result<Bytes, Error> {
     use scylla_cql::frame::types::{write_string, write_string_list};
 
     let mut buf = Vec::new();
-    write_string("CLIENT_ROUTES_CHANGE", &mut buf).unwrap();
-    write_string("UPDATE_NODES", &mut buf).unwrap();
-    write_string_list(connection_ids, &mut buf).unwrap();
-    write_string_list(host_ids, &mut buf).unwrap();
-    Bytes::from(buf)
+    write_string("CLIENT_ROUTES_CHANGE", &mut buf)?;
+    write_string("UPDATE_NODES", &mut buf)?;
+    write_string_list(connection_ids, &mut buf)?;
+    write_string_list(host_ids, &mut buf)?;
+    Ok(Bytes::from(buf))
 }
 
 // ---------------------------------------------------------------------------
@@ -1582,7 +1528,10 @@ async fn post_client_routes_raw_once(api_addr: SocketAddr, json_body: &str) -> R
 /// 3. Runs the test body with a [`ClientRoutesCluster`]
 /// 4. Shuts down all proxy chains and NLBs, cleans up the cluster
 #[cpp_contracts_macros::contract(ensures(true))]
-pub async fn run_client_routes_test<C, T>(make_cluster_options: C, test_body: T)
+pub async fn run_client_routes_test<C, T>(
+    make_cluster_options: C,
+    test_body: T,
+) -> Result<(), Error>
 where
     C: FnOnce() -> ClusterOptions,
     T: AsyncFnOnce(&mut ClientRoutesCluster) -> (),
@@ -1590,10 +1539,10 @@ where
     let opts = make_cluster_options();
     let Some(mut plc) = ClientRoutesCluster::setup(opts)
         .await
-        .expect("Failed to set up client-routes test cluster")
+        .context("Failed to set up client-routes test cluster")?
     else {
         info!("Skipping client-routes test (unsupported by this cluster version)");
-        return;
+        return Ok(());
     };
 
     let result = AssertUnwindSafe(test_body(&mut plc)).catch_unwind().await;
@@ -1601,12 +1550,16 @@ where
         plc.cluster.mark_as_failed();
     }
 
-    // Shut down proxy chains + NLBs first, then let Cluster's Drop handle CCM.
-    plc.shutdown_all().await;
-
-    if let Err(err) = result {
-        std::panic::resume_unwind(err);
-    }
+    // Always drain the chains before releasing the CCM cluster.
+    plc.shutdown_all().await?;
+    result.map_err(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic payload");
+        anyhow::anyhow!("Client routes test failed: {message}")
+    })
 }
 
 #[cfg(test)]

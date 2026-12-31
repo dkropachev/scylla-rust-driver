@@ -163,6 +163,7 @@ async fn assert_queries_reach_all_nodes(
 async fn multi_dc_topology_change(plc: &mut ClientRoutesCluster) {
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -231,7 +232,9 @@ async fn multi_dc_topology_change(plc: &mut ClientRoutesCluster) {
 #[tokio::test]
 async fn test_client_routes_multi_dc_topology_change() {
     setup_tracing();
-    run_client_routes_test(cluster_2dc_2_2, multi_dc_topology_change).await;
+    run_client_routes_test(cluster_2dc_2_2, multi_dc_topology_change)
+        .await
+        .expect("client routes test");
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +262,7 @@ async fn test_client_routes_multi_dc_topology_change() {
 async fn rolling_restart(plc: &mut ClientRoutesCluster) {
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -329,7 +333,9 @@ async fn rolling_restart(plc: &mut ClientRoutesCluster) {
 #[tokio::test]
 async fn test_client_routes_rolling_restart() {
     setup_tracing();
-    run_client_routes_test(cluster_3_nodes, rolling_restart).await;
+    run_client_routes_test(cluster_3_nodes, rolling_restart)
+        .await
+        .expect("client routes test");
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +364,7 @@ async fn test_client_routes_rolling_restart() {
 async fn nlb_port_remap(plc: &mut ClientRoutesCluster) {
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -399,7 +406,9 @@ async fn nlb_port_remap(plc: &mut ClientRoutesCluster) {
 #[tokio::test]
 async fn test_client_routes_nlb_port_remap() {
     setup_tracing();
-    run_client_routes_test(cluster_3_nodes, nlb_port_remap).await;
+    run_client_routes_test(cluster_3_nodes, nlb_port_remap)
+        .await
+        .expect("client routes test");
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +434,7 @@ async fn test_client_routes_nlb_port_remap() {
 async fn scale_out(plc: &mut ClientRoutesCluster) {
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -468,7 +478,9 @@ async fn scale_out(plc: &mut ClientRoutesCluster) {
 #[tokio::test]
 async fn test_client_routes_scale_out() {
     setup_tracing();
-    run_client_routes_test(cluster_3_nodes, scale_out).await;
+    run_client_routes_test(cluster_3_nodes, scale_out)
+        .await
+        .expect("client routes test");
 }
 
 // ---------------------------------------------------------------------------
@@ -538,6 +550,7 @@ async fn wait_for_any_feedback(
 async fn event_driven_reroute(plc: &mut ClientRoutesCluster) {
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -575,7 +588,7 @@ async fn event_driven_reroute(plc: &mut ClientRoutesCluster) {
         dc1_nodes
     );
     let mut event_rxs = plc.setup_event_requery_detection();
-    let injected = plc.inject_event(&dc1_nodes);
+    let injected = plc.inject_event(&dc1_nodes).expect("inject event");
     assert!(injected >= 1, "Phase 2: event was not injected into any CC");
 
     wait_for_any_feedback(
@@ -651,7 +664,9 @@ async fn event_driven_reroute(plc: &mut ClientRoutesCluster) {
     // Set up detection for the metadata refresh that happens after the CC
     // reconnects, then inject the malformed event.
     let mut event_rxs = plc.setup_malformed_event_requery_detection();
-    let injected = plc.inject_malformed_event();
+    let injected = plc
+        .inject_malformed_event()
+        .expect("inject malformed event");
     assert!(
         injected >= 1,
         "Phase 5: malformed event was not injected into any CC"
@@ -681,7 +696,9 @@ async fn event_driven_reroute(plc: &mut ClientRoutesCluster) {
 #[tokio::test]
 async fn test_client_routes_event_driven_reroute() {
     setup_tracing();
-    run_client_routes_test(cluster_2dc_2_2, event_driven_reroute).await;
+    run_client_routes_test(cluster_2dc_2_2, event_driven_reroute)
+        .await
+        .expect("client routes test");
 }
 
 // ---------------------------------------------------------------------------
@@ -724,6 +741,7 @@ async fn advanced_shard_awareness(plc: &mut ClientRoutesCluster, logs: &Captured
 
     let session = plc
         .make_session_builder()
+        .expect("client routes configuration")
         .build()
         .await
         .expect("Failed to build client-routes session");
@@ -745,6 +763,7 @@ async fn advanced_shard_awareness(plc: &mut ClientRoutesCluster, logs: &Captured
     for _ in 0..MAX_SESSIONS_WITHOUT_SHARD_MISMATCH {
         let session = plc
             .make_session_builder()
+            .expect("client routes configuration")
             .build()
             .await
             .expect("Failed to build client-routes session");
@@ -769,5 +788,6 @@ fn test_client_routes_advanced_shard_awareness() {
             cluster_1_node_4_shards,
             async |plc: &mut ClientRoutesCluster| advanced_shard_awareness(plc, &logs).await,
         ),
-    );
+    )
+    .expect("client routes test");
 }
