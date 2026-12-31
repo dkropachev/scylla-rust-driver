@@ -63,10 +63,11 @@ impl RawRowLendingIterator {
         // Ideally, we would prefer to preserve the FrameSlice between calls to `next()`,
         // but borrowing from oneself is impossible, so we have to recreate it this way.
 
-        let iter = ColumnIterator::new(self.metadata.inner().col_specs(), remaining_frame);
+        let specs = self.metadata.inner().col_specs();
+        let iter = ColumnIterator::new(specs, remaining_frame);
 
         // Skip the row here, manually
-        for (column_index, spec) in self.metadata.inner().col_specs().iter().enumerate() {
+        for (column_index, spec) in (0..specs.len()).zip(specs) {
             let remaining_frame_len_before_column_read = remaining_frame.as_slice().len();
             if let Err(err) = remaining_frame.read_cql_bytes() {
                 return Some(Err(mk_deser_err::<Self>(

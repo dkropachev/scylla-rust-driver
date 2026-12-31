@@ -167,7 +167,7 @@ where
         };
         let mut n_serialized_statements = 0usize;
         let mut value_lists = self.values.batch_values_iter();
-        for (idx, statement) in self.statements.iter().enumerate() {
+        for (idx, statement) in (0..self.statements.len()).zip(self.statements.iter()) {
             serialize_batch_statement(&BatchStatement::from(statement), buf).map_err(|err| {
                 BatchSerializationError::StatementSerialization {
                     statement_idx: idx,

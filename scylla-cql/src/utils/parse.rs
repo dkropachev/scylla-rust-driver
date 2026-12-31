@@ -150,7 +150,7 @@ impl<'s> ParserState<'s> {
 fn calculate_position(original: &str, remaining: usize) -> Option<usize> {
     let prefix_len = original.len().checked_sub(remaining)?;
     let prefix = original.get(..prefix_len)?;
-    prefix.chars().count().checked_add(1)
+    prefix.chars().try_fold(1usize, |n, _| n.checked_add(1))
 }
 
 #[test]

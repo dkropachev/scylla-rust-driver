@@ -1040,7 +1040,7 @@ impl PoolRefiller {
             // Only use the shard-aware port if we have a PerShard strategy
             if let PoolSize::PerShard(target) = self.pool_config.pool_size {
                 // Try to fill up each shard up to `target` connections
-                for (shard_id, shard_conns) in self.conns.iter().enumerate() {
+                for (shard_id, shard_conns) in (0..self.conns.len()).zip(self.conns.iter()) {
                     let to_open_count = target.get().saturating_sub(shard_conns.len());
                     if to_open_count == 0 {
                         continue;
@@ -1586,9 +1586,9 @@ impl PoolRefiller {
         connection: &Arc<Connection>,
         metrics: &Metrics,
     ) -> bool {
-        let Some(index) = bucket
-            .iter()
-            .position(|member| Arc::ptr_eq(connection, member))
+        let Some(index) = (0..bucket.len())
+            .zip(bucket.iter())
+            .find_map(|(i, member)| Arc::ptr_eq(connection, member).then_some(i))
         else {
             return false;
         };
@@ -1723,10 +1723,9 @@ impl PoolRefiller {
             return;
         };
 
-        if let Some(index) = switch
-            .outstanding
-            .iter()
-            .position(|conn| Arc::ptr_eq(conn, &evt.connection))
+        if let Some(index) = (0..switch.outstanding.len())
+            .zip(switch.outstanding.iter())
+            .find_map(|(i, conn)| Arc::ptr_eq(conn, &evt.connection).then_some(i))
         {
             take_unordered(&mut switch.outstanding, index);
         }

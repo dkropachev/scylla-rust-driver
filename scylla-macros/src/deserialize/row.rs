@@ -237,10 +237,9 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
 
         let required_fields_iter = || {
-            self.0
-                .fields()
-                .iter()
-                .enumerate()
+            let fields = self.0.fields();
+            (0..fields.len())
+                .zip(fields.iter())
                 .filter(|(_, f)| f.is_required())
         };
         let required_fields_count = required_fields_iter().count();
@@ -248,7 +247,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
             .map(|(_, field)| quote::format_ident!("f_{}", field.ident.unraw()))
             .collect();
         let name_verifications = required_fields_iter()
-            .zip(required_fields_idents.iter().enumerate())
+            .zip((0..required_fields_idents.len()).zip(required_fields_idents.iter()))
             .map(|((field_idx, field), (col_idx, fidents))| {
                 self.generate_name_verification(field_idx, col_idx, field, fidents)
             });
@@ -508,7 +507,7 @@ impl TypeCheckUnorderedGenerator<'_> {
 
                 let column_types_iter = || ::std::iter::Iterator::map(specs.iter(), |spec| ::std::clone::Clone::clone(spec.typ()).into_owned());
 
-                for (column_index, spec) in ::std::iter::Iterator::enumerate(specs.iter()) {
+                for (column_index, spec) in ::std::iter::Iterator::zip(0..specs.len(), specs.iter()) {
                     // Pattern match on the name and verify that the type is correct.
                     match spec.name() {
                         #(#nonskipped_field_names => #type_check_blocks,)*

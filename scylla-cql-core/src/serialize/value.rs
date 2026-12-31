@@ -950,13 +950,13 @@ impl<'a> UdtFieldValues<'a> {
 #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_tuple_like<'t, 'b>(
     typ: &ColumnType,
-    field_types: impl Iterator<Item = &'t ColumnType<'t>>,
+    field_types: impl ExactSizeIterator<Item = &'t ColumnType<'t>>,
     field_values: impl Iterator<Item = &'t Option<CqlValue>>,
     writer: CellWriter<'b>,
 ) -> Result<WrittenCellProof<'b>, SerializationError> {
     let mut builder = writer.into_value_builder();
 
-    for (index, (el, el_typ)) in field_values.zip(field_types).enumerate() {
+    for (index, (el, el_typ)) in (0..field_types.len()).zip(field_values.zip(field_types)) {
         let sub = builder.make_sub_writer();
         match el {
             None => sub.set_null(),

@@ -109,7 +109,7 @@ fn root_ccm_dir() -> anyhow::Result<PathBuf> {
                 "CCM_ROOT_DIR env malformed or not present: {}. Using {}/ccm_data for ccm data.",
                 e, cargo_manifest_dir
             );
-            cargo_manifest_dir.to_string() + "/ccm_data"
+            format!("{cargo_manifest_dir}/ccm_data")
         }
     };
     let path = PathBuf::from(&ccm_root_dir);

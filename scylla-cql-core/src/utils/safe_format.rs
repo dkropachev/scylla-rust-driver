@@ -34,10 +34,12 @@ fn write_separated<T>(
     f: &mut Formatter<'_>,
     fmt_item: fn(&T, &mut Formatter<'_>) -> std::fmt::Result,
 ) -> std::fmt::Result {
-    for (i, item) in items.enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for item in items {
+        if !first {
             f.write_str(sep)?;
         }
+        first = false;
         fmt_item(&item, f)?;
     }
     Ok(())

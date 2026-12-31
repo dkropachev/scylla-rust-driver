@@ -1758,7 +1758,7 @@ impl ControlConnection {
                 .unwrap_or_default();
 
             let mut pk_column_specs = Vec::new();
-            for (position, name) in partition_key.iter().enumerate() {
+            for (position, name) in (0..partition_key.len()).zip(partition_key.iter()) {
                 let Some(column) = columns
                     .get(name)
                     .filter(|c| c.kind == ColumnKind::PartitionKey)
@@ -2216,7 +2216,7 @@ fn strategy_from_string_map(
                 .remove("replication_factor")
                 .ok_or(KeyspaceStrategyError::MissingReplicationFactorForSimpleStrategy)?;
 
-            let replication_factor: usize = usize::from_str(&rep_factor_str)
+            let replication_factor: usize = usize::from_str_radix(&rep_factor_str, 10)
                 .map_err(KeyspaceStrategyError::ReplicationFactorParseError)?;
 
             Strategy::SimpleStrategy { replication_factor }
@@ -2226,7 +2226,7 @@ fn strategy_from_string_map(
                 HashMap::with_capacity(strategy_map.len());
 
             for (key, value) in strategy_map.drain() {
-                let rep_factor: usize = usize::from_str(&value).map_err(|_| {
+                let rep_factor: usize = usize::from_str_radix(&value, 10).map_err(|_| {
                     // Unexpected NTS option.
                     // We only expect 'class' (which is resolved above)
                     // and replication factors per dc.

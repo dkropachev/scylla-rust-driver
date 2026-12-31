@@ -593,10 +593,12 @@ impl SerializedValues {
         // Each value is an [int] length followed by its bytes. Reserving the lengths
         // and the fixed-size parts of values up front saves growing the buffer, fully
         // when no column has a variable size.
-        let expected_size = ctx.columns().iter().fold(0usize, |acc, spec| {
-            acc.saturating_add(size_of::<i32>())
-                .saturating_add(spec.typ().size_hint())
-        });
+        let mut expected_size = 0usize;
+        for spec in ctx.columns() {
+            expected_size = expected_size
+                .saturating_add(size_of::<i32>())
+                .saturating_add(spec.typ().size_hint());
+        }
         Self::from_closure_with_capacity(expected_size, |writer| row.serialize(ctx, writer))
             .map(|(sr, _)| sr)
     }

@@ -294,7 +294,7 @@ impl StreamSlots {
     /// id available after the scan has already ruled it out.
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn allocate(&self) -> Option<AllocatedStream<'_>> {
-        for (block_index, block) in self.used.iter().enumerate() {
+        for (block_index, block) in (0..self.used.len()).zip(self.used.iter()) {
             // Never issue an id outside the wire range, even if storage grows.
             if block_index >= MAX_IN_FLIGHT_REQUESTS / BLOCK_BITS {
                 break;

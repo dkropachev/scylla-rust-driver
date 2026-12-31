@@ -492,12 +492,14 @@ impl Display for StructuredHistory {
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Requests History:")?;
-        for (i, request) in self.requests.iter().enumerate() {
+        for (i, request) in (0..self.requests.len()).zip(self.requests.iter()) {
             writeln!(f, "=== Request #{i} ===")?;
             writeln!(f, "| start_time: {}", request.start_time)?;
             writeln!(f, "| Non-speculative attempts:")?;
             write_fiber_attempts(&request.non_speculative_fiber, f)?;
-            for (spec_i, speculative_fiber) in request.speculative_fibers.iter().enumerate() {
+            for (spec_i, speculative_fiber) in
+                (0..request.speculative_fibers.len()).zip(request.speculative_fibers.iter())
+            {
                 writeln!(f, "|")?;
                 writeln!(f, "|")?;
                 writeln!(f, "| > Speculative fiber #{spec_i}")?;
@@ -523,7 +525,7 @@ impl Display for StructuredHistory {
 
 #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn write_fiber_attempts(fiber: &FiberHistory, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    for (i, attempt) in fiber.attempts.iter().enumerate() {
+    for (i, attempt) in (0..fiber.attempts.len()).zip(fiber.attempts.iter()) {
         if i != 0 {
             writeln!(f, "|")?;
         }

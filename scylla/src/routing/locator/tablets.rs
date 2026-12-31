@@ -422,7 +422,7 @@ impl TabletReplicas {
         if words == 0 {
             return dc_masks;
         }
-        for (i, (node, _)) in all.iter().enumerate() {
+        for (i, (node, _)) in (0..all.len()).zip(all.iter()) {
             let Some(dc) = node.datacenter.as_deref() else {
                 continue;
             };
@@ -761,10 +761,10 @@ impl Iterator for MaskBits<'_> {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         let ones = |word: &u64| word.count_ones() as usize;
-        let n = self
-            .rest
-            .iter()
-            .fold(ones(&self.word), |acc, w| acc.saturating_add(ones(w)));
+        let mut n = ones(&self.word);
+        for word in self.rest {
+            n = n.saturating_add(ones(word));
+        }
         (n, Some(n))
     }
 }

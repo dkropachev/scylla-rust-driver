@@ -3194,7 +3194,9 @@ impl VerifiedKeyspaceName {
         }
 
         // Verify that length <= 48
-        let keyspace_name_len: usize = keyspace_name.chars().count(); // Only ascii allowed so it's equal to .len()
+        let keyspace_name_len = keyspace_name
+            .chars()
+            .fold(0usize, |n, _| n.saturating_add(1));
         if keyspace_name_len > 48 {
             return Err(BadKeyspaceName::TooLong(
                 keyspace_name.to_string(),

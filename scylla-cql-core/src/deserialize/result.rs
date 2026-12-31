@@ -64,7 +64,7 @@ impl<'frame, 'metadata> Iterator for RawRowIterator<'frame, 'metadata> {
         let iter = ColumnIterator::new(self.specs, self.slice);
 
         // Skip the row here, manually
-        for (column_index, spec) in self.specs.iter().enumerate() {
+        for (column_index, spec) in (0..self.specs.len()).zip(self.specs.iter()) {
             if let Err(err) = self.slice.read_cql_bytes() {
                 return Some(Err(mk_deser_err::<Self>(
                     BuiltinDeserializationErrorKind::RawColumnDeserializationFailed {

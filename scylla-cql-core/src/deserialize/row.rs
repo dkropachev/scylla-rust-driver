@@ -30,7 +30,7 @@ pub struct RawColumn<'frame, 'metadata> {
 #[derive(Clone, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnIterator<'frame, 'metadata> {
-    index: std::ops::RangeFrom<usize>,
+    index: usize,
     specs: &'metadata [ColumnSpec<'metadata>],
     slice: FrameSlice<'frame>,
 }
@@ -44,7 +44,7 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(specs: &'metadata [ColumnSpec<'metadata>], slice: FrameSlice<'frame>) -> Self {
         Self {
-            index: 0usize..,
+            index: 0,
             specs,
             slice,
         }
@@ -76,7 +76,8 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     fn next(&mut self) -> Option<Self::Item> {
         let (spec, rest) = self.specs.split_first()?;
         self.specs = rest;
-        let column_index = self.index.next()?;
+        let column_index = self.index;
+        self.index = column_index.saturating_add(1);
         Some(
             self.slice
                 .read_cql_bytes()
