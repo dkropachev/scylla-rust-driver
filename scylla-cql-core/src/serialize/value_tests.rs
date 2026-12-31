@@ -2023,3 +2023,22 @@ fn test_maybe_empty_with_custom_error() {
     err.downcast_ref::<CustomSerializationError>()
         .expect("CustomSerializationError");
 }
+
+#[test]
+fn sparse_udt_fields_preserve_nulls_and_later_values() {
+    let columns =
+        ["a", "b", "c", "d"].map(|name| (name.into(), ColumnType::Native(NativeType::Int)));
+    let ordered = [
+        ("b".to_owned(), None),
+        ("d".to_owned(), Some(CqlValue::Int(9))),
+    ];
+    let reversed = [ordered[1].clone(), ordered[0].clone()];
+    for fields in [&ordered, &reversed] {
+        let mut values = super::UdtFieldValues::new(&columns, fields);
+        assert_eq!(values.take("a"), None);
+        assert_eq!(values.take("b"), Some(&None));
+        assert_eq!(values.take("c"), None);
+        assert_eq!(values.take("d"), Some(&Some(CqlValue::Int(9))));
+        assert_eq!(values.smallest_leftover(), None);
+    }
+}

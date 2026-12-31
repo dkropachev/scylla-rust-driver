@@ -7,7 +7,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::hash::BuildHasher;
-use std::iter::Peekable;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -889,7 +888,7 @@ enum UdtFieldValues<'a> {
     /// The values follow the order of the UDT's fields, possibly with some
     /// fields missing. This is almost always the case, and then the values
     /// can be matched up as the fields are walked, without an index.
-    InOrder(Peekable<std::slice::Iter<'a, (String, Option<CqlValue>)>>),
+    InOrder(&'a [(String, Option<CqlValue>)]),
     Indexed(HashMap<&'a str, &'a Option<CqlValue>>),
 }
 
@@ -899,15 +898,30 @@ impl<'a> UdtFieldValues<'a> {
         field_types: &[(Cow<'_, str>, ColumnType<'_>)],
         values: &'a [(String, Option<CqlValue>)],
     ) -> Self {
-        let mut in_order = values.iter().peekable();
+        let mut remaining = values;
         for (fname, _) in field_types {
-            in_order.next_if(|(name, _)| name == fname);
+            Self::take_next(&mut remaining, fname);
         }
-        if in_order.peek().is_none() {
-            Self::InOrder(values.iter().peekable())
+        if remaining.is_empty() {
+            Self::InOrder(values)
         } else {
             Self::Indexed(values.iter().map(|(k, v)| (k.as_str(), v)).collect())
         }
+    }
+
+    // A missing field does not advance the cursor. The next supplied value
+    // can still match a later field in the schema.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn take_next(
+        values: &mut &'a [(String, Option<CqlValue>)],
+        name: &str,
+    ) -> Option<&'a Option<CqlValue>> {
+        let ((key, value), rest) = values.split_first()?;
+        if key != name {
+            return None;
+        }
+        *values = rest;
+        Some(value)
     }
 
     /// Takes the value of the field `name`. Must be called for the UDT's
@@ -915,7 +929,7 @@ impl<'a> UdtFieldValues<'a> {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn take(&mut self, name: &str) -> Option<&'a Option<CqlValue>> {
         match self {
-            Self::InOrder(values) => values.next_if(|(n, _)| n == name).map(|(_, v)| v),
+            Self::InOrder(values) => Self::take_next(values, name),
             Self::Indexed(values) => values.remove(name),
         }
     }
