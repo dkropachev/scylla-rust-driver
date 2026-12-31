@@ -894,15 +894,32 @@ fn deser_prepared_metadata(
     let pk_count: usize =
         types::read_int_length(buf).map_err(PreparedMetadataParseError::PkCountParseError)?;
 
-    let mut pk_indexes = Vec::with_capacity(pk_count);
-    for i in 0..pk_count {
-        pk_indexes.push(PartitionKeyIndex {
-            index: types::read_short(buf)
-                .map_err(|err| PreparedMetadataParseError::PkIndexParseError(err.into()))?,
-            sequence: i as u16,
+    // Bind markers and their positions are represented by u16. Validate
+    // before allocating or narrowing, then emit the entries in marker order.
+    if pk_count > col_count || pk_count > 1 << 16 {
+        return Err(PreparedMetadataParseError::InvalidPartitionKey);
+    }
+    let slots = if pk_count == 0 {
+        0
+    } else {
+        col_count.min(1 << 16)
+    };
+    let mut by_marker = vec![None; slots];
+    for sequence in 0..pk_count {
+        let index = types::read_short(buf)
+            .map_err(|err| PreparedMetadataParseError::PkIndexParseError(err.into()))?;
+        let slot = by_marker
+            .get_mut(usize::from(index))
+            .ok_or(PreparedMetadataParseError::InvalidPartitionKey)?;
+        if slot.is_some() {
+            return Err(PreparedMetadataParseError::InvalidPartitionKey);
+        }
+        *slot = Some(PartitionKeyIndex {
+            index,
+            sequence: sequence as u16,
         });
     }
-    pk_indexes.sort_unstable_by_key(|pki| pki.index);
+    let pk_indexes = by_marker.into_iter().flatten().collect();
 
     let global_table_spec = global_tables_spec
         .then(|| deser_table_spec(buf))
@@ -1264,6 +1281,28 @@ mod tests {
     use bytes::BytesMut;
 
     use super::*;
+
+    #[test]
+    fn rejects_unrepresentable_or_inconsistent_partition_keys() {
+        for (columns, count, indexes) in [
+            (1, i32::MAX, &[][..]),
+            (70_000, 65_537, &[][..]),
+            (2, 1, &[2][..]),
+            (2, 2, &[0, 0][..]),
+        ] {
+            let mut buf = Vec::new();
+            types::write_int(0, &mut buf);
+            types::write_int(columns, &mut buf);
+            types::write_int(count, &mut buf);
+            for &index in indexes {
+                types::write_short(index, &mut buf);
+            }
+            assert!(matches!(
+                deser_prepared_metadata(&mut buf.as_slice()),
+                Err(PreparedMetadataParseError::InvalidPartitionKey)
+            ));
+        }
+    }
 
     #[test]
     fn prepared_serialization_roundtrip() {

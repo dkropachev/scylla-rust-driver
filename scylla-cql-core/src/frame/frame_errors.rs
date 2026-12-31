@@ -631,6 +631,10 @@ pub enum RawRowsAndPagingStateResponseParseError {
 #[expect(clippy::enum_variant_names)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PreparedMetadataParseError {
+    /// Partition key entries must be representable and refer to distinct bind markers.
+    #[error("Invalid partition key count or bind marker index")]
+    InvalidPartitionKey,
+
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
     FlagsParseError(LowLevelDeserializationError),
