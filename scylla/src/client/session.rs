@@ -1578,8 +1578,9 @@ impl Session {
                 0,
                 choose_tablet_block_hint(&cluster_state, routing_info.table, routing_info.token),
             ),
-            None => BatchRoutingHint::without_routing_statement(),
-        };
+            None => None,
+        }
+        .unwrap_or_else(BatchRoutingHint::without_routing_statement);
 
         let span = RequestSpan::new_batch();
 

@@ -87,17 +87,16 @@ impl BatchRoutingHint {
     /// The routing statement must be a prepared statement with partition key
     /// bind indices; otherwise the server rejects the request.
     ///
-    /// A batch holds at most `0xFFFF` statements, so `index` must be lower than `0xFFFF`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn with_routing_statement(index: u16, tablet_version_block: u8) -> Self {
-        debug_assert_ne!(
-            index,
-            Self::NO_ROUTING_STATEMENT,
-            "{index:#06x} can't name a statement of a batch"
-        );
-        Self {
-            routing_statement_index: index,
-            tablet_version_block,
+    /// Returns None for the reserved index 0xFFFF, which cannot name a statement.
+    #[cpp_contracts_macros::contract(ensures(result.is_some() == (index < 65535)))]
+    pub fn with_routing_statement(index: u16, tablet_version_block: u8) -> Option<Self> {
+        if index < Self::NO_ROUTING_STATEMENT {
+            Some(Self {
+                routing_statement_index: index,
+                tablet_version_block,
+            })
+        } else {
+            None
         }
     }
 
@@ -476,7 +475,7 @@ mod tests {
     /// the routing hint: a [short] statement index followed by a tablet-version block byte.
     #[test]
     fn batch_appends_routing_hint() {
-        let with_hint = sample_batch(Some(BatchRoutingHint::with_routing_statement(0x0102, 0xAB)));
+        let with_hint = sample_batch(BatchRoutingHint::with_routing_statement(0x0102, 0xAB));
         let without_hint = sample_batch(None);
 
         let mut buf_with = Vec::new();
@@ -493,8 +492,8 @@ mod tests {
     #[test]
     fn batch_routing_hint_roundtrip() {
         for routing_hint in [
-            BatchRoutingHint::with_routing_statement(0, 0x5C),
-            BatchRoutingHint::with_routing_statement(1, 0x5C),
+            BatchRoutingHint::with_routing_statement(0, 0x5C).unwrap(),
+            BatchRoutingHint::with_routing_statement(1, 0x5C).unwrap(),
             BatchRoutingHint::without_routing_statement(),
         ] {
             let batch = sample_batch(Some(routing_hint));
@@ -512,7 +511,9 @@ mod tests {
     /// A hint names a routing statement exactly when it was created with one.
     #[test]
     fn batch_routing_hint_getters() {
-        let routed = BatchRoutingHint::with_routing_statement(7, 0x5C);
+        assert!(BatchRoutingHint::with_routing_statement(u16::MAX, 0).is_none());
+        assert!(BatchRoutingHint::with_routing_statement(u16::MAX - 1, 0).is_some());
+        let routed = BatchRoutingHint::with_routing_statement(7, 0x5C).unwrap();
         assert_eq!(routed.get_routing_statement_index(), Some(7));
         assert_eq!(routed.get_tablet_version_block(), 0x5C);
 

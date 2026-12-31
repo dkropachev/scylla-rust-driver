@@ -481,7 +481,7 @@ mod tests {
             serial_consistency: Some(SerialConsistency::Serial),
             timestamp: Some(1),
             values: vec![values.clone(), values],
-            routing_hint: Some(BatchRoutingHint::with_routing_statement(1, 0x5C)),
+            routing_hint: BatchRoutingHint::with_routing_statement(1, 0x5C),
         };
         let mut buf = Vec::new();
         batch.serialize(&mut buf).unwrap();
