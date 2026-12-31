@@ -950,8 +950,8 @@ pub(crate) fn use_keyspace_broke_connection(err: &UseKeyspaceError) -> bool {
 /// Returns a result of use_keyspace operation, based on the query results
 /// returned from given node/connection.
 ///
-/// This function assumes that `use_keyspace_results` iterator is NON-EMPTY!
-#[cpp_contracts_macros::contract(exits(unwind))]
+/// An empty iterator means no connection attempted the switch.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn use_keyspace_result(
     use_keyspace_results: impl Iterator<Item = Result<(), UseKeyspaceError>>,
 ) -> Result<(), UseKeyspaceError> {
@@ -976,8 +976,7 @@ pub(crate) fn use_keyspace_result(
         return Ok(());
     }
 
-    // We can unwrap conn_broken_error because use_keyspace_results must be nonempty
-    Err(broken_conn_error.unwrap())
+    Err(broken_conn_error.unwrap_or(UseKeyspaceError::NoWorkingConnections))
 }
 
 #[cfg(test)]
@@ -989,6 +988,14 @@ mod tests {
     use crate::cluster::NodeAddr;
     use crate::cluster::metadata::PeerEndpoint;
     use crate::network::ConnectionConfig;
+
+    #[test]
+    fn empty_keyspace_switch_returns_an_error() {
+        assert!(matches!(
+            use_keyspace_result(std::iter::empty()),
+            Err(UseKeyspaceError::NoWorkingConnections)
+        ));
+    }
 
     #[derive(Default)]
     struct RecordingListener(Mutex<Vec<String>>);

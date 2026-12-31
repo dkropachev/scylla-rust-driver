@@ -933,15 +933,13 @@ impl ClusterState {
     ///
     /// External iterator iterates over nodes.
     /// Internal iterator iterates over working connections to all shards of given node.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn iter_working_connections_per_node(
         &self,
     ) -> Result<
         impl Iterator<Item = (Uuid, impl Iterator<Item = Arc<Connection>> + use<>)> + use<'_>,
         ConnectionPoolError,
     > {
-        // The returned iterator is nonempty by nonemptiness invariant of `self.topology.known_nodes`.
-        assert!(!self.topology.known_nodes.is_empty());
         let nodes_iter = self.topology.known_nodes.values();
         let mut connection_pool_per_node_iter = nodes_iter.map(|node| {
             node.get_working_connections()
@@ -954,7 +952,7 @@ impl ClusterState {
             connection_pool_per_node_iter
                 .by_ref()
                 .find_or_first(Result::is_ok)
-                .expect("impossible: known_nodes was asserted to be nonempty");
+                .ok_or(ConnectionPoolError::NoWorkingConnections)?;
 
         // We have:
         // 1. either consumed the whole iterator without success and got the first error,
@@ -973,8 +971,6 @@ impl ClusterState {
         Ok(std::iter::once(first_working_pool)
             .chain(remaining_working_pools_iter)
             .map(|(host_id, pool)| (host_id, IntoIterator::into_iter(pool))))
-        // By an invariant `self.topology.known_nodes` is nonempty, so the returned iterator
-        // is nonempty, too.
     }
 
     /// Returns nonempty iterator of working connections to all shards.
@@ -987,12 +983,10 @@ impl ClusterState {
     }
 
     /// Returns nonempty iterator of working connections to all nodes.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn iter_working_connections_to_nodes(
         &self,
     ) -> Result<impl Iterator<Item = Arc<Connection>> + use<'_>, ConnectionPoolError> {
-        // The returned iterator is nonempty by nonemptiness invariant of `self.topology.known_nodes`.
-        assert!(!self.topology.known_nodes.is_empty());
         let nodes_iter = self.topology.known_nodes.values();
         let mut single_connection_per_node_iter =
             nodes_iter.map(|node| node.get_random_connection());
@@ -1003,7 +997,7 @@ impl ClusterState {
             single_connection_per_node_iter
                 .by_ref()
                 .find_or_first(Result::is_ok)
-                .expect("impossible: known_nodes was asserted to be nonempty");
+                .ok_or(ConnectionPoolError::NoWorkingConnections)?;
 
         // We have:
         // 1. either consumed the whole iterator without success and got the first error,

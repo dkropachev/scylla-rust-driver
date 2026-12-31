@@ -212,6 +212,10 @@ pub enum NewSessionError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UseKeyspaceError {
+    /// No connection was available to perform the switch.
+    #[error("No working connections available for the keyspace switch")]
+    NoWorkingConnections,
+
     /// Passed invalid keyspace name to use.
     #[error("Passed invalid keyspace name to use: {0}")]
     BadKeyspaceName(#[from] BadKeyspaceName),
