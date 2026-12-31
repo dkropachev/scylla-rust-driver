@@ -97,10 +97,15 @@ pub trait SerializableRequest {
     }
 
     /// Serializes the request into a heap-allocated `Bytes` object.
+    /// The default implementation rejects a lower bound or an actual body
+    /// above the local 256 MiB uncompressed limit.
     #[cpp_contracts_macros::contract(ensures(true))]
     fn to_bytes(&self) -> Result<Bytes, CqlRequestSerializationError> {
-        let mut v = Vec::with_capacity(self.serialized_size_hint().0);
+        let min_size = self.serialized_size_hint().0;
+        super::request_size(min_size)?;
+        let mut v = Vec::with_capacity(min_size);
         self.serialize(&mut v)?;
+        super::request_size(v.len())?;
         Ok(v.into())
     }
 }

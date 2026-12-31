@@ -303,3 +303,23 @@ async fn body_read_error_does_not_publish_partial_bytes() {
     ));
     assert!(poll!(&mut waiter).is_pending());
 }
+
+#[tokio::test]
+async fn malformed_payload_fails_only_the_matching_request() {
+    let streams = StreamSlots::new();
+    let (a, first) = waiting(&streams);
+    let (b, second) = waiting(&streams);
+    let mut wire = frame(a, ResponseOpcode::Result, &[0]);
+    wire.extend(frame(b, ResponseOpcode::Result, VOID));
+    let mut input = wire.as_slice();
+    let _ = Connection::reader(&mut input, &streams, None, None).await;
+    let parse = |task| Connection::parse_response(task, None, &Default::default(), None);
+    assert!(matches!(
+        parse(first.await.unwrap()),
+        Err(ResponseParseError::CqlResponseParseError(_))
+    ));
+    assert!(matches!(
+        parse(second.await.unwrap()).unwrap().response,
+        Response::Result(result::Result::Void)
+    ));
+}
