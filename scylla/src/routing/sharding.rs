@@ -201,15 +201,15 @@ impl Sharder {
 
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
     ///
-    /// The constructor checks that the shift fits a 64-bit token.
+    /// The constructor checks that the shift fits a 64-bit token. Masking
+    /// leaves that value unchanged and keeps the operation total over u8.
     #[cpp_contracts_macros::contract(
-        requires(self.msb_ignore < 64),
         ensures(result < self.nr_shards &&
-            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << (self.msb_ignore & 63u8))
                 * self.nr_shards / 18446744073709551616)
     )]
     pub fn shard_of(&self, token: Token) -> Shard {
-        let shifted = bias_token(token.value as u64) << self.msb_ignore;
+        let shifted = bias_token(token.value as u64) << (self.msb_ignore & 63);
         scale_token(shifted, self.nr_shards.get())
     }
 
