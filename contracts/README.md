@@ -84,10 +84,13 @@ the report includes a separate proof receipt for the generated methods.
 The audit extracts the workspace inventory and verifies all targets with
 error-source checking and the proof cache disabled in each configured profile.
 The scorecard uses the all-target runs, including examples and benchmarks.
-The gate uses a second, mandatory verification of all libraries built together
+The gate runs a second, uncached verification of all libraries built together
 with the inventory's Cargo selection. Per-package checks can yield different
 compiler identities for the same source. The joint build checks the compiler
 units, definition hashes and annotations before the gate reconciles verdicts.
+The gate writes its own receipts to `proofs/<profile>.json` and checks local
+termination in the live replay. The audit validates each receipt separately
+and requests zero unwind entries and strict anti-masking checks.
 Registry assumptions are reported only when the verifier attached their
 category, rationale and full premise text. Both runs reject unwind exemptions.
 A policy failure leaves the remaining checks running and returns exit code 1
