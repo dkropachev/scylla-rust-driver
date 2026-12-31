@@ -8,7 +8,6 @@ use uuid::Uuid;
 
 use crate::errors::RequestAttemptError;
 use crate::frame::response::{self, result};
-use crate::response::Coordinator;
 use crate::response::query_result::QueryResult;
 
 pub(crate) struct QueryResponse {
@@ -72,10 +71,10 @@ impl NonErrorQueryResponse {
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
-    fn into_query_result_and_paging_state_with_maybe_unknown_coordinator(
+    pub(crate) fn into_query_result_and_paging_state<C>(
         self,
-        request_coordinator: Option<Coordinator>,
-    ) -> Result<(QueryResult, PagingStateResponse), RequestAttemptError> {
+        request_coordinator: C,
+    ) -> Result<(QueryResult<C>, PagingStateResponse), RequestAttemptError> {
         let Self {
             response,
             tracing_id,
@@ -94,34 +93,19 @@ impl NonErrorQueryResponse {
         };
 
         Ok((
-            match request_coordinator {
-                Some(coordinator) => QueryResult::new(coordinator, raw_rows, tracing_id, warnings),
-                None => QueryResult::new_with_unknown_coordinator(raw_rows, tracing_id, warnings),
-            },
+            QueryResult::new(request_coordinator, raw_rows, tracing_id, warnings),
             paging_state_response,
         ))
     }
 
-    /// Converts [NonErrorQueryResponse] into [QueryResult] and the associated [PagingStateResponse].
+    /// Converts an unpaged result, rejecting any unconsumed paging state.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn into_query_result_and_paging_state(
+    pub(crate) fn into_query_result<C>(
         self,
-        request_coordinator: Coordinator,
-    ) -> Result<(QueryResult, PagingStateResponse), RequestAttemptError> {
-        self.into_query_result_and_paging_state_with_maybe_unknown_coordinator(Some(
-            request_coordinator,
-        ))
-    }
-
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn into_query_result_with_maybe_unknown_coordinator(
-        self,
-        request_coordinator: Option<Coordinator>,
-    ) -> Result<QueryResult, RequestAttemptError> {
-        let (result, paging_state) = self
-            .into_query_result_and_paging_state_with_maybe_unknown_coordinator(
-                request_coordinator,
-            )?;
+        request_coordinator: C,
+    ) -> Result<QueryResult<C>, RequestAttemptError> {
+        let (result, paging_state) =
+            self.into_query_result_and_paging_state(request_coordinator)?;
 
         if !paging_state.finished() {
             error!(
@@ -134,26 +118,6 @@ impl NonErrorQueryResponse {
         Ok(result)
     }
 
-    /// Converts [NonErrorQueryResponse] into [QueryResult]. Because it's intended to be used together with unpaged queries,
-    /// it asserts that the associated [PagingStateResponse] is <finished> (says that there are no more pages left).
-    #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn into_query_result(
-        self,
-        request_coordinator: Coordinator,
-    ) -> Result<QueryResult, RequestAttemptError> {
-        self.into_query_result_with_maybe_unknown_coordinator(Some(request_coordinator))
-    }
-
-    /// The same as [Self::into_query_result()], but not omitting the [Coordinator].
-    /// HACK: This is the way to create a [QueryResult] with `request_coordinator` set to [None].
-    ///
-    /// See [QueryResult::new_with_unknown_coordinator]
-    #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn into_query_result_with_unknown_coordinator(
-        self,
-    ) -> Result<QueryResult, RequestAttemptError> {
-        self.into_query_result_with_maybe_unknown_coordinator(None)
-    }
 }
 
 pub(crate) enum NonErrorStartupResponse {

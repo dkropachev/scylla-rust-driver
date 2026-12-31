@@ -1244,14 +1244,14 @@ impl Connection {
     pub(crate) async fn query_unpaged(
         &self,
         statement: &Statement,
-    ) -> Result<QueryResult, RequestAttemptError> {
+    ) -> Result<QueryResult<()>, RequestAttemptError> {
         // This method is used only for driver internal queries, so no need to consult execution profile here.
         self.query_raw_unpaged(statement)
             .await
             .and_then(|response| {
                 response
                     .into_non_error_query_response()?
-                    .into_query_result_with_unknown_coordinator()
+                    .into_query_result(())
             })
     }
 
@@ -4293,7 +4293,10 @@ mod tests {
         submit_period_duration: Duration,
     ) -> Vec<
         JoinHandle<
-            Result<Result<super::QueryResult, RequestAttemptError>, tokio::time::error::Elapsed>,
+            Result<
+                Result<super::QueryResult<()>, RequestAttemptError>,
+                tokio::time::error::Elapsed,
+            >,
         >,
     > {
         // Delaying responses for double the threshold means that each request

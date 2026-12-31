@@ -271,7 +271,7 @@ pub enum SchemaAgreementError {
     /// is a copy-paste error. It will be renamed in 2.0
     //TODO(2.0): Rename to `SchemaVersionIntoRowsResultError`
     #[error("Failed to convert schema version query result into rows result: {0}")]
-    TracesEventsIntoRowsResultError(IntoRowsResultError),
+    TracesEventsIntoRowsResultError(#[source] IntoRowsResultError<()>),
 
     /// Failed to deserialize a single row from schema version query response.
     #[error(transparent)]

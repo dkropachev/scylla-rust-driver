@@ -20,7 +20,7 @@ async fn exchange(
     statement: Statement,
     default: Consistency,
     respond: impl FnOnce() -> Vec<u8>,
-) -> (Exchange, QueryResult) {
+) -> (Exchange, QueryResult<()>) {
     let (transport, mut peer) = tokio::io::duplex(1024);
     let (conn, _errors) = Connection::new_with_transport(
         transport,
@@ -76,7 +76,7 @@ async fn exchange(
         .unwrap()
         .into_non_error_query_response()
         .unwrap()
-        .into_query_result_with_unknown_coordinator()
+        .into_query_result(())
         .unwrap();
     (trace, result)
 }

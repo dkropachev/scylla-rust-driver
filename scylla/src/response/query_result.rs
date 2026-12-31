@@ -78,48 +78,34 @@ impl<'slice, 'spec> ColumnSpecs<'slice, 'spec> {
 /// this will contain exactly one page.
 #[derive(Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct QueryResult {
-    /// May be `None` only for results of driver's internal requests.
-    /// If user gets a `QueryResult` with `request_coordinator` set to `None`,
-    /// this is a bug.
-    request_coordinator: Option<Coordinator>,
+pub struct QueryResult<C = Coordinator> {
+    // Internal requests can run before the driver has discovered the node.
+    // They use C = (), which cannot be returned as a public session result.
+    request_coordinator: C,
     deserialized_metadata_and_rows: Option<DeserializedMetadataAndRawRows>,
     tracing_id: Option<Uuid>,
     warnings: Box<[String]>,
 }
 
 impl QueryResult {
+    /// The node and shard that served the request.
+    #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn request_coordinator(&self) -> &Coordinator {
+        &self.request_coordinator
+    }
+}
+
+impl<C> QueryResult<C> {
     #[cpp_contracts_macros::contract(ensures(result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
     pub(crate) fn new(
-        request_coordinator: Coordinator,
+        request_coordinator: C,
         raw_rows: Option<DeserializedMetadataAndRawRows>,
         tracing_id: Option<Uuid>,
         warnings: Box<[String]>,
     ) -> Self {
         Self {
-            request_coordinator: Some(request_coordinator),
-            deserialized_metadata_and_rows: raw_rows,
-            tracing_id,
-            warnings,
-        }
-    }
-
-    /// HACK: This is the only way to create a [QueryResult] with `request_coordinator` set to [None].
-    ///
-    /// Rationale: driver uses [QueryResult] internally even if it does not have a [Node](crate::cluster::Node)
-    /// corresponding to the connection that it executes requests on. This happens in
-    /// non-[Session](crate::client::session::Session) APIs (`ControlConnectionEstablisher::query_metadata()`,
-    /// `Connection::query_iter()`, etc.), most notably for a control connection upon initial metadata fetch.
-    /// However, [QueryResult::request_coordinator] panics if [Coordinator] stored is [None].
-    /// Therefore, extra care must be taken not to leak such [QueryResult] to the user.
-    #[cpp_contracts_macros::contract(ensures(result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
-    pub(crate) fn new_with_unknown_coordinator(
-        raw_rows: Option<DeserializedMetadataAndRawRows>,
-        tracing_id: Option<Uuid>,
-        warnings: Box<[String]>,
-    ) -> Self {
-        Self {
-            request_coordinator: None,
+            request_coordinator,
             deserialized_metadata_and_rows: raw_rows,
             tracing_id,
             warnings,
@@ -129,9 +115,9 @@ impl QueryResult {
     // Preferred to implementing Default, because users shouldn't be able to create
     // an empty QueryResult.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn mock_empty(request_coordinator: Coordinator) -> Self {
+    pub(crate) fn mock_empty(request_coordinator: C) -> Self {
         Self {
-            request_coordinator: Some(request_coordinator),
+            request_coordinator,
             deserialized_metadata_and_rows: None,
             tracing_id: None,
             warnings: Box::default(),
@@ -150,15 +136,6 @@ impl QueryResult {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn deserialized_metadata_and_rows(&self) -> Option<&DeserializedMetadataAndRawRows> {
         self.deserialized_metadata_and_rows.as_ref()
-    }
-
-    /// The node+shard that served the request.
-    #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn request_coordinator(&self) -> &Coordinator {
-        self.request_coordinator
-            .as_ref()
-            .expect("BUG: Driver leaked a QueryResult with an unknown Coordinator, even though such results are driver-internal.")
     }
 
     /// Warnings emitted by the database.
@@ -239,7 +216,7 @@ impl QueryResult {
     // `expect(clippy::result_large_err)` is fine. `QueryRowsResult` is larger than `IntoRowsResultError`.
     #[expect(clippy::result_large_err)]
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn into_rows_result(self) -> Result<QueryRowsResult, IntoRowsResultError> {
+    pub fn into_rows_result(self) -> Result<QueryRowsResult<C>, IntoRowsResultError<C>> {
         let Some(raw_rows_with_metadata) = self.deserialized_metadata_and_rows else {
             return Err(IntoRowsResultError::ResultNotRows(self));
         };
@@ -286,17 +263,25 @@ impl QueryResult {
 /// ```
 #[derive(Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct QueryRowsResult {
-    /// May be `None` only for results of driver's internal requests.
-    /// If user gets a `QueryResult` with `request_coordinator` set to `None`,
-    /// this is a bug.
-    request_coordinator: Option<Coordinator>,
+pub struct QueryRowsResult<C = Coordinator> {
+    // Internal requests can run before the driver has discovered the node.
+    // They use C = (), which cannot be returned as a public session result.
+    request_coordinator: C,
     raw_rows_with_metadata: DeserializedMetadataAndRawRows,
     tracing_id: Option<Uuid>,
     warnings: Box<[String]>,
 }
 
 impl QueryRowsResult {
+    /// The node and shard that served the request.
+    #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn request_coordinator(&self) -> &Coordinator {
+        &self.request_coordinator
+    }
+}
+
+impl<C> QueryRowsResult<C> {
     /// Warnings emitted by the database.
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -309,15 +294,6 @@ impl QueryRowsResult {
     #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
-    }
-
-    /// The node+shard that served the request.
-    #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn request_coordinator(&self) -> &Coordinator {
-        self.request_coordinator
-            .as_ref()
-            .expect("BUG: Driver leaked a QueryResult with an unknown Coordinator, even though such results are driver-internal.")
     }
 
     /// Returns the number of received rows.
@@ -430,7 +406,7 @@ impl QueryRowsResult {
         DeserializedMetadataAndRawRows,
         Option<Uuid>,
         Vec<String>,
-        Option<Coordinator>,
+        C,
     ) {
         let Self {
             raw_rows_with_metadata,
@@ -462,10 +438,10 @@ impl QueryRowsResult {
 /// which otherwise would be consumed and lost.
 #[derive(Debug, Error, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub enum IntoRowsResultError {
+pub enum IntoRowsResultError<C = Coordinator> {
     /// Result is not of Rows kind
     #[error("Result is not of Rows kind")]
-    ResultNotRows(QueryResult),
+    ResultNotRows(QueryResult<C>),
 
     // transparent because the underlying error provides enough context.
     /// Failed to lazily deserialize result metadata.
@@ -609,7 +585,7 @@ mod tests {
         for tracing_id in [None, Some(Uuid::from_u128(0x_feed_dead))] {
             for raw_rows in [None, Some(sample_raw_rows(7, 6))] {
                 let qr =
-                    QueryResult::new_with_unknown_coordinator(raw_rows, tracing_id, Box::default());
+                    QueryResult::new((), raw_rows, tracing_id, Box::default());
                 assert_eq!(qr.tracing_id(), tracing_id);
             }
         }
@@ -617,7 +593,8 @@ mod tests {
         // Check warnings
         for raw_rows in [None, Some(sample_raw_rows(7, 6))] {
             let warnings = &["Ooops", "Meltdown..."];
-            let qr = QueryResult::new_with_unknown_coordinator(
+            let qr = QueryResult::new(
+                (),
                 raw_rows,
                 None,
                 warnings.iter().copied().map(String::from).collect(),
@@ -629,7 +606,7 @@ mod tests {
         {
             // Not RESULT::Rows response -> no column specs
             {
-                let rqr = QueryResult::new_with_unknown_coordinator(None, None, Box::default());
+                let rqr = QueryResult::new((), None, None, Box::default());
                 let qr = rqr.into_rows_result();
                 assert_matches!(qr, Err(IntoRowsResultError::ResultNotRows(_)));
             }
@@ -639,7 +616,7 @@ mod tests {
                 let n = 5;
                 let metadata = sample_result_metadata(n);
                 let rr = DeserializedMetadataAndRawRows::new_for_test(metadata, 0, Bytes::new());
-                let rqr = QueryResult::new_with_unknown_coordinator(Some(rr), None, Box::default());
+                let rqr = QueryResult::new((), Some(rr), None, Box::default());
                 let qr = rqr.into_rows_result().unwrap();
                 let column_specs = qr.column_specs();
                 assert_eq!(column_specs.len(), n);
@@ -683,7 +660,7 @@ mod tests {
         {
             // Not RESULT::Rows
             {
-                let rqr = QueryResult::new_with_unknown_coordinator(None, None, Box::default());
+                let rqr = QueryResult::new((), None, None, Box::default());
                 let qr = rqr.into_rows_result();
                 assert_matches!(qr, Err(IntoRowsResultError::ResultNotRows(_)));
             }
@@ -691,7 +668,7 @@ mod tests {
             // RESULT::Rows with 0 rows
             {
                 let rr = sample_raw_rows(1, 0);
-                let rqr = QueryResult::new_with_unknown_coordinator(Some(rr), None, Box::default());
+                let rqr = QueryResult::new((), Some(rr), None, Box::default());
                 assert_matches!(rqr.result_not_rows(), Err(ResultNotRowsError));
 
                 let qr = rqr.into_rows_result().unwrap();
@@ -733,12 +710,14 @@ mod tests {
             {
                 let rr_good_data = sample_raw_rows(2, 1);
                 let rr_bad_data = sample_raw_rows_invalid_bytes(2, 1);
-                let rqr_good_data = QueryResult::new_with_unknown_coordinator(
+                let rqr_good_data = QueryResult::new(
+                    (),
                     Some(rr_good_data),
                     None,
                     Box::default(),
                 );
-                let rqr_bad_data = QueryResult::new_with_unknown_coordinator(
+                let rqr_bad_data = QueryResult::new(
+                    (),
                     Some(rr_bad_data),
                     None,
                     Box::default(),
@@ -802,7 +781,7 @@ mod tests {
             // RESULT::Rows with 2 rows
             {
                 let rr = sample_raw_rows(2, 2);
-                let rqr = QueryResult::new_with_unknown_coordinator(Some(rr), None, Box::default());
+                let rqr = QueryResult::new((), Some(rr), None, Box::default());
                 assert_matches!(rqr.result_not_rows(), Err(ResultNotRowsError));
 
                 let qr = rqr.into_rows_result().unwrap();
@@ -846,7 +825,7 @@ mod tests {
     fn test_query_result_returns_self_if_not_rows() {
         // Check tracing ID
         for tracing_id in [None, Some(Uuid::from_u128(0x_feed_dead))] {
-            let qr = QueryResult::new_with_unknown_coordinator(None, tracing_id, Box::default());
+            let qr = QueryResult::new((), None, tracing_id, Box::default());
             let err = qr.into_rows_result().unwrap_err();
             match err {
                 IntoRowsResultError::ResultNotRows(query_result) => {
@@ -861,7 +840,8 @@ mod tests {
         // Check warnings
         {
             let warnings = &["Ooops", "Meltdown..."];
-            let qr = QueryResult::new_with_unknown_coordinator(
+            let qr = QueryResult::new(
+                (),
                 None,
                 None,
                 warnings.iter().copied().map(String::from).collect(),
