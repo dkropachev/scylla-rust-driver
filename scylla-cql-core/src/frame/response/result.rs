@@ -306,7 +306,7 @@ impl ColumnType<'_> {
                 frozen,
                 definition: udt,
             } => {
-                let udt = Arc::try_unwrap(udt).unwrap_or_else(|e| e.as_ref().clone());
+                let udt = Arc::unwrap_or_clone(udt);
                 ColumnType::UserDefinedType {
                     frozen,
                     definition: Arc::new(UserDefinedType {
