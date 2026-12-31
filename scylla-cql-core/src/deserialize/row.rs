@@ -31,7 +31,7 @@ pub struct RawColumn<'frame, 'metadata> {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnIterator<'frame, 'metadata> {
     index: std::ops::RangeFrom<usize>,
-    specs: std::slice::Iter<'metadata, ColumnSpec<'metadata>>,
+    specs: &'metadata [ColumnSpec<'metadata>],
     slice: FrameSlice<'frame>,
 }
 
@@ -45,7 +45,7 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     pub fn new(specs: &'metadata [ColumnSpec<'metadata>], slice: FrameSlice<'frame>) -> Self {
         Self {
             index: 0usize..,
-            specs: specs.iter(),
+            specs,
             slice,
         }
     }
@@ -64,7 +64,7 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     pub fn type_check<RowT: DeserializeRow<'frame, 'metadata>>(
         &self,
     ) -> Result<(), TypeCheckError> {
-        <RowT as DeserializeRow<'frame, 'metadata>>::type_check(self.specs.as_slice())
+        <RowT as DeserializeRow<'frame, 'metadata>>::type_check(self.specs)
     }
 }
 
@@ -74,7 +74,8 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
-        let spec = self.specs.next()?;
+        let (spec, rest) = self.specs.split_first()?;
+        self.specs = rest;
         let column_index = self.index.next()?;
         Some(
             self.slice
@@ -99,11 +100,12 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.specs.size_hint()
+        let len = self.specs.len();
+        (len, Some(len))
     }
 }
 
-// In `next` we call `next()` on `self.specs` (which is a slice) and propagate `None`.
+// Each call to `next` consumes one column specification if any remain.
 // After that we can only return `Some`. It may be `Some(Err(_))`,
 // but it is still a valid iterator item.
 impl<'frame, 'metadata> ExactSizeIterator for ColumnIterator<'frame, 'metadata> {}

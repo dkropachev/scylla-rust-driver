@@ -3661,3 +3661,23 @@ fn wrong_collection_metadata_returns_type_errors_without_type_check() {
         assert!(error.downcast_ref::<TypeCheckError>().is_some());
     }
 }
+
+#[test]
+fn huge_wire_count_is_not_a_reservation_request() {
+    assert_eq!(super::initial_capacity::<i32>(1536), 1536);
+    assert_eq!(super::initial_capacity::<()>(usize::MAX), 1 << 20);
+    assert_eq!(super::initial_capacity::<[u8; 4096]>(usize::MAX), 256);
+    let count = i32::MAX.to_be_bytes();
+    let empty_payload = Some(FrameSlice::new_borrowed(&count));
+    let int = ColumnType::Native(Int);
+    let list = ColumnType::Collection {
+        frozen: false,
+        typ: CollectionType::List(Box::new(int.clone())),
+    };
+    let map = ColumnType::Collection {
+        frozen: false,
+        typ: CollectionType::Map(Box::new(int.clone()), Box::new(int)),
+    };
+    assert!(Vec::<i32>::deserialize(&list, empty_payload).is_err());
+    assert!(HashMap::<i32, i32>::deserialize(&map, empty_payload).is_err());
+}

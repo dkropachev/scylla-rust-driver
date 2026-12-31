@@ -973,7 +973,21 @@ make_error_replace_rust_name!(
     BuiltinDeserializationError
 );
 
-/// Collects a fallible iterator of known length into a `Vec`, allocating once.
+// A wire count is untrusted until the elements have actually been decoded.
+// Bound the initial reservation to 1 MiB of element data, counting at least
+// one byte per item for zero-sized hash keys. Valid larger collections grow
+// normally as their elements arrive.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn initial_capacity<T>(count: usize) -> usize {
+    count.min(
+        (1usize << 20)
+            .checked_div(size_of::<T>().max(1))
+            .unwrap_or(0),
+    )
+}
+
+/// Collects a fallible iterator of known length into a `Vec`, reserving ahead
+/// for collections that fit within the initial allocation budget.
 ///
 /// `collect::<Result<Vec<_>, _>>()` would not: it goes through an adapter whose
 /// `size_hint` has a lower bound of 0, because iteration stops early on an
@@ -983,7 +997,7 @@ make_error_replace_rust_name!(
 /// See <https://github.com/rust-lang/rust/issues/48994>.
 #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn collect_exact_vec<T, E>(iter: impl ExactSizeIterator<Item = Result<T, E>>) -> Result<Vec<T>, E> {
-    let mut collected = Vec::with_capacity(iter.len());
+    let mut collected = Vec::with_capacity(initial_capacity::<T>(iter.size_hint().0));
     for item in iter {
         collected.push(item?);
     }
@@ -1248,7 +1262,10 @@ where
         ListlikeIterator::<'frame, 'metadata, T>::deserialize(typ, v)
             .and_then(|it| {
                 // Not `collect()`, for the reason described on `collect_exact_vec`.
-                let mut set = HashSet::with_capacity_and_hasher(it.len(), S::default());
+                let mut set = HashSet::with_capacity_and_hasher(
+                    initial_capacity::<T>(it.size_hint().0),
+                    S::default(),
+                );
                 for item in it {
                     set.insert(item?);
                 }
@@ -1375,7 +1392,7 @@ where
             return collect_exact_vec(self);
         };
 
-        let mut collected = Vec::with_capacity(self.remaining);
+        let mut collected = Vec::with_capacity(initial_capacity::<T>(self.remaining));
 
         // Only the elements that are entirely present are taken in bulk.
         let bulk = self
@@ -1707,7 +1724,7 @@ where
         // If, and only if, both are `Some`, this iterator returns `Some`.
         // This makes its item number precise, given that the inner iterator
         // is ExactSizeIterator.
-        let len = self.raw_iter.len() / 2;
+        let len = self.raw_iter.remaining / 2;
         (len, Some(len))
     }
 }
@@ -1761,7 +1778,10 @@ where
         MapIterator::<'frame, 'metadata, K, V>::deserialize(typ, v)
             .and_then(|it| {
                 // Not `collect()`, for the reason described on `collect_exact_vec`.
-                let mut map = HashMap::with_capacity_and_hasher(it.len(), S::default());
+                let mut map = HashMap::with_capacity_and_hasher(
+                    initial_capacity::<(K, V)>(it.size_hint().0),
+                    S::default(),
+                );
                 for item in it {
                     let (key, value) = item?;
                     map.insert(key, value);
