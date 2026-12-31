@@ -3820,6 +3820,9 @@ mod latency_awareness {
     /// # }
     #[derive(Debug, Clone)]
     #[cpp_contracts_macros::contract_derives(ensures(true))]
+    #[cpp_contracts_macros::contract_invariant(
+        self.exclusion_threshold.is_finite() && self.exclusion_threshold > 0.0 && self.update_rate.as_nanos() > 0
+    )]
     pub struct LatencyAwarenessBuilder {
         exclusion_threshold: f64,
         retry_period: Duration,

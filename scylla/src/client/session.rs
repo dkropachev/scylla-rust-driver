@@ -247,6 +247,7 @@ impl From<Arc<rustls::ClientConfig>> for TlsContext {
 #[derive(Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_invariant(self.cluster_metadata_refresh_interval.as_nanos() > 0)]
 pub struct SessionConfig {
     /// Optional ceilings on execution and cleanup. All are disabled by default.
     pub execution_limits: ExecutionLimits,

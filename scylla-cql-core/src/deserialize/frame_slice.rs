@@ -219,7 +219,9 @@ impl<'frame> FrameSlice<'frame> {
     ///
     /// If the operation fails then the slice remains unchanged.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.frame_subslice == old(self.frame_subslice))
+    )]
     pub fn read_cql_bytes(
         &mut self,
     ) -> Result<Option<FrameSlice<'frame>>, LowLevelDeserializationError> {
@@ -245,7 +247,9 @@ impl<'frame> FrameSlice<'frame> {
     /// (non-null) slice. If the slice does not contain enough data, returns `Err`
     /// and leaves the slice unchanged.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.frame_subslice == old(self.frame_subslice))
+    )]
     pub fn read_exact_bytes(
         &mut self,
         count: usize,

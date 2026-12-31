@@ -74,6 +74,7 @@ pub(crate) struct ShardInfo {
 /// - iterating over all source ports for a given shard.
 #[derive(PartialEq, Eq, Clone, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_invariant(self.msb_ignore < 64)]
 pub struct Sharder {
     /// Number of shards in the node.
     pub nr_shards: ShardCount,

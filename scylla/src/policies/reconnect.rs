@@ -84,7 +84,9 @@ impl ReconnectPolicySession for HostExponentialReconnectPolicy {
         self.current_delay = self.min_fill_backoff;
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(self.current_delay > old(self.current_delay) || self.current_delay == self.max_fill_backoff)
+    )]
     fn on_fill_error(&mut self) {
         self.current_delay =
             std::cmp::min(self.max_fill_backoff, self.current_delay.saturating_mul(2));
@@ -105,6 +107,7 @@ impl ReconnectPolicySession for HostExponentialReconnectPolicy {
 /// may get close to 0 (when value close to 0.01 is chosen).
 #[derive(Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_invariant(self.min_fill_backoff.as_nanos() > 0)]
 pub struct ExponentialReconnectPolicy {
     pub(crate) min_fill_backoff: Duration,
     pub(crate) max_fill_backoff: Duration,

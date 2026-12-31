@@ -353,7 +353,7 @@ pub fn parse_response_body_extensions(
 
 /// Compresses the request body using the specified compression algorithm,
 /// appending the compressed data to the provided output buffer.
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(result.is_err() ==> out.len() == old(out.len())))]
 pub fn compress_append(
     uncomp_body: &[u8],
     compression: Compression,

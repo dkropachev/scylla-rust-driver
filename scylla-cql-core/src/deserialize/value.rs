@@ -578,45 +578,52 @@ impl_strict_type!(
     Duration,
     |typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>| {
         let mut val = ensure_not_null_slice::<Self>(typ, v)?;
-
-        macro_rules! mk_err {
-            ($err: expr) => {
-                mk_deser_err::<Self>(typ, $err)
-            };
-        }
-
-        let months_i64 = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "months",
-                err: err.into()
-            })
-        })?;
-        let months = i32::try_from(months_i64)
-            .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
-
-        let days_i64 = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "days",
-                err: err.into()
-            })
-        })?;
-        let days = i32::try_from(days_i64)
-            .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
-
-        let nanoseconds = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "nanoseconds",
-                err: err.into()
-            })
-        })?;
-
-        Ok(CqlDuration {
-            months,
-            days,
-            nanoseconds,
-        })
+        decode_duration(typ, &mut val)
     }
 );
+
+#[cpp_contracts_macros::contract(ensures(result.is_ok() ==> val.is_empty()))]
+fn decode_duration(
+    typ: &ColumnType,
+    val: &mut &[u8],
+) -> Result<CqlDuration, DeserializationError> {
+    macro_rules! mk_err {
+        ($err: expr) => {
+            mk_deser_err::<CqlDuration>(typ, $err)
+        };
+    }
+
+    let months_i64 = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "months",
+            err: err.into()
+        })
+    })?;
+    let months = i32::try_from(months_i64)
+        .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
+
+    let days_i64 = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "days",
+            err: err.into()
+        })
+    })?;
+    let days = i32::try_from(days_i64)
+        .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
+
+    let nanoseconds = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "nanoseconds",
+            err: err.into()
+        })
+    })?;
+
+    Ok(CqlDuration {
+        months,
+        days,
+        nanoseconds,
+    })
+}
 
 impl_strict_type!(
     CqlDate,

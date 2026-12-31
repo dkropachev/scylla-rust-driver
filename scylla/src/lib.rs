@@ -333,7 +333,11 @@ cpp_contracts_macros::extern_contract! {
     extern crate scylla_cql_core;
     #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql")]
     extern crate scylla_cql;
-    #[boundary(id = "runtime/tokio-cooperative-deadlines", safety = "Tokio async runtime, timers, sync, and TCP I/O")]
+    #[boundary(
+        id = "runtime/tokio-cooperative-deadlines",
+        safety = "Tokio async runtime, timers, sync, and TCP I/O",
+        may_panic = ["tokio::spawn", "tokio::time::interval"]
+    )]
     extern crate tokio;
     #[boundary(id = "runtime/tokio-cooperative-deadlines", safety = "Tokio utility adapters")]
     extern crate tokio_util;
