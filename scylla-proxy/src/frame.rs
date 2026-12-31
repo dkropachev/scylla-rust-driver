@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use tracing::warn;
 
-use crate::errors::{ForgedRowsError, ReadFrameError};
+use crate::errors::{ForgeError, ForgedRowsError, ReadFrameError};
 use crate::proxy::CompressionReader;
 
 const HEADER_SIZE: usize = 9;
@@ -183,22 +183,19 @@ impl ResponseFrame {
 
     /// Creates a response frame that signifies the given DbError type.
     /// Useful for testing server-side error handling in drivers.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    /// Returns an error for unnegotiated extensions or oversized fields.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_error(
         request_params: FrameParams,
         error: DbError,
         msg: Option<&str>,
-    ) -> Result<Self, std::num::TryFromIntError> {
-        let msg = msg.unwrap_or("Proxy-triggered error.");
-        let len_bytes = (msg.len() as u16).to_be_bytes(); // string len is a short in CQL protocol
-        let code_bytes = error.code(&ProtocolFeatures::default()).to_be_bytes(); // TODO: configurable features
-        let body_len = msg.len() + code_bytes.len() + len_bytes.len();
-        let mut buf = BytesMut::with_capacity(body_len);
-
-        buf.extend_from_slice(&code_bytes);
-        buf.extend_from_slice(&len_bytes);
-        buf.extend_from_slice(msg.as_bytes());
-
+    ) -> Result<Self, ForgeError> {
+        let code = error
+            .code(&ProtocolFeatures::default())
+            .ok_or(ForgeError::UnnegotiatedCode)?;
+        let mut buf = BytesMut::new();
+        types::write_int(code, &mut buf);
+        types::write_string(msg.unwrap_or("Proxy-triggered error."), &mut buf)?;
         serialize_error_specific_fields(&mut buf, error)?;
 
         Ok(ResponseFrame::new(

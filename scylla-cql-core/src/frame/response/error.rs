@@ -434,9 +434,10 @@ pub enum DbError {
 
 impl DbError {
     /// Returns the error code for this error, as defined in the CQL protocol specification.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn code(&self, protocol_features: &ProtocolFeatures) -> i32 {
-        match self {
+    /// Returns `None` for extension errors whose code was not negotiated.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn code(&self, protocol_features: &ProtocolFeatures) -> Option<i32> {
+        Some(match self {
             DbError::ServerError => 0x0000,
             DbError::ProtocolError => 0x000A,
             DbError::AuthenticationError => 0x0100,
@@ -456,8 +457,8 @@ impl DbError {
             DbError::AlreadyExists { .. } => 0x2400,
             DbError::Unprepared { .. } => 0x2500,
             DbError::Other(code) => *code,
-            DbError::RateLimitReached { .. } => protocol_features.rate_limit_error.unwrap(),
-        }
+            DbError::RateLimitReached { .. } => protocol_features.rate_limit_error?,
+        })
     }
 
     /// Decides whether the error can be ignored. If true, the driver can perform
@@ -785,6 +786,12 @@ mod tests {
         bytes.extend([1u8]); // Rejected by coordinator
         let error = Error::deserialize(&features, &mut bytes.as_slice()).unwrap();
 
+        assert_eq!(error.error.code(&features), Some(0x4321));
+        assert_eq!(error.error.code(&ProtocolFeatures::default()), None);
+        assert_eq!(
+            DbError::ProtocolError.code(&ProtocolFeatures::default()),
+            Some(0x000A)
+        );
         assert_eq!(
             error.error,
             DbError::RateLimitReached {

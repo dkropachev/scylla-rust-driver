@@ -1112,7 +1112,11 @@ impl Connection {
             | DbError::ServerError
             | DbError::ProtocolError
             | DbError::Overloaded => error,
-            _ => DbError::Other(error.code(&self.features.protocol_features)),
+            // An extension error without a negotiated code is a protocol violation.
+            _ => error
+                .code(&self.features.protocol_features)
+                .map(DbError::Other)
+                .unwrap_or(DbError::ProtocolError),
         };
         ConnectionSetupRequestErrorKind::DbError(error, "[redacted]".into())
     }

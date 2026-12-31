@@ -1627,6 +1627,7 @@ impl ProxyWorker {
         let (driver_addr, real_addr) = (self.driver_addr, self.real_addr);
         let registered = Arc::clone(&event_registered_flag);
         let cc_senders = Arc::clone(&cc_event_sender);
+        let errors = self.error_propagator.clone();
         self.run_until_interrupted("request_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match requests_rx.recv().await {
@@ -1711,17 +1712,24 @@ impl ProxyWorker {
 
                                 let driver_tx_clone = driver_tx.clone();
                                 let request_clone = request.clone();
+                                let forge_errors = errors.clone();
+                                let close_on_error = connection_close_signaler.clone();
                                 let forge_action = async move {
                                     if let Some(ref forge_action) = to_sender_action {
                                         if let Some(time) = forge_action.delay {
                                             tokio::time::sleep(time).await;
                                         }
-                                        let forged_frame = {
-                                            let processor = forge_action.msg_processor.as_ref()
-                                                .expect("Frame processor is required to forge a frame.");
-                                            processor(request_clone)
+                                        let result = match &forge_action.msg_processor {
+                                            Some(processor) => processor(request_clone).map_err(WorkerError::ErrorResponse),
+                                            None => Err(WorkerError::MissingProcessor),
                                         };
-                                        let _ = driver_tx_clone.send(forged_frame);
+                                        match result {
+                                            Ok(frame) => { let _ = driver_tx_clone.send(frame); }
+                                            Err(err) => {
+                                                let _ = forge_errors.send(err.into());
+                                                let _ = close_on_error.send(());
+                                            }
+                                        }
                                     };
                                 };
 
@@ -1788,6 +1796,7 @@ impl ProxyWorker {
         prepared_statements: ConnectionPreparedStatements,
     ) {
         let shard = self.shard;
+        let errors = self.error_propagator.clone();
         self.run_until_interrupted("response_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match responses_rx.recv().await {
@@ -1840,17 +1849,24 @@ impl ProxyWorker {
 
                                 let response_clone = response.clone();
                                 let cluster_tx_clone = cluster_tx.clone();
+                                let forge_errors = errors.clone();
+                                let close_on_error = connection_close_signaler.clone();
                                 let forge_action = async move {
                                     if let Some(ref forge_action) = to_sender_action {
                                         if let Some(time) = forge_action.delay {
                                             tokio::time::sleep(time).await;
                                         }
-                                        let forged_frame = {
-                                            let processor = forge_action.msg_processor.as_ref()
-                                                .expect("Frame processor is required to forge a frame.");
-                                            processor(response_clone)
+                                        let result = match &forge_action.msg_processor {
+                                            Some(processor) => Ok(processor(response_clone)),
+                                            None => Err(WorkerError::MissingProcessor),
                                         };
-                                        let _ = cluster_tx_clone.send(forged_frame);
+                                        match result {
+                                            Ok(frame) => { let _ = cluster_tx_clone.send(frame); }
+                                            Err(err) => {
+                                                let _ = forge_errors.send(err.into());
+                                                let _ = close_on_error.send(());
+                                            }
+                                        }
                                     };
                                 };
 
@@ -2926,6 +2942,56 @@ mod tests {
         // We assert that after sufficiently long time, no error happens inside proxy.
         tokio::time::sleep(Duration::from_millis(3)).await;
         running_proxy.finish().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_forged_errors_reach_the_worker_error_channel() {
+        use scylla_cql::frame::response::error::{DbError, OperationType};
+        let params = FrameParams {
+            flags: 0,
+            version: 4,
+            stream: 23,
+        };
+        let limit = usize::from(u16::MAX);
+        let valid = ResponseFrame::forged_error(params, DbError::Invalid, Some(&"x".repeat(limit)))
+            .unwrap();
+        assert_eq!(valid.body.len(), 6 + limit);
+        assert_eq!(valid.params, params.for_response());
+        assert_matches!(
+            ResponseFrame::forged_error(params, DbError::Invalid, Some(&"x".repeat(limit + 1))),
+            Err(crate::ForgeError::FieldTooLong(_))
+        );
+
+        let addr = next_local_address_with_port(9876);
+        let reaction =
+            RequestReaction::forge_with_error_lazy(Box::new(|| DbError::RateLimitReached {
+                op_type: OperationType::Read,
+                rejected_by_coordinator: true,
+            }));
+        let proxy = Proxy::new([Node::new_dry_mode(
+            addr,
+            Some(vec![RequestRule(Condition::True, reaction)]),
+        )]);
+        let mut running = proxy.run().await.unwrap();
+        let mut conn = TcpStream::connect(addr).await.unwrap();
+        write_frame(
+            params,
+            FrameOpcode::Request(RequestOpcode::Options),
+            &[],
+            &mut conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        assert_matches!(
+            tokio::time::timeout(Duration::from_secs(5), running.wait_for_error())
+                .await
+                .unwrap(),
+            Some(ProxyError::Worker(WorkerError::ErrorResponse(
+                crate::ForgeError::UnnegotiatedCode
+            )))
+        );
+        running.finish().await.unwrap();
     }
 
     #[tokio::test]

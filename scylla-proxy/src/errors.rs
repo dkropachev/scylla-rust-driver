@@ -6,6 +6,16 @@ use scylla_cql::frame::frame_errors::{
 use scylla_cql::serialize::SerializationError;
 use thiserror::Error;
 
+/// Failure to build a CQL error response.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+#[derive(Clone, Debug, Error)]
+pub enum ForgeError {
+    #[error("The error requires a negotiated protocol extension")]
+    UnnegotiatedCode,
+    #[error("An error response field is too long")]
+    FieldTooLong(#[from] std::num::TryFromIntError),
+}
+
 /// Error of [`ResponseFrame::forged_rows`](crate::ResponseFrame::forged_rows).
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
@@ -57,6 +67,10 @@ pub enum DoorkeeperError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum WorkerError {
+    #[error("Could not forge a response")]
+    ErrorResponse(#[source] ForgeError),
+    #[error("A forge action requires a frame processor")]
+    MissingProcessor,
     #[error("Driver {0} disconnected")]
     DriverDisconnected(SocketAddr),
     #[error("Node {0} disconnected")]

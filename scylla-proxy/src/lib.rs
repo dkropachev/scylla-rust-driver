@@ -14,7 +14,9 @@ pub use actions::{
     Action, Condition, Reaction, RequestReaction, RequestRule, ResponseForger, ResponseReaction,
     ResponseRule, example_db_errors,
 };
-pub use errors::{DoorkeeperError, ForgedRowsError, ProxyError, ReadFrameError, WorkerError};
+pub use errors::{
+    DoorkeeperError, ForgeError, ForgedRowsError, ProxyError, ReadFrameError, WorkerError,
+};
 pub use frame::{FrameParams, RequestFrame, RequestOpcode, ResponseFrame, ResponseOpcode};
 pub use proxy::{
     Node, NodeBuilder, Proxy, ProxyBuilder, RunningNode, RunningProxy, ShardAwareness,

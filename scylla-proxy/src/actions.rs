@@ -290,7 +290,7 @@ fn fmt_reaction(
 #[derive(Clone)]
 pub struct RequestReaction {
     pub to_addressee: Option<Action<RequestFrame, RequestFrame>>,
-    pub to_sender: Option<Action<RequestFrame, ResponseFrame>>,
+    pub to_sender: Option<Action<RequestFrame, Result<ResponseFrame, crate::ForgeError>>>,
     pub drop_connection: Option<Option<Duration>>,
     pub feedback_channel: Option<mpsc::UnboundedSender<(RequestFrame, Option<TargetShard>)>>,
 }
@@ -374,15 +374,7 @@ impl Reaction for RequestReaction {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn forge_response(f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>) -> Self {
-        RequestReaction {
-            to_addressee: None,
-            to_sender: Some(Action {
-                delay: None,
-                msg_processor: Some(f),
-            }),
-            drop_connection: None,
-            feedback_channel: None,
-        }
+        Self::try_forge_response(None, move |frame| Ok(f(frame)))
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -390,15 +382,7 @@ impl Reaction for RequestReaction {
         time: Duration,
         f: Arc<dyn Fn(Self::Incoming) -> Self::Returning + Send + Sync>,
     ) -> Self {
-        RequestReaction {
-            to_addressee: None,
-            to_sender: Some(Action {
-                delay: Some(time),
-                msg_processor: Some(f),
-            }),
-            drop_connection: None,
-            feedback_channel: None,
-        }
+        Self::try_forge_response(Some(time), move |frame| Ok(f(frame)))
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -451,59 +435,45 @@ impl RequestReaction {
     pub fn forge_with_error_lazy(gen_error: Box<dyn Fn() -> DbError + Send + Sync>) -> Self {
         Self::forge_with_error_lazy_delay(gen_error, None)
     }
-    /// A convenient shortcut for forging a various error-type responses, useful e.g. for testing retries.
-    /// Errors are computed on-demand by the provided closure.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    /// Generates an error on demand. The proxy reports serialization failures
+    /// through [`crate::WorkerError::ErrorResponse`] and closes the connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forge_with_error_lazy_delay(
         gen_error: Box<dyn Fn() -> DbError + Send + Sync>,
         delay: Option<Duration>,
+    ) -> Self {
+        Self::try_forge_response(delay, move |request| {
+            ResponseFrame::forged_error(request.params, gen_error(), None)
+        })
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn forge_with_error(error: DbError) -> Self {
+        Self::forge_with_error_and_message(error, None)
+    }
+
+    /// Forges a CQL error. The proxy reports serialization failures through
+    /// [`crate::WorkerError::ErrorResponse`] and closes the connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn forge_with_error_and_message(error: DbError, msg: Option<String>) -> Self {
+        Self::try_forge_response(None, move |request| {
+            ResponseFrame::forged_error(request.params, error.clone(), msg.as_deref())
+        })
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn try_forge_response(
+        delay: Option<Duration>,
+        processor: impl Fn(RequestFrame) -> Result<ResponseFrame, crate::ForgeError>
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         RequestReaction {
             to_addressee: None,
             to_sender: Some(Action {
                 delay,
-                msg_processor: Some(Arc::new(move |request: RequestFrame| {
-                    ResponseFrame::forged_error(request.params.for_response(), gen_error(), None)
-                        .unwrap()
-                })),
-            }),
-            drop_connection: None,
-            feedback_channel: None,
-        }
-    }
-
-    #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn forge_with_error(error: DbError) -> Self {
-        Self::forge_with_error_and_message(error, Some("Proxy-triggered error.".into()))
-    }
-
-    /// A convenient shortcut for forging a various error-type responses, useful e.g. for testing retries.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn forge_with_error_and_message(error: DbError, msg: Option<String>) -> Self {
-        // sanity create-time check
-        ResponseFrame::forged_error(
-            FrameParams {
-                version: 0,
-                flags: 0,
-                stream: 0,
-            },
-            error.clone(),
-            None,
-        )
-        .unwrap_or_else(|_| panic!("Invalid DbError provided: {error:#?}"));
-
-        RequestReaction {
-            to_addressee: None,
-            to_sender: Some(Action {
-                delay: None,
-                msg_processor: Some(Arc::new(move |request: RequestFrame| {
-                    ResponseFrame::forged_error(
-                        request.params.for_response(),
-                        error.clone(),
-                        msg.as_deref(),
-                    )
-                    .unwrap()
-                })),
+                msg_processor: Some(Arc::new(processor)),
             }),
             drop_connection: None,
             feedback_channel: None,
