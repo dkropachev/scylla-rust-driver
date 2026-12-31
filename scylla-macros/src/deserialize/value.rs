@@ -384,7 +384,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                 let too_few_fields = || #macro_internal::mk_value_typck_err::<Self>(
                     typ,
                     #macro_internal::DeserUdtTypeCheckErrorKind::TooFewFields {
-                        required_fields: ::std::vec::Vec::from([
+                        required_fields: ::std::convert::From::from([
                             #(::std::stringify!(#required_fields_names),)*
                         ]),
                         present_fields: ::std::iter::Iterator::collect(::std::iter::Iterator::map(fields.iter(), |(name, _typ)| ::std::clone::Clone::clone(name).into_owned())),
