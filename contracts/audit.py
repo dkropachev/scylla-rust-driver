@@ -48,7 +48,7 @@ def main():
         nonlocal failed
         flags = "-se" if rules == "check-report.jq" else "-e"
         result = subprocess.run(
-            ["jq", flags, "-f", ROOT / "contracts" / rules, path],
+            ["jq", "-L", ROOT / "contracts", flags, "-f", ROOT / "contracts" / rules, path],
             stdout=subprocess.DEVNULL,
         )
         if result.returncode in (1, 5):

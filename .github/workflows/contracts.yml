@@ -166,7 +166,7 @@ jobs:
                 RUSTUP_TOOLCHAIN=stable "$CLI" --container never --root /driver verify-macros \
                   --target-dir /driver/build/probe-target --verify-expanded-mir \
                   --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" --out /driver/build/verify/macros.json
-                jq -e -f /driver/contracts/check-macros.jq /driver/build/verify/macros.json
+                jq -L /driver/contracts -e -f /driver/contracts/check-macros.jq /driver/build/verify/macros.json
                 "$CLI" --root /driver inventory \
                   --driver "$CPP_CONTRACTS_DRIVER_BIN" \
                   --workspace-coverage /driver/build/verify/rust-workspace-coverage.json
@@ -246,7 +246,7 @@ jobs:
               for rpt in $reports; do
                 deps=false
                 case "$rpt" in */verify-dep-*) deps=true ;; esac
-                jq -se --argjson deps "$deps" -f /driver/contracts/check-report.jq "$rpt"
+                jq -L /driver/contracts -se --argjson deps "$deps" -f /driver/contracts/check-report.jq "$rpt"
               done
               if [ "$PROFILE" = "rust-dev" ]; then
                 jq "(.verdicts) as \$v | {
@@ -395,7 +395,7 @@ jobs:
                 --budget-report "$BUDGET" \
                 --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" \
                 --json > /dev/null
-              jq -se -f /driver/contracts/check-report.jq "$RAW" > "$SUMMARY"
+              jq -L /driver/contracts -se -f /driver/contracts/check-report.jq "$RAW" > "$SUMMARY"
               rm -f "$RAW"
             '
       - name: Upload sealed FIM shard summary and budget

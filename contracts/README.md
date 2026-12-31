@@ -27,6 +27,9 @@ The inventory job compiles 24 derive probes and checks the generated methods
 against fresh MIR. Missing or duplicate probes, failed kernels, admitted
 axioms or holes, and unwind exemptions fail the job. Workspace and feature
 jobs check error sources and reject unwind exemptions in the source reports.
+The [receipt checks](checked-receipts.jq) require successful dual-kernel
+evidence for every theorem named in a driver or derive verdict, including
+separate exit and progress checks.
 Dependency checks allow upstream unwind boundaries. The separate source scan
 requires at least 555 functional contracts and zero unwind exemptions.
 

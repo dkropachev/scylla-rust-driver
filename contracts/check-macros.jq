@@ -1,3 +1,5 @@
+include "checked-receipts";
+
 # Require a distinct, successful compilation and expanded MIR proof for
 # every supported derive and probe. Extra probes must also pass.
 def required:
@@ -21,9 +23,7 @@ all(.outcomes[];
      .unsupported_count == 0 and .tool_error_count == 0 and
      all(.verdicts[];
          (.proof_status == "proved" or .proof_status == "conditional") and
-         .antt_receipt.dual_kernel.terminal_passed == true and
-         .antt_receipt.allow_axioms_used == false and
-         .antt_receipt.allow_holes_used == false and
+         checked_receipts and
          .progress.outcome != "violated" and .progress.discharged_by_safety == false and
          all(.active_boundaries[]; .boundary_id != "mir-exits-unwind-cleanup-only" and
                                    .boundary_id != "public-api-unwind-cleanup-only"))))
