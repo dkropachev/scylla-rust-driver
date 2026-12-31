@@ -9,6 +9,10 @@ use thiserror::Error;
 /// A required node builder field was omitted.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "Each variant identifies a missing required field"
+)]
 pub enum NodeBuildError {
     #[error("Proxy address is required")]
     MissingProxyAddress,

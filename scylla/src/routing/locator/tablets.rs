@@ -209,7 +209,7 @@ pub(crate) struct TabletVersion([u8; 8]);
     )
 )]
 fn pack_tablet_version_block(index: u8, byte: u8) -> u8 {
-    let nibble = if index % 2 == 0 {
+    let nibble = if index & 1 == 0 {
         byte & 0xF
     } else {
         byte >> 4

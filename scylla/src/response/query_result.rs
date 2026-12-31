@@ -213,8 +213,6 @@ impl<C> QueryResult<C> {
     /// Ok(())
     /// # }
     /// ```
-    // `expect(clippy::result_large_err)` is fine. `QueryRowsResult` is larger than `IntoRowsResultError`.
-    #[expect(clippy::result_large_err)]
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn into_rows_result(self) -> Result<QueryRowsResult<C>, IntoRowsResultError<C>> {
         let Some(raw_rows_with_metadata) = self.deserialized_metadata_and_rows else {

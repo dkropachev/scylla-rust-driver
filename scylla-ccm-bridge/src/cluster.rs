@@ -160,10 +160,10 @@ impl Drop for Cluster {
                 return;
             }
         }
-        if self.allocated_prefix {
-            if let Err(error) = with_allocator(|a| a.free_ip_prefix(&self.opts.ip_prefix)) {
-                tracing::error!("Failed to release the cluster subnet: {error:#}");
-            }
+        if self.allocated_prefix
+            && let Err(error) = with_allocator(|a| a.free_ip_prefix(&self.opts.ip_prefix))
+        {
+            tracing::error!("Failed to release the cluster subnet: {error:#}");
         }
     }
 }

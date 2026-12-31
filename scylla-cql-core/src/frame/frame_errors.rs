@@ -630,9 +630,6 @@ pub enum RawRowsAndPagingStateResponseParseError {
 /// of statement's prepared metadata failed.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
-// Check triggers because all variants end with "ParseError".
-// TODO(2.0): Remove the "ParseError" postfix from variants.
-#[expect(clippy::enum_variant_names)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PreparedMetadataParseError {
     /// Partition key entries must be representable and refer to distinct bind markers.

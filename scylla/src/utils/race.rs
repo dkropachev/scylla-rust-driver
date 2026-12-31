@@ -49,7 +49,7 @@ pub(crate) async fn when<F: Future>(enabled: bool, source: F) -> F::Output {
 // borrow, including losing branches, before entering the selected handler.
 macro_rules! race {
     ($($event:ident = $future:expr => $handler:block $(,)?)+) => {{
-        #[allow(non_camel_case_types)]
+        #[expect(non_camel_case_types)]
         enum Event<$($event),+> { $($event($event)),+ }
         let winner = {
             let output = $crate::utils::race::first(&mut [

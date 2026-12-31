@@ -5038,7 +5038,7 @@ mod derive_boundaries {
     };
     use std::borrow::Cow;
 
-    #[allow(non_camel_case_types)]
+    #[expect(non_camel_case_types)]
     #[derive(
         crate::DeserializeRow, crate::DeserializeValue, crate::SerializeRow, crate::SerializeValue,
     )]
