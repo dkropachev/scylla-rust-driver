@@ -12,6 +12,35 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def profile_functions(rows, registry):
+    fields = (
+        "target_id", "qualified_name", "source_file",
+        "annotation_status", "proof_status", "progress",
+    )
+    functions = []
+    for row in rows:
+        target = {field: row[field] for field in fields}
+        assumptions = set()
+        for boundary in row["active_boundaries"]:
+            key = boundary["boundary_id"]
+            assumptions.add(key)
+            # MIR call-site obligations can share a registry ID while
+            # carrying a different premise. Preserve those obligations.
+            entry = registry.get(key)
+            if not entry:
+                continue
+            required = entry.get("required_assumptions", [])
+            if (
+                boundary["category"] == entry["category"]
+                and boundary["reason"] == entry["rationale"]
+                and boundary["assumption_text"] == "; ".join(a["description"] for a in required)
+            ):
+                assumptions.update(a["id"] for a in required)
+        target["assumptions"] = sorted(assumptions)
+        functions.append(target)
+    return functions
+
+
 def main():
     os.chdir(ROOT)
     cli = os.environ.get("CONTRACTS_CLI", "contracts")
@@ -75,32 +104,31 @@ def main():
     )
     coverage = output / "coverage.json"
     run("inventory", "--driver", driver, "--workspace-coverage", coverage)
+    boundaries = tomllib.loads(Path(config["boundaries"]["registry"]).read_text())
+    registry = {entry["id"]: entry for entry in boundaries["entries"]}
     profiles = []
     reports = []
-    for name, profile in config["profiles"].items():
-        path = output / f"{name}.json"
+
+    def verify(name, path, *selection):
         run(
             "--output", path, "verify", "--manifest-path", ROOT / "Cargo.toml",
-            "--all-targets", "--cargo-check", "--profile", name,
-            "--target-dir", build / "cargo-target", "--driver-bin", driver,
+            *selection, "--profile", name, "--driver-bin", driver,
             "--check-error-sources", "--no-cache", "--json",
         )
         check_report(path, "check-report.jq")
         report = json.loads(path.read_text())
         rows = report["verdicts"]
         if not rows or len(rows) != report["target_count"] or report["profile"].split(":")[0] != name:
-            raise ValueError(f"Incomplete or mismatched verification report for {name}")
-        print(f"{name} violations {report['violated_count']} of {len(rows)}", flush=True)
+            raise ValueError(f"Incomplete or mismatched verification report for {path.name}")
+        print(f"{path.name} violations {report['violated_count']} of {len(rows)}", flush=True)
+        return rows
+
+    for name, profile in config["profiles"].items():
+        path = output / f"{name}.json"
+        verify(name, path, "--all-targets", "--cargo-check", "--target-dir", build / "cargo-target")
         reports.extend(["--verify", path])
-        fields = (
-            "target_id", "qualified_name", "source_file",
-            "annotation_status", "proof_status", "progress",
-        )
-        functions = []
-        for row in rows:
-            target = {field: row[field] for field in fields}
-            target["assumptions"] = sorted({b["boundary_id"] for b in row["active_boundaries"]})
-            functions.append(target)
+        rows = verify(name, output / f"joint-{name}.json", "--library-inventory", coverage)
+        functions = profile_functions(rows, registry)
         profiles.append({
             "id": name, "status": "checked", "configuration": profile,
             "source_revision": revision, "source_dirty": dirty, "functions": functions,

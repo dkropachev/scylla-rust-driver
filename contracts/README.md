@@ -83,7 +83,13 @@ lints, generics and attribute combinations. For each successful compilation,
 the report includes a separate proof receipt for the generated methods.
 The audit extracts the workspace inventory and verifies all targets with
 error-source checking and the proof cache disabled in each configured profile.
-The scorecard and public API unwind gate use the same fresh verdicts.
+The scorecard uses the all-target runs, including examples and benchmarks.
+The gate uses a second, mandatory verification of all libraries built together
+with the inventory's Cargo selection. Per-package checks can yield different
+compiler identities for the same source. The joint build checks the compiler
+units, definition hashes and annotations before the gate reconciles verdicts.
+Registry assumptions are reported only when the verifier attached their
+category, rationale and full premise text. Both runs reject unwind exemptions.
 A policy failure leaves the remaining checks running and returns exit code 1
 at the end. A tool failure stops the run with exit code 2.
 
