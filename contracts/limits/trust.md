@@ -8,6 +8,13 @@ runtime behavior. They do not. The theorem concerns executions admitted
 by its semantics and premises. A component outside that contract can
 change what a caller sees while the original theorem stays true.
 
+The registry records two separate obligations. Each `Session` method needs
+a source proof and carries the compiler translation premise through
+`compiler/session-source`. The gate rejects an unconditional verdict for
+any of these methods. The `ordinary_optimizing_rust_executable` target under
+`compiler/ordinary-rust` still admits only `unsupported`. Source proofs
+and selected M2 checks cannot certify an entire linked executable.
+
 ## Three ways to break the inference
 
 * **Compiler.** Take a valid frame and stream ID 1. A compiler that emits

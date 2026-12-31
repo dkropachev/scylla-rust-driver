@@ -65,7 +65,6 @@ title = "Ordinary optimizing rustc and LLVM builds and dynamic Session linkage"
 boundary_kind = "unverified-toolchain"
 target_patterns = [
     "ordinary_optimizing_rust_executable",
-    "scylla::client::session::Session::*",
 ]
 rationale = "Source semantics alone cannot establish bit-exact x86-64 machine-code and dynamic-linker preservation of unverified rustc/LLVM optimization passes across the entire dynamically linked Session executable."
 strongest_achievable_guarantee = "Conditional executable assurance for checked M2 compiled Rust pilots and real Session ELF envelope inspection; unsupported outside checked translation and linkage evidence."
@@ -90,6 +89,46 @@ scope = "symbol-scoped"
 
 [[entries.required_assumptions]]
 id = "compiler_translation_soundness"
+category = "compiler_translation"
+description = "The exact rustc/LLVM lowering, object emission, and dynamic linker preserve checked source semantics."
+discharge_path = "Run real compiled 4-stage M2 pilots and real ELF envelope checks across rust-dev and rust-release."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Translation of a safety property leaves progress obligations open."
+
+[[entries]]
+id = "compiler/session-source"
+category = "compiler_and_toolchain"
+title = "Rust source semantics for Session methods"
+boundary_kind = "unverified-toolchain"
+target_patterns = [
+    "scylla::client::session::Session::*",
+]
+rationale = "The Session method checks use the pinned compiler's MIR. Applying the checked contract to a running driver requires the compiler, optimizer and linker to preserve those semantics."
+strongest_achievable_guarantee = "A conditional source contract for the checked method and compilation. Whole executable preservation remains unsupported under compiler/ordinary-rust."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#209",
+    "dkropachev/cpp-contracts#210",
+    "dkropachev/cpp-contracts#341",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/trust.md"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.sources]]
+path = "scylla/src/client/session.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "session_compiler_translation_soundness"
 category = "compiler_translation"
 description = "The exact rustc/LLVM lowering, object emission, and dynamic linker preserve checked source semantics."
 discharge_path = "Run real compiled 4-stage M2 pilots and real ELF envelope checks across rust-dev and rust-release."
