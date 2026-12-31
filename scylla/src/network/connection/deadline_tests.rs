@@ -208,7 +208,8 @@ async fn silent_prefix(timeout: Option<Duration>, reply_late: bool) -> scylla_pr
             Node::builder()
                 .proxy_address(address)
                 .request_rules(rules)
-                .build_dry_mode(),
+                .build_dry_mode()
+                .expect("valid test node"),
         )
         .build()
         .run()

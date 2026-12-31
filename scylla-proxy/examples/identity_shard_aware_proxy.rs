@@ -5,25 +5,29 @@ use std::{net::SocketAddr, str::FromStr};
 use scylla_proxy::{Node, Proxy, ShardAwareness};
 
 #[cpp_contracts_macros::contract(ensures(true))]
-fn init_logger() {
+fn init_logger() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .without_time()
-        .init();
+        .try_init()
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn pause() {
+async fn pause() -> std::io::Result<()> {
     println!("Press Ctrl-C to stop the proxy...");
-    tokio::signal::ctrl_c().await.unwrap();
+    tokio::signal::ctrl_c().await
 }
 
-#[tokio::main]
 #[cpp_contracts_macros::contract(ensures(true))]
-async fn main() {
-    init_logger();
-    let node1_real_addr = SocketAddr::from_str("127.0.0.1:9042").unwrap();
-    let node1_proxy_addr = SocketAddr::from_str("127.0.0.2:9042").unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    init_logger()?;
+    let node1_real_addr = SocketAddr::from_str("127.0.0.1:9042")?;
+    let node1_proxy_addr = SocketAddr::from_str("127.0.0.2:9042")?;
     let proxy = Proxy::new([Node::new(
         node1_real_addr,
         node1_proxy_addr,
@@ -31,8 +35,10 @@ async fn main() {
         None,
         None,
     )]);
-    let running_proxy = proxy.run().await.unwrap();
+    let running_proxy = proxy.run().await?;
 
-    pause().await;
-    running_proxy.finish().await.unwrap();
+    let stopped = pause().await;
+    running_proxy.finish().await?;
+    stopped?;
+    Ok(())
 }

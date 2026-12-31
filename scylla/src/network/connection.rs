@@ -3301,7 +3301,8 @@ mod tests {
                     Node::builder()
                         .proxy_address(proxy_addr)
                         .request_rules(Self::rules(execute_rules))
-                        .build_dry_mode(),
+                        .build_dry_mode()
+                        .expect("valid test node"),
                 )
                 .build()
                 .run()
@@ -3758,7 +3759,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(options_without_lwt_optimisation_support))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3839,7 +3841,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(options_with_host_id))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3910,7 +3913,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(rules_with(answer_options_rule))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -4008,7 +4012,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(proxy_rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -4128,7 +4133,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(request_rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()

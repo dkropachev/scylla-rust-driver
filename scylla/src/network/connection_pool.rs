@@ -1996,7 +1996,8 @@ mod tests {
                     .request_rules(rules_with_query_reaction(
                         RequestReaction::forge().server_error(),
                     ))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2113,7 +2114,8 @@ mod tests {
                         ]
                         .concat(),
                     )
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2271,7 +2273,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(None, false))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2410,7 +2413,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(connect_address)
                     .request_rules(dry_mode_handshake_rules())
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2560,7 +2564,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2922,7 +2927,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(Some(expected_host_id)))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()

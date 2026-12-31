@@ -1,5 +1,5 @@
 use crate::actions::{EvaluationContext, RequestRule, ResponseRule};
-use crate::errors::{DoorkeeperError, ProxyError, WorkerError};
+use crate::errors::{DoorkeeperError, NodeBuildError, ProxyError, WorkerError};
 use crate::frame::{
     self, FrameOpcode, FrameParams, RequestFrame, ResponseFrame, ResponseOpcode,
     read_response_frame, write_frame,
@@ -209,30 +209,32 @@ impl NodeBuilder {
         self
     }
 
-    /// Creates an abstract node that is backed by a real Scylla node.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn build(self) -> Node {
-        Node {
-            proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
+    /// Builds a real node. Both addresses and the shard policy are required.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build(self) -> Result<Node, NodeBuildError> {
+        Ok(Node {
+            proxy_addr: self.proxy_addr.ok_or(NodeBuildError::MissingProxyAddress)?,
             proxy_protocol: self.proxy_protocol,
             request_rules: self.request_rules,
             node_type: NodeType::Real {
-                real_addr: self.real_addr.expect("Real addr is required!"),
-                shard_awareness: self.shard_awareness.expect("Shard awareness is required!"),
+                real_addr: self.real_addr.ok_or(NodeBuildError::MissingRealAddress)?,
+                shard_awareness: self
+                    .shard_awareness
+                    .ok_or(NodeBuildError::MissingShardPolicy)?,
                 response_rules: self.response_rules,
             },
-        }
+        })
     }
 
-    /// Creates a simulated node that is not backed by any real Scylla node.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn build_dry_mode(self) -> Node {
-        Node {
-            proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
+    /// Builds a simulated node. Only the proxy address is required.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build_dry_mode(self) -> Result<Node, NodeBuildError> {
+        Ok(Node {
+            proxy_addr: self.proxy_addr.ok_or(NodeBuildError::MissingProxyAddress)?,
             proxy_protocol: self.proxy_protocol,
             request_rules: self.request_rules,
             node_type: NodeType::Simulated,
-        }
+        })
     }
 }
 
@@ -2121,6 +2123,26 @@ mod tests {
     }
 
     #[test]
+    fn missing_node_fields_return_errors() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        assert!(matches!(
+            Node::builder().build_dry_mode(),
+            Err(NodeBuildError::MissingProxyAddress)
+        ));
+        assert!(matches!(
+            Node::builder().proxy_address(addr).build(),
+            Err(NodeBuildError::MissingRealAddress)
+        ));
+        assert!(matches!(
+            Node::builder()
+                .proxy_address(addr)
+                .real_address(addr)
+                .build(),
+            Err(NodeBuildError::MissingShardPolicy)
+        ));
+    }
+
+    #[test]
     fn simulated_nodes_reject_response_rules() {
         let mut node = RunningNode {
             request_rules: Arc::default(),
@@ -2382,7 +2404,8 @@ mod tests {
             .proxy_address(node_proxy_addr)
             .shard_awareness(ShardAwareness::FixedNum(shards_num))
             .proxy_protocol(true)
-            .build()])
+            .build()
+            .expect("valid test node")])
         .run()
         .await
         .unwrap();
@@ -3515,7 +3538,8 @@ mod tests {
                         Condition::True,
                         ResponseReaction::noop().with_feedback_when_performed(response_feedback_tx),
                     )])
-                    .build(),
+                    .build()
+                    .expect("valid test node"),
             )
             .build();
         let running_proxy = proxy.run().await.unwrap();

@@ -206,6 +206,7 @@ pub(crate) async fn test_with_3_node_cluster(
                 .proxy_address(proxy_addr)
                 .shard_awareness(shard_awareness)
                 .build()
+                .expect("valid test node")
         }),
     );
 
@@ -897,6 +898,7 @@ pub(crate) async fn fetch_negotiated_features(server: Option<String>) -> Protoco
             .proxy_address(proxy_addr)
             .shard_awareness(ShardAwareness::Unaware)
             .build()
+            .expect("valid test node")
     }));
 
     let translation_map = proxy.translation_map();

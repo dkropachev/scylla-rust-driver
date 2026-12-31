@@ -15,7 +15,8 @@ pub use actions::{
     ResponseRule, example_db_errors,
 };
 pub use errors::{
-    DoorkeeperError, ForgeError, ForgedRowsError, ProxyError, ReadFrameError, WorkerError,
+    DoorkeeperError, ForgeError, ForgedRowsError, NodeBuildError, ProxyError, ReadFrameError,
+    WorkerError,
 };
 pub use frame::{FrameParams, RequestFrame, RequestOpcode, ResponseFrame, ResponseOpcode};
 pub use proxy::{

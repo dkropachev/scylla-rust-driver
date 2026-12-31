@@ -84,7 +84,8 @@ async fn connect() -> (Arc<Session>, RunningProxy) {
             scylla_proxy::Node::builder()
                 .proxy_address(proxy_addr)
                 .request_rules(rules)
-                .build_dry_mode(),
+                .build_dry_mode()
+                .expect("valid test node"),
         )
         .build()
         .run()

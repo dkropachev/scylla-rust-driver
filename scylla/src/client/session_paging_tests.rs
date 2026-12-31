@@ -91,7 +91,8 @@ async fn peer_with_pool(
             Node::builder()
                 .proxy_address(address)
                 .request_rules(rules)
-                .build_dry_mode(),
+                .build_dry_mode()
+                .expect("valid test node"),
         )
         .build()
         .run()

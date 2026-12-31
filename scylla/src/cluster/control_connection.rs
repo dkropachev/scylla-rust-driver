@@ -383,7 +383,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules.clone()(None))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()

@@ -71,7 +71,8 @@ async fn test_control_connection_using_timeout_without_shard_awareness() {
             // advertises nothing, so QueryNode transparently falls back to
             // shard-unaware behavior.
             .shard_awareness(ShardAwareness::QueryNode)
-            .build()]);
+            .build()
+            .expect("valid test node")]);
 
         let translation_map = proxy.translation_map();
         let mut running_proxy = proxy.run().await.unwrap();

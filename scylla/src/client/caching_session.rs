@@ -762,7 +762,8 @@ mod tests {
                 scylla_proxy::Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(proxy_rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()

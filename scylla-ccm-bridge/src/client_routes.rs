@@ -165,7 +165,7 @@ impl NodeChain {
             .proxy_address(proxy_addr)
             .proxy_protocol(true)
             .shard_awareness(shard_awareness)
-            .build();
+            .build()?;
 
         let nlb = NlbFrontend::builder()
             .listen_addr(nlb_listen_addr)

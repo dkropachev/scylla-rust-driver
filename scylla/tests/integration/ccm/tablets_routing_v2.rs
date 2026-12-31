@@ -183,6 +183,7 @@ async fn run_proxied_test(
                 .proxy_address(proxy_addr)
                 .shard_awareness(ShardAwareness::QueryNode)
                 .build()
+                .expect("valid test node")
         },
     ));
 

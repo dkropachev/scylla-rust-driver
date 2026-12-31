@@ -6,6 +6,18 @@ use scylla_cql::frame::frame_errors::{
 use scylla_cql::serialize::SerializationError;
 use thiserror::Error;
 
+/// A required node builder field was omitted.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+#[derive(Debug, Error)]
+pub enum NodeBuildError {
+    #[error("Proxy address is required")]
+    MissingProxyAddress,
+    #[error("Real address is required")]
+    MissingRealAddress,
+    #[error("Shard awareness is required")]
+    MissingShardPolicy,
+}
+
 /// Failure to build a CQL error response.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Error)]

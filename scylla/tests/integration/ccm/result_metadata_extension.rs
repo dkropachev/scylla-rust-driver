@@ -37,7 +37,8 @@ async fn setup_proxy_and_session(cluster: &Cluster) -> (Session, RunningProxy, P
         .real_address(real_addr)
         .proxy_address(proxy_addr)
         .shard_awareness(ShardAwareness::QueryNode)
-        .build()]);
+        .build()
+        .expect("valid test node")]);
 
     let translation_map = proxy.translation_map();
     let mut running_proxy = proxy.run().await.unwrap();
