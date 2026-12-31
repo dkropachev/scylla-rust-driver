@@ -2,7 +2,6 @@
 //! They enable consuming result of a paged query as a stream over rows,
 //! which abstracts over page boundaries.
 
-use std::cell::OnceCell;
 use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -710,16 +709,12 @@ impl SingleConnectionPagingExecutor {
     }
 
     /// Interprets a page outcome. Only Rows responses are valid here.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn page_from_outcome(
         outcome: RequestExecutionOutcome<()>,
     ) -> Result<(NextReceivedPage, PagingStateResponse), NextPageError> {
         let response = match outcome.result {
-            RunRequestResult::IgnoredWriteError => {
-                unreachable!(
-                    "FallthroughRetryPolicy is used, so errors are always propagated and never ignored."
-                )
-            }
+            RunRequestResult::IgnoredWriteError => return Err(NextPageError::MissingPage),
             RunRequestResult::Completed(response) => response,
         };
 
@@ -902,7 +897,10 @@ mod slot_channel {
             let mut item = Some(item);
             std::future::poll_fn(|cx| {
                 let receiver_waker = {
-                    let mut state = self.shared.lock().unwrap();
+                    let mut state = self
+                        .shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if state.receiver_dropped {
                         return Poll::Ready(Err(ReceiverDropped));
                     }
@@ -926,7 +924,10 @@ mod slot_channel {
         #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let receiver_waker = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.sender_dropped = true;
                 state.receiver_waker.take()
             };
@@ -946,7 +947,10 @@ mod slot_channel {
         #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn poll_recv(&mut self, cx: &Context<'_>) -> Poll<Option<T>> {
             let (item, sender_waker) = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let Some(item) = state.item.take() else {
                     if state.sender_dropped {
                         return Poll::Ready(None);
@@ -967,7 +971,10 @@ mod slot_channel {
         #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let sender_waker = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.receiver_dropped = true;
                 state.sender_waker.take()
             };
@@ -1009,6 +1016,22 @@ mod slot_channel {
             fn wake(self: Arc<Self>) {
                 self.0.store(true, Ordering::Relaxed);
             }
+        }
+
+        #[tokio::test]
+        async fn slot_channel_recovers_after_poison() {
+            let (sender, mut receiver) = slot_channel();
+            assert!(
+                std::panic::catch_unwind(|| {
+                    let _guard = sender.shared.lock().unwrap();
+                    panic!("interrupted sender");
+                })
+                .is_err()
+            );
+            sender.send(1).await.unwrap();
+            drop(sender);
+            assert_eq!(poll_fn(|cx| receiver.poll_recv(cx)).await, Some(1));
+            assert_eq!(poll_fn(|cx| receiver.poll_recv(cx)).await, None);
         }
 
         #[tokio::test]
@@ -1138,8 +1161,8 @@ impl QueryPager {
         Some(
             self.current_page
                 .next()
-                .unwrap()
-                .map_err(NextRowError::RowDeserializationError)
+                .ok_or(NextRowError::NextPageError(NextPageError::MissingPage))
+                .and_then(|row| row.map_err(NextRowError::RowDeserializationError))
                 .map(|x| (x, fresh_page)),
         )
     }
@@ -1353,11 +1376,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "A shutdown must not wait for a pager that the user does not read"
-                )]
-                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                let worker = spawn_page_worker(worker_task)?;
                 Some(PageReceiver::new(receiver, worker))
             }
         };
@@ -1402,7 +1421,7 @@ If you are using this API, you are probably doing something wrong."
             serialized_values_size: usize,
             cluster_state: &ClusterState,
             table_spec: Option<&TableSpec<'_>>,
-            replicas: &OnceCell<Option<Replicas>>,
+            replicas: &mut Option<Option<Replicas>>,
         ) -> RequestSpan {
             let span = RequestSpan::new_prepared(
                 partition_key.as_ref().map(|pk| pk.iter()),
@@ -1415,17 +1434,17 @@ If you are using this API, you are probably doing something wrong."
                 // Replicas are costly to compute, so we only do it if some page's span is
                 // enabled, and then at most once for the whole paged request: `cluster_state`
                 // is a fixed snapshot, so the replica set cannot change between pages.
-                let replicas = replicas.get_or_init(|| {
-                    cluster_state
+                if replicas.is_none() {
+                    *replicas = Some(cluster_state
                         .get_token_endpoints_iter(table_spec, token)
                         .ok()
                         .map(|replicas| {
                             replicas
                                 .map(|(node, shard)| (node.clone(), shard))
                                 .collect()
-                        })
-                });
-                if let Some(replicas) = replicas {
+                        }));
+                }
+                if let Some(Some(replicas)) = replicas {
                     span.record_replicas(replicas.iter().map(|(node, shard)| (node, *shard)));
                 }
             }
@@ -1437,7 +1456,7 @@ If you are using this API, you are probably doing something wrong."
 
         // Shared by the first page and every remaining page, so that the replica set is
         // computed at most once - and only if at least one of those spans is enabled.
-        let replicas: OnceCell<Option<Replicas>> = OnceCell::new();
+        let mut replicas = None;
 
         // Scoped, so that the partition key, needed only for the span, is not kept
         // in this future's state while the first page is fetched.
@@ -1457,7 +1476,7 @@ If you are using this API, you are probably doing something wrong."
                 serialized_values_size,
                 &executor.cluster_state,
                 table_spec,
-                &replicas,
+                &mut replicas,
             );
             (token, request_span)
         };
@@ -1565,7 +1584,7 @@ If you are using this API, you are probably doing something wrong."
                             serialized_values_size,
                             cluster_state,
                             table_spec,
-                            &replicas,
+                            &mut replicas,
                         )
                     };
 
@@ -1573,11 +1592,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "A shutdown must not wait for a pager that the user does not read"
-                )]
-                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                let worker = spawn_page_worker(worker_task)?;
                 Some(PageReceiver::new(receiver, worker))
             }
         };
@@ -1869,10 +1884,19 @@ where
             })
         };
 
-        futures::pin_mut!(next_fut);
+        let next_fut = std::pin::pin!(next_fut);
         let value = ready_some_ok!(next_fut.poll(cx));
         Poll::Ready(Some(Ok(value)))
     }
+}
+
+// Shutdown must not wait for a pager that the user does not read.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn spawn_page_worker(
+    worker: impl Future<Output = ()> + Send + 'static,
+) -> Result<TaskHandle, NextPageError> {
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| NextPageError::NoRuntime)?;
+    Ok(TaskHandle::untracked(runtime.spawn(worker)))
 }
 
 /// An error returned that occurred during next page fetch.
@@ -1900,6 +1924,14 @@ pub enum NextPageError {
     /// The session is shut down. It does not accept new requests.
     #[error(transparent)]
     SessionShutDown(#[from] SessionShutDownError),
+
+    /// A page was expected but the executor returned no rows response.
+    #[error("Missing page in a paging response")]
+    MissingPage,
+
+    /// Fetching additional pages requires an active Tokio runtime.
+    #[error("No Tokio runtime available for paging")]
+    NoRuntime,
 }
 
 /// An error returned by async pager API.
@@ -1914,4 +1946,24 @@ pub enum NextRowError {
     /// An error occurred during row deserialization.
     #[error("Row deserialization error: {0}")]
     RowDeserializationError(#[from] DeserializationError),
+}
+
+#[test]
+fn page_worker_requires_a_runtime() {
+    assert!(matches!(
+        spawn_page_worker(async {}),
+        Err(NextPageError::NoRuntime)
+    ));
+}
+
+#[test]
+fn ignored_write_cannot_satisfy_a_page_request() {
+    let outcome = RequestExecutionOutcome {
+        result: RunRequestResult::IgnoredWriteError,
+        coordinator: (),
+    };
+    assert!(matches!(
+        SingleConnectionPagingExecutor::page_from_outcome(outcome),
+        Err(NextPageError::MissingPage)
+    ));
 }
