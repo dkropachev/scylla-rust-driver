@@ -647,7 +647,7 @@ impl Default for SessionConfig {
 impl SessionConfig {
     /// The socket options connections are opened with, mapping the individual
     /// `tcp_*` fields in one place rather than at the use site.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.keepalive_interval == self.tcp_keepalive_interval && result.linger == self.tcp_linger && result.nodelay == self.tcp_nodelay && result.recv_buffer_size == self.tcp_recv_buffer_size && result.reuse_address == self.tcp_reuse_address && result.send_buffer_size == self.tcp_send_buffer_size))]
     pub(crate) fn tcp_socket_options(&self) -> TcpSocketOptions {
         TcpSocketOptions {
             nodelay: self.tcp_nodelay,
@@ -661,7 +661,7 @@ impl SessionConfig {
 
     /// The timeouts applied to requests on the control connection. Single source
     /// of the mapping, so that the configuration report cannot drift from it.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.clientside_override == self.metadata_request_clientside_timeout && result.serverside_override == self.metadata_request_serverside_timeout))]
     pub(crate) fn metadata_request_timeouts(&self) -> MetadataRequestTimeouts {
         MetadataRequestTimeouts {
             serverside_override: self.metadata_request_serverside_timeout,
@@ -2917,7 +2917,7 @@ impl Session {
     ///
     /// The identifier is assigned at session creation and never changes.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.session_id))]
     pub fn session_id(&self) -> Uuid {
         self.session_id
     }

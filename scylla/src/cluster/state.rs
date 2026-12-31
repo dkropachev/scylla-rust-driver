@@ -499,7 +499,7 @@ impl ClusterState {
     /// Applies a partial schema update onto the schema metadata of `self`:
     /// replaces the metadata of the re-read keyspaces and removes those that
     /// ceased to exist, keeping every keyspace the update does not mention.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn updated_keyspaces(&self, schema: SchemaUpdate) -> KeyspaceMap {
         let mut new_keyspaces = KeyspaceMap::clone(&self.keyspaces);
 
@@ -527,7 +527,7 @@ impl ClusterState {
     /// and previous topology.
     ///
     /// Previous topology is used to reuse connection pools and `Node` objects when possible.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn calculate_new_topology(
         mut peers: Vec<Peer>,
         known_nodes: &KnownNodes,
@@ -1034,7 +1034,7 @@ impl ClusterState {
     /// times in a row. A repeat is detected on the raw payload, before its
     /// replicas are resolved and before `self` is cloned, so it costs neither
     /// allocation nor a new `ClusterState`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn with_updated_tablets(
         &self,
         raw_tablets: Vec<(Arc<TableSpec<'static>>, RawTablet)>,

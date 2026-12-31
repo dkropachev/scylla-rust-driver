@@ -12,7 +12,7 @@ pub(crate) struct NodeCcm {
 }
 
 impl NodeCcm {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.cmd == cmd && result.config_dir == config_dir && result.node_name == node_name))]
     pub(crate) fn new(config_dir: String, cmd: Arc<LoggedCmd>, node_name: String) -> Self {
         Self {
             config_dir,
@@ -45,18 +45,18 @@ impl NodeCcm {
 }
 
 impl NodeStart<'_> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStartOptions>) -> Self {
         self.wait_opts = options;
         self
     }
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_smp(mut self, smp: u16) -> Self {
         self.scylla_smp = Some(smp);
         self
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_mem_megabytes(mut self, mem_megabytes: u32) -> Self {
         self.scylla_mem_megabytes = Some(mem_megabytes);
         self
@@ -128,7 +128,7 @@ impl NodeCcm {
 }
 
 impl NodeStop<'_> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStopOptions>) -> Self {
         self.wait_opts = options;
         self
@@ -187,7 +187,7 @@ impl NodeCcm {
 }
 
 impl NodeUpdateconf<'_> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn config<K, V>(mut self, key_values: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: AsRef<str>,

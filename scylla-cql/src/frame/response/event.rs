@@ -184,7 +184,7 @@ impl SchemaChangeEvent {
     /// Serializes the event in the wire format read by [`Self::deserialize`].
     ///
     /// Lets test tooling, like `scylla-proxy`, forge `RESULT::SchemaChange` responses.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn serialize(&self, buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
         let (change_type, target, keyspace_name) = match self {
             Self::Keyspace {
@@ -245,7 +245,7 @@ impl SchemaChangeEvent {
     }
 
     /// Deserialize a schema change event from the provided buffer.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, SchemaChangeEventParseError> {
         let type_of_change_string =
             types::read_string(buf).map_err(SchemaChangeEventParseError::TypeOfChangeParseError)?;

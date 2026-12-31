@@ -1,6 +1,6 @@
 # When a live request can stop making progress
 
-Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+Set the [verifier environment](../README.md#running-generic-source-linked-verification) before running the commands below.
 
 [Issue 216](https://github.com/dkropachev/cpp-contracts/issues/216)
 rejects the claim that every live request eventually returns even if its
@@ -33,7 +33,7 @@ to sleep forever.
 
 The [waker relation](https://github.com/dkropachev/cpp-contracts/issues/141)
 covers one owned wait and allows cancellation. The
-[request transfer](../request_refinement.md) from
+[request transfer](../boundaries.toml) from
 [issue 142](https://github.com/dkropachev/cpp-contracts/issues/142)
 specializes it to live calls.
 
@@ -81,7 +81,7 @@ reservation lasts. FIFO admission prevents bypass only if enough capacity
 returns. Neither a reservation nor a fair queue can make a stopped
 provider serve work.
 
-The [configured timeout](../TIMEOUT.md) can end the caller's queue wait
+The [configured timeout](cooperative-deadlines.md) can end the caller's queue wait
 without a free permit. Its clock and timer must advance, the wake must be
 delivered, the executor must run the caller, polls must return and
 cleanup must finish. Expiry while queued leaves no stream. After send,
@@ -93,7 +93,7 @@ cannot force a return in a task that never runs.
 
 From a clean experimental checkout, use the verifier at
 [`contracts/verifier.rev`](../verifier.rev) and the
-[compiler inventory setup](../README.md#compiler-inventory).
+[generic verification setup](../README.md#running-generic-source-linked-verification).
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
@@ -122,7 +122,7 @@ omitted set lacks one. Repeating the cycle gives an infinite witness.
 
 These are diagnostics over compiler-derived graphs. To check the
 positive transfers with both AnTT kernels, use the
-[request proof command](../request_refinement.md#limits-and-replay)
+[generic verification commands](../README.md#running-generic-source-linked-verification)
 in the pinned proof image. The Rust compiler, extraction and source
 adapters remain trusted. This result covers selected source paths and
 makes no claim about executable preservation.

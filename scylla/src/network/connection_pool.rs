@@ -1007,7 +1007,7 @@ impl PoolRefiller {
     // Begins opening a number of connections in order to fill the connection pool.
     // Futures which open the connections are pushed to the `ready_connections`
     // FuturesUnordered structure, and their results are processed in the main loop.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn start_filling(&mut self) {
         let endpoint = self.endpoint_description();
 
@@ -1721,7 +1721,7 @@ impl PoolRefiller {
 
     // Gives up on the pending keyspace switch, dropping the requests that did not finish
     // and the connections they were sent on.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn time_out_keyspace_switch(&mut self) {
         let Some(switch) = self.pending_keyspace_switch.take() else {
             return;
@@ -1781,7 +1781,7 @@ impl PoolRefiller {
         self.conns.iter().map(Vec::len).sum::<usize>()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn decrement_total_connections(&self, count: usize) {
         for _ in 0..count {
             self.metrics.dec_total_connections();

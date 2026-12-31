@@ -874,7 +874,7 @@ pub enum ConnectionSetupRequestErrorKind {
 }
 
 impl ConnectionSetupRequestError {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.error == error && result.request_kind == request_kind))]
     pub(crate) fn new(
         request_kind: CqlRequestKind,
         error: ConnectionSetupRequestErrorKind,

@@ -81,7 +81,7 @@ impl PrecomputedReplicas {
     /// The replicas are first precomputed for the global ring and then individually for each datacenter.
     /// Uses the optimization specified in module description.
     /// The computation could potentially take some time so it shouldn't be done in an async function.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn compute<'a>(
         replication_data: &ReplicationInfo,
         keyspace_strategies: impl Iterator<Item = &'a Strategy>,

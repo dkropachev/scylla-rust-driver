@@ -110,7 +110,7 @@ where
     IT::Item: SerializeRow,
 {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.it == it))]
     fn from(it: IT) -> Self {
         BatchValuesIteratorFromIterator { it }
     }

@@ -23,13 +23,13 @@ pub struct ColumnSpecs<'slice, 'spec> {
 
 impl<'slice, 'spec> ColumnSpecs<'slice, 'spec> {
     /// Creates new [`ColumnSpecs`] wrapper from a slice.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.specs == specs))]
     pub fn new(specs: &'slice [ColumnSpec<'spec>]) -> Self {
         Self { specs }
     }
 
     /// Returns a slice of col specs encompassed by this struct.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.specs))]
     pub fn as_slice(&self) -> &'slice [ColumnSpec<'spec>] {
         self.specs
     }
@@ -89,7 +89,7 @@ pub struct QueryResult {
 }
 
 impl QueryResult {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
     pub(crate) fn new(
         request_coordinator: Coordinator,
         raw_rows: Option<DeserializedMetadataAndRawRows>,
@@ -112,7 +112,7 @@ impl QueryResult {
     /// `Connection::query_iter()`, etc.), most notably for a control connection upon initial metadata fetch.
     /// However, [QueryResult::request_coordinator] panics if [Coordinator] stored is [None].
     /// Therefore, extra care must be taken not to leak such [QueryResult] to the user.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
     pub(crate) fn new_with_unknown_coordinator(
         raw_rows: Option<DeserializedMetadataAndRawRows>,
         tracing_id: Option<Uuid>,
@@ -170,7 +170,7 @@ impl QueryResult {
 
     /// Tracing ID associated with this CQL request.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
     }
@@ -306,7 +306,7 @@ impl QueryRowsResult {
 
     /// Tracing ID associated with this CQL request.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
     }

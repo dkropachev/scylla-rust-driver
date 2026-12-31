@@ -1744,7 +1744,7 @@ impl Connection {
 
     /// Returns the unprepared statements of the batch that have values, which
     /// have to be prepared before sending the batch.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn batch_statements_to_prepare(batch: &Batch, values: impl BatchValues) -> HashSet<&str> {
         let mut to_prepare = HashSet::<&str>::new();
         let mut values_iter = values.batch_values_iter();
@@ -2032,7 +2032,7 @@ impl Connection {
         Self::decode_response(task_response, compression, features, cached_metadata, true)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn decode_response(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -2640,7 +2640,7 @@ impl Connection {
         self.features.protocol_features.is_tablets_v2_supported()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.connect_address))]
     pub(crate) fn get_connect_address(&self) -> SocketAddr {
         self.connect_address
     }
@@ -3184,7 +3184,7 @@ impl VerifiedKeyspaceName {
     // Despite that cassandra accepts underscore as first character so we do too
     // https://github.com/scylladb/scylla/blob/62551b3bd382c7c47371eb3fc38173bd0cfed44d/test/cql-pytest/test_keyspace.py#L58
     // https://github.com/scylladb/scylla/blob/718976e794790253c4b24e2c78208e11f24e7502/cql3/statements/create_keyspace_statement.cc#L75
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn verify_keyspace_name_is_valid(keyspace_name: &str) -> Result<(), BadKeyspaceName> {
         if keyspace_name.is_empty() {
             return Err(BadKeyspaceName::Empty);

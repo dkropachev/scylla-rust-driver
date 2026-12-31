@@ -62,21 +62,21 @@ impl NodeStartOptions {
     }
 
     /// Enables or disables the `--no-wait` ccm option.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.no_wait == no_wait))]
     pub fn no_wait(mut self, no_wait: bool) -> Self {
         self.no_wait = no_wait;
         self
     }
 
     /// Enables or disables the `--wait-other-notice` ccm option.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_other_notice == wait_other_notice))]
     pub fn wait_other_notice(mut self, wait_other_notice: bool) -> Self {
         self.wait_other_notice = wait_other_notice;
         self
     }
 
     /// Enables or disables the `--wait-for-binary-proto` ccm option.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_for_binary_proto == wait_for_binary_proto))]
     pub fn wait_for_binary_proto(mut self, wait_for_binary_proto: bool) -> Self {
         self.wait_for_binary_proto = wait_for_binary_proto;
         self
@@ -109,14 +109,14 @@ impl NodeStopOptions {
     }
 
     /// Enables or disables the `--no-wait` cmm option.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.no_wait == no_wait))]
     pub fn no_wait(mut self, no_wait: bool) -> Self {
         self.no_wait = no_wait;
         self
     }
 
     /// Enables or disables the `--not-gently` ccm option.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.not_gently == not_gently))]
     pub fn not_gently(mut self, not_gently: bool) -> Self {
         self.not_gently = not_gently;
         self

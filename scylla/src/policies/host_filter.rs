@@ -47,7 +47,7 @@ pub struct AllowListHostFilter {
 impl AllowListHostFilter {
     /// Creates a new `AllowListHostFilter` which only accepts nodes from the
     /// list.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn new<I, A>(allowed_iter: I) -> Result<Self, Error>
     where
         I: IntoIterator<Item = A>,
@@ -86,7 +86,7 @@ pub struct DcHostFilter {
 impl DcHostFilter {
     /// Creates a new `DcHostFilter` that accepts nodes only from the
     /// `local_dc`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.local_dc == local_dc))]
     pub fn new(local_dc: String) -> Self {
         Self { local_dc }
     }

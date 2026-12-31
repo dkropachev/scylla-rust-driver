@@ -38,7 +38,7 @@ impl<'a> RowSerializationContext<'a> {
 
     /// Creates the serialization context directly from column specs.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.columns == specs))]
     pub fn from_specs(specs: &'a [ColumnSpec<'a>]) -> Self {
         Self { columns: specs }
     }

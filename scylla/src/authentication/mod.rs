@@ -71,7 +71,7 @@ pub struct PlainTextAuthenticator {
 
 impl PlainTextAuthenticator {
     /// Creates new [`PlainTextAuthenticator`] instance with provided username and password.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.password == password && result.username == username))]
     pub fn new(username: String, password: String) -> Self {
         PlainTextAuthenticator { username, password }
     }

@@ -712,7 +712,7 @@ pub struct ColumnSpecParseError {
 
 impl ColumnSpecParseError {
     /// Creates a new `ColumnSpecParseError` with the given column index and error kind.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.column_index == column_index && result.kind == kind))]
     pub fn new(column_index: usize, kind: ColumnSpecParseErrorKind) -> Self {
         Self { column_index, kind }
     }

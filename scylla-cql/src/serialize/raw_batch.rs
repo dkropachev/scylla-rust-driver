@@ -107,7 +107,7 @@ pub struct RawBatchValuesAdapter<BV, CTX> {
 impl<BV, CTX> RawBatchValuesAdapter<BV, CTX> {
     /// Creates a new `RawBatchValuesAdapter` object.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.batch_values == batch_values && result.contexts == contexts))]
     pub fn new(batch_values: BV, contexts: CTX) -> Self {
         Self {
             batch_values,

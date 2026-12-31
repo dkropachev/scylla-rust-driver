@@ -455,7 +455,7 @@ impl ClientRoutes {
     /// Applies a partial update to this full snapshot: `Some(route)` inserts or overwrites
     /// the route, `None` removes it. A host entry whose inner map becomes empty is removed
     /// entirely, to uphold the invariant that inner maps are never empty.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, update: ClientRoutesUpdate) {
         for (host_id, connection_id, route) in update.into_entries() {
             match route {

@@ -26,13 +26,13 @@ pub struct HostEventContext {
 
 impl HostEventContext {
     /// ID of the host related to the event.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.host_id))]
     pub fn host_id(&self) -> Uuid {
         self.host_id
     }
 
     /// Address of the host related to the event.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.addr))]
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }

@@ -43,7 +43,7 @@ impl ClientRoutesProxy {
     /// Creates a new ClientRoutes proxy configuration with the given connection ID.
     /// The hostname will be obtained from client_routes table, using the connection ID
     /// for filtering.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.connection_id == connection_id))]
     pub fn new_with_connection_id(connection_id: String) -> Self {
         Self {
             connection_id,
@@ -316,7 +316,7 @@ impl ClientRoutesSubscriber for ClientRoutesAddressTranslator {
         added_or_updated_host_ids
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn merge_client_routes_update(&self, update: ClientRoutesUpdate) -> HashSet<Uuid> {
         let mut guard = self
             .client_routes

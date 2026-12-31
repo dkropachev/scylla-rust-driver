@@ -694,7 +694,7 @@ impl ClusterWorker {
     /// Handle node addition/removal/address changes.
     ///
     /// Emit respective events to the [HostListener], if configured.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_topology_changes(
         known_nodes: &HashMap<Uuid, Arc<Node>>,
         new_known_nodes: &HashMap<Uuid, Arc<Node>>,

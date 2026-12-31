@@ -1267,7 +1267,7 @@ pub struct VectorIterator<'frame, 'metadata, T> {
 }
 
 impl<'frame, 'metadata, T> VectorIterator<'frame, 'metadata, T> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.collection_type == collection_type && result.element_length == element_length && result.element_type == element_type && result.remaining == count && result.slice == slice))]
     fn new(
         collection_type: &'metadata ColumnType<'metadata>,
         element_type: &'metadata ColumnType<'metadata>,
@@ -1764,7 +1764,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata>
         Ok(())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1938,7 +1938,7 @@ impl<'frame, 'metadata> UdtIterator<'frame, 'metadata> {
 
     /// Returns remaining (i.e., not yet deserialized) fields of the UDT.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.remaining_fields))]
     pub fn fields(&self) -> &'metadata [(Cow<'metadata, str>, ColumnType<'metadata>)] {
         self.remaining_fields
     }
@@ -2214,7 +2214,7 @@ pub struct FixedLengthBytesSequenceIterator<'frame> {
 }
 
 impl<'frame> FixedLengthBytesSequenceIterator<'frame> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.remaining == count && result.slice == slice))]
     fn new(count: usize, slice: FrameSlice<'frame>) -> Self {
         Self {
             slice,
@@ -2265,7 +2265,7 @@ pub struct BytesSequenceIterator<'frame> {
 }
 
 impl<'frame> BytesSequenceIterator<'frame> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.slice == slice))]
     fn new(slice: FrameSlice<'frame>) -> Self {
         Self { slice }
     }

@@ -32,8 +32,8 @@ invalidate response attribution. A recoverable error instead leaves the
 process running with enough memory, stack, CPU, timer service, lock
 access and wake delivery to execute its error path.
 
-The [request argument](../request_refinement.md) requires a live task.
-The [ownership argument](../cancellation_refinement.md) depends on
+The [request progress contract](../boundaries.toml) requires a live task.
+The [stream-slot ownership contract](../../scylla/src/network/connection/stream_slots.rs) depends on
 normal Rust execution, including the required drops. With those premises
 up to the stop, the checked safety invariants constrain each executed
 prefix. Ending that prefix supplies no evidence of eventual progress.

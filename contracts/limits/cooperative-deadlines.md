@@ -27,7 +27,7 @@ A bound on one attempt alone leaves all of these intervals open.
 
 ## The conditional result
 
-The [timed proof](../TIMEOUT.md) for
+The [timed runner proof](../../scylla/src/client/execution.rs) for
 [#145](https://github.com/dkropachev/cpp-contracts/issues/145) covers the
 selected unpaged runner. Assume a live caller, normal execution, finite polls and cleanup,
 a representable deadline reached by the clock, eventual timer service and
@@ -83,7 +83,7 @@ whether the server applied a request.
 
 ## Replay the witnesses
 
-Use the [locked experimental dependencies](../README.md#bounded-and-scheduled-verification)
+Use the [locked experimental dependencies](../README.md#files-in-this-repository)
 and run `cargo +stable test --locked -p scylla --lib deadline_tests`.
 The [runner tests](../../scylla/src/network/connection/deadline_tests.rs)
 use an in-memory connection. The [additional cases](../../scylla/src/network/connection/deadline_tests/cooperative.rs)

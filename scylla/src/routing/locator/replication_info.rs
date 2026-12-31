@@ -66,7 +66,7 @@ impl ReplicationInfo {
         &self.global_ring
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn new(ring_iter: impl Iterator<Item = (Token, Arc<Node>)>) -> ReplicationInfo {
         let global_ring: TokenRing<Arc<Node>> = TokenRing::new(ring_iter);
 

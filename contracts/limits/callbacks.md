@@ -1,6 +1,6 @@
 # What a driver can promise about user code
 
-Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+Set the [verifier environment](../README.md#running-generic-source-linked-verification) before running the commands below.
 
 [Issue #217](https://github.com/dkropachev/cpp-contracts/issues/217)
 asks whether *every* implementation of a callback or policy returns,
@@ -18,7 +18,7 @@ three of the following counterexamples.
   `RetrySameTarget(None)` on every failure. With a single available target
   and immediately failing attempts, the [fiber loop](../../scylla/src/client/execution.rs)
   can repeat the same choice without advancing the plan. The
-  [cooperative checkpoint](../POLL_WORK.md) lets the timeout run after a
+  [cooperative checkpoint](../../scylla/src/client/execution.rs) lets the timeout run after a
   bounded burst of decisions. An untimed request can continue indefinitely.
 
 A universal positive claim already fails on the first example. A complete
@@ -49,7 +49,7 @@ explicit contract from its provider.
 | Every decision respects the selected consistency, idempotence, replay and error rules | The next attempt or final result has only the authorized effects. A lost reply can still leave server execution uncertain. |
 | A finite plan and a well-founded measure for same-target retries, including any reset | A retrying fiber eventually advances or stops if attempts resolve. For instance, order remaining targets first and remaining retries for the current target second. |
 
-The [runner guarantee](../TIMEOUT.md) still needs its other premises.
+The [runner guarantee](cooperative-deadlines.md) still needs its other premises.
 Untimed completion requires progress of attempts and finite retry work.
 Timed return permits unbounded retries across polls if each poll finishes
 and timer service, wake delivery and scheduling progress. A checked retry

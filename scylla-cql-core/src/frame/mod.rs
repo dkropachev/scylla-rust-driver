@@ -20,7 +20,7 @@ pub struct TryFromPrimitiveError<T: Copy + std::fmt::Debug> {
 
 impl<T: Copy + std::fmt::Debug> TryFromPrimitiveError<T> {
     /// Creates a new `TryFromPrimitiveError` with the given enum name and primitive value.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.enum_name == enum_name && result.primitive == primitive))]
     pub fn new(enum_name: &'static str, primitive: T) -> Self {
         Self {
             enum_name,

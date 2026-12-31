@@ -2125,6 +2125,9 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// functions in the enclosing module or crate (for example, benchmark or CLI
 /// harness macros where Rust syntax cannot attach `#[contract(...)]` directly
 /// to generated functions).
+///
+/// Handwritten functions never inherit `contract_macros!(...)` and continue to
+/// fail closed as `unproved` unless explicitly annotated.
 #[proc_macro]
 pub fn contract_macros(input: TokenStream) -> TokenStream {
     let clauses = match parse_clauses(input) {

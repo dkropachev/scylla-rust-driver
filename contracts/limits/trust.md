@@ -1,6 +1,6 @@
 # What a checked source theorem says about a running driver
 
-Set the [verifier environment](../README.md#individual-proof-adapters) before running the commands below.
+Set the [verifier environment](../README.md#running-generic-source-linked-verification) before running the commands below.
 
 [Issue #219](https://github.com/dkropachev/cpp-contracts/issues/219) asks
 whether the selected Rust proofs survive arbitrary compiler, library and
@@ -45,21 +45,15 @@ ownership and no unexpected panic, abort, poison or allocation failure.
 
 | Source result | Checked dependency | Additional trusted behavior and environment |
 | --- | --- | --- |
-| [Capacity](../request_refinement.md) | Outer and boxed reservation frames | Tokio FIFO permit, closure and cancellation semantics, receiver service or closure, wake delivery and scheduling. Allocation success is outside the result. |
-| [Repoll](../request_refinement.md) | Both frames and the waker handoff | Exclusive polling, context identity across clones, coherent registration and replacement, mutex handoff and eventual acquisition, wake delivery and scheduling. No peer progress premise. |
-| [Response](../request_refinement.md) | Both frames, waker and CQL header binding after submission | Repoll premises, permit transfer, byte and slice operations, atomics and locks, matching decoded input on the same generation or detected failure, and error forwarding by `try_collect` or guard destruction. |
-| [Cancellation](../cancellation_refinement.md) | Outer and boxed drop paths and generation invariant | Structural drop, Arc lifetime, lock and atomic ordering, keyed collection updates, Tokio permit disposal and at most one matching response. Safety needs no fairness. Retirement adds late delivery or detected failure, lock and worker service and eventual final teardown if needed. |
-| [Speculation](../speculation_refinement.md) | Frame, repeated selection and the natural-number rank in [Speculation.antt](../Speculation.antt) | Finite policy budget, terminating callbacks, FuturesUnordered membership and drop, fused timer semantics, valid iteration, pending registration, clock or attempt progress as applicable, delivery and scheduling. |
-| [Timed runner](../TIMEOUT.md) | Wrapper, runner and generator frames, reservation safety | ArcSwap snapshots, child-first Tokio timeout, representable deadline, timer service across registration races, scheduling, finite polls, callbacks, cancellation and cleanup. No matching response or eventual orphan retirement required for caller timeout. |
-| [Direct await](../TIMEOUT.md) | Same frames and safety, plus capacity, response, repoll and speculative progress | Finite plan and same-target retry grants, each request and auxiliary wait resolves under its stated service premises, and speculative timers progress when needed. A silent open peer can invalidate resolution. |
+| [Capacity](../../scylla/src/network/connection.rs) | Outer and boxed reservation frames | Tokio FIFO permit, closure and cancellation semantics, receiver service or closure, wake delivery and scheduling. Allocation success is outside the result. |
+| [Repoll](../../scylla/src/network/connection/stream_slots.rs) | Both frames and the waker handoff | Exclusive polling, context identity across clones, coherent registration and replacement, mutex handoff and eventual acquisition, wake delivery and scheduling. No peer progress premise. |
+| [Response](../../scylla/src/network/connection.rs) | Both frames, waker and CQL header binding after submission | Repoll premises, permit transfer, byte and slice operations, atomics and locks, matching decoded input on the same generation or detected failure, and error forwarding by `try_collect` or guard destruction. |
+| [Cancellation](stale-responses.md) | Outer and boxed drop paths and generation invariant | Structural drop, Arc lifetime, lock and atomic ordering, keyed collection updates, Tokio permit disposal and at most one matching response. Safety needs no fairness. Retirement adds late delivery or detected failure, lock and worker service and eventual final teardown if needed. |
+| [Speculation](../../scylla/src/client/execution.rs) | Frame, repeated selection and finite speculative budget | Finite policy budget, terminating callbacks, FuturesUnordered membership and drop, fused timer semantics, valid iteration, pending registration, clock or attempt progress as applicable, delivery and scheduling. |
+| [Timed runner](cooperative-deadlines.md) | Wrapper, runner and generator frames, reservation safety | ArcSwap snapshots, child-first Tokio timeout, representable deadline, timer service across registration races, scheduling, finite polls, callbacks, cancellation and cleanup. No matching response or eventual orphan retirement required for caller timeout. |
+| [Direct await](cooperative-deadlines.md) | Same frames and safety, plus capacity, response, repoll and speculative progress | Finite plan and same-target retry grants, each request and auxiliary wait resolves under its stated service premises, and speculative timers progress when needed. A silent open peer can invalidate resolution. |
 
-Use each project's `spec.json` for the exact `claims.*.allowed_premises`,
-`premises`, source bindings and operations. In particular, cancellation's
-`generation` and `cancellation` have different lists. The timed check
-binds the direct-await evidence without importing its network assumptions.
-The [replay instructions](../README.md#rust-async-evidence) identify the
-reports and both kernel logs. These records apply only to their selected
-inputs. Recheck changed inputs before reusing a conclusion.
+Use each project's verification receipts and [`contracts/boundaries.toml`](../boundaries.toml) for the exact premises, source bindings and active boundaries. The [verification instructions](../README.md#running-generic-source-linked-verification) identify the reports and both kernel logs. These records apply only to their selected inputs. Recheck changed inputs before reusing a conclusion.
 
 ### Baseline identities
 

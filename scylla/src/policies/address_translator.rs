@@ -28,7 +28,7 @@ pub struct UntranslatedPeer<'a> {
 impl<'a> UntranslatedPeer<'a> {
     /// The unique identifier of the node in the cluster.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.host_id))]
     pub fn host_id(&self) -> Uuid {
         self.host_id
     }
@@ -36,21 +36,21 @@ impl<'a> UntranslatedPeer<'a> {
     /// The address of the node in the cluster as broadcast by the node itself.
     /// It may be subject to address translation.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.untranslated_address))]
     pub fn untranslated_address(&self) -> SocketAddr {
         self.untranslated_address
     }
 
     /// The datacenter the node resides in.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.datacenter))]
     pub fn datacenter(&self) -> Option<&str> {
         self.datacenter
     }
 
     /// The rack the node resides in.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.rack))]
     pub fn rack(&self) -> Option<&str> {
         self.rack
     }

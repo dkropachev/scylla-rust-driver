@@ -383,7 +383,7 @@ impl TabletReplicas {
     /// `Node` objects.
     /// In case of failure this function returns Self, but with the problematic nodes skipped,
     /// and a list of skipped uuids - so that the caller can e.g. do some logging.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn from_raw_replicas(
         raw_replicas: &RawTabletReplicas,
         replica_translator: impl Fn(Uuid) -> Option<Arc<Node>>,
@@ -651,7 +651,7 @@ impl Tablet {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn update_stale_nodes(&mut self, recreated_nodes: &HashMap<Uuid, Arc<Node>>) {
         // The replica list is shared with the previous `ClusterState`, so it is
         // only copied (by `make_mut`) if there is something to replace in it.
@@ -878,7 +878,7 @@ impl TableTablets {
         self.tablet_list.insert(left_idx, tablet);
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn perform_maintenance(
         &mut self,
         table_spec: &TableSpec<'_>,
@@ -1066,7 +1066,7 @@ impl TabletsInfo {
     /// * Removing the keyspace and recreating it immediately without tablets. This seems so absurd
     ///   that we most likely don't need to worry about it, but I'm putting it here as a potential problem
     ///   for completeness.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn perform_maintenance(
         &mut self,
         keyspaces: &KeyspaceMap,

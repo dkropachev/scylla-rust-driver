@@ -182,7 +182,7 @@ impl Condition {
     }
 
     /// A convenience function for creating a tree with [Condition::And] variant in nodes.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn all(cs: impl IntoIterator<Item = Self>) -> Self {
         let mut cs = cs.into_iter();
         match cs.next() {
@@ -197,7 +197,7 @@ impl Condition {
     }
 
     /// A convenience function for creating a tree with [Condition::Or] variant in nodes.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn any(cs: impl IntoIterator<Item = Self>) -> Self {
         let mut cs = cs.into_iter();
         match cs.next() {

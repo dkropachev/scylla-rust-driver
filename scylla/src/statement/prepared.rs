@@ -53,7 +53,7 @@ pub(crate) struct RawPreparedStatement<'statement> {
 }
 
 impl<'statement> RawPreparedStatement<'statement> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.is_lwt == is_lwt && result.prepared_response == prepared_response && result.statement == statement && result.tracing_id == tracing_id))]
     pub(crate) fn new(
         statement: &'statement Statement,
         prepared_response: result::Prepared,
@@ -87,12 +87,12 @@ impl<'statement> RawPreparedStatement<'statement> {
                 .all(|(a, b)| a.index == b.index && a.sequence == b.sequence)
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.tracing_id))]
     pub(crate) fn tracing_id(&self) -> Option<Uuid> {
         self.tracing_id
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.prepared_response))]
     pub(crate) fn into_response(self) -> result::Prepared {
         self.prepared_response
     }
@@ -991,7 +991,7 @@ impl<'ps> PartitionKey<'ps> {
         self.pk_values.iter().flatten().copied()
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn write_encoded_partition_key(
         &self,
         writer: &mut impl FnMut(&[u8]),

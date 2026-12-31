@@ -57,7 +57,7 @@ impl NlbFrontendBuilder {
     ///
     /// Use port 0 to let the OS pick an available port; retrieve the actual
     /// bound address via [`RunningNlbFrontend::listen_addr`].
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn listen_addr(mut self, addr: SocketAddr) -> Self {
         self.listen_addr = Some(addr);
         self
@@ -81,7 +81,7 @@ impl NlbFrontendBuilder {
     /// Makes the NLB start each backend connection with a PROXY protocol v2 header carrying
     /// the client's address, as cloud NLBs can be configured to do. The backends must expect
     /// it, which [`Node`](crate::Node)s do if built with `proxy_protocol(true)`.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.proxy_protocol == proxy_protocol))]
     pub fn proxy_protocol(mut self, proxy_protocol: bool) -> Self {
         self.proxy_protocol = proxy_protocol;
         self
@@ -286,7 +286,7 @@ impl RunningNlbFrontend {
     ///
     /// This is particularly useful when the NLB was started with port 0,
     /// since the OS will have assigned an actual port.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.listen_addr))]
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }

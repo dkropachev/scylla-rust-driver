@@ -664,7 +664,7 @@ pub(super) struct TopologyUpdateGuard<T = Metadata> {
 }
 
 impl<T> TopologyUpdateGuard<T> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.inner == inner))]
     pub(super) fn new(inner: T) -> Self {
         Self { inner }
     }

@@ -232,8 +232,8 @@ target_patterns = [
     "rand::*",
     "histogram::*",
 ]
-rationale = "Optional CQL value adapters and supporting utility crates are third-party dependencies (~63k external call edges); pure-Rust crates (rand_pcg, rand_core, thiserror, futures-io, zerofrom, secrecy, num-conv) are verified offline via --verify-dep while unsafe-containing crates (bytes, smallvec, arc-swap, uuid, histogram, chrono, time, num-bigint, bigdecimal) remain outside safe-Rust structural MIR verification."
-strongest_achievable_guarantee = "Conditional CQL serialization, buffer-bound, and codec correctness backed by offline --verify-dep proofs for 10 pure-Rust dependency crates (719/719) and documented third-party contracts for unsafe crates."
+rationale = "Optional CQL value adapters and supporting utility crates are third-party dependencies (~63k external call edges); pure-Rust crates (rand_pcg, rand_core, thiserror, futures-io, base64, bitflags, zerofrom, secrecy, num-conv, time-core) are verified offline via --verify-dep while unsafe-containing crates (bytes, smallvec, arc-swap, uuid, histogram, chrono, time, num-bigint, bigdecimal) remain outside safe-Rust structural MIR verification."
+strongest_achievable_guarantee = "Conditional CQL serialization, buffer-bound, and codec correctness backed by offline --verify-dep proofs for 13 pure-Rust dependency crates (1,172/1,172) and documented third-party contracts for unsafe crates."
 issues = [
     "dkropachev/cpp-contracts#219",
     "dkropachev/cpp-contracts#267",

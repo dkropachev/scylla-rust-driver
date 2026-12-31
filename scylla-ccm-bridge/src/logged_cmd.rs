@@ -41,7 +41,7 @@ impl RunOptions {
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.allow_failure == allow))]
     pub(crate) fn allow_failure(mut self, allow: bool) -> Self {
         self.allow_failure = allow;
         self
@@ -254,7 +254,7 @@ impl LoggedCmd {
 
     /// Reads provided stream, prints each line using `tracing::debug!()`, and optionally
     /// saves the output to the provided buffer.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn stream_reader_sync<T>(stream: T, prefix: String, mut buffer: Option<&mut Vec<u8>>)
     where
         T: std::io::Read,

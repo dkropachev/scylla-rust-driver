@@ -68,7 +68,7 @@ can synthesize a void result for `IgnoredWriteError`.
 distinguish that path from a real response and prove the public result
 mapping. [Issue #175](https://github.com/dkropachev/cpp-contracts/issues/175)
 must establish the consistency actually used on each attempt, including
-policy changes on retry. The [request progress proof](../request_refinement.md)
+policy changes on retry. The [request progress boundary](../boundaries.toml)
 assumes matching input and does not inspect storage.
 
 To infer durability and read visibility in this example, require all of

@@ -3851,7 +3851,7 @@ mod latency_awareness {
         /// Note that the number of collected measurements for a given host is reset if the node
         /// is restarted.
         /// The default for this option is **50**.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result.minimum_measurements == minimum_measurements))]
         pub fn minimum_measurements(self, minimum_measurements: usize) -> Self {
             Self {
                 minimum_measurements,
@@ -3868,7 +3868,7 @@ mod latency_awareness {
         /// calculated average latency has been updated since less than [retry_period](Self::retry_period).
         /// Since penalised nodes will likely not see their latency updated, this is basically how long
         /// the policy will exclude a node.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result.retry_period == retry_period))]
         pub fn retry_period(self, retry_period: Duration) -> Self {
             Self {
                 retry_period,
@@ -3882,7 +3882,7 @@ mod latency_awareness {
         /// compared to the fastest performing node for it to be penalised by the policy.
         /// For example, if set to 2, the resulting policy excludes nodes that are more than twice
         /// slower than the fastest node.
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result.exclusion_threshold == exclusion_threshold))]
         pub fn exclusion_threshold(self, exclusion_threshold: f64) -> Self {
             Self {
                 exclusion_threshold,
@@ -3901,7 +3901,7 @@ mod latency_awareness {
         /// applications. In particular, note that while we want to avoid to recompute the minimum for
         /// every query, that computation is not particularly intensive either and there is no reason to
         /// use a very slow rate (more than second is probably unnecessarily slow for instance).
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result.update_rate == update_rate))]
         pub fn update_rate(self, update_rate: Duration) -> Self {
             Self {
                 update_rate,

@@ -27,7 +27,7 @@ where
     }
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn write_separated<T>(
     items: impl Iterator<Item = T>,
     sep: &str,
@@ -50,7 +50,7 @@ pub(crate) trait IteratorSafeFormatExt: Iterator {
 }
 
 impl<I: Iterator> IteratorSafeFormatExt for I {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.cloneable_iter == self))]
     fn safe_format(self, sep: &str) -> SafeFormat<'_, Self>
     where
         Self: Clone,

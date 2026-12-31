@@ -325,7 +325,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
     }
 
     // Generates the type_check method for when ensure_order == true.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will:
         // - Check that every required field appears on the list in the same order as struct fields
@@ -664,7 +664,7 @@ impl TypeCheckUnorderedGenerator<'_> {
     }
 
     // Generates the type_check method for when ensure_order == false.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will:
         // - Check that every required field appears on the list exactly once, in any order

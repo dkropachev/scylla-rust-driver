@@ -800,7 +800,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
 impl<'a> ReplicaSet<'a> {
     /// Converts the [`ReplicaSet`], which is an (unordered) set of replicas for a given token and strategy,
     /// into an ordered sequence of replicas.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.replica_set == self))]
     pub fn into_replicas_ordered(self) -> ReplicasOrdered<'a> {
         ReplicasOrdered { replica_set: self }
     }

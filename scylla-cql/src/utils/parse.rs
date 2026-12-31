@@ -22,7 +22,7 @@ impl ParseError {
     }
 
     /// Returns the error cause.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.cause))]
     pub fn get_cause(&self) -> ParseErrorCause {
         self.cause
     }
@@ -43,7 +43,7 @@ pub struct ParserState<'s> {
 
 impl<'s> ParserState<'s> {
     /// Creates a new parser from given input string.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.s == s))]
     pub fn new(s: &'s str) -> Self {
         Self { s }
     }

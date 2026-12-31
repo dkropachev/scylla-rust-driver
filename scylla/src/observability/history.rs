@@ -369,7 +369,7 @@ pub enum AttemptResult {
 }
 
 impl From<&HistoryCollectorData> for StructuredHistory {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn from(data: &HistoryCollectorData) -> StructuredHistory {
         let mut attempts: BTreeMap<AttemptId, AttemptHistory> = BTreeMap::new();
         let mut requests: BTreeMap<RequestId, RequestHistory> = BTreeMap::new();
@@ -489,7 +489,7 @@ impl From<&HistoryCollectorData> for StructuredHistory {
 
 /// StructuredHistory should be used for printing request history.
 impl Display for StructuredHistory {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Requests History:")?;
         for (i, request) in self.requests.iter().enumerate() {
@@ -521,7 +521,7 @@ impl Display for StructuredHistory {
     }
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn write_fiber_attempts(fiber: &FiberHistory, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     for (i, attempt) in fiber.attempts.iter().enumerate() {
         if i != 0 {

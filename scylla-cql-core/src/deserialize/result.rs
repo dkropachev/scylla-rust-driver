@@ -24,7 +24,7 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
     /// - `specs` - information about columns of the serialized response,
     /// - `slice` - a [FrameSlice] that points to the serialized rows data.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.remaining == remaining && result.slice == slice && result.specs == specs))]
     pub fn new(
         remaining: usize,
         specs: &'metadata [ColumnSpec<'metadata>],
@@ -39,7 +39,7 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
 
     /// Returns information about the columns of rows that are iterated over.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.specs))]
     pub fn specs(&self) -> &'metadata [ColumnSpec<'metadata>] {
         self.specs
     }
@@ -57,7 +57,7 @@ impl<'frame, 'metadata> Iterator for RawRowIterator<'frame, 'metadata> {
     type Item = Result<ColumnIterator<'frame, 'metadata>, DeserializationError>;
 
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<Self::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
 

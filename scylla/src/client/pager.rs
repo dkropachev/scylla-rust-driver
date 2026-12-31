@@ -820,7 +820,7 @@ struct PageReceiver {
 }
 
 impl PageReceiver {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.receiver == receiver))]
     fn new(receiver: SlotReceiver<ResultNextPage>, worker: TaskHandle) -> Self {
         Self {
             receiver,

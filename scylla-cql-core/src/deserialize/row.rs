@@ -214,7 +214,7 @@ impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for Row {
     }
 
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn deserialize(
         mut row: ColumnIterator<'frame, 'metadata>,
     ) -> Result<Self, DeserializationError> {

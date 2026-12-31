@@ -118,7 +118,7 @@ impl MetadataUpdate {
     ///
     /// Any partial updates pending so far are dropped: they were
     /// fetched before this metadata that subsumes them.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge_metadata(
         slot: &mut Option<Self>,
         mut metadata: Metadata,
@@ -242,7 +242,7 @@ impl MetadataUpdate {
 
     /// Records the per-keyspace schema obtained by a partial schema fetch
     /// performed in response to SCHEMA_CHANGE events.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge_schema_update(slot: &mut Option<Self>, schema: SchemaUpdate) {
         let update = Self::slot_mut(slot);
         match &mut update.metadata_changes {
@@ -321,7 +321,7 @@ impl ClientRoutesUpdate {
     /// ignored: the fetch query is `WHERE connection_id IN ? AND host_id IN ?`,
     /// so it returns the full cross product of the ids, while the events'
     /// semantics is the pairs.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn from_pairs(
         pairs: &HashSet<(String, Uuid)>,
         relevant_connection_ids: &[String],
@@ -360,7 +360,7 @@ impl ClientRoutesUpdate {
 
     /// Merges a newer update into this one. Entries of `newer` override entries of `self`
     /// for the same (host id, connection id) pair; all other entries are kept.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, newer: ClientRoutesUpdate) {
         for (host_id, connection_id, route) in newer.into_entries() {
             self.updates
@@ -406,7 +406,7 @@ impl SchemaUpdate {
     /// errors: if newer keyspace has an error, but older one doesn't, then
     /// we need to drop the newer one. This is the same logic we have in
     /// ClusterState construction.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, newer: SchemaUpdate) {
         for (name, newer_keyspace) in newer.keyspaces {
             match newer_keyspace {

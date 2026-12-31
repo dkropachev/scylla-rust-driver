@@ -42,7 +42,7 @@ pub(crate) struct ClusterCreate<'ccm> {
 }
 
 impl Ccm {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.db_type == db_type && result.name == name && result.version == version))]
     pub(crate) fn cluster_create(
         &mut self,
         name: String,
@@ -103,7 +103,7 @@ impl Ccm {
 }
 
 impl ClusterUpdateconf<'_> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn config<K, V>(mut self, key_values: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: AsRef<str>,
@@ -146,18 +146,18 @@ impl Ccm {
 }
 
 impl ClusterStart<'_> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.wait_opts == options))]
     pub(crate) fn wait_options(mut self, options: Option<NodeStartOptions>) -> Self {
         self.wait_opts = options;
         self
     }
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_smp(mut self, smp: u16) -> Self {
         self.scylla_smp = Some(smp);
         self
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn scylla_mem_megabytes(mut self, mem_megabytes: u32) -> Self {
         self.scylla_mem_megabytes = Some(mem_megabytes);
         self
@@ -280,7 +280,7 @@ pub(crate) struct ClusterAddNode<'ccm> {
 }
 
 impl Ccm {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.address == address && result.db_type == db_type && result.dc == dc && result.name == name && result.rack == rack))]
     pub(crate) fn cluster_add_node(
         &mut self,
         db_type: DBType,
@@ -303,7 +303,7 @@ impl Ccm {
 
 impl ClusterAddNode<'_> {
     /// Makes the node a seed node.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub(crate) fn seed(mut self) -> Self {
         self.seed = true;
         self

@@ -63,7 +63,7 @@ impl Topology {
     ///
     /// Every datacenter and rack must have a name that is unique among its siblings and contain
     /// at least one node: a datacenter or rack without nodes wouldn't exist.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn validate_initial(&self) -> Result<(), Error> {
         anyhow::ensure!(
             !self.datacenters.is_empty(),
@@ -169,7 +169,7 @@ impl Rack {
     }
 
     /// Returns the number of nodes in this rack.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.nodes))]
     pub fn nodes(&self) -> u8 {
         self.nodes
     }

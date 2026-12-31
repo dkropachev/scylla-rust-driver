@@ -275,7 +275,7 @@ impl StreamSlots {
 
     /// Allocates a stream id in one pass. A concurrent release can make an
     /// id available after the scan has already ruled it out.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn allocate(&self) -> Option<AllocatedStream<'_>> {
         for (block_index, block) in self.used.iter().enumerate() {
             let mut used = block.load(atomic::Ordering::Relaxed);
@@ -408,7 +408,7 @@ impl StreamSlots {
     ///
     /// This does not wait, so a `Drop` can call it. Thus, the requests also
     /// fail when the router is aborted.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn fail_all(&self, error: &BrokenConnectionError) {
         let error = self.closed.get_or_init(|| error.clone());
         // Do not miss a request that allocates a stream id while this runs.

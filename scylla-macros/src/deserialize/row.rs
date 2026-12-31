@@ -218,7 +218,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will check that the order and the types
         // of the columns correspond fields' names/types.
@@ -477,7 +477,7 @@ impl TypeCheckUnorderedGenerator<'_> {
         })
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
 

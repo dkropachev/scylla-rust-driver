@@ -91,7 +91,7 @@ impl<'frame> FrameSlice<'frame> {
     /// a deficient slice, a special treatment is added there that copies
     /// the slice into a new-allocation-based Bytes.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.frame_subslice == frame_subslice))]
     pub fn new_borrowed(frame_subslice: &'frame [u8]) -> Self {
         Self {
             frame_subslice,
@@ -108,7 +108,7 @@ impl<'frame> FrameSlice<'frame> {
 
     /// Returns the subslice.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.frame_subslice))]
     pub fn as_slice(&self) -> &'frame [u8] {
         self.frame_subslice
     }
@@ -127,7 +127,7 @@ impl<'frame> FrameSlice<'frame> {
     /// points only to the subslice represented by the FrameSlice object,
     /// see [FrameSlice::to_bytes].
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.original_frame))]
     pub fn as_original_frame_bytes(&self) -> &'frame Bytes {
         self.original_frame
     }

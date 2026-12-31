@@ -129,7 +129,7 @@ impl From<TlsError> for io::Error {
 
 impl TlsConfig {
     /// Used in case when the user provided their own TlsContext to be used in all connections.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.context == context))]
     pub(crate) fn new_with_global_context(context: TlsContext) -> Self {
         Self { context }
     }

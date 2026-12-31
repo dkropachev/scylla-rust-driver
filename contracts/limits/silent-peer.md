@@ -37,7 +37,7 @@ incoming frame leaves the response future with nothing to publish.
 ## Contract for end-to-end completion
 
 [Issue #169](https://github.com/dkropachev/cpp-contracts/issues/169)
-can compose the [request runner result](../TIMEOUT.md) from
+can compose the [request runner result](cooperative-deadlines.md) from
 [#145](https://github.com/dkropachev/cpp-contracts/issues/145) as follows.
 
 * **Untimed.** Once submitted, each live outstanding generation needs a
@@ -54,7 +54,7 @@ can compose the [request runner result](../TIMEOUT.md) from
   a live task, finite polls and terminating callbacks and cleanup.
 * **After return.** A timeout drops the pending attempt. Its stream can
   remain reserved for a late response or final destruction of the
-  connection storage. See [generation safety](../cancellation_refinement.md)
+  connection storage. See [generation safety](stale-responses.md)
   and [#166](https://github.com/dkropachev/cpp-contracts/issues/166).
   Under permanent silence, a single orphan can persist on a retained
   connection.

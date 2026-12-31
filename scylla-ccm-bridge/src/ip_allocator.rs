@@ -133,7 +133,7 @@ impl IpAllocator {
     /// Example fragment of the file:
     ///   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
     ///   0: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000   193        0 7487 1 000000007e427786 100 0 0 10 5
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn new() -> Result<Self, Error> {
         match std::env::var("NEXTEST_TEST_GLOBAL_SLOT") {
             Ok(slot_str) => {
@@ -184,7 +184,7 @@ impl IpAllocator {
 
     /// Removes a free IP prefix from the pool of local subnets (127.x.x.x/24) and returns it to the caller.
     /// The IP prefix should be later returned via [`IpAllocator::return_ip_prefix`].
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn alloc_ip_prefix(&mut self) -> Result<NetPrefix, Error> {
         match self {
             Self::FileBased { used_ips } => {

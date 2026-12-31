@@ -118,7 +118,7 @@ where
         &self.fields
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate_impl(
         &self,
         trait_: syn::Path,

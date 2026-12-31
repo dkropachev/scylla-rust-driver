@@ -108,7 +108,7 @@ pub struct Node {
 
 impl Node {
     /// Creates an abstract node that is backed by a real Scylla node.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.proxy_addr == proxy_addr && result.request_rules == request_rules))]
     pub fn new(
         real_addr: SocketAddr,
         proxy_addr: SocketAddr,
@@ -129,7 +129,7 @@ impl Node {
     }
 
     /// Creates a simulated node that is not backed by any real Scylla node.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.proxy_addr == proxy_addr && result.request_rules == request_rules))]
     pub fn new_dry_mode(proxy_addr: SocketAddr, request_rules: Option<Vec<RequestRule>>) -> Self {
         Self {
             proxy_addr,
@@ -162,13 +162,13 @@ pub struct NodeBuilder {
 }
 
 impl NodeBuilder {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn real_address(mut self, real_addr: SocketAddr) -> Self {
         self.real_addr = Some(real_addr);
         self
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn proxy_address(mut self, proxy_addr: SocketAddr) -> Self {
         self.proxy_addr = Some(proxy_addr);
         self
@@ -177,13 +177,13 @@ impl NodeBuilder {
     /// Makes the node expect a PROXY protocol v2 header at the start of each driver connection,
     /// as sent by a load balancer in front of it. The client address from the header then
     /// stands for the driver's address; in particular, shard awareness preserves its port.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.proxy_protocol == proxy_protocol))]
     pub fn proxy_protocol(mut self, proxy_protocol: bool) -> Self {
         self.proxy_protocol = proxy_protocol;
         self
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn shard_awareness(mut self, shard_awareness: ShardAwareness) -> Self {
         self.shard_awareness = Some(shard_awareness);
         self
@@ -373,7 +373,7 @@ impl Proxy {
     /// Build a translation map based on provided proxy and node addresses.
     /// The map can be passed to `Session` `address_translator()` to ensure
     /// that the driver contacts the nodes through the proxy (and not directly).
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn translation_map(&self) -> HashMap<SocketAddr, SocketAddr> {
         let mut translation_map = HashMap::new();
         for node in self.nodes.iter() {
@@ -630,7 +630,7 @@ pub struct RunningProxy {
 
 impl RunningProxy {
     /// Disables all the rules in the proxy, effectively making it a pass-through-only proxy.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn turn_off_rules(&mut self) {
         for (request_rules, response_rules) in self
             .running_nodes

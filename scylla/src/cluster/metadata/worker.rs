@@ -659,7 +659,7 @@ impl Relocation {
 }
 
 impl MetadataWorker {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.cc_establisher == cc_establisher && result.cluster_metadata_refresh_interval == cluster_metadata_refresh_interval && result.periodic_fetch_mode == periodic_fetch_mode && result.refresh_channel == refresh_channel && result.updates == updates))]
     pub(in super::super) fn new(
         cc_establisher: ControlConnectionEstablisher,
         cluster_metadata_refresh_interval: Duration,
@@ -1388,7 +1388,7 @@ impl MetadataWorker {
         ControlFlow::Continue(())
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_metadata_keyspace_errors(plan: &mut FetchPlan, metadata: &Metadata) {
         for (name, ks) in metadata.keyspaces.iter() {
             if let Err(_e) = ks {
@@ -1400,7 +1400,7 @@ impl MetadataWorker {
         }
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_partial_fetch_keyspace_errors(plan: &mut FetchPlan, schema: &SchemaUpdate) {
         for (name, ks) in schema.keyspaces.iter() {
             if let FetchedKeyspace::Present(Err(_e)) = ks {

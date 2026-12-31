@@ -257,7 +257,7 @@ pub(crate) struct NodeAttemptTarget<'a> {
 }
 
 impl<'a> NodeAttemptTarget<'a> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.node == node && result.shard == shard))]
     pub(crate) fn new(node: NodeRef<'a>, shard: Shard) -> Self {
         Self { node, shard }
     }
@@ -316,7 +316,7 @@ pub(crate) struct SingleConnectionTarget {
 }
 
 impl SingleConnectionTarget {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.connection == connection))]
     pub(crate) fn new(connection: Arc<Connection>) -> Self {
         Self { connection }
     }

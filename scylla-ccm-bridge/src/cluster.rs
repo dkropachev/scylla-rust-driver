@@ -69,7 +69,7 @@ impl Default for ClusterOptions {
 pub struct NodeList(Vec<Node>);
 
 impl NodeList {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn get_free_node_id(&self) -> Option<NodeId> {
         for node_id in 1..=255 {
             match self.iter().find(|node| node.id() == node_id) {

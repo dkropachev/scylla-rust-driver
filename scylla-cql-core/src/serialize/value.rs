@@ -817,7 +817,7 @@ fn fix_rust_name_in_err<RustT>(mut err: SerializationError) -> SerializationErro
     err
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_udt<'b>(
     typ: &ColumnType,
     keyspace: &str,
@@ -894,7 +894,7 @@ enum UdtFieldValues<'a> {
 }
 
 impl<'a> UdtFieldValues<'a> {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn new(
         field_types: &[(Cow<'_, str>, ColumnType<'_>)],
         values: &'a [(String, Option<CqlValue>)],
@@ -933,7 +933,7 @@ impl<'a> UdtFieldValues<'a> {
     }
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_tuple_like<'t, 'b>(
     typ: &ColumnType,
     field_types: impl Iterator<Item = &'t ColumnType<'t>>,
@@ -1047,7 +1047,7 @@ impl_tuples!(
     16
 );
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_sequence<'t, 'b, T: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,
@@ -1169,7 +1169,7 @@ pub(crate) fn serialize_next_variable_length_elem<'t, T: SerializeValue + 't>(
     Ok(())
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_vector<'t, 'b, T: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,
@@ -1217,7 +1217,7 @@ fn serialize_vector<'t, 'b, T: SerializeValue + 't>(
         .map_err(|_| mk_ser_err_named(rust_name, typ, BuiltinSerializationErrorKind::SizeOverflow))
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_mapping<'t, 'b, K: SerializeValue + 't, V: SerializeValue + 't>(
     rust_name: &'static str,
     len: usize,

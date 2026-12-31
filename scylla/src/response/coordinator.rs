@@ -44,7 +44,7 @@ impl Coordinator {
     /// shard-aware port, client routes). You should never use this
     /// for node identification. Use [`Node::host_id`] of the [`Self::node`] for that.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.connection_address))]
     pub fn connection_address(&self) -> SocketAddr {
         self.connection_address
     }

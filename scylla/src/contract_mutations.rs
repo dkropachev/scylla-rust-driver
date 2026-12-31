@@ -192,3 +192,27 @@ fn wrong_tagged_ok_returns_err() -> Result<(), ()> {
 fn wrong_tagged_err_returns_ok() -> Result<(), ()> {
     Ok(())
 }
+
+struct MutationPair {
+    first: u64,
+    second: u64,
+}
+
+/// Negative control for multi-field constructor `ensures(result.first == a && result.second == b)`:
+/// swaps `a` and `b` in the returned struct.
+#[cpp_contracts_macros::contract(ensures(result.first == a && result.second == b))]
+fn wrong_constructor_field_binding(a: u64, b: u64) -> MutationPair {
+    MutationPair {
+        first: b,
+        second: a,
+    }
+}
+
+/// Negative control for struct getter `ensures(result == self.first)`:
+/// returns `self.second` instead of `self.first`.
+impl MutationPair {
+    #[cpp_contracts_macros::contract(ensures(result == self.first))]
+    fn wrong_getter_field(&self) -> u64 {
+        self.second
+    }
+}

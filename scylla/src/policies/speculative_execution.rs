@@ -100,7 +100,7 @@ impl SpeculativeExecutionPolicy for SimpleSpeculativeExecutionPolicy {
         self.max_retry_count
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.retry_interval))]
     fn retry_interval(&self, _: &Context) -> Duration {
         self.retry_interval
     }

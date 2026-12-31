@@ -489,7 +489,7 @@ pub struct ColumnSpec<'frame> {
 impl ColumnSpec<'static> {
     /// Creates a new owned [ColumnSpec] with the given name, type, and table specification.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.table_spec == table_spec && result.typ == typ))]
     pub fn owned(name: String, typ: ColumnType<'static>, table_spec: TableSpec<'static>) -> Self {
         Self {
             table_spec,
@@ -502,7 +502,7 @@ impl ColumnSpec<'static> {
 impl<'frame> ColumnSpec<'frame> {
     /// Creates a new borrowed [ColumnSpec] with the given name, type, and table specification.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.table_spec == table_spec && result.typ == typ))]
     pub const fn borrowed(
         name: &'frame str,
         typ: ColumnType<'frame>,

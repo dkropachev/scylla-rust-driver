@@ -157,7 +157,7 @@ impl BackgroundTasks {
 
     /// Stops all tasks, as [`stop_all`](Self::stop_all) does, but does not
     /// wait. The tasks stop at their next poll.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn stop_all_no_wait(&self) {
         let handles = {
             let mut registry = self.lock_registry();

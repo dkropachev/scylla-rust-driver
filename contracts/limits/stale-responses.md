@@ -45,7 +45,7 @@ replies. One such pair defeats the universal claim.
 
 ## What the driver can guarantee
 
-The [ownership proof](../cancellation_refinement.md) from
+The [ownership proof](../../scylla/src/network/connection/stream_slots.rs) from
 [issue 143](https://github.com/dkropachev/cpp-contracts/issues/143)
 protects a reservation on one connection. Its
 [stale-frame counterexample](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_cancellation_refinement.py) reaches

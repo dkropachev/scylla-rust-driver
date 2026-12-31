@@ -262,7 +262,7 @@ where
     }
 
     /// Retrieves the maximum capacity of the prepared statements cache.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.max_capacity))]
     pub fn get_max_capacity(&self) -> usize {
         self.max_capacity
     }

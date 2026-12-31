@@ -427,7 +427,7 @@ pub(crate) mod batch_values {
     }
 
     impl<BV> BatchValuesFirstSerialized<BV> {
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result.first == first && result.rest == rest))]
         fn new(rest: BV, first: Option<SerializedValues>) -> Self {
             Self { first, rest }
         }

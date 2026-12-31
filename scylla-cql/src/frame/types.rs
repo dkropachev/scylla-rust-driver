@@ -208,7 +208,7 @@ pub fn read_bytes_map(
     Ok(v)
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_bytes_map<B>(
     v: &HashMap<String, B>,
     buf: &mut impl BufMut,
@@ -295,7 +295,7 @@ pub fn read_string_map(
     Ok(v)
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_string_map(
     v: &HashMap<impl AsRef<str>, impl AsRef<str>>,
     buf: &mut impl BufMut,
@@ -390,7 +390,7 @@ pub fn read_string_multimap(
     Ok(v)
 }
 
-#[cpp_contracts_macros::contract(ensures(true))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_string_multimap(
     v: &HashMap<String, Vec<String>>,
     buf: &mut impl BufMut,
