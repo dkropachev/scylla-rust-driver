@@ -166,6 +166,9 @@ impl LoadBalancingPolicy for DefaultPolicy {
         query: &'a RoutingInfo,
         cluster: &'a ClusterState,
     ) -> Option<(NodeRef<'a>, Option<Shard>)> {
+        if let Some(awareness) = &self.latency_awareness {
+            awareness.refresh_if_due();
+        }
         /* For prepared statements, token-aware logic is available, we know what are the replicas
          * for the statement, so that we can pick one of them. */
         let routing_info = self.routing_info(query, cluster);
@@ -365,6 +368,9 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
         query: &'a RoutingInfo,
         cluster: &'a ClusterState,
     ) -> FallbackPlan<'a> {
+        if let Some(awareness) = &self.latency_awareness {
+            awareness.refresh_if_due();
+        }
         /* For prepared statements, token-aware logic is available, we know what are the replicas
          * for the statement, so that we can pick one of them. */
         let routing_info = self.routing_info(query, cluster);
@@ -1243,8 +1249,9 @@ impl DefaultPolicyBuilder {
     /// Latency awareness is a mechanism that penalises nodes whose measured
     /// recent average latency classifies it as falling behind the others.
     ///
-    /// Every `update_rate` the global minimum average latency is computed,
-    /// and all nodes whose average latency is worse than `exclusion_threshold`
+    /// The first query plan after each `update_rate` refreshes the global minimum
+    /// average latency. No background task or Tokio runtime is needed to build
+    /// the policy. All nodes whose average latency is worse than `exclusion_threshold`
     /// times the global minimum average latency become penalised for
     /// `retry_period`. Penalisation involves putting those nodes at the very end
     /// of the query plan. As it is often not truly beneficial to prefer
@@ -3390,7 +3397,6 @@ mod tests {
 mod latency_awareness {
     use itertools::Either;
     use tokio::time::{Duration, Instant};
-    use tokio_util::task::AbortOnDropHandle;
     use tracing::{trace, warn};
     use uuid::Uuid;
 
@@ -3402,7 +3408,7 @@ mod latency_awareness {
         collections::HashMap,
         ops::Deref,
         sync::{
-            Arc, RwLock,
+            Arc, Mutex, RwLock,
             atomic::{AtomicU64, Ordering},
         },
     };
@@ -3508,61 +3514,22 @@ mod latency_awareness {
     pub(crate) struct LatencyAwareness {
         pub(super) exclusion_threshold: f64,
         pub(super) retry_period: Duration,
-        pub(super) _update_rate: Duration,
+        update_rate: Duration,
+        last_refresh: Mutex<Instant>,
         pub(super) minimum_measurements: usize,
         pub(super) scale_secs: f64,
 
         /// Last minimum average latency that was noted among the nodes. It is updated every
-        /// [update_rate](Self::_update_rate).
+        /// [update_rate](Self::update_rate) while serving queries.
         last_min_latency: Arc<AtomicDuration>,
 
         node_avgs: Arc<RwLock<HashMap<Uuid, RwLock<Option<TimestampedAverage>>>>>,
-
-        // This is Some iff there is an associated updater running on a separate Tokio task
-        // For some tests, not to rely on timing, this is None. The updater is then tick'ed
-        // explicitly from outside this struct.
-        _updater_handle: Option<AbortOnDropHandle<()>>,
     }
 
     impl LatencyAwareness {
         #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn builder() -> LatencyAwarenessBuilder {
             LatencyAwarenessBuilder::new()
-        }
-
-        #[cpp_contracts_macros::contract(ensures(true))]
-        fn new_for_test(
-            exclusion_threshold: f64,
-            retry_period: Duration,
-            update_rate: Duration,
-            minimum_measurements: usize,
-            scale: Duration,
-        ) -> (Self, MinAvgUpdater) {
-            let min_latency = Arc::new(AtomicDuration::new());
-
-            let min_latency_clone = min_latency.clone();
-            let node_avgs = Arc::new(RwLock::new(HashMap::new()));
-            let node_avgs_clone = node_avgs.clone();
-
-            let updater = MinAvgUpdater {
-                node_avgs,
-                min_latency,
-                minimum_measurements,
-            };
-
-            (
-                Self {
-                    exclusion_threshold,
-                    retry_period,
-                    _update_rate: update_rate,
-                    minimum_measurements,
-                    scale_secs: scale.as_secs_f64(),
-                    last_min_latency: min_latency_clone,
-                    node_avgs: node_avgs_clone,
-                    _updater_handle: None,
-                },
-                updater,
-            )
         }
 
         #[cpp_contracts_macros::contract(ensures(true))]
@@ -3573,29 +3540,30 @@ mod latency_awareness {
             minimum_measurements: usize,
             scale: Duration,
         ) -> Self {
-            let (self_, updater) = Self::new_for_test(
+            Self {
                 exclusion_threshold,
                 retry_period,
                 update_rate,
+                last_refresh: Mutex::new(Instant::now()),
                 minimum_measurements,
-                scale,
-            );
+                scale_secs: scale.as_secs_f64(),
+                last_min_latency: Arc::new(AtomicDuration::new()),
+                node_avgs: Arc::new(RwLock::new(HashMap::new())),
+            }
+        }
 
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "The policy is not part of a session. A policy that a user writes can not use BackgroundTasks either"
-            )]
-            let updater_handle = AbortOnDropHandle::new(tokio::task::spawn(async move {
-                let mut update_scheduler = tokio::time::interval(update_rate);
-                loop {
-                    update_scheduler.tick().await;
-                    updater.tick().await;
-                }
-            }));
-
-            Self {
-                _updater_handle: Some(updater_handle),
-                ..self_
+        // Contending requests keep using the previous minimum during a refresh.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub(super) fn refresh_if_due(&self) {
+            let mut last = match self.last_refresh.try_lock() {
+                Ok(last) => last,
+                Err(std::sync::TryLockError::WouldBlock) => return,
+                Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+            };
+            let now = Instant::now();
+            if now.saturating_duration_since(*last) >= self.update_rate {
+                self.refresh();
+                *last = now;
             }
         }
 
@@ -3761,19 +3729,11 @@ mod latency_awareness {
         }
     }
 
-    /// Updates minimum average latency upon request each request to `tick()`.
-    /// The said average is a crucial criterium for penalising "too slow" nodes.
-    struct MinAvgUpdater {
-        node_avgs: Arc<RwLock<HashMap<Uuid, RwLock<Option<TimestampedAverage>>>>>,
-        min_latency: Arc<AtomicDuration>,
-        minimum_measurements: usize,
-    }
-
-    impl MinAvgUpdater {
+    impl LatencyAwareness {
         #[cpp_contracts_macros::contract(ensures(true))]
-        async fn tick(&self) {
+        fn refresh(&self) {
             let averages: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>> =
-                &self.node_avgs.read().unwrap();
+                &self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             if averages.is_empty() {
                 return; // No nodes queries registered to LAP performed yet.
             }
@@ -3781,14 +3741,14 @@ mod latency_awareness {
             let min_avg = averages
                 .values()
                 .filter_map(|avg| {
-                    avg.read().unwrap().and_then(|timestamped_average| {
+                    avg.read().unwrap_or_else(|e| e.into_inner()).and_then(|timestamped_average| {
                         (timestamped_average.num_measures >= self.minimum_measurements)
                             .then_some(timestamped_average.average)
                     })
                 })
                 .min();
             if let Some(min_avg) = min_avg {
-                self.min_latency.store(min_avg);
+                self.last_min_latency.store(min_avg);
                 trace!(
                     "Latency awareness: updated min average latency to {} ms",
                     min_avg.as_secs_f64() * 1000.
@@ -3811,7 +3771,7 @@ mod latency_awareness {
     /// };
     ///
     /// let latency_awareness_builder = LatencyAwarenessBuilder::new()
-    ///     .exclusion_threshold(3.)
+    ///     .exclusion_threshold(3.).unwrap()
     ///     .minimum_measurements(200);
     ///
     /// let policy = DefaultPolicy::builder()
@@ -3821,7 +3781,7 @@ mod latency_awareness {
     #[derive(Debug, Clone)]
     #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[cpp_contracts_macros::contract_invariant(
-        self.exclusion_threshold.is_finite() && self.exclusion_threshold > 0.0 && self.update_rate.as_nanos() > 0
+        self.exclusion_threshold.is_finite() && self.exclusion_threshold > 0.0 && self.update_rate.as_nanos() > 0 && self.scale.as_nanos() > 0
     )]
     pub struct LatencyAwarenessBuilder {
         exclusion_threshold: f64,
@@ -3885,8 +3845,20 @@ mod latency_awareness {
         /// compared to the fastest performing node for it to be penalised by the policy.
         /// For example, if set to 2, the resulting policy excludes nodes that are more than twice
         /// slower than the fastest node.
-        #[cpp_contracts_macros::contract(ensures(result.exclusion_threshold == exclusion_threshold))]
-        pub fn exclusion_threshold(self, exclusion_threshold: f64) -> Self {
+        /// Returns `None` if the threshold is non-finite or not positive.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn exclusion_threshold(self, exclusion_threshold: f64) -> Option<Self> {
+            if !exclusion_threshold.is_finite() || exclusion_threshold <= 0.0 {
+                return None;
+            }
+            Some(self.with_valid_exclusion_threshold(exclusion_threshold))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(exclusion_threshold.is_finite() && exclusion_threshold > 0.0),
+            ensures(result.exclusion_threshold == exclusion_threshold)
+        )]
+        fn with_valid_exclusion_threshold(self, exclusion_threshold: f64) -> Self {
             Self {
                 exclusion_threshold,
                 ..self
@@ -3900,12 +3872,24 @@ mod latency_awareness {
         /// is collected), the minimum score needs to be recomputed from scratch every time, which is
         /// slightly more costly. For this reason, the minimum is only re-calculated at the given fixed
         /// rate and cached between re-calculation.
-        /// The default update rate if **100 milliseconds**, which should be appropriate for most
+        /// The default update rate is **100 milliseconds**, which should be appropriate for most
         /// applications. In particular, note that while we want to avoid to recompute the minimum for
         /// every query, that computation is not particularly intensive either and there is no reason to
         /// use a very slow rate (more than second is probably unnecessarily slow for instance).
-        #[cpp_contracts_macros::contract(ensures(result.update_rate == update_rate))]
-        pub fn update_rate(self, update_rate: Duration) -> Self {
+        /// Returns `None` if the update rate is zero.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn update_rate(self, update_rate: Duration) -> Option<Self> {
+            if update_rate.is_zero() {
+                return None;
+            }
+            Some(self.with_valid_update_rate(update_rate))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(update_rate.as_nanos() > 0),
+            ensures(result.update_rate == update_rate)
+        )]
+        fn with_valid_update_rate(self, update_rate: Duration) -> Self {
             Self {
                 update_rate,
                 ..self
@@ -3936,15 +3920,20 @@ mod latency_awareness {
         /// (hosts are excluded too quickly or not fast enough and tuning the exclusion threshold doesn't
         /// help).
         ///
-        /// # Panics
-        ///
-        /// Panics if `scale` is [`Duration::ZERO`].
-        #[cpp_contracts_macros::contract(exits(unwind))]
-        pub fn scale(self, scale: Duration) -> Self {
-            assert!(
-                scale > Duration::ZERO,
-                "Latency awareness scale must be non-zero"
-            );
+        /// Returns `None` if the scale is zero.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn scale(self, scale: Duration) -> Option<Self> {
+            if scale.is_zero() {
+                return None;
+            }
+            Some(self.with_valid_scale(scale))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(scale.as_nanos() > 0),
+            ensures(result.scale == scale)
+        )]
+        fn with_valid_scale(self, scale: Duration) -> Self {
             Self { scale, ..self }
         }
 
@@ -3966,23 +3955,6 @@ mod latency_awareness {
             )
         }
 
-        #[cfg(test)]
-        fn build_for_test(self) -> (LatencyAwareness, MinAvgUpdater) {
-            let Self {
-                exclusion_threshold,
-                retry_period,
-                update_rate,
-                minimum_measurements,
-                scale,
-            } = self;
-            LatencyAwareness::new_for_test(
-                exclusion_threshold,
-                retry_period,
-                update_rate,
-                minimum_measurements,
-                scale,
-            )
-        }
     }
 
     impl Default for LatencyAwarenessBuilder {
@@ -4121,19 +4093,8 @@ mod latency_awareness {
             latency_aware_default_policy_customised(|b| b)
         }
 
-        fn latency_aware_policy_with_explicit_updater_customised(
-            configurer: impl FnOnce(LatencyAwarenessBuilder) -> LatencyAwarenessBuilder,
-        ) -> (DefaultPolicy, MinAvgUpdater) {
-            let (latency_awareness, updater) =
-                configurer(LatencyAwareness::builder()).build_for_test();
-            (
-                default_policy_with_given_latency_awareness(latency_awareness),
-                updater,
-            )
-        }
-
-        fn latency_aware_default_policy_with_explicit_updater() -> (DefaultPolicy, MinAvgUpdater) {
-            latency_aware_policy_with_explicit_updater_customised(|b| b)
+        fn manually_refreshed_policy() -> DefaultPolicy {
+            latency_aware_default_policy_customised(|b| b.update_rate(Duration::MAX).unwrap())
         }
 
         #[tokio::test]
@@ -4342,7 +4303,7 @@ mod latency_awareness {
         #[tokio::test]
         async fn latency_aware_default_policy_penalises_if_conditions_met() {
             setup_tracing();
-            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let policy = manually_refreshed_policy();
             let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
 
             let min_avg = Duration::from_millis(10);
@@ -4406,8 +4367,8 @@ mod latency_awareness {
                 ],
             );
 
-            // Await last min average updater.
-            updater.tick().await;
+            // Refresh minimum average.
+            policy.latency_awareness.as_ref().unwrap().refresh();
 
             let expected_groups = ExpectedGroupsBuilder::new()
                 .group([2, 3]) // pick + fallback local nodes
@@ -4429,7 +4390,7 @@ mod latency_awareness {
          {
             setup_tracing();
 
-            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let policy = manually_refreshed_policy();
 
             let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
 
@@ -4473,8 +4434,8 @@ mod latency_awareness {
                 ],
             );
 
-            // Await last min average updater.
-            updater.tick().await;
+            // Refresh minimum average.
+            policy.latency_awareness.as_ref().unwrap().refresh();
             {
                 // min_avg is low enough to penalise node 1
                 let expected_groups = ExpectedGroupsBuilder::new()
@@ -4530,7 +4491,7 @@ mod latency_awareness {
                 );
             }
 
-            updater.tick().await;
+            policy.latency_awareness.as_ref().unwrap().refresh();
             {
                 // min_avg has been updated and is already high enough to stop penalising node 1
                 let expected_groups = ExpectedGroupsBuilder::new()
@@ -4710,7 +4671,7 @@ mod latency_awareness {
             ];
 
             for test in &tests {
-                let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+                let policy = manually_refreshed_policy();
 
                 if let Some(preset_min_avg) = test.preset_min_avg {
                     policy.set_nodes_latency_stats(
@@ -4724,15 +4685,15 @@ mod latency_awareness {
                             }),
                         )],
                     );
-                    // Await last min average updater for update with a forged min_avg.
-                    updater.tick().await;
+                    // Refresh minimum average for update with a forged min_avg.
+                    policy.latency_awareness.as_ref().unwrap().refresh();
                     policy.set_nodes_latency_stats(&cluster, &[(1, None)]);
                 }
                 policy.set_nodes_latency_stats(&cluster, test.latency_stats);
 
                 if test.preset_min_avg.is_none() {
-                    // Await last min average updater for update with None min_avg.
-                    updater.tick().await;
+                    // Refresh minimum average for update with None min_avg.
+                    policy.latency_awareness.as_ref().unwrap().refresh();
                 }
 
                 test_default_policy_with_given_cluster_and_routing_info(
@@ -4745,9 +4706,53 @@ mod latency_awareness {
         }
 
         #[test]
-        #[should_panic(expected = "Latency awareness scale must be non-zero")]
-        fn zero_scale_panics_on_construction() {
-            LatencyAwarenessBuilder::new().scale(Duration::ZERO);
+        fn validates_latency_settings_without_a_runtime() {
+            for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert!(
+                    LatencyAwarenessBuilder::new()
+                        .exclusion_threshold(invalid)
+                        .is_none()
+                );
+            }
+            assert!(
+                LatencyAwarenessBuilder::new()
+                    .scale(Duration::ZERO)
+                    .is_none()
+            );
+            assert!(
+                LatencyAwarenessBuilder::new()
+                    .update_rate(Duration::ZERO)
+                    .is_none()
+            );
+            let settings = LatencyAwarenessBuilder::new()
+                .exclusion_threshold(3.0)
+                .unwrap()
+                .scale(Duration::from_secs(1))
+                .unwrap()
+                .update_rate(Duration::MAX)
+                .unwrap();
+            let _policy = DefaultPolicy::builder().latency_awareness(settings).build();
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn refreshes_on_demand_after_the_configured_interval() {
+            let awareness = LatencyAwarenessBuilder::new()
+                .minimum_measurements(1)
+                .build();
+            let latency = Duration::from_millis(7);
+            awareness.node_avgs.write().unwrap().insert(
+                Uuid::nil(),
+                RwLock::new(Some(TimestampedAverage {
+                    timestamp: Instant::now(),
+                    average: latency,
+                    num_measures: 1,
+                })),
+            );
+            awareness.refresh_if_due();
+            assert_eq!(awareness.last_min_latency.load(), None);
+            tokio::time::advance(awareness.update_rate).await;
+            awareness.refresh_if_due();
+            assert_eq!(awareness.last_min_latency.load(), Some(latency));
         }
 
         #[tokio::test(start_paused = true)]

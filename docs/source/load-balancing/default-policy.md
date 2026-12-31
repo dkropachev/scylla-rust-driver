@@ -139,8 +139,8 @@ return replicas in the same order. We discourage its use in production setting.
 Latency awareness is a mechanism that penalises nodes whose measured recent
 average latency classifies it as falling behind the others.
 
-Every `update_rate` the global minimum average latency is computed,
-and all nodes whose average latency is worse than `exclusion_threshold`
+The first query plan after each `update_rate` refreshes the global minimum average latency.
+Building the policy does not require a Tokio runtime. All nodes whose average latency is worse than `exclusion_threshold`
 times the global minimum average latency become penalised for
 `retry_period`. Penalisation involves putting those nodes at the very end
 of the query plan. As it is often not truly beneficial to prefer
@@ -164,8 +164,8 @@ use scylla::policies::load_balancing::{
 use std::time::Duration;
 
 let latency_awareness_builder = LatencyAwarenessBuilder::new()
-    .exclusion_threshold(3.)
-    .update_rate(Duration::from_secs(3))
+    .exclusion_threshold(3.).unwrap()
+    .update_rate(Duration::from_secs(3)).unwrap()
     .retry_period(Duration::from_secs(30))
     .minimum_measurements(200);
 

@@ -721,11 +721,8 @@ fn rack_preference(local_dc: &str, local_rack: &str) -> serde_json::Value {
 /// derived rather than read, and the rack case says `true` even with
 /// datacenter failover disabled, which reads like a bug until one follows
 /// `DefaultPolicy::fallback`'s plan composition.
-///
-/// A Tokio runtime is needed only by [`LatencyAwarenessBuilder::build`],
-/// which spawns the task updating latency averages.
-#[tokio::test]
-async fn default_load_balancing_policy_matrix() {
+#[test]
+fn default_load_balancing_policy_matrix() {
     let dc = || "dc1".to_owned();
     let rack = || "rack1".to_owned();
 
@@ -1414,11 +1411,8 @@ fn conformance_reports() -> Vec<(String, Value)> {
 /// `system.clients` query answer the same question across drivers. Nothing
 /// else in this module checks that - the assertions elsewhere pin the exact
 /// bytes this driver emits, not whether the contract accepts them.
-///
-/// A Tokio runtime is needed only by [`LatencyAwarenessBuilder::build`],
-/// which spawns the task updating latency averages.
-#[tokio::test]
-async fn every_report_conforms_to_the_schema() {
+#[test]
+fn every_report_conforms_to_the_schema() {
     let schema: Value = serde_json::from_str(SCHEMA).unwrap();
     assert_eq!(
         schema["$id"],
@@ -1696,11 +1690,8 @@ mod coverage {
     /// reported fails here rather than silently disappearing from what operators
     /// can inspect, and a schema bump that adds keys fails here until someone
     /// either reports them or writes down why the driver cannot.
-    ///
-    /// A Tokio runtime is needed only by `LatencyAwarenessBuilder::build`,
-    /// which spawns the task updating latency averages.
-    #[tokio::test]
-    async fn every_reportable_schema_key_is_reported() {
+    #[test]
+    fn every_reportable_schema_key_is_reported() {
         let schema: Value = serde_json::from_str(SCHEMA).unwrap();
 
         let mut declared = BTreeSet::new();
