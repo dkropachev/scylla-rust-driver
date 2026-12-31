@@ -185,7 +185,9 @@ async fn test_special_query_behavior(
                 scylla_proxy::RequestOpcode::Execute,
             ))
             .and(Condition::TrueForLimitedTimes(1)),
-        RequestReaction::forge().unprepared(),
+        RequestReaction::forge_with_error(scylla::errors::DbError::Unprepared {
+            statement_id: prepared.get_id().clone(),
+        }),
     )]);
 
     // Execute #4: triggers Unprepared → auto-reprepare → retry EXECUTE.

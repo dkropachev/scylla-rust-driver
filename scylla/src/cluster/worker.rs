@@ -48,6 +48,10 @@ pub(crate) struct Cluster {
     refresh_channel: tokio::sync::mpsc::Sender<RefreshRequest>,
     use_keyspace_channel: tokio::sync::mpsc::Sender<UseKeyspaceRequest>,
 
+    // Shared by every prepared cache wrapping this session. The worker
+    // rotates it on completion even when the original waiter is gone.
+    pub(crate) keyspace_epoch: Arc<ArcSwap<()>>,
+
     _worker_handle: TaskHandle,
     _metadata_worker_handle: TaskHandle,
 }
@@ -210,6 +214,7 @@ impl Cluster {
             state: cluster_state,
             refresh_channel: refresh_sender,
             use_keyspace_channel: use_keyspace_sender,
+            keyspace_epoch: Arc::new(ArcSwap::from_pointee(())),
             _worker_handle: worker_handle,
             _metadata_worker_handle: metadata_worker_handle,
         };
@@ -269,6 +274,7 @@ impl Cluster {
         // gone only when the session or the runtime is shutting down.
         self.use_keyspace_channel
             .send(UseKeyspaceRequest {
+                epoch: self.keyspace_epoch.clone(),
                 keyspace_name,
                 response_chan: response_sender,
             })
@@ -344,6 +350,7 @@ struct ClusterWorker {
 #[derive(Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UseKeyspaceRequest {
+    epoch: Arc<ArcSwap<()>>,
     keyspace_name: VerifiedKeyspaceName,
     response_chan: tokio::sync::oneshot::Sender<Result<(), UseKeyspaceError>>,
 }
@@ -462,6 +469,9 @@ impl ClusterWorker {
         request: UseKeyspaceRequest,
     ) {
         let result = Self::send_use_keyspace(cluster_state, &request.keyspace_name).await;
+        // A failed switch may have affected some connections too. Invalidate
+        // preparations begun before or during the fanout before waking callers.
+        request.epoch.store(Arc::new(()));
 
         // Don't care if nobody wants request result
         let _ = request.response_chan.send(result);
