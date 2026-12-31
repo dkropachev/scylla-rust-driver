@@ -97,7 +97,7 @@ async fn connected_state(metadata: Metadata) -> ClusterState {
         connectivity_events_sender,
         metrics: Default::default(),
     };
-    let state = ClusterState::new(metadata, &config, None).await;
+    let state = ClusterState::new(metadata, &config, None).await.unwrap();
     for node in state.get_nodes_info() {
         node.use_enabled_as_connected();
     }

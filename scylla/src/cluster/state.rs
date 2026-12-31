@@ -1,6 +1,6 @@
 use crate::cluster::metadata::update::{FetchedKeyspace, SchemaUpdate};
 use crate::cluster::metadata::{Peer, SingleKeyspaceMetadataError};
-use crate::errors::{ClusterStateTokenError, ConnectionPoolError};
+use crate::errors::{ClusterStateTokenError, ConnectionPoolError, MetadataError};
 use crate::network::{
     Connection, ConnectionConfig, ConnectivityChangeEvent, PoolConfig, VerifiedKeyspaceName,
 };
@@ -285,7 +285,7 @@ impl ClusterState {
         metadata: Metadata,
         node_config: &NodeConfig,
         host_filter: Option<&dyn HostFilter>,
-    ) -> Self {
+    ) -> Result<Self, MetadataError> {
         let (new_known_nodes, ring) =
             Self::calculate_new_topology(metadata.peers, &HashMap::new(), node_config, host_filter);
 
@@ -309,14 +309,14 @@ impl ClusterState {
             tablets,
             &node_config.connection_config.background_tasks,
         )
-        .await;
+        .await?;
 
-        ClusterState {
+        Ok(ClusterState {
             topology: Arc::new(Topology::new(new_known_nodes)),
             keyspaces,
             locator,
             cluster_name: metadata.cluster_name.map(Arc::from),
-        }
+        })
     }
 
     /// Creates new ClusterState using information about topology and schema held
@@ -337,7 +337,7 @@ impl ClusterState {
         metadata: Metadata,
         node_config: &NodeConfig,
         host_filter: Option<&dyn HostFilter>,
-    ) -> Self {
+    ) -> Result<Self, MetadataError> {
         let keyspaces = Arc::new(Self::resolve_metadata_keyspaces(
             metadata.keyspaces,
             &self.keyspaces,
@@ -364,14 +364,14 @@ impl ClusterState {
             tablets,
             &node_config.connection_config.background_tasks,
         )
-        .await;
+        .await?;
 
-        ClusterState {
+        Ok(ClusterState {
             topology: Arc::new(Topology::new(new_known_nodes)),
             keyspaces,
             locator,
             cluster_name: metadata.cluster_name.map(Arc::from),
-        }
+        })
     }
 
     /// Creates a new `ClusterState` from partially fetched metadata, reusing
@@ -405,7 +405,7 @@ impl ClusterState {
         schema: Option<SchemaUpdate>,
         node_config: &NodeConfig,
         host_filter: Option<&dyn HostFilter>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, MetadataError> {
         // `None` if the topology was not re-read, or was re-read and turned
         // out identical.
         let new_topology =
@@ -413,7 +413,7 @@ impl ClusterState {
         let new_keyspaces = schema.map(|schema| Arc::new(self.updated_keyspaces(schema)));
 
         if new_topology.is_none() && new_keyspaces.is_none() {
-            return None;
+            return Ok(None);
         }
 
         // An unchanged topology is shared with `self`. The ring in place is
@@ -441,14 +441,14 @@ impl ClusterState {
             tablets,
             &node_config.connection_config.background_tasks,
         )
-        .await;
+        .await?;
 
-        Some(ClusterState {
+        Ok(Some(ClusterState {
             topology,
             keyspaces,
             locator,
             cluster_name: self.cluster_name.clone(),
-        })
+        }))
     }
 
     /// The topology that `peers` describe, with its ring, reusing the `Node`
@@ -708,7 +708,7 @@ impl ClusterState {
         ring: Ring,
         tablets: TabletsInfo,
         background_tasks: &BackgroundTasks,
-    ) -> (ReplicaLocator, Arc<KeyspaceMap>) {
+    ) -> Result<(ReplicaLocator, Arc<KeyspaceMap>), MetadataError> {
         background_tasks
             .spawn_blocking(move || {
                 let keyspace_strategies = keyspaces
@@ -719,7 +719,7 @@ impl ClusterState {
                 (locator, keyspaces)
             })
             .await
-            .unwrap()
+            .map_err(|error| MetadataError::LocatorTask(Arc::new(error)))
     }
 
     /// Returns the name of the cluster, as reported by the `cluster_name` column in `system.local`.
@@ -1260,7 +1260,9 @@ mod tests {
         metadata: Metadata,
         host_filter: Option<&dyn HostFilter>,
     ) -> ClusterState {
-        ClusterState::new(metadata, &make_node_config(), host_filter).await
+        ClusterState::new(metadata, &make_node_config(), host_filter)
+            .await
+            .unwrap()
     }
 
     /// Helper: build a ClusterState from metadata, old state, and an optional host filter.
@@ -1272,6 +1274,7 @@ mod tests {
         previous
             .new_updated(metadata, &make_node_config(), host_filter)
             .await
+            .unwrap()
     }
 
     /// Helper: apply partially fetched metadata onto `previous`.
@@ -1283,6 +1286,7 @@ mod tests {
         previous
             .new_with_partial_changes(peers, schema, &make_node_config(), None)
             .await
+            .unwrap()
     }
 
     // Node's address changes so that host filter no longer rejects it.

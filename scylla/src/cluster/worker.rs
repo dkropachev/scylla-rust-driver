@@ -173,7 +173,8 @@ impl Cluster {
             metrics,
         };
 
-        let cluster_state = ClusterState::new(metadata, &node_config, host_filter.as_deref()).await;
+        let cluster_state =
+            ClusterState::new(metadata, &node_config, host_filter.as_deref()).await?;
         ClusterWorker::handle_topology_changes(
             &HashMap::new(),
             &cluster_state.topology.known_nodes,
@@ -557,12 +558,19 @@ impl ClusterWorker {
                 metadata,
                 refresh_responses,
             }) => {
-                let new_cluster_state = Arc::new(
-                    cluster_state
-                        .new_updated(metadata, &self.node_config, self.host_filter.as_deref())
-                        .await,
-                );
-                Some((new_cluster_state, refresh_responses))
+                match cluster_state
+                    .new_updated(metadata, &self.node_config, self.host_filter.as_deref())
+                    .await
+                {
+                    Ok(state) => Some((Arc::new(state), refresh_responses)),
+                    Err(error) => {
+                        warn!(%error, "Keeping current cluster state after a failed refresh");
+                        for response in refresh_responses {
+                            let _ = response.send(Err(error.clone()));
+                        }
+                        None
+                    }
+                }
             }
             // Partial fetches replace only the aspects they re-read; everything
             // else (schema or topology, tablets, connection pools) is reused.
@@ -581,12 +589,17 @@ impl ClusterWorker {
                         self.host_filter.as_deref(),
                     )
                     .await;
-                if new_cluster_state.is_none() {
-                    debug!(
-                        "Partial metadata fetches changed neither topology nor schema, not publishing a new ClusterState"
-                    );
+                match new_cluster_state {
+                    Ok(Some(state)) => Some((Arc::new(state), Vec::new())),
+                    Ok(None) => {
+                        debug!("Partial metadata fetch changed neither topology nor schema");
+                        None
+                    }
+                    Err(error) => {
+                        warn!(%error, "Keeping current cluster state after a failed partial refresh");
+                        None
+                    }
                 }
-                new_cluster_state.map(|state| (Arc::new(state), Vec::new()))
             }
             None => None,
         };

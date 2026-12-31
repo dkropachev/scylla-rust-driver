@@ -366,6 +366,10 @@ pub enum TracingError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MetadataError {
+    /// The background task building the replica locator failed or was cancelled.
+    #[error("Replica locator task failed: {0}")]
+    LocatorTask(#[source] Arc<tokio::task::JoinError>),
+
     /// A previous explicit refresh still awaits a fresh metadata snapshot.
     #[error("A metadata refresh is already pending")]
     RefreshAlreadyPending,

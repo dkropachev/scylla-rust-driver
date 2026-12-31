@@ -1580,7 +1580,9 @@ mod tests {
                 connectivity_events_sender,
                 metrics: Default::default(),
             };
-            let state = ClusterState::new(metadata, &node_config, None).await;
+            let state = ClusterState::new(metadata, &node_config, None)
+                .await
+                .unwrap();
 
             for node in state.get_nodes_info() {
                 node.use_enabled_as_connected();
@@ -1619,7 +1621,7 @@ mod tests {
                 connectivity_events_sender,
                 metrics: Default::default(),
             };
-            let state = ClusterState::new(info, &node_config, None).await;
+            let state = ClusterState::new(info, &node_config, None).await.unwrap();
 
             for node in state.get_nodes_info() {
                 node.use_enabled_as_connected();
@@ -2765,7 +2767,8 @@ mod tests {
 
                 Some(&FHostFilter)
             })
-            .await;
+            .await
+            .unwrap();
 
         for node in cluster_with_disabled_node_f.get_nodes_info() {
             node.use_enabled_as_connected();
@@ -3245,7 +3248,9 @@ mod tests {
             connectivity_events_sender,
             metrics: Default::default(),
         };
-        let state = ClusterState::new(metadata, &node_config, None).await;
+        let state = ClusterState::new(metadata, &node_config, None)
+            .await
+            .unwrap();
 
         let down_addrs: Vec<_> = down.iter().map(|&id| id_to_invalid_addr(id)).collect();
         for node in state.get_nodes_info() {
