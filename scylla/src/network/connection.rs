@@ -984,6 +984,38 @@ impl Connection {
         Ok(())
     }
 
+    // While a provider is running there can be no pending wire request
+    // to observe a lost connection. Keep the router failure subscribed
+    // through the final callback, and return the receiver to the caller
+    // on success. Dropping the losing future cancels its pending work.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn authenticate_while_live(
+        &mut self,
+        authenticate: &Authenticate,
+        failure: &mut ErrorReceiver,
+    ) -> Result<(), ConnectionError> {
+        use futures::future::{Either, select};
+
+        let exchange = std::pin::pin!(self.perform_authenticate(authenticate));
+        match select(failure, exchange).await {
+            Either::Left((Ok(error), _)) => Err(error),
+            Either::Left((Err(_), _)) => Err(ConnectionError::BrokenConnection(
+                BrokenConnectionErrorKind::ChannelError.into(),
+            )),
+            Either::Right((result, _)) => result.map_err(ConnectionError::from),
+        }
+    }
+
     #[cpp_contracts_macros::contract(
         ensures(true),
         progress(
@@ -2663,7 +2695,7 @@ pub(crate) async fn open_connection(
     let addr = maybe_translated_addr(endpoint, config.address_translator.as_deref()).await?;
 
     /* Setup connection on TCP level and prepare for sending/receiving CQL frames. */
-    let (mut connection, error_receiver) =
+    let (mut connection, mut error_receiver) =
         Connection::new(addr, source_port, config.clone()).await?;
 
     /* Perform OPTIONS/SUPPORTED/STARTUP handshake. */
@@ -2806,7 +2838,9 @@ pub(crate) async fn open_connection(
     match startup_result {
         NonErrorStartupResponse::Ready => {}
         NonErrorStartupResponse::Authenticate(authenticate) => {
-            connection.perform_authenticate(&authenticate).await?;
+            connection
+                .authenticate_while_live(&authenticate, &mut error_receiver)
+                .await?;
         }
     }
 
@@ -2815,6 +2849,20 @@ pub(crate) async fn open_connection(
         connection.register(event_types.clone()).await?;
     }
 
+    finish_setup(connection, error_receiver)
+}
+
+// The router can publish failure during the last callback poll, after
+// select polled the receiver. Check the first failure immediately before
+// handoff. Later failures still travel through the returned receiver.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn finish_setup(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+) -> Result<(Connection, ErrorReceiver), ConnectionError> {
+    if let Some(error) = connection.router_handle.streams.closed_error() {
+        return Err(ConnectionError::BrokenConnection(error));
+    }
     Ok((connection, error_receiver))
 }
 
@@ -4203,3 +4251,5 @@ mod test_support {
 
 #[cfg(test)]
 mod reader_tests;
+#[cfg(test)]
+mod setup_tests;
