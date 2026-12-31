@@ -1568,11 +1568,8 @@ mod tests {
 
     #[tokio::test]
     async fn start_does_not_leave_proxy_running_when_nlb_start_fails() {
-        let reserved_proxy_addr = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
-            .await
-            .unwrap();
-        let proxy_addr = reserved_proxy_addr.local_addr().unwrap();
-        drop(reserved_proxy_addr);
+        let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
+        let proxy_addr = SocketAddr::new(get_exclusive_local_address().unwrap(), 9042);
         let occupied_nlb = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
             .await
             .unwrap();
@@ -1603,15 +1600,12 @@ mod tests {
 
     #[tokio::test]
     async fn start_shuts_down_nlb_when_proxy_start_fails() {
+        let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
         let occupied_proxy = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
             .await
             .unwrap();
         let proxy_addr = occupied_proxy.local_addr().unwrap();
-        let reserved_nlb_addr = TcpListener::bind((get_exclusive_local_address().unwrap(), 0))
-            .await
-            .unwrap();
-        let nlb_addr = reserved_nlb_addr.local_addr().unwrap();
-        drop(reserved_nlb_addr);
+        let nlb_addr = SocketAddr::new(get_exclusive_local_address().unwrap(), 9042);
         let real_addr = "127.0.0.1:9042".parse().unwrap();
 
         let result = NodeChain::start_with_config(

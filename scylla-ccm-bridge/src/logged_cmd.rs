@@ -281,6 +281,12 @@ impl LoggedCmd {
     }
 }
 
+// A fork can temporarily keep a listener alive until exec closes its
+// inherited descriptors. Also isolate tracing subscriber setup and teardown
+// while command tests assert the exact sequence of events.
+#[cfg(test)]
+pub(crate) static PROCESS_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write;
@@ -351,6 +357,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_success() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -369,6 +376,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -394,6 +402,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_allow_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -418,6 +427,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_with_env() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -449,6 +459,7 @@ mod tests {
         #[cfg(unix)]
         #[test]
         fn drains_large_output_before_child_exit() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             LoggedCmd::new()
                 .run_command_sync(
                     "sh",
@@ -463,6 +474,7 @@ mod tests {
 
         #[test]
         fn test_run_command_success() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -480,6 +492,7 @@ mod tests {
 
         #[test]
         fn test_run_command_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -504,6 +517,7 @@ mod tests {
 
         #[test]
         fn test_run_command_allow_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -527,6 +541,7 @@ mod tests {
 
         #[test]
         fn test_run_command_with_env() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
