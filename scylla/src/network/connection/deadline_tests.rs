@@ -30,6 +30,7 @@ fn fixture() -> (Arc<Connection>, mpsc::Receiver<SerializedRequest>) {
             submit_channel,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: OnceLock::new(),
         }),
         socket: None,
     };
