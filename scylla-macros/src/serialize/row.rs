@@ -84,7 +84,7 @@ struct Context {
     generics: syn::Generics,
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
     let struct_name = input.ident.clone();
@@ -97,11 +97,11 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
     let fields: Vec<Field> = named_fields
         .named
         .iter()
-        .map(|f| {
-            FieldAttributes::from_attributes(&f.attrs).map(|attrs| Field {
-                ident: f.ident.clone().unwrap(),
+        .map(|f| -> darling::Result<Field> {
+            Ok(Field {
+                ident: crate::parser::require_ident(f.ident.clone())?,
                 typ: f.ty.clone(),
-                attrs,
+                attrs: FieldAttributes::from_attributes(&f.attrs)?,
             })
         })
         // Filter the fields now instead of at the places that use them later
@@ -253,14 +253,10 @@ impl Generator for ColumnSortingGenerator<'_> {
             struct_name.span(),
         );
         let mut partial_generics = self.ctx.generics.clone();
-        let mut partial_name = String::from("scylla_ser_partial");
-        while partial_generics
-            .lifetimes()
-            .any(|lt| lt.lifetime.ident.unraw() == partial_name)
-        {
-            partial_name.push('_');
-        }
-        let partial_lt = syn::Lifetime::new(&format!("'{partial_name}"), struct_name.span());
+        let partial_lt = crate::generics::fresh_lifetime(
+            &partial_generics,
+            syn::Lifetime::new("'scylla_ser_partial", struct_name.span()),
+        );
 
         if !self.ctx.fields.is_empty() {
             // all fields have to outlive the partial struct lifetime

@@ -97,7 +97,7 @@ struct Context {
     fields: Vec<Field>,
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn derive_serialize_value(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
@@ -112,11 +112,11 @@ pub(crate) fn derive_serialize_value(
     let fields = named_fields
         .named
         .iter()
-        .map(|f| {
-            FieldAttributes::from_attributes(&f.attrs).map(|attrs| Field {
-                ident: f.ident.clone().unwrap(),
+        .map(|f| -> darling::Result<Field> {
+            Ok(Field {
+                ident: crate::parser::require_ident(f.ident.clone())?,
                 typ: f.ty.clone(),
-                attrs,
+                attrs: FieldAttributes::from_attributes(&f.attrs)?,
             })
         })
         // Filter the fields now instead of at the places that use them later

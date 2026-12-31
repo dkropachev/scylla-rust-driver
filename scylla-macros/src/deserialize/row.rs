@@ -53,7 +53,8 @@ struct Field {
     #[darling(default)]
     default_when_null: bool,
 
-    ident: Option<syn::Ident>,
+    #[darling(with = "crate::parser::require_ident")]
+    ident: syn::Ident,
     ty: syn::Type,
 }
 
@@ -72,22 +73,15 @@ impl DeserializeCommonFieldAttrs for Field {
 }
 
 // derive(DeserializeRow) for the new DeserializeRow trait
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn deserialize_row_derive(
     tokens_input: proc_macro::TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
     let input = syn::parse(tokens_input)?;
 
     let implemented_trait: syn::Path = parse_quote! { DeserializeRow };
-    let implemented_trait_name = implemented_trait
-        .segments
-        .last()
-        .unwrap()
-        .ident
-        .unraw()
-        .to_string();
     let constraining_trait = parse_quote! { DeserializeValue };
-    let s = StructDesc::new(&input, &implemented_trait_name, constraining_trait)?;
+    let s = StructDesc::new(&input, "DeserializeRow", constraining_trait)?;
 
     validate_attrs(&s.attrs, &s.fields)?;
 
@@ -99,7 +93,7 @@ pub(crate) fn deserialize_row_derive(
     Ok(s.generate_impl(implemented_trait, items))
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::Error> {
     let mut errors = darling::Error::accumulator();
 
@@ -127,7 +121,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
         for field in fields {
             let column_name = field.column_name();
             if let Some(other_field) = used_names.get(&column_name) {
-                let other_field_ident = other_field.ident.as_ref().unwrap();
+                let other_field_ident = &other_field.ident;
                 let msg = format!(
                     "the column name `{column_name}` used by this struct field is already used by field `{other_field_ident}`"
                 );
@@ -150,11 +144,11 @@ impl Field {
     }
 
     // The name of the column corresponding to this Rust struct field
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn column_name(&self) -> String {
         match self.rename.as_ref() {
             Some(rename) => rename.to_owned(),
-            None => self.ident.as_ref().unwrap().unraw().to_string(),
+            None => self.ident.unraw().to_string(),
         }
     }
 
@@ -234,8 +228,8 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                 .filter(|(_, f)| f.is_required())
         };
         let required_fields_count = required_fields_iter().count();
-        let required_fields_idents: Vec<_> = (0..required_fields_count)
-            .map(|i| quote::format_ident!("f_{}", i))
+        let required_fields_idents: Vec<_> = required_fields_iter()
+            .map(|(_, field)| quote::format_ident!("f_{}", field.ident.unraw()))
             .collect();
         let name_verifications = required_fields_iter()
             .zip(required_fields_idents.iter().enumerate())
@@ -358,13 +352,13 @@ impl DeserializeAssumeOrderGenerator<'_> {
         )
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
 
         let fields = self.0.fields();
-        let field_idents = fields.iter().map(|f| f.ident.as_ref().unwrap());
+        let field_idents = fields.iter().map(|f| &f.ident);
         let field_finalizers = fields.iter().map(|f| self.generate_finalize_field(f));
 
         parse_quote! {
@@ -385,9 +379,9 @@ struct TypeCheckUnorderedGenerator<'sd>(&'sd StructDesc);
 impl TypeCheckUnorderedGenerator<'_> {
     // An identifier for a bool variable that represents whether given
     // field was already visited during type check
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn visited_flag_variable(field: &Field) -> syn::Ident {
-        quote::format_ident!("visited_{}", field.ident.as_ref().unwrap().unraw())
+        quote::format_ident!("visited_{}", field.ident.unraw())
     }
 
     // Generates a declaration of a "visited" flag for the purpose of type check.
@@ -542,9 +536,9 @@ struct DeserializeUnorderedGenerator<'sd>(&'sd StructDesc);
 impl DeserializeUnorderedGenerator<'_> {
     // An identifier for a variable that is meant to store the parsed variable
     // before being ultimately moved to the struct on deserialize
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize_field_variable(field: &Field) -> syn::Ident {
-        quote::format_ident!("f_{}", field.ident.as_ref().unwrap().unraw())
+        quote::format_ident!("f_{}", field.ident.unraw())
     }
 
     // Generates an expression which produces a value ready to be put into a field
@@ -566,7 +560,7 @@ impl DeserializeUnorderedGenerator<'_> {
 
     // Generated code that performs deserialization when the raw field
     // is being processed
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialization(&self, field: &Field) -> syn::Expr {
         let cql_name_literal = field.cql_name_literal();
         let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -629,7 +623,7 @@ impl DeserializeUnorderedGenerator<'_> {
         })
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
@@ -642,7 +636,7 @@ impl DeserializeUnorderedGenerator<'_> {
             .iter()
             .filter(|f| !f.skip)
             .map(|f| self.generate_deserialization(f));
-        let field_idents = fields.iter().map(|f| f.ident.as_ref().unwrap());
+        let field_idents = fields.iter().map(|f| &f.ident);
         let nonskipped_field_names = fields
             .iter()
             .filter(|&f| !f.skip)

@@ -18,3 +18,18 @@ pub(crate) fn parse_named_fields<'a>(
         Data::Union(u) => Err(syn::Error::new_spanned(u.union_token, create_err_msg())),
     }
 }
+
+/// Store only named fields after parsing, even when a caller builds a syn
+/// field by hand without an identifier.
+#[cpp_contracts_macros::contract(ensures(true))]
+pub(crate) fn require_ident(ident: Option<syn::Ident>) -> darling::Result<syn::Ident> {
+    ident.ok_or_else(|| darling::Error::custom("expected a named field"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn missing_ident_is_a_diagnostic() {
+        assert!(super::require_ident(None).is_err());
+    }
+}

@@ -1,6 +1,4 @@
 use darling::{FromAttributes, FromField};
-use proc_macro2::Span;
-use syn::ext::IdentExt;
 use syn::parse_quote;
 
 pub(crate) mod row;
@@ -196,14 +194,10 @@ fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
 ) -> impl Iterator<Item = syn::WherePredicate> + use<'a, Field> {
     // Constrain the new lifetime with the existing lifetime parameters
     //     'frame_lifetime: 'a + 'b + 'c ...
-    let mut lifetimes = generics.lifetimes().map(|l| &l.lifetime).peekable();
-    let lifetime_constraints = std::iter::from_fn(move || {
-        let lifetimes = lifetimes.by_ref();
-        lifetimes
-            .peek()
-            .is_some()
-            .then::<syn::WherePredicate, _>(|| parse_quote!(#frame_lifetime: #(#lifetimes)+*))
-    });
+    let lifetimes = generics.lifetimes().map(|l| &l.lifetime);
+    let lifetime_constraints = (generics.lifetimes().next().is_some())
+        .then(|| parse_quote!(#frame_lifetime: #(#lifetimes)+*))
+        .into_iter();
 
     // Constrain the fields that need it like this:
     //     FieldType: DeserializeValue<'frame_lifetime, 'metadata_lifetime>,
@@ -236,27 +230,8 @@ fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
 fn generate_pair_of_unique_lifetimes_for_impl(
     generics: &syn::Generics,
 ) -> (syn::Lifetime, syn::Lifetime) {
-    let mut constraint_lifetime_name = "'lifetime".to_string();
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn lifetime_occupied(generics: &syn::Generics, lifetime_name: &str) -> bool {
-        generics
-            .lifetimes()
-            .any(|l| l.lifetime.ident.unraw() == lifetime_name.trim_start_matches('\''))
-    }
-
-    while lifetime_occupied(generics, &constraint_lifetime_name) {
-        // Extend the lifetime name with another underscore.
-        constraint_lifetime_name += "_";
-    }
-
-    let lifetime1 = syn::Lifetime::new(&constraint_lifetime_name, Span::call_site());
-    constraint_lifetime_name += "_";
-
-    while lifetime_occupied(generics, &constraint_lifetime_name) {
-        // Extend the lifetime name with another underscore.
-        constraint_lifetime_name += "_";
-    }
-    let lifetime2 = syn::Lifetime::new(&constraint_lifetime_name, Span::call_site());
-
-    (lifetime1, lifetime2)
+    (
+        crate::generics::fresh_lifetime(generics, parse_quote!('lifetime)),
+        crate::generics::fresh_lifetime(generics, parse_quote!('metadata)),
+    )
 }
