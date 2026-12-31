@@ -2508,7 +2508,7 @@ pub enum VectorTypeCheckErrorKind {
     #[error(
         "the vector element types between the CQL type and the Rust type failed to type check against each other: {0}"
     )]
-    ElementTypeCheckFailed(TypeCheckError),
+    ElementTypeCheckFailed(#[source] TypeCheckError),
 }
 
 /// Describes why type checking of a map type failed.
@@ -2888,7 +2888,7 @@ impl From<SetOrListDeserializationErrorKind> for BuiltinDeserializationErrorKind
 pub enum VectorDeserializationErrorKind {
     /// One of the elements of the vector failed to deserialize.
     #[error("failed to deserialize one of the elements: {0}")]
-    ElementDeserializationFailed(DeserializationError),
+    ElementDeserializationFailed(#[source] DeserializationError),
 }
 
 impl From<VectorDeserializationErrorKind> for BuiltinDeserializationErrorKind {

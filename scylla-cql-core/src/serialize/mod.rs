@@ -30,7 +30,7 @@ pub use writers::{CellValueBuilder, CellWriter, RowWriter};
 #[derive(Debug, Clone, Error)]
 #[error("SerializationError: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct SerializationError(Arc<dyn Error + Send + Sync>);
+pub struct SerializationError(#[source] Arc<dyn Error + Send + Sync>);
 
 impl SerializationError {
     /// Constructs a new `SerializationError`.

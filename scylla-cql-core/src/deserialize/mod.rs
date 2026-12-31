@@ -33,7 +33,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Error)]
 #[error("TypeCheckError: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct TypeCheckError(Arc<dyn std::error::Error + Send + Sync>);
+pub struct TypeCheckError(#[source] Arc<dyn std::error::Error + Send + Sync>);
 
 impl TypeCheckError {
     /// Constructs a new `TypeCheckError`.
@@ -78,7 +78,7 @@ impl TypeCheckError {
 #[derive(Debug, Clone, Error)]
 #[error("DeserializationError: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct DeserializationError(Arc<dyn Error + Send + Sync>);
+pub struct DeserializationError(#[source] Arc<dyn Error + Send + Sync>);
 
 impl DeserializationError {
     /// Constructs a new `DeserializationError`.
@@ -138,6 +138,30 @@ pub(crate) mod tests {
     use bytes::{BufMut, Bytes, BytesMut};
 
     use crate::frame::response::result::{ColumnSpec, ColumnType, TableSpec};
+
+    #[test]
+    fn wrapped_errors_retain_the_original_cause() {
+        use crate::frame::frame_errors::{LowLevelDeserializationError, TableSpecParseError};
+        use std::error::Error;
+
+        let low = LowLevelDeserializationError::InvalidValueLength(-3);
+        let table = TableSpecParseError::MalformedTableName(low);
+        assert!(table.source().unwrap().is::<LowLevelDeserializationError>());
+        let err = super::DeserializationError::new(table);
+        assert_eq!(
+            err.source().unwrap().to_string(),
+            err.downcast_ref::<TableSpecParseError>()
+                .unwrap()
+                .to_string()
+        );
+        assert!(
+            err.source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<LowLevelDeserializationError>()
+        );
+    }
 
     pub(super) const CELL1: &[u8] = &[1, 2, 3];
     pub(super) const CELL2: &[u8] = &[4, 5, 6, 7];

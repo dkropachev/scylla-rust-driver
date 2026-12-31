@@ -1617,7 +1617,7 @@ pub enum VectorSerializationErrorKind {
 
     /// One of the elements of the vector failed to serialize.
     #[error("failed to serialize one of the elements: {0}")]
-    ElementSerializationFailed(SerializationError),
+    ElementSerializationFailed(#[source] SerializationError),
 }
 
 /// Describes why type checking of a tuple failed.

@@ -403,6 +403,7 @@ pub enum MetadataError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct MetadataFetchError {
     /// Reason why metadata fetch failed.
+    #[source]
     pub error: MetadataFetchErrorKind,
     /// Table name for which metadata fetch failed.
     pub table: &'static str,
@@ -457,6 +458,7 @@ pub enum KeyspacesMetadataError {
         /// Keyspace name for which the error occurred.
         keyspace: String,
         /// Reason why the keyspace strategy is bad.
+        #[source]
         error: KeyspaceStrategyError,
     },
 }
@@ -476,7 +478,7 @@ pub enum KeyspaceStrategyError {
 
     /// Replication factor could not be parsed as unsigned integer.
     #[error("Failed to parse a replication factor as unsigned integer: {0}")]
-    ReplicationFactorParseError(ParseIntError),
+    ReplicationFactorParseError(#[source] ParseIntError),
 
     /// Received an unexpected NTS option.
     /// Driver expects only 'class' and replication factor per dc ('dc': rf)
@@ -620,6 +622,7 @@ pub enum ConnectionPoolError {
     #[error("The pool is broken; Last connection failed with: {last_connection_error}")]
     Broken {
         /// The error that the last connection attempt failed with.
+        #[source]
         last_connection_error: ConnectionError,
     },
 
@@ -633,7 +636,7 @@ pub enum ConnectionPoolError {
 
     /// The pool is closed, because its session was shut down.
     #[error("The pool is closed, because its session was shut down")]
-    Closed(SessionShutDownError),
+    Closed(#[source] SessionShutDownError),
 }
 
 /// An error that appeared on a connection level.
@@ -703,7 +706,7 @@ impl ConnectionError {
 #[derive(Debug, Clone, Error)]
 #[error("Custom translation error: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct CustomTranslationError(Arc<dyn Error + Send + Sync>);
+pub struct CustomTranslationError(#[source] Arc<dyn Error + Send + Sync>);
 
 impl CustomTranslationError {
     /// Constructs a new `CustomTranslationError`.
@@ -787,7 +790,7 @@ pub enum DnsLookupError {
     EmptyAddressListForHost(Box<str>),
     /// I/O error occurred during DNS lookup.
     #[error("An I/O error occurred during DNS lookup: {0}")]
-    IoError(Arc<std::io::Error>),
+    IoError(#[source] Arc<std::io::Error>),
 }
 
 /// An error that occurred during connection setup request execution.
@@ -800,6 +803,7 @@ pub struct ConnectionSetupRequestError {
     /// Kind of the request that failed.
     pub request_kind: CqlRequestKind,
     /// Reason why the request failed.
+    #[source]
     pub error: ConnectionSetupRequestErrorKind,
 }
 
@@ -901,7 +905,7 @@ impl ConnectionSetupRequestError {
 #[derive(Error, Debug, Clone)]
 #[error("Connection broken, reason: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub struct BrokenConnectionError(Arc<dyn Error + Sync + Send>);
+pub struct BrokenConnectionError(#[source] Arc<dyn Error + Sync + Send>);
 
 impl BrokenConnectionError {
     /// Retrieve an error reason by downcasting to specific type.
@@ -1244,6 +1248,27 @@ mod tests {
     use crate::frame::types::Consistency;
 
     use super::{DbError, ExecutionError, RequestAttemptError, WriteType};
+
+    #[test]
+    fn metadata_errors_expose_the_full_cause_chain() {
+        use super::{KeyspaceStrategyError, KeyspacesMetadataError};
+        use std::error::Error;
+
+        let invalid = "bad".parse::<u32>().unwrap_err();
+        let cause = KeyspaceStrategyError::ReplicationFactorParseError(invalid);
+        let err = KeyspacesMetadataError::Strategy {
+            keyspace: "ks".into(),
+            error: cause,
+        };
+        let source = err.source().unwrap();
+        assert!(source.is::<KeyspaceStrategyError>());
+        assert!(source.source().unwrap().is::<std::num::ParseIntError>());
+        assert!(
+            KeyspaceStrategyError::MissingClassForStrategyDefinition
+                .source()
+                .is_none()
+        );
+    }
 
     #[test]
     fn write_type_from_str() {
