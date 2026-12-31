@@ -523,7 +523,17 @@ macro_rules! impl_string_type {
 
 #[cpp_contracts_macros::contract(ensures(true))]
 fn check_ascii<T>(typ: &ColumnType, s: &[u8]) -> Result<(), DeserializationError> {
-    if matches!(typ, ColumnType::Native(NativeType::Ascii)) && !s.is_ascii() {
+    if !matches!(typ, ColumnType::Native(NativeType::Ascii)) {
+        return Ok(());
+    }
+    // Each ASCII byte must have its high bit clear. Fixed-size chunks
+    // allow word reads without alignment assumptions or fallible casts.
+    let (words, tail) = s.as_chunks::<8>();
+    if words
+        .iter()
+        .any(|word| u64::from_ne_bytes(*word) & 0x8080_8080_8080_8080 != 0)
+        || tail.iter().any(|byte| !byte.is_ascii())
+    {
         return Err(mk_deser_err::<T>(
             typ,
             BuiltinDeserializationErrorKind::ExpectedAscii,

@@ -3681,3 +3681,17 @@ fn huge_wire_count_is_not_a_reservation_request() {
     assert!(Vec::<i32>::deserialize(&list, empty_payload).is_err());
     assert!(HashMap::<i32, i32>::deserialize(&map, empty_payload).is_err());
 }
+
+#[test]
+fn ascii_validation_checks_each_word_and_tail_byte() {
+    let typ = ColumnType::Native(NativeType::Ascii);
+    for length in 0..=65 {
+        let mut data = vec![0x7f; length];
+        assert!(super::check_ascii::<String>(&typ, &data).is_ok());
+        for index in 0..length {
+            data[index] = 0x80;
+            assert!(super::check_ascii::<String>(&typ, &data).is_err());
+            data[index] = 0x7f;
+        }
+    }
+}
