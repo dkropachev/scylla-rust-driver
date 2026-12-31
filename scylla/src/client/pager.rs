@@ -52,6 +52,7 @@ use crate::statement::StatementConfig;
 use crate::statement::prepared::{PartitionKey, PartitionKeyError, PreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::utils::background_tasks::TaskHandle;
+use crate::utils::poll_budget::PollBudget;
 
 // Like std::task::ready!, but handles the whole stack of Poll<Option<Result<>>>.
 // If it matches Poll::Ready(Some(Ok(_))), then it returns the innermost value,
@@ -229,7 +230,9 @@ impl PagingExecutor {
         SpanCreator: Fn(&ClusterState) -> RequestSpan,
     {
         // Iterates over pages until exhaustion or non-retriable error.
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             // After a session shutdown starts, the pager must not send new requests.
             let Some(request_token) = self.in_flight.try_enter() else {
                 let _ = sender.send(Err(SessionShutDownError.into())).await;
@@ -730,7 +733,9 @@ impl SingleConnectionPagingExecutor {
         mut paging_state: PagingState,
         sender: SlotSender<ResultNextPage>,
     ) {
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             let request_span = self.make_span();
             let outcome = await_in_span!(
                 self.fetch_one_page(&paging_state, &request_span),

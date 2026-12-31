@@ -80,7 +80,7 @@ async fn run(
         run_once: |_, _| async {
             attempts.set(attempts.get() + 1);
             if attempts.get() > failures {
-                // Only the test harness bounds the prefix. Let the poll yield.
+                // End the finite prefix even if the policy would keep retrying.
                 std::future::pending::<()>().await;
             }
             Err(RequestAttemptError::UnableToAllocStreamId)
@@ -130,7 +130,7 @@ async fn timeout_cannot_interrupt_a_retry_callback() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn terminating_decisions_can_still_keep_a_single_poll_busy() {
+async fn cooperative_yields_preserve_an_unbounded_retry_policy() {
     setup_tracing();
     let deadline = Duration::from_secs(1);
     for failures in [1, 256] {
@@ -141,8 +141,11 @@ async fn terminating_decisions_can_still_keep_a_single_poll_busy() {
             failures,
             &attempts,
         ));
-        assert!(poll!(&mut request).is_pending());
-        assert_eq!(attempts.get(), failures + 1);
+        let quantum = usize::from(crate::utils::poll_budget::QUANTUM);
+        for burst in 0..=failures / quantum {
+            assert!(poll!(&mut request).is_pending());
+            assert_eq!(attempts.get(), ((burst + 1) * quantum).min(failures + 1));
+        }
         tokio::time::advance(deadline).await;
         assert!(matches!(
             poll!(&mut request),

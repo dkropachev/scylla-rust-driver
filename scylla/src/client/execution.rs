@@ -48,6 +48,7 @@ use crate::routing::Shard;
 use crate::routing::Token;
 use crate::routing::locator::tablets::TabletVersion;
 use crate::statement::StatementConfig;
+use crate::utils::poll_budget::PollBudget;
 use crate::utils::set_boxed;
 
 /// Result of running a request, before side effects are handled.
@@ -631,9 +632,12 @@ impl<'a, F> Request<'a, F> {
         let mut last_error: Option<Box<RequestError>> = None;
         let mut current_consistency: Consistency = self.params.consistency;
 
+        let mut budget = PollBudget::new();
         'targets_in_plan: for target in request_plan {
             let span = trace_span!("Executing request on chosen target");
             'same_target_retries: loop {
+                // Charge failed connection selection as well as both retry routes.
+                budget.charge().await;
                 trace!(parent: &span, "Execution attempt started");
                 let connection = match target.get_connection().await {
                     Ok(connection) => connection,
