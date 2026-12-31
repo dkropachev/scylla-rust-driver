@@ -379,7 +379,7 @@ const SCALAR_TYPES_COLUMNS: &[(&str, &str)] = &[
 #[tokio::test]
 async fn test_scalar_types() {
     setup_tracing();
-    let session = create_new_session_builder().build().await.unwrap();
+    let session = super::session_for_overwrites().await;
     let ks = unique_keyspace_name();
     session
         .ddl(format!(
