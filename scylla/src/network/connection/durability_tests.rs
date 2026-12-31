@@ -34,7 +34,7 @@ async fn exchange(
         .consistency(default)
         .serial_consistency(None)
         .build();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let params = RequestExecutionParams::new_for_session_apis(
         &statement.config,
         &profile.0,

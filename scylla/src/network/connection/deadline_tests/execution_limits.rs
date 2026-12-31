@@ -121,7 +121,7 @@ async fn ready_retries_and_speculation_share_one_nonrefundable_budget() {
             retry_interval: LIMIT,
         })))
         .build();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let span = RequestSpan::new_query(&statement.contents);
     let (connection, _rx) = fixture();
     for limit in [0, 1, 2, 33] {
@@ -195,7 +195,7 @@ async fn silent_peer_cannot_keep_the_abandoned_connection_alive() {
     let connection = Arc::new(connection);
     let statement = Statement::new("SELECT x FROM ks.t");
     let profile = ExecutionProfile::builder().request_timeout(None).build();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
         attempts: limits.attempts(),
@@ -257,7 +257,7 @@ async fn retry_uses_the_original_deadline_and_a_ready_failure_wins_the_tie() {
         .request_timeout(None)
         .retry_policy(Arc::new(Retry))
         .build();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let span = RequestSpan::new_query(&statement.contents);
     let limits = ExecutionLimits {
         max_request_duration: Some(LIMIT),

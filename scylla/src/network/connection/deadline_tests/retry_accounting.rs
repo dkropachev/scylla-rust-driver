@@ -40,7 +40,7 @@ impl RetrySession for Finite {
 async fn ready_errors_preserve_allowance_across_polls_and_targets() {
     crate::test_utils::setup_tracing();
     let (connection, _queue) = fixture();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let statement = Statement::new("SELECT * FROM ks.t");
     let span = RequestSpan::new_query(&statement.contents);
     let quantum = usize::from(QUANTUM);
@@ -95,7 +95,7 @@ async fn two_fibers_use_independent_default_allowances_and_one_shared_plan() {
     let mut statement = Statement::new("SELECT * FROM ks.t");
     statement.set_is_idempotent(true);
     let span = RequestSpan::new_query(&statement.contents);
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let profile = ExecutionProfile::builder()
         .request_timeout(None)
         .retry_policy(Arc::new(DefaultRetryPolicy::new()))

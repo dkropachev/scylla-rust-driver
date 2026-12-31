@@ -2011,7 +2011,7 @@ mod tests {
             address: proxy_addr,
         });
         let connection_config = HostConnectionConfig::default();
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let mut refiller = PoolRefiller::new(
             Arc::new(RwLock::new(endpoint.clone())),
@@ -2146,7 +2146,7 @@ mod tests {
                 None,
                 keyspace,
                 pool_empty_notifier.clone(),
-                Metrics::new(),
+                Metrics::new().expect("valid histogram configuration"),
             )
         };
         let keyspace = VerifiedKeyspaceName::new("keyspace".to_owned(), false).unwrap();
@@ -2185,7 +2185,7 @@ mod tests {
                 address: "127.0.0.1:9042".parse().unwrap(),
             },
         )));
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let pool_updated_notify = Arc::new(Notify::new());
         let mut pool_updated = Box::pin(pool_updated_notify.notified());
@@ -2297,7 +2297,7 @@ mod tests {
             open_connection(&endpoint, None, &connection_config)
                 .await
                 .unwrap();
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let mut refiller = PoolRefiller::new(
             Arc::new(RwLock::new(endpoint.clone())),
@@ -2506,7 +2506,7 @@ mod tests {
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
             pool_empty_notifier,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
             ExponentialReconnectPolicy::default().new_session(),
         )
     }

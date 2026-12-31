@@ -317,7 +317,7 @@ mod tests {
 
     static EMPTY_CONTEXT: LazyLock<Context> = LazyLock::new(|| Context {
         #[cfg(feature = "metrics")]
-        metrics: Arc::new(Metrics::new()),
+        metrics: Arc::new(Metrics::new().expect("valid histogram configuration")),
     });
 
     static IGNORABLE_ERROR: Option<Result<((), Coordinator), RequestError>> = Some(Err(

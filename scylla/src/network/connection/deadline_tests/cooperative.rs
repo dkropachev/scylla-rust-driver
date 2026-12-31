@@ -16,7 +16,7 @@ where
     let profile = ExecutionProfile::builder()
         .request_timeout(Some(timeout))
         .build();
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
         attempts: Default::default(),

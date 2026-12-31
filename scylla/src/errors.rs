@@ -185,6 +185,11 @@ pub enum PagerExecutionError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NewSessionError {
+    /// Initialization of the latency histogram failed.
+    #[cfg(feature = "metrics")]
+    #[error("Could not initialize the metrics histogram: {0}")]
+    MetricsInitialization(#[source] Arc<dyn Error + Send + Sync>),
+
     /// Failed to resolve hostname passed in Session creation
     #[error("Couldn't resolve any hostname: {0:?}")]
     FailedToResolveAnyHostname(Vec<String>),

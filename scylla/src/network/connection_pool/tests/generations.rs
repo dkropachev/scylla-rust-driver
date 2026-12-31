@@ -232,7 +232,7 @@ async fn worker_recovers_and_shutdown_cancels_backoff() {
             None,
             None,
             mpsc::channel(1).0,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
         );
         pool.wait_until_initialized().await;
         assert_matches!(
@@ -266,7 +266,7 @@ async fn worker_recovers_and_shutdown_cancels_backoff() {
             None,
             None,
             mpsc::channel(1).0,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
         );
         waiting.wait_until_initialized().await;
         assert_matches!(

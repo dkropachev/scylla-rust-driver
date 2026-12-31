@@ -1039,7 +1039,7 @@ mod tests {
             &PoolConfig::default(),
             sender,
             None,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
         ))
     }
 

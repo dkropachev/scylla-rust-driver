@@ -15,8 +15,8 @@ pub(crate) struct Metrics;
 impl Metrics {
     #[inline(always)]
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub(crate) fn new() -> Self {
-        Self
+    pub(crate) fn new() -> Result<Self, crate::errors::NewSessionError> {
+        Ok(Self)
     }
 
     #[inline(always)]

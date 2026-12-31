@@ -282,8 +282,8 @@ struct MetricsInner {
 }
 
 impl Metrics {
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub(crate) fn new() -> Self {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn new() -> Result<Self, crate::errors::NewSessionError> {
         // Configuration:
         //  - exponent of max value: n = 16
         //  - inverse exponent of relative error: p = 12,
@@ -296,7 +296,10 @@ impl Metrics {
         let max_value_power = 16;
         let grouping_power = 12;
 
-        Self {
+        let histogram = AtomicHistogram::new(grouping_power, max_value_power).map_err(|error| {
+            crate::errors::NewSessionError::MetricsInitialization(Arc::new(error))
+        })?;
+        Ok(Self {
             inner: Arc::new(MetricsInner {
                 errors_unpaged: AtomicU64::new(0),
                 requests_unpaged: AtomicU64::new(0),
@@ -305,13 +308,13 @@ impl Metrics {
                 errors_iter: AtomicU64::new(0),
                 requests_iter: AtomicU64::new(0),
                 retries_num: AtomicU64::new(0),
-                histogram: Arc::new(AtomicHistogram::new(grouping_power, max_value_power).unwrap()),
+                histogram: Arc::new(histogram),
                 meter: Arc::new(RequestRateMeter::new()),
                 total_connections: AtomicU64::new(0),
                 connection_timeouts: AtomicU64::new(0),
                 request_timeouts: AtomicU64::new(0),
             }),
-        }
+        })
     }
 
     /// Increments counter for errors that occurred in nonpaged execution
@@ -710,7 +713,7 @@ impl Metrics {
 #[cfg(test)]
 impl Default for Metrics {
     fn default() -> Self {
-        Self::new()
+        Self::new().expect("valid histogram configuration")
     }
 }
 
@@ -748,7 +751,7 @@ mod tests {
     // so the bucket midpoints equal the inserted values exactly.
     #[test]
     fn characterization_known_distribution() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         for v in 0..=100u64 {
             metrics.log_query_latency(v).unwrap();
         }
@@ -770,7 +773,7 @@ mod tests {
 
     #[test]
     fn regression_get_latency_percentile_ms() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         // One bucket (value 5) with 10 observations, another (value 1000) with 1.
         for _ in 0..10 {
             metrics.log_query_latency(5).unwrap();
@@ -784,7 +787,7 @@ mod tests {
         assert_eq!(metrics.get_latency_percentile_ms(100.0).unwrap(), 1000);
 
         // Empty histogram yields the `Empty` error.
-        let empty = Metrics::new();
+        let empty = Metrics::new().expect("valid histogram configuration");
         assert!(matches!(
             empty.get_latency_percentile_ms(50.0),
             Err(super::MetricsError::Empty)
@@ -795,7 +798,7 @@ mod tests {
     // the number of observations in the bucket for the given percentile.
     #[test]
     fn regression_test_snapshot_one_bucket() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
 
         // Histogram will have one non-empty bucket [0, 0] with 32 observations.
         for _ in 0..32 {
@@ -833,7 +836,7 @@ mod tests {
     fn test_snapshot_ordering() {
         fn test_with_seed(seed: u64) {
             let rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
-            let metrics = Metrics::new();
+            let metrics = Metrics::new().expect("valid histogram configuration");
 
             for v in rng.random_iter::<u16>().take(100) {
                 metrics.log_query_latency(v as u64).unwrap();

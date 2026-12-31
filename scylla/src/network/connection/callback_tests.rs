@@ -66,7 +66,7 @@ async fn run(
         .request_timeout(timeout)
         .build();
     let statement = Statement::new("SELECT * FROM t");
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
         attempts: Default::default(),

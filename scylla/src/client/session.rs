@@ -1724,7 +1724,7 @@ impl Session {
             reconnect_policy,
         };
 
-        let metrics = Arc::new(Metrics::new());
+        let metrics = Arc::new(Metrics::new()?);
 
         let host_listener = cfg_select! {
             all(scylla_unstable, feature = "unstable-host-listener") => config.host_listener,

@@ -69,7 +69,7 @@ async fn run_with_plan(
     profile: ExecutionProfile,
     mut plan: impl Iterator<Item = SingleConnectionTarget>,
 ) -> Result<(), RequestError> {
-    let metrics = Arc::new(Metrics::new());
+    let metrics = Arc::new(Metrics::new().expect("valid histogram configuration"));
     let params = RequestExecutionParams::new_for_session_apis(
         &statement.config,
         &profile.0,
