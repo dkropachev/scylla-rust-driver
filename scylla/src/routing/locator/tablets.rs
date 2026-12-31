@@ -151,21 +151,29 @@ type RawTabletPayloadV2<'frame, 'metadata> = (
     i64,
 );
 
-static RAW_TABLETS_V1_CQL_TYPE: LazyLock<ColumnType<'static>> = LazyLock::new(|| {
-    ColumnType::Tuple(vec![
-        ColumnType::Native(NativeType::BigInt),
-        ColumnType::Native(NativeType::BigInt),
-        ColumnType::Collection {
-            frozen: false,
-            typ: CollectionType::List(Box::new(ColumnType::Tuple(vec![
-                ColumnType::Native(NativeType::Uuid),
-                ColumnType::Native(NativeType::Int),
-            ]))),
-        },
-    ])
-});
+static RAW_TABLETS_V1_CQL_TYPE: LazyLock<ColumnType<'static>> =
+    LazyLock::new(raw_tablets_v1_cql_type);
 
-static RAW_TABLETS_V2_CQL_TYPE: LazyLock<ColumnType<'static>> = LazyLock::new(|| {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn raw_tablets_v1_cql_type() -> ColumnType<'static> {
+    ColumnType::Tuple(vec![
+        ColumnType::Native(NativeType::BigInt),
+        ColumnType::Native(NativeType::BigInt),
+        ColumnType::Collection {
+            frozen: false,
+            typ: CollectionType::List(Box::new(ColumnType::Tuple(vec![
+                ColumnType::Native(NativeType::Uuid),
+                ColumnType::Native(NativeType::Int),
+            ]))),
+        },
+    ])
+}
+
+static RAW_TABLETS_V2_CQL_TYPE: LazyLock<ColumnType<'static>> =
+    LazyLock::new(raw_tablets_v2_cql_type);
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn raw_tablets_v2_cql_type() -> ColumnType<'static> {
     ColumnType::Tuple(vec![
         ColumnType::Native(NativeType::BigInt),
         ColumnType::Native(NativeType::BigInt),
@@ -178,7 +186,7 @@ static RAW_TABLETS_V2_CQL_TYPE: LazyLock<ColumnType<'static>> = LazyLock::new(||
         },
         ColumnType::Native(NativeType::BigInt),
     ])
-});
+}
 
 const CUSTOM_PAYLOAD_TABLETS_V1_KEY: &str = "tablets-routing-v1";
 const CUSTOM_PAYLOAD_TABLETS_V2_KEY: &str = "tablets-routing-v2";

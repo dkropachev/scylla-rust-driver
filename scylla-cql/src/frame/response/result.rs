@@ -210,9 +210,13 @@ impl ResultMetadataHolder {
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn mock_empty() -> Self {
-        // Shared, so that creating it doesn't allocate.
-        static EMPTY: LazyLock<Arc<ResultMetadata<'static>>> =
-            LazyLock::new(|| Arc::new(ResultMetadata::mock_empty()));
+        #[cpp_contracts_macros::contract(ensures(true))]
+        fn empty_metadata() -> Arc<ResultMetadata<'static>> {
+            Arc::new(ResultMetadata::mock_empty())
+        }
+
+        // Shared, so only the first call allocates.
+        static EMPTY: LazyLock<Arc<ResultMetadata<'static>>> = LazyLock::new(empty_metadata);
         Self::SharedCached(Arc::clone(&EMPTY))
     }
 }

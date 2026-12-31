@@ -76,12 +76,15 @@ fn parse_scylla_version(file_contents: &str) -> anyhow::Result<&str> {
     Ok(version)
 }
 
-static TEST_KEEP_CLUSTER_ON_FAILURE: LazyLock<bool> = LazyLock::new(|| {
+static TEST_KEEP_CLUSTER_ON_FAILURE: LazyLock<bool> = LazyLock::new(keep_cluster_on_failure);
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn keep_cluster_on_failure() -> bool {
     std::env::var("TEST_KEEP_CLUSTER_ON_FAILURE")
         .unwrap_or("".to_string())
         .parse::<bool>()
         .unwrap_or(false)
-});
+}
 
 /// Reserve each subnet once per process. A failed initializer can be retried.
 static IP_ALLOCATOR: std::sync::Mutex<Option<IpAllocator>> = std::sync::Mutex::new(None);

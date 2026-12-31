@@ -690,6 +690,11 @@ impl ResponseForger {
     }
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn random_error_with_delay(&self, delay: Option<Duration>) -> RequestReaction {
+        #[cpp_contracts_macros::contract(ensures(true))]
+        fn other_error() -> DbError {
+            example_db_errors::other(2137)
+        }
+
         static ERRORS: &[fn() -> DbError] = &[
             example_db_errors::invalid,
             example_db_errors::already_exists,
@@ -707,7 +712,7 @@ impl ResponseForger {
             example_db_errors::unprepared,
             example_db_errors::server_error,
             example_db_errors::protocol_error,
-            || example_db_errors::other(2137),
+            other_error,
         ];
         RequestReaction::forge_with_error_lazy_delay(
             Box::new(|| {
