@@ -126,14 +126,27 @@ impl Default for HostPoolConfig {
     }
 }
 
+// Remove a single pool member or shard candidate without preserving order.
+// An invalid index leaves the vector unchanged.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn take_unordered<T>(items: &mut Vec<T>, index: usize) -> Option<T> {
+    if index >= items.len() {
+        return None;
+    }
+    let last = items.pop()?;
+    Some(match items.get_mut(index) {
+        Some(slot) => std::mem::replace(slot, last),
+        None => last,
+    })
+}
+
 enum MaybePoolConnections {
     // The pool is being filled for the first time
     Initializing,
 
     // The pool is empty because either initial filling failed or all connections
-    // became broken; will be asynchronously refilled. Contains an error
-    // from the last connection attempt.
-    Broken(ConnectionError),
+    // became broken. Keep the last attempt error when available.
+    Broken(ConnectionPoolError),
 
     // The pool has some connections which are usable (or will be removed soon)
     Ready(PoolConnections),
@@ -456,7 +469,7 @@ impl NodeConnectionPool {
         let orig_shard = shard;
         while !shards_to_try.is_empty() {
             let idx = rand::rng().random_range(0..shards_to_try.len());
-            let shard = shards_to_try.swap_remove(idx);
+            let shard = take_unordered(&mut shards_to_try, idx)?;
 
             if let Some(conn) = shard_conns
                 .get(shard as usize)
@@ -546,18 +559,20 @@ impl NodeConnectionPool {
     // The router publishes its error before the refiller processes the disconnect.
     // Keep the snapshot alive across selection. A selected member was open at the
     // snapshot load, since a closed stream table never reopens. It may fail later.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_live_connections<T>(
         &self,
         select: impl FnOnce(&PoolConnections) -> Option<T>,
     ) -> Result<T, ConnectionPoolError> {
         self.with_connections(|pool| {
-            select(pool).ok_or_else(|| ConnectionPoolError::Broken {
-                last_connection_error: pool
-                    .members()
-                    .find_map(|conn| conn.closed_error())
-                    .expect("a nonempty ready pool with no live connections has a router error"),
-            })
+            select(pool).ok_or_else(
+                || match pool.members().find_map(|conn| conn.closed_error()) {
+                    Some(last_connection_error) => ConnectionPoolError::Broken {
+                        last_connection_error,
+                    },
+                    None => ConnectionPoolError::NoWorkingConnections,
+                },
+            )
         })?
     }
 
@@ -597,9 +612,7 @@ impl NodeConnectionPool {
         let conns = self.conns.load_full();
         match &*conns {
             MaybePoolConnections::Ready(pool_connections) => Ok(f(pool_connections)),
-            MaybePoolConnections::Broken(err) => Err(ConnectionPoolError::Broken {
-                last_connection_error: err.clone(),
-            }),
+            MaybePoolConnections::Broken(err) => Err(err.clone()),
             MaybePoolConnections::Initializing => Err(ConnectionPoolError::Initializing),
             MaybePoolConnections::Closed(err) => Err(ConnectionPoolError::Closed(err.clone())),
         }
@@ -1110,6 +1123,7 @@ impl PoolRefiller {
             // this logic again, to be finally put into
             // the conns.
             self.start_setting_keyspace_for_connection(
+                keyspace.clone(),
                 connection,
                 error_receiver,
                 evt.requested_shard,
@@ -1373,7 +1387,11 @@ impl PoolRefiller {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn start_opening_connection(&self, shard: Option<Shard>) {
         let cfg = self.pool_config.connection_config.clone();
-        let mut endpoint = self.endpoint.read().unwrap().clone();
+        let mut endpoint = self
+            .endpoint
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
 
         let count_in_metrics = {
             let metrics = self.metrics.clone();
@@ -1454,31 +1472,39 @@ impl PoolRefiller {
         self.conns.clear();
 
         let shard_count = new_sharder.map_or(1, |s| s.nr_shards.get() as usize);
-        self.conns.resize_with(shard_count, Vec::new);
+        self.conns.extend((0..shard_count).map(|_| Vec::new()));
 
         self.excess_connections.clear();
     }
 
     // Updates `shared_conns` based on `conns`.
-    // `last_error` must not be `None` if there is a possibility of the pool
-    // being empty.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_shared_conns(&mut self, last_error: Option<ConnectionError>) {
-        let new_conns = if self.is_empty() {
-            Arc::new(MaybePoolConnections::Broken(last_error.unwrap()))
+        let snapshot = if self.is_empty() {
+            MaybePoolConnections::Broken(match last_error {
+                Some(last_connection_error) => ConnectionPoolError::Broken {
+                    last_connection_error,
+                },
+                None => ConnectionPoolError::NoWorkingConnections,
+            })
         } else {
-            let new_conns = if let Some(sharder) = self.sharder.as_ref() {
-                debug_assert_eq!(self.conns.len(), sharder.nr_shards.get() as usize);
-                PoolConnections::Sharded {
-                    sharder: sharder.clone(),
-                    connections: self.conns.clone(),
+            match (&self.sharder, self.conns.as_slice()) {
+                (Some(sharder), buckets)
+                    if buckets.len() == usize::from(sharder.nr_shards.get()) =>
+                {
+                    MaybePoolConnections::Ready(PoolConnections::Sharded {
+                        sharder: sharder.clone(),
+                        connections: self.conns.clone(),
+                    })
                 }
-            } else {
-                debug_assert_eq!(self.conns.len(), 1);
-                PoolConnections::NotSharded(self.conns[0].clone())
-            };
-            Arc::new(MaybePoolConnections::Ready(new_conns))
+                (None, [bucket]) => {
+                    MaybePoolConnections::Ready(PoolConnections::NotSharded(bucket.clone()))
+                }
+                _ => MaybePoolConnections::Broken(ConnectionPoolError::NoWorkingConnections),
+            }
         };
+        let ready = matches!(snapshot, MaybePoolConnections::Ready(_));
+        let new_conns = Arc::new(snapshot);
 
         // Make the connection list available.
         let old_conns = self.shared_conns.swap(new_conns);
@@ -1487,14 +1513,14 @@ impl PoolRefiller {
         self.pool_updated_notify.notify_waiters();
 
         // Emit transition events.
-        self.emit_events(old_conns.as_ref());
+        self.emit_events(old_conns.as_ref(), ready);
     }
 
     /// Emits connectivity change events if the pool transitioned
     /// between empty and non-empty states,
     /// provided that connectivity notifier is configured.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn emit_events(&self, old_conns: &MaybePoolConnections) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn emit_events(&self, old_conns: &MaybePoolConnections, ready: bool) {
         let Some((host_id, ref connectivity_notifier)) = self.connectivity_events_sender else {
             // No notifier configured, nothing to do.
             return;
@@ -1503,7 +1529,7 @@ impl PoolRefiller {
         // This is used to notify the ClusterWorker about host reachability
         // in case of non-control connection pool.
 
-        let maybe_event = match (old_conns, !self.is_empty()) {
+        let maybe_event = match (old_conns, ready) {
             (MaybePoolConnections::Initializing, true)
             | (MaybePoolConnections::Broken(_), true) => {
                 // There was no connectivity before, now there are some connections.
@@ -1526,11 +1552,7 @@ impl PoolRefiller {
                 // now we have a hint that it is not.
                 Some(ConnectivityChangeEvent::Lost { host_id })
             }
-            (MaybePoolConnections::Closed(_), _) => {
-                unreachable!(
-                    "The pool is closed only after its refiller stops, so the refiller must not see it"
-                )
-            }
+            (MaybePoolConnections::Closed(_), _) => None,
         };
 
         let Some(event) = maybe_event else {
@@ -1571,7 +1593,9 @@ impl PoolRefiller {
         else {
             return false;
         };
-        bucket.swap_remove(index);
+        if take_unordered(bucket, index).is_none() {
+            return false;
+        }
         metrics.dec_total_connections();
         true
     }
@@ -1700,9 +1724,13 @@ impl PoolRefiller {
             return;
         };
 
-        switch
+        if let Some(index) = switch
             .outstanding
-            .retain(|conn| !Arc::ptr_eq(conn, &evt.connection));
+            .iter()
+            .position(|conn| Arc::ptr_eq(conn, &evt.connection))
+        {
+            take_unordered(&mut switch.outstanding, index);
+        }
         switch.results.push(evt.result);
 
         if !switch.outstanding.is_empty() {
@@ -1747,6 +1775,7 @@ impl PoolRefiller {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn start_setting_keyspace_for_connection(
         &mut self,
+        keyspace_name: VerifiedKeyspaceName,
         connection: Connection,
         error_receiver: ErrorReceiver,
         requested_shard: Option<RequestedShard>,
@@ -1755,7 +1784,6 @@ impl PoolRefiller {
         // For now it isn't just like in `use_keyspace`.
 
         let sharding_generation = Arc::clone(&self.sharding_generation);
-        let keyspace_name = self.current_keyspace.as_ref().cloned().unwrap();
         let timeout = self.pool_config.connection_config.connect_timeout;
         self.ready_connections.push(
             async move {
@@ -1879,6 +1907,18 @@ impl ConnectivityChangeEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unordered_removal_checks_bounds_and_preserves_other_members() {
+        let mut items = vec![1, 2, 3];
+        assert_eq!(super::take_unordered(&mut items, 3), None);
+        assert_eq!(items, [1, 2, 3]);
+        assert_eq!(super::take_unordered(&mut items, 0), Some(1));
+        assert_eq!(items, [3, 2]);
+        assert_eq!(super::take_unordered(&mut items, 1), Some(2));
+        assert_eq!(super::take_unordered(&mut items, 0), Some(3));
+        assert_eq!(super::take_unordered(&mut items, 0), None);
+    }
+
     mod generations;
     use super::super::connection::{
         ConnectionConfig, HostConnectionConfig, VerifiedKeyspaceName, open_connection,
@@ -2105,9 +2145,11 @@ mod tests {
         pool.wait_until_initialized().await;
         assert_matches!(
             &**pool.conns.load(),
-            MaybePoolConnections::Broken(ConnectionError::UseKeyspaceError(
-                UseKeyspaceError::RequestTimeout(_)
-            ))
+            MaybePoolConnections::Broken(crate::errors::ConnectionPoolError::Broken {
+                last_connection_error: ConnectionError::UseKeyspaceError(
+                    UseKeyspaceError::RequestTimeout(_)
+                )
+            })
         );
 
         // Sub-case 2: switching the keyspace of the pooled connections.
@@ -2169,9 +2211,11 @@ mod tests {
         let shared = refiller.shared_conns.load_full();
         assert!(matches!(
             shared.as_ref(),
-            MaybePoolConnections::Broken(ConnectionError::UseKeyspaceError(
-                UseKeyspaceError::RequestTimeout(duration)
-            )) if *duration == Duration::from_secs(1)
+            MaybePoolConnections::Broken(crate::errors::ConnectionPoolError::Broken {
+                last_connection_error: ConnectionError::UseKeyspaceError(
+                    UseKeyspaceError::RequestTimeout(duration)
+                )
+            }) if *duration == Duration::from_secs(1)
         ));
         assert!(pool_updated.now_or_never().is_some());
         #[cfg(feature = "metrics")]
