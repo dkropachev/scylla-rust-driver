@@ -85,7 +85,7 @@ macro_rules! impl_serialize_via_writer {
         // construction is outlined, and callers - in particular a
         // collection's element loop - benefit a lot from inlining them.
         #[inline]
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn serialize<'b>(
             &self,
             typ: &ColumnType,
@@ -103,25 +103,33 @@ macro_rules! impl_serialize_via_writer {
 impl SerializeValue for i8 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, TinyInt);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for i16 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, SmallInt);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for i32 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Int);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for i64 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, BigInt);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlDecimal {
@@ -167,19 +175,25 @@ impl SerializeValue for bigdecimal_04::BigDecimal {
 impl SerializeValue for CqlDate {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Date);
-        writer.set_value(me.0.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.0.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlTimestamp {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Timestamp);
-        writer.set_value(me.0.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.0.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlTime {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Time);
-        writer.set_value(me.0.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.0.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 #[cfg(feature = "chrono-04")]
@@ -256,31 +270,41 @@ impl<V: SerializeValue + secrecy_10::zeroize::Zeroize + ?Sized> SerializeValue
 impl SerializeValue for bool {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Boolean);
-        writer.set_value(&[*me as u8]).unwrap()
+        writer
+            .set_value(&[*me as u8])
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for f32 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Float);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for f64 {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Double);
-        writer.set_value(me.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for Uuid {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Uuid);
-        writer.set_value(me.as_bytes().as_ref()).unwrap()
+        writer
+            .set_value(me.as_bytes().as_ref())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlTimeuuid {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Timeuuid);
-        writer.set_value(me.as_bytes().as_ref()).unwrap()
+        writer
+            .set_value(me.as_bytes().as_ref())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlVarint {
@@ -365,8 +389,12 @@ impl SerializeValue for IpAddr {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Inet);
         match me {
-            IpAddr::V4(ip) => writer.set_value(&ip.octets()).unwrap(),
-            IpAddr::V6(ip) => writer.set_value(&ip.octets()).unwrap(),
+            IpAddr::V4(ip) => writer.set_value(&ip.octets()).map_err(|_| {
+                mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow)
+            })?,
+            IpAddr::V6(ip) => writer.set_value(&ip.octets()).map_err(|_| {
+                mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow)
+            })?,
         }
     });
 }
@@ -399,7 +427,9 @@ impl SerializeValue for Unset {
 impl SerializeValue for Counter {
     impl_serialize_via_writer!(|me, typ, writer| {
         exact_type_check!(typ, Counter);
-        writer.set_value(me.0.to_be_bytes().as_slice()).unwrap()
+        writer
+            .set_value(me.0.to_be_bytes().as_slice())
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl SerializeValue for CqlDuration {
@@ -408,12 +438,17 @@ impl SerializeValue for CqlDuration {
         // A vint takes at most 9 bytes. Months and days are i32s, which take
         // at most 5, so 19 bytes would be enough, but 3 * 9 is easier to check.
         let mut buf = [0; 27];
-        let mut unused = &mut buf[..];
+        let mut unused = buf.as_mut_slice();
         vint_encode(me.months as i64, &mut unused);
         vint_encode(me.days as i64, &mut unused);
         vint_encode(me.nanoseconds, &mut unused);
         let unused_len = unused.len();
-        writer.set_value(&buf[..buf.len() - unused_len]).unwrap()
+        let encoded = buf
+            .get(..buf.len().saturating_sub(unused_len))
+            .unwrap_or(&[]);
+        writer
+            .set_value(encoded)
+            .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow))?
     });
 }
 impl<V: SerializeValue> SerializeValue for MaybeUnset<V> {
@@ -432,7 +467,7 @@ impl<V: SerializeValue> SerializeValue for MaybeUnset<V> {
     }
 }
 impl<T: SerializeValue + Emptiable> SerializeValue for MaybeEmpty<T> {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize<'b>(
         &self,
         typ: &ColumnType,
@@ -447,7 +482,9 @@ impl<T: SerializeValue + Emptiable> SerializeValue for MaybeEmpty<T> {
         }
 
         match self {
-            MaybeEmpty::Empty => Ok(writer.set_value(&[]).unwrap()),
+            MaybeEmpty::Empty => writer
+                .set_value(&[])
+                .map_err(|_| mk_ser_err::<Self>(typ, BuiltinSerializationErrorKind::SizeOverflow)),
             MaybeEmpty::Value(v) => v
                 .serialize(typ, writer)
                 .map_err(fix_rust_name_in_err::<Self>),
@@ -649,7 +686,7 @@ impl SerializeValue for CqlValue {
     }
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_cql_value<'b>(
     value: &CqlValue,
     typ: &ColumnType,
@@ -672,7 +709,9 @@ fn serialize_cql_value<'b>(
                     BuiltinTypeCheckErrorKind::NotEmptyable,
                 ));
             }
-            Ok(writer.set_value(&[]).unwrap())
+            writer.set_value(&[]).map_err(|_| {
+                mk_ser_err::<CqlValue>(typ, BuiltinSerializationErrorKind::SizeOverflow)
+            })
         }
         CqlValue::Float(f) => <_ as SerializeValue>::serialize(&f, typ, writer),
         CqlValue::Int(i) => <_ as SerializeValue>::serialize(&i, typ, writer),

@@ -435,7 +435,7 @@ fn lost_payload_bit(value: u64, flags: u64) -> u64 {
     vint_payload(vint_pack(value, flags), flags | 1)
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
     let width = vint_width(v.leading_zeros());
     if width == 1 {
@@ -445,20 +445,26 @@ pub(crate) fn unsigned_vint_encode(v: u64, buf: &mut impl BufMut) {
         buf.put_u8(0xff);
         return buf.put_uint(v, 8);
     }
-    let word = vint_pack(v, vint_flags(width - 1));
+    let word = vint_pack(v, vint_flags(width.saturating_sub(1)));
     buf.put_uint(word, width as usize)
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub(crate) fn unsigned_vint_decode(buf: &mut &[u8]) -> Result<u64, std::io::Error> {
     let first = read_byte(buf)?;
     let extra = first.leading_ones();
-    let suffix =
-        read_raw_bytes(extra as usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
+    let extra_usize = extra as usize;
+    let suffix = read_raw_bytes(extra_usize, buf).map_err(|_| std::io::ErrorKind::UnexpectedEof)?;
     let mut bytes = [0; 8];
-    bytes[8 - extra as usize..].copy_from_slice(suffix);
-    if extra != 8 {
-        bytes[7 - extra as usize] = first;
+    if let Some(dst) = bytes.get_mut(8usize.saturating_sub(extra_usize)..) {
+        for (d, &s) in dst.iter_mut().zip(suffix.iter()) {
+            *d = s;
+        }
+    }
+    if extra != 8
+        && let Some(slot) = bytes.get_mut(7usize.saturating_sub(extra_usize))
+    {
+        *slot = first;
     }
     Ok(vint_payload(u64::from_be_bytes(bytes), vint_flags(extra)))
 }

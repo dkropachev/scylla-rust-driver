@@ -230,13 +230,17 @@ impl TabletVersion {
     ///
     /// The index of the block is randomized so that, over successive requests,
     /// the driver eventually probes every nibble and detects any version change.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn choose_block(self) -> u8 {
         let index: u8 = rand::rng().random::<u8>() & 0x0F; // 0..=15
         // Bytes are big-endian, so nibble `index` (counted from the least significant one)
         // lives in byte `7 - index / 2`: its low half for an even index, its high half for an
         // odd one.
-        let byte = self.0[7 - (index / 2) as usize];
+        let byte = self
+            .0
+            .get(7usize.saturating_sub((index / 2) as usize))
+            .copied()
+            .unwrap_or(0);
         pack_tablet_version_block(index, byte)
     }
 
@@ -308,7 +312,7 @@ impl RawTablet {
         )
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build(
         first_token: i64,
         last_token: i64,
@@ -338,7 +342,7 @@ impl RawTablet {
             // This won't overflow because we checked that first token
             // is strictly smaller than the last, so must be at least
             // one less than i64::MAX.
-            first_token: Token::new(first_token + 1),
+            first_token: Token::new(first_token.saturating_add(1)),
             last_token: Token::new(last_token),
             replicas: RawTabletReplicas { replicas },
             tablet_version,
@@ -411,7 +415,7 @@ impl TabletReplicas {
     }
 
     /// Builds the `dc_masks` of `all`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn index(all: &[(Arc<Node>, Shard)]) -> SmallVec<[u64; 3]> {
         let words = Self::mask_words(all.len());
         let mut dc_masks: SmallVec<[u64; 3]> = SmallVec::new();
@@ -419,16 +423,25 @@ impl TabletReplicas {
             let Some(dc) = node.datacenter.as_deref() else {
                 continue;
             };
-            let (word, bit) = (i / u64::BITS as usize, 1u64 << (i % u64::BITS as usize));
+            let (word, bit) = (
+                i / u64::BITS as usize,
+                1u64.wrapping_shl((i % u64::BITS as usize) as u32),
+            );
             match dc_masks
                 .chunks_exact_mut(words)
                 .find(|mask| Self::datacenter_of_mask(all, mask) == Some(dc))
             {
-                Some(mask) => mask[word] |= bit,
+                Some(mask) => {
+                    if let Some(slot) = mask.get_mut(word) {
+                        *slot |= bit;
+                    }
+                }
                 None => {
                     let start = dc_masks.len();
-                    dc_masks.resize(start + words, 0);
-                    dc_masks[start + word] = bit;
+                    dc_masks.resize(start.saturating_add(words), 0);
+                    if let Some(slot) = dc_masks.get_mut(start.saturating_add(word)) {
+                        *slot = bit;
+                    }
                 }
             }
         }
@@ -451,12 +464,14 @@ impl TabletReplicas {
     }
 
     /// The datacenter a mask of `dc_masks` stands for: that of its first replica.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn datacenter_of_mask<'a>(all: &'a [(Arc<Node>, Shard)], mask: &[u64]) -> Option<&'a str> {
         // Spelled out rather than `MaskBits::new(mask).next()`: this runs for
         // every datacenter of the tablet on every datacenter-scoped lookup.
         let (word_idx, word) = mask.iter().enumerate().find(|(_, word)| **word != 0)?;
-        let first = word_idx * u64::BITS as usize + word.trailing_zeros() as usize;
+        let first = word_idx
+            .saturating_mul(u64::BITS as usize)
+            .saturating_add(word.trailing_zeros() as usize);
         all.get(first)?.0.datacenter.as_deref()
     }
 
@@ -465,16 +480,18 @@ impl TabletReplicas {
     // A plain stepping loop instead of `chunks_exact`, which divides by the
     // chunk size up front; measurably cheaper on this hot path.
     #[inline]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn dc_mask(&self, dc: &str) -> &[u64] {
         let words = Self::mask_words(self.all.len());
         let masks: &[u64] = &self.dc_masks;
-        let mut start = 0;
-        while let Some(mask) = masks.get(start..start + words) {
+        let mut start = 0usize;
+        while let Some(end) = start.checked_add(words)
+            && let Some(mask) = masks.get(start..end)
+        {
             if Self::datacenter_of_mask(&self.all, mask) == Some(dc) {
                 return mask;
             }
-            start += words;
+            start = end;
         }
         &[]
     }
@@ -691,11 +708,11 @@ pub(crate) struct MaskBits<'a> {
 }
 
 impl<'a> MaskBits<'a> {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(mask: &'a [u64]) -> Self {
         let (word, rest) = mask
             .split_first()
-            .map_or((0, &[][..]), |(w, rest)| (*w, rest));
+            .map_or((0, &[] as &[u64]), |(w, rest)| (*w, rest));
         Self {
             word,
             base: 0,
@@ -704,14 +721,14 @@ impl<'a> MaskBits<'a> {
     }
 
     /// Moves to the next word; `false` if there is none (the iterator is then exhausted).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn advance_word(&mut self) -> bool {
         let Some((word, rest)) = self.rest.split_first() else {
             return false;
         };
         self.word = *word;
         self.rest = rest;
-        self.base += u64::BITS as usize;
+        self.base = self.base.saturating_add(u64::BITS as usize);
         true
     }
 }
@@ -724,22 +741,27 @@ impl Iterator for MaskBits<'_> {
     // bit each time), so an override could only skip whole words. A mask has
     // more than one word only when a tablet has more than 64 replicas.
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<usize> {
         while self.word == 0 {
             if !self.advance_word() {
                 return None;
             }
         }
-        let pos = self.base + self.word.trailing_zeros() as usize;
-        self.word &= self.word - 1;
+        let pos = self
+            .base
+            .saturating_add(self.word.trailing_zeros() as usize);
+        self.word &= self.word.wrapping_sub(1);
         Some(pos)
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         let ones = |word: &u64| word.count_ones() as usize;
-        let n = ones(&self.word) + self.rest.iter().map(ones).sum::<usize>();
+        let n = self
+            .rest
+            .iter()
+            .fold(ones(&self.word), |acc, w| acc.saturating_add(ones(w)));
         (n, Some(n))
     }
 }

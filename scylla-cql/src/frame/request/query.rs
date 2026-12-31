@@ -56,11 +56,11 @@ impl SerializableRequest for Query<'_> {
         Ok(())
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
-        let long_string = size_of::<i32>() + self.contents.len();
+        let long_string = size_of::<i32>().saturating_add(self.contents.len());
         let params = self.parameters.serialized_size();
-        let size = long_string + params;
+        let size = long_string.saturating_add(params);
         (size, Some(size))
     }
 }
@@ -191,26 +191,30 @@ impl QueryParameters<'_> {
     }
 
     /// Returns the number of bytes [`Self::serialize`] writes.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn serialized_size(&self) -> usize {
         // Consistency and flags.
-        let mut size = size_of::<u16>() + size_of::<u8>();
+        let mut size = size_of::<u16>().saturating_add(size_of::<u8>());
         if !self.values.is_empty() {
             // Value count, then the values.
-            size += size_of::<u16>() + self.values.buffer_size();
+            size = size
+                .saturating_add(size_of::<u16>())
+                .saturating_add(self.values.buffer_size());
         }
         if self.page_size.is_some() {
-            size += size_of::<i32>();
+            size = size.saturating_add(size_of::<i32>());
         }
         if let Some(paging_state_bytes) = self.paging_state.as_bytes_slice() {
             // [bytes]
-            size += size_of::<i32>() + paging_state_bytes.len();
+            size = size
+                .saturating_add(size_of::<i32>())
+                .saturating_add(paging_state_bytes.len());
         }
         if self.serial_consistency.is_some() {
-            size += size_of::<u16>();
+            size = size.saturating_add(size_of::<u16>());
         }
         if self.timestamp.is_some() {
-            size += size_of::<i64>();
+            size = size.saturating_add(size_of::<i64>());
         }
         size
     }

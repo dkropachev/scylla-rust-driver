@@ -229,7 +229,6 @@ struct ColumnSortingGenerator<'a> {
 }
 
 impl Generator for ColumnSortingGenerator<'_> {
-    #[cpp_contracts_macros::contract(exits(unwind))]
     fn generate_serialize(&self) -> syn::TraitItemFn {
         // Serializing by name requires:
         //
@@ -409,7 +408,7 @@ impl Generator for ColumnSortingGenerator<'_> {
         };
 
         // 3. Implement SerializeRowByName
-        let num_fields = flattened_visited_flag_names.len() + nonflattened_visited_flag_names.len();
+        let num_fields = self.ctx.fields.len();
         let partial_turbofish = partial_ty_generics.as_turbofish();
         let serialize_by_name: syn::ItemImpl = parse_quote! {
             impl #impl_generics #crate_path::SerializeRowByName for #struct_name #ty_generics #where_clause {

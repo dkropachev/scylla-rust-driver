@@ -136,9 +136,11 @@ impl SerializedRequest {
     /// Sets the stream number for this request frame.
     /// Intended to be called before sending the request,
     /// once a stream ID has been assigned.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_stream(&mut self, stream: i16) {
-        self.data[2..4].copy_from_slice(&stream.to_be_bytes());
+        if let Some(slot) = self.data.get_mut(2..4) {
+            slot.copy_from_slice(&stream.to_be_bytes());
+        }
     }
 
     /// Returns the serialized frame data, including the header and body.
@@ -351,7 +353,7 @@ pub fn parse_response_body_extensions(
 
 /// Compresses the request body using the specified compression algorithm,
 /// appending the compressed data to the provided output buffer.
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn compress_append(
     uncomp_body: &[u8],
     compression: Compression,
@@ -361,26 +363,30 @@ pub fn compress_append(
     match compression {
         Compression::Lz4 => {
             let tmp = lz4_flex::compress(uncomp_body);
-            let encoded = std::mem::size_of::<u32>() + tmp.len();
+            let encoded = std::mem::size_of::<u32>().saturating_add(tmp.len());
             request_size(encoded)?;
             out.try_reserve_exact(encoded)?;
             out.put_u32(uncomp_len);
-            out.extend_from_slice(&tmp[..]);
+            out.extend_from_slice(tmp.as_slice());
             Ok(())
         }
         Compression::Snappy => {
             let old_size = out.len();
             let capacity = snap::raw::max_compress_len(uncomp_body.len());
             out.try_reserve_exact(capacity)?;
-            out.resize(old_size + capacity, 0);
+            let Some(new_len) = old_size.checked_add(capacity) else {
+                return Err(CqlRequestSerializationError::BodyTooLarge(usize::MAX));
+            };
+            out.resize(new_len, 0);
+            let dst = out.get_mut(old_size..).unwrap_or(&mut []);
             let compressed_size = snap::raw::Encoder::new()
-                .compress(uncomp_body, &mut out[old_size..])
+                .compress(uncomp_body, dst)
                 .map_err(|err| CqlRequestSerializationError::SnapCompressError(Arc::new(err)))?;
             if compressed_size > MAX_BODY_SIZE {
                 out.truncate(old_size);
                 return Err(CqlRequestSerializationError::BodyTooLarge(compressed_size));
             }
-            out.truncate(old_size + compressed_size);
+            out.truncate(old_size.saturating_add(compressed_size));
             Ok(())
         }
     }

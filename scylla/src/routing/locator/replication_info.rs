@@ -188,7 +188,7 @@ where
 {
     type Item = &'a Arc<Node>;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<&'a Arc<Node>> {
         if self.replicas_left_to_find == 0 {
             return None;
@@ -200,13 +200,13 @@ where
             if !self.used_racks.contains(&cur_rack) {
                 // We haven't used this rack yet, we can use the node and mark the rack as used.
                 self.used_racks.insert(cur_rack);
-                self.replicas_left_to_find -= 1;
+                self.replicas_left_to_find = self.replicas_left_to_find.saturating_sub(1);
                 return Some(next_node);
             } else if self.acceptable_repeats > 0 {
                 // We have already seen this rack but we have acceptable repeats left.
                 // Use this node.
-                self.acceptable_repeats -= 1;
-                self.replicas_left_to_find -= 1;
+                self.acceptable_repeats = self.acceptable_repeats.saturating_sub(1);
+                self.replicas_left_to_find = self.replicas_left_to_find.saturating_sub(1);
                 return Some(next_node);
             }
         }

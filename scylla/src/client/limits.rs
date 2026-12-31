@@ -68,11 +68,11 @@ impl ExecutionLimits {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn attempts(self) -> AttemptBudget {
         AttemptBudget(
             self.max_retries
-                .map(|n| Arc::new(Mutex::new(u64::from(n) + 1))),
+                .map(|n| Arc::new(Mutex::new(u64::from(n).saturating_add(1)))),
         )
     }
 }

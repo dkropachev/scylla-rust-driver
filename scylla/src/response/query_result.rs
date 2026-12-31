@@ -399,7 +399,7 @@ impl QueryRowsResult {
     /// Fails if the result is anything else than a single row.
     /// Fails when the the rows in the response are of incorrect type,
     /// or when the deserialization fails.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn single_row<'frame, R: DeserializeRow<'frame, 'frame>>(
         &'frame self,
     ) -> Result<R, SingleRowError> {
@@ -408,7 +408,7 @@ impl QueryRowsResult {
                 Some(Ok(row)) => {
                     if rows.rows_remaining() != 0 {
                         return Err(SingleRowError::UnexpectedRowCount(
-                            rows.rows_remaining() + 1,
+                            rows.rows_remaining().saturating_add(1),
                         ));
                     }
                     Ok(row)

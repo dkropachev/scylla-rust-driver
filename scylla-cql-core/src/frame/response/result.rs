@@ -329,7 +329,7 @@ impl ColumnType<'_> {
     }
 
     /// Returns the size of the type in bytes, as it is seen by the vector type if it is treated as fixed size.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn type_size_for_vector(&self) -> Option<usize> {
         match self {
             ColumnType::Native(n) => n.type_size_for_vector(),
@@ -337,7 +337,7 @@ impl ColumnType<'_> {
             ColumnType::Collection { .. } => None,
             ColumnType::Vector { typ, dimensions } => typ
                 .type_size_for_vector()
-                .map(|size| size * usize::from(*dimensions)),
+                .and_then(|size| size.checked_mul(usize::from(*dimensions))),
             ColumnType::UserDefinedType { .. } => None,
         }
     }
@@ -381,15 +381,16 @@ impl ColumnType<'_> {
     }
 
     /// Returns the size hint of a tuple or UDT value with fields of the given types.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fields_size_hint<'a>(field_types: impl Iterator<Item = &'a Self>) -> usize
     where
         Self: 'a,
     {
         // Each field is an [int] length followed by its bytes.
-        field_types
-            .map(|typ| size_of::<i32>() + typ.size_hint())
-            .sum()
+        field_types.fold(0usize, |acc, typ| {
+            acc.saturating_add(size_of::<i32>())
+                .saturating_add(typ.size_hint())
+        })
     }
 
     /// Returns true if the type allows a special, empty value in addition to its

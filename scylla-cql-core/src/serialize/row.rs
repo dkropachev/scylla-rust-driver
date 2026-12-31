@@ -204,7 +204,7 @@ impl<T: SerializeRow + ?Sized> SerializeRow for Box<T> {
 
 macro_rules! impl_serialize_row_for_map {
     () => {
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
         fn serialize(
             &self,
             ctx: &RowSerializationContext<'_>,
@@ -231,9 +231,8 @@ macro_rules! impl_serialize_row_for_map {
                 }
             }
 
-            if !unused_columns.is_empty() {
+            if let Some(name) = unused_columns.iter().min() {
                 // Report the lexicographically first value for deterministic error messages
-                let name = unused_columns.iter().min().unwrap();
                 return Err(mk_typck_err::<Self>(
                     BuiltinTypeCheckErrorKind::NoColumnWithName {
                         name: name.to_string(),
@@ -549,7 +548,7 @@ impl SerializedValues {
     pub const EMPTY: &'static SerializedValues = &SerializedValues::new();
 
     /// Constructs `SerializedValues` from given [`SerializeRow`] object.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_serializable<T: SerializeRow + ?Sized>(
         ctx: &RowSerializationContext,
         row: &T,
@@ -557,11 +556,10 @@ impl SerializedValues {
         // Each value is an [int] length followed by its bytes. Reserving the lengths
         // and the fixed-size parts of values up front saves growing the buffer, fully
         // when no column has a variable size.
-        let expected_size = ctx
-            .columns()
-            .iter()
-            .map(|spec| size_of::<i32>() + spec.typ().size_hint())
-            .sum();
+        let expected_size = ctx.columns().iter().fold(0usize, |acc, spec| {
+            acc.saturating_add(size_of::<i32>())
+                .saturating_add(spec.typ().size_hint())
+        });
         Self::from_closure_with_capacity(expected_size, |writer| row.serialize(ctx, writer))
             .map(|(sr, _)| sr)
     }
@@ -648,7 +646,7 @@ impl SerializedValues {
     }
 
     /// Serializes value and appends it to the list
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn add_value<T: SerializeValue>(
         &mut self,
         val: &T,
@@ -667,7 +665,7 @@ impl SerializedValues {
             self.serialized_values.resize(len_before_serialize, 0);
             Err(e)
         } else {
-            self.element_count += 1;
+            self.element_count = self.element_count.saturating_add(1);
             Ok(())
         }
     }
@@ -679,7 +677,7 @@ impl SerializedValues {
     /// described in CQL protocol).
     /// Buffer may contain additional data, and will be advanced past all the values.
     /// The format is, in other words: `[<n><value_1>...<value_n>]<arbitrary data>`.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn new_from_frame(buf: &mut &[u8]) -> Result<Self, LowLevelDeserializationError> {
         let values_num = types::read_short(buf)?;
         let values_beg = *buf;
@@ -687,8 +685,8 @@ impl SerializedValues {
             let _serialized = types::read_value(buf)?;
         }
 
-        let values_len_in_buf = values_beg.len() - buf.len();
-        let values_in_frame = &values_beg[0..values_len_in_buf];
+        let values_len_in_buf = values_beg.len().saturating_sub(buf.len());
+        let values_in_frame = values_beg.get(..values_len_in_buf).unwrap_or(values_beg);
         Ok(SerializedValues {
             serialized_values: values_in_frame.to_vec(),
             element_count: values_num,

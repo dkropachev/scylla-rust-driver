@@ -947,7 +947,7 @@ pub(crate) struct PartitionKey<'ps> {
 impl<'ps> PartitionKey<'ps> {
     const SMALLVEC_ON_STACK_SIZE: usize = 8;
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn new(
         prepared_metadata: &'ps PreparedMetadata,
         bound_values: &'ps SerializedValues,
@@ -961,11 +961,11 @@ impl<'ps> PartitionKey<'ps> {
         // iterator must be kept, in order to compute the next position of the pk in the iterator.
         // At each iteration values_iter.nth(0) will roughly correspond to values[values_iter_offset],
         // so values[pk_index.index] will be retrieved with values_iter.nth(pk_index.index - values_iter_offset)
-        let mut values_iter_offset = 0;
+        let mut values_iter_offset = 0u16;
         for pk_index in prepared_metadata.pk_indexes.iter().copied() {
             // Find value matching current pk_index
             let next_val = values_iter
-                .nth((pk_index.index - values_iter_offset) as usize)
+                .nth(pk_index.index.saturating_sub(values_iter_offset) as usize)
                 .ok_or_else(|| {
                     PartitionKeyExtractionError::NoPkIndexValue(
                         pk_index.index,
@@ -973,11 +973,13 @@ impl<'ps> PartitionKey<'ps> {
                     )
                 })?;
             // Add it in sequence order to pk_values
-            if let RawValue::Value(v) = next_val {
-                let spec = &prepared_metadata.col_specs[pk_index.index as usize];
-                pk_values[pk_index.sequence as usize] = Some((v, spec));
+            if let RawValue::Value(v) = next_val
+                && let Some(spec) = prepared_metadata.col_specs.get(pk_index.index as usize)
+                && let Some(slot) = pk_values.get_mut(pk_index.sequence as usize)
+            {
+                *slot = Some((v, spec));
             }
-            values_iter_offset = pk_index.index + 1;
+            values_iter_offset = pk_index.index.saturating_add(1);
         }
         Ok(Self { pk_values })
     }

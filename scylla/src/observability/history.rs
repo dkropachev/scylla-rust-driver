@@ -213,11 +213,11 @@ impl HistoryCollector {
 }
 
 impl HistoryListener for HistoryCollector {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_request_start(&self) -> RequestId {
         self.do_with_data(|data| {
             let new_request_id: RequestId = data.next_request_id;
-            data.next_request_id.0 += 1;
+            data.next_request_id.0 = data.next_request_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewRequest(new_request_id));
             new_request_id
         })
@@ -237,11 +237,11 @@ impl HistoryListener for HistoryCollector {
         })
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_new_speculative_fiber(&self, request_id: RequestId) -> SpeculativeId {
         self.do_with_data(|data| {
             let new_speculative_id: SpeculativeId = data.next_speculative_fiber_id;
-            data.next_speculative_fiber_id.0 += 1;
+            data.next_speculative_fiber_id.0 = data.next_speculative_fiber_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewSpeculativeFiber(
                 new_speculative_id,
                 request_id,
@@ -250,7 +250,7 @@ impl HistoryListener for HistoryCollector {
         })
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_start(
         &self,
         request_id: RequestId,
@@ -259,7 +259,7 @@ impl HistoryListener for HistoryCollector {
     ) -> AttemptId {
         self.do_with_data(|data| {
             let new_attempt_id: AttemptId = data.next_attempt_id;
-            data.next_attempt_id.0 += 1;
+            data.next_attempt_id.0 = data.next_attempt_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewAttempt(
                 new_attempt_id,
                 request_id,

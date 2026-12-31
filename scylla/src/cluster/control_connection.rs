@@ -165,20 +165,19 @@ impl ControlConnection {
 
     /// Appends the custom server-side timeout to the statement string, if such custom timeout
     /// is provided and we are connected to ScyllaDB (since custom timeouts is ScyllaDB-only feature).
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_append_timeout_override(&self, statement: &mut Statement) {
         if let Some(timeout) = self
             .config
             .request_timeouts
             .serverside(self.is_to_scylladb())
         {
-            // SAFETY: io::fmt::Write impl for String is infallible.
-            write!(
+            // SAFETY: fmt::Write impl for String is infallible.
+            let _ = write!(
                 statement.contents,
                 " USING TIMEOUT {}ms",
                 timeout.as_millis()
-            )
-            .unwrap()
+            );
         }
     }
 

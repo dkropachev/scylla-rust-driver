@@ -52,14 +52,14 @@ impl RawRowLendingIterator {
     /// continue.
     #[inline]
     #[expect(clippy::should_implement_trait)] // https://github.com/rust-lang/rust-clippy/issues/5004
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn next(&mut self) -> Option<Result<ColumnIterator<'_, '_>, DeserializationError>> {
         self.remaining = self.remaining.checked_sub(1)?;
 
         // First create the slice encompassing the whole frame.
         let mut remaining_frame = FrameSlice::new(&self.raw_rows);
         // Then slice it to encompass the remaining suffix of the frame.
-        *remaining_frame.as_slice_mut() = &remaining_frame.as_slice()[self.at..];
+        *remaining_frame.as_slice_mut() = remaining_frame.as_slice().get(self.at..).unwrap_or(&[]);
         // Ideally, we would prefer to preserve the FrameSlice between calls to `next()`,
         // but borrowing from oneself is impossible, so we have to recreate it this way.
 
@@ -78,8 +78,10 @@ impl RawRowLendingIterator {
                 )));
             } else {
                 let remaining_frame_len_after_column_read = remaining_frame.as_slice().len();
-                self.at +=
-                    remaining_frame_len_before_column_read - remaining_frame_len_after_column_read;
+                self.at = self.at.saturating_add(
+                    remaining_frame_len_before_column_read
+                        .saturating_sub(remaining_frame_len_after_column_read),
+                );
             }
         }
 

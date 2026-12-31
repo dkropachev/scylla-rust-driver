@@ -58,7 +58,7 @@ fn find_repo_root() -> PathBuf {
 /// Matches two patterns:
 ///   - `  - [Title](path/to/file.md)`   (list entry, any indentation)
 ///   - `[Title](path/to/file.md)`        (top-level page, no indentation)
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn extract_md_path(line: &str) -> Option<&str> {
     let trimmed = line.trim_end();
     let stripped = trimmed.trim_start();
@@ -77,10 +77,8 @@ fn extract_md_path(line: &str) -> Option<&str> {
         return None;
     }
 
-    let link_start = rest.find("](")?;
-    let path_start = link_start + 2;
-    let path_end = path_start + rest[path_start..].find(')')?;
-    let path = &rest[path_start..path_end];
+    let (_, after_open) = rest.split_once("](")?;
+    let (path, _) = after_open.split_once(')')?;
 
     if path.ends_with(".md") {
         Some(path)

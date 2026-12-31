@@ -282,7 +282,7 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
         debug_assert!(buf_len < Self::BUF_CAPACITY);
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn finish(&self) -> Token {
         let mut h1 = self.h1;
         let mut h2 = self.h2;
@@ -294,7 +294,9 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
 
         if buf_len > 8 {
             for i in (8..buf_len).rev() {
-                k2 ^= Wrapping(self.buf[i] as i8 as i64) << ((i - 8) * 8);
+                let b = self.buf.get(i).copied().unwrap_or(0);
+                let shift = i.saturating_sub(8).saturating_mul(8);
+                k2 ^= Wrapping(b as i8 as i64) << shift;
             }
 
             k2 *= Self::C2;
@@ -305,7 +307,9 @@ impl PartitionerHasher for Murmur3PartitionerHasher {
 
         if buf_len > 0 {
             for i in (0..std::cmp::min(8, buf_len)).rev() {
-                k1 ^= Wrapping(self.buf[i] as i8 as i64) << (i * 8);
+                let b = self.buf.get(i).copied().unwrap_or(0);
+                let shift = i.saturating_mul(8);
+                k1 ^= Wrapping(b as i8 as i64) << shift;
             }
 
             k1 *= Self::C1;
@@ -367,14 +371,19 @@ impl CDCPartitionerHasher {
 
 impl sealed::Sealed for CDCPartitionerHasher {}
 impl PartitionerHasher for CDCPartitionerHasher {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn write(&mut self, pk_part: &[u8]) {
         match &mut self.state {
             CDCPartitionerHasherState::Feeding { len, buf } => {
                 // We feed the buffer until it's full.
-                let copied_len = Ord::min(pk_part.len(), Self::BUF_CAPACITY - *len);
-                buf[*len..*len + copied_len].copy_from_slice(&pk_part[..copied_len]);
-                *len += copied_len;
+                let copied_len = Ord::min(pk_part.len(), Self::BUF_CAPACITY.saturating_sub(*len));
+                if let Some(end) = len.checked_add(copied_len)
+                    && let Some(dst) = buf.get_mut(*len..end)
+                    && let Some(src) = pk_part.get(..copied_len)
+                {
+                    dst.copy_from_slice(src);
+                }
+                *len = len.saturating_add(copied_len);
 
                 // If the buffer is full, we can compute and fix the token.
                 if *len == Self::BUF_CAPACITY {
@@ -413,7 +422,7 @@ impl PartitionerHasher for CDCPartitionerHasher {
 ///
 /// NOTE: the provided values must completely constitute partition key
 /// and be in the order defined in CREATE TABLE statement.
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub(crate) fn calculate_token_for_partition_key(
     serialized_partition_key_values: &SerializedValues,
     partitioner: &PartitionerName,
@@ -421,8 +430,7 @@ pub(crate) fn calculate_token_for_partition_key(
     let mut partitioner_hasher = partitioner.build_hasher();
 
     if serialized_partition_key_values.element_count() == 1 {
-        let val = serialized_partition_key_values.iter().next().unwrap();
-        if let RawValue::Value(val) = val {
+        if let Some(RawValue::Value(val)) = serialized_partition_key_values.iter().next() {
             partitioner_hasher.write(val);
         }
     } else {

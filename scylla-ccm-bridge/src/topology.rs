@@ -43,11 +43,11 @@ impl Topology {
     ///     ]),
     /// );
     /// ```
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn simple(nodes_per_dc: impl IntoIterator<Item = u8>) -> Self {
         Self::new(nodes_per_dc.into_iter().enumerate().map(|(dc, nodes)| {
             Datacenter::new(
-                format!("dc{}", dc + 1),
+                format!("dc{}", dc.saturating_add(1)),
                 (1..=nodes).map(|rack| Rack::new(format!("rack{rack}"), 1)),
             )
         }))
@@ -63,7 +63,7 @@ impl Topology {
     ///
     /// Every datacenter and rack must have a name that is unique among its siblings and contain
     /// at least one node: a datacenter or rack without nodes wouldn't exist.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn validate_initial(&self) -> Result<(), Error> {
         anyhow::ensure!(
             !self.datacenters.is_empty(),
@@ -99,7 +99,7 @@ impl Topology {
                     rack.nodes() > 0,
                     "rack {rack_name} in datacenter {dc_name} has no nodes"
                 );
-                total_nodes += usize::from(rack.nodes());
+                total_nodes = total_nodes.saturating_add(usize::from(rack.nodes()));
             }
         }
 

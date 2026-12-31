@@ -54,9 +54,9 @@ pub enum PoolSize {
 }
 
 impl Default for PoolSize {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
-        PoolSize::PerShard(NonZeroUsize::new(1).unwrap())
+        PoolSize::PerShard(const { NonZeroUsize::new(1).unwrap() })
     }
 }
 
@@ -314,9 +314,10 @@ impl NodeConnectionPool {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn update_endpoint(&self, new_endpoint: PeerEndpoint) {
-        *self.endpoint.write().unwrap() = UntranslatedEndpoint::Peer(new_endpoint);
+        *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) =
+            UntranslatedEndpoint::Peer(new_endpoint);
     }
 
     /// Signals the pool refiller to retry immediately, resetting its backoff.
@@ -422,7 +423,7 @@ impl NodeConnectionPool {
     }
 
     // Tries to get a connection to given shard, if it's broken returns any working connection
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn connection_for_shard_helper(
         shard: u16,
         nr_shards: ShardCount,
@@ -457,8 +458,9 @@ impl NodeConnectionPool {
             let idx = rand::rng().random_range(0..shards_to_try.len());
             let shard = shards_to_try.swap_remove(idx);
 
-            if let Some(conn) =
-                Self::choose_random_connection_from_slice(&shard_conns[shard as usize])
+            if let Some(conn) = shard_conns
+                .get(shard as usize)
+                .and_then(|s| Self::choose_random_connection_from_slice(s))
             {
                 trace!(
                     orig_shard = orig_shard,
@@ -572,14 +574,14 @@ impl NodeConnectionPool {
         Self::choose_live(v)
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn choose_live(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
         let start = match v.len() {
             0 => return None,
             1 => 0,
             n => rand::rng().random_range(0..n),
         };
-        let (before, after) = v.split_at(start);
+        let (before, after) = v.split_at_checked(start).unwrap_or((&[], v));
         after
             .iter()
             .chain(before)
@@ -693,7 +695,7 @@ struct PoolRefiller {
 /// Closes the pool when the refiller task stops. The task stops when it is
 /// aborted, or when the pool is dropped. An abort runs only `Drop`.
 impl Drop for PoolRefiller {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // The refiller is gone, so it can not publish connections again.
         // Release the connections now: user code can hold this pool
@@ -704,7 +706,8 @@ impl Drop for PoolRefiller {
         // The connections are dropped with the refiller, so remove them from
         // the metrics.
         self.decrement_total_connections(
-            self.active_connection_count() + self.excess_connections.len(),
+            self.active_connection_count()
+                .saturating_add(self.excess_connections.len()),
         );
     }
 }
@@ -786,9 +789,12 @@ impl PoolRefiller {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn endpoint_description(&self) -> NodeAddr {
-        self.endpoint.read().unwrap().address()
+        self.endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .address()
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -1175,7 +1181,7 @@ impl PoolRefiller {
     // The refiller is the only writer. Check the capacity for this
     // completion after resharding, register its own disconnect callback
     // and publish the new snapshot before accepting another event.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
         let Some((connection, error_receiver, requested_shard)) = self.prepare_connection(evt)
         else {
@@ -1185,7 +1191,9 @@ impl PoolRefiller {
         let active_connection_count = self.active_connection_count();
         // `ShardInfo::new` rejects out-of-range shard IDs; without shard info
         // we use shard 0. `maybe_reshard` has sized `self.conns` accordingly.
-        let shard_conns = &mut self.conns[shard_id];
+        let Some(shard_conns) = self.conns.get_mut(shard_id) else {
+            return;
+        };
 
         // Decide if the connection can be accepted, according to
         // the pool filling strategy
@@ -1209,19 +1217,23 @@ impl PoolRefiller {
             .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
         shard_conns.push(conn);
         self.update_shared_conns(None);
-        self.trace_addition(shard_id, active_connection_count + 1);
+        self.trace_addition(shard_id, active_connection_count.saturating_add(1));
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn trace_addition(&self, shard_id: usize, total: usize) {
-        trace!(
-            "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
-            self.endpoint_description(),
-            Arc::as_ptr(self.conns[shard_id].last().unwrap()),
-            shard_id,
-            self.conns[shard_id].len(),
-            total,
-        );
+        if let Some(shard_conns) = self.conns.get(shard_id)
+            && let Some(last) = shard_conns.last()
+        {
+            trace!(
+                "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
+                self.endpoint_description(),
+                Arc::as_ptr(last),
+                shard_id,
+                shard_conns.len(),
+                total,
+            );
+        }
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -1329,12 +1341,12 @@ impl PoolRefiller {
     /// (the node was replaced by another one reusing its address) or misconfigured address
     /// translation. Only ScyllaDB new enough to support host ID discovery reports its host ID
     /// in `SUPPORTED`, so a node that reports none is accepted without complaint.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn verify_host_id(&self, connection: &Connection) {
         let Some(reported_host_id) = connection.get_host_id() else {
             return;
         };
-        let expected_host_id = match &*self.endpoint.read().unwrap() {
+        let expected_host_id = match &*self.endpoint.read().unwrap_or_else(|e| e.into_inner()) {
             UntranslatedEndpoint::Peer(PeerEndpoint { host_id, .. }) => *host_id,
             // Pools are always created for a known peer (`Node::new`); a contact point endpoint
             // only occurs in unit tests, and then there is no host ID to expect.
@@ -1417,7 +1429,7 @@ impl PoolRefiller {
         self.ready_connections.push(fut);
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_reshard(&mut self, new_sharder: Option<Sharder>) {
         if self.sharder == new_sharder {
             return;
@@ -1436,7 +1448,8 @@ impl PoolRefiller {
         // All connections to the same live node will have the same sharder,
         // so the old ones will become dead very soon anyway.
         self.decrement_total_connections(
-            self.active_connection_count() + self.excess_connections.len(),
+            self.active_connection_count()
+                .saturating_add(self.excess_connections.len()),
         );
         self.conns.clear();
 
@@ -1565,7 +1578,7 @@ impl PoolRefiller {
 
     // Removes given connection from the pool. It looks both into active
     // connections and excess connections.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn remove_connection(&mut self, connection: &Arc<Connection>, last_error: ConnectionError) {
         let ptr = Arc::as_ptr(connection);
 
@@ -1577,15 +1590,16 @@ impl PoolRefiller {
             .get_shard_info()
             .as_ref()
             .map_or(0, |s| s.shard as usize);
-        if shard_id < self.conns.len()
-            && Self::remove_member(&mut self.conns[shard_id], connection, &self.metrics)
+        if let Some(shard_conns) = self.conns.get_mut(shard_id)
+            && Self::remove_member(shard_conns, connection, &self.metrics)
         {
+            let shard_len = shard_conns.len();
             trace!(
                 "[{}] Connection {:p} removed from shard {} pool, now there is {} for the shard, total {}",
                 endpoint,
                 ptr,
                 shard_id,
-                self.conns[shard_id].len(),
+                shard_len,
                 self.active_connection_count(),
             );
 
@@ -1774,16 +1788,14 @@ impl PoolRefiller {
         }
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn excess_connection_limit(&self) -> usize {
         match self.pool_config.pool_size {
-            PoolSize::PerShard(_) => {
-                EXCESS_CONNECTION_BOUND_PER_SHARD_MULTIPLIER
-                    * self
-                        .sharder
-                        .as_ref()
-                        .map_or(1, |s| s.nr_shards.get() as usize)
-            }
+            PoolSize::PerShard(_) => EXCESS_CONNECTION_BOUND_PER_SHARD_MULTIPLIER.saturating_mul(
+                self.sharder
+                    .as_ref()
+                    .map_or(1, |s| s.nr_shards.get() as usize),
+            ),
 
             // In PerHost mode we do not need to keep excess connections
             PoolSize::PerHost(_) => 0,

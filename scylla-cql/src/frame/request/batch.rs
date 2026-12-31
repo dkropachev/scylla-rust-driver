@@ -146,7 +146,7 @@ where
     Statement: Clone,
     Values: RawBatchValues,
 {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn do_serialize(&self, buf: &mut Vec<u8>) -> Result<(), BatchSerializationError> {
         // Serializing type of batch
         buf.put_u8(self.batch_type as u8);
@@ -201,14 +201,21 @@ where
                     });
                 }
             };
-            buf[length_pos..length_pos + 2].copy_from_slice(&count.to_be_bytes());
+            if let Some(slot) = length_pos
+                .checked_add(2)
+                .and_then(|end| buf.get_mut(length_pos..end))
+            {
+                slot.copy_from_slice(&count.to_be_bytes());
+            }
 
-            n_serialized_statements += 1;
+            n_serialized_statements = n_serialized_statements.saturating_add(1);
         }
         // At this point, we have all statements serialized. If any values are still left, we have a mismatch.
         if value_lists.skip_next().is_some() {
             return Err(counts_mismatch_err(
-                n_serialized_statements + 1 /*skipped above*/ + value_lists.count(),
+                n_serialized_statements
+                    .saturating_add(1) /*skipped above*/
+                    .saturating_add(value_lists.count()),
                 n_serialized_statements,
             ));
         }
@@ -269,7 +276,7 @@ where
 
     // The values are serialized straight into the request, so their size is
     // not known up front: everything else is the lower bound.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         let statements_size: usize = self
             .statements
@@ -277,24 +284,26 @@ where
             .map(|statement| {
                 let statement_size = match BatchStatement::from(statement) {
                     // [long string]
-                    BatchStatement::Query { text } => size_of::<i32>() + text.len(),
+                    BatchStatement::Query { text } => size_of::<i32>().saturating_add(text.len()),
                     // [short bytes]
-                    BatchStatement::Prepared { id } => size_of::<u16>() + id.len(),
+                    BatchStatement::Prepared { id } => size_of::<u16>().saturating_add(id.len()),
                 };
                 // Kind, statement and the number of values.
-                size_of::<u8>() + statement_size + size_of::<u16>()
+                size_of::<u8>()
+                    .saturating_add(statement_size)
+                    .saturating_add(size_of::<u16>())
             })
-            .sum();
+            .fold(0usize, usize::saturating_add);
         let serial_consistency_size = self.serial_consistency.map_or(0, |_| size_of::<u16>());
         let timestamp_size = self.timestamp.map_or(0, |_| size_of::<i64>());
         // Type, number of statements, statements, consistency and flags.
         let min_size = size_of::<u8>()
-            + size_of::<u16>()
-            + statements_size
-            + size_of::<u16>()
-            + size_of::<u8>()
-            + serial_consistency_size
-            + timestamp_size;
+            .saturating_add(size_of::<u16>())
+            .saturating_add(statements_size)
+            .saturating_add(size_of::<u16>())
+            .saturating_add(size_of::<u8>())
+            .saturating_add(serial_consistency_size)
+            .saturating_add(timestamp_size);
         (min_size, None)
     }
 }

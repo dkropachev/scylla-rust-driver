@@ -898,18 +898,14 @@ impl DefaultPolicy {
     }
 
     /// Returns an iterator over the given slice of nodes, rotated by a random shift.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn randomly_rotated_nodes(nodes: &[Arc<Node>]) -> impl Iterator<Item = NodeRef<'_>> {
         // Create a randomly rotated slice view
         let nodes_len = nodes.len();
         if nodes_len > 0 {
             let index = rng().random_range(0..nodes_len); // gen_range() panics when range is empty!
-            Either::Left(
-                nodes[index..]
-                    .iter()
-                    .chain(nodes[..index].iter())
-                    .take(nodes.len()),
-            )
+            let (before, after) = nodes.split_at_checked(index).unwrap_or((&[], nodes));
+            Either::Left(after.iter().chain(before.iter()).take(nodes_len))
         } else {
             Either::Right(std::iter::empty())
         }
@@ -3446,7 +3442,7 @@ mod latency_awareness {
     }
 
     impl TimestampedAverage {
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn compute_next(
             previous: Option<Self>,
             last_latency: Duration,
@@ -3497,7 +3493,7 @@ mod latency_awareness {
                         }
                     };
                     Self {
-                        num_measures: prev_avg.num_measures + 1,
+                        num_measures: prev_avg.num_measures.saturating_add(1),
                         timestamp: now,
                         average,
                     }
@@ -3603,7 +3599,7 @@ mod latency_awareness {
             }
         }
 
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn generate_predicate(&self) -> impl Fn(&Node) -> bool + use<> {
             let last_min_latency = self.last_min_latency.clone();
             let node_avgs = self.node_avgs.clone();
@@ -3612,7 +3608,7 @@ mod latency_awareness {
             let retry_period = self.retry_period;
 
             move |node| {
-                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap(), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
+                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap_or_else(|e| e.into_inner()), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
                     FastEnough::Yes => true,
                     FastEnough::No { average } => {
                         trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
@@ -3623,7 +3619,7 @@ mod latency_awareness {
             }
         }
 
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn wrap<'a, FallbackPlanT: Iterator<Item = (NodeRef<'a>, Option<Shard>)>>(
             &self,
             fallback: FallbackPlanT,
@@ -3632,7 +3628,7 @@ mod latency_awareness {
                 return Either::Left(fallback); // noop, as no latency data has been collected yet
             };
 
-            let average_latencies = self.node_avgs.read().unwrap();
+            let average_latencies = self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             let targets = fallback;
 
             let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) = targets.partition(|(node, _shard)|{
@@ -3659,24 +3655,25 @@ mod latency_awareness {
             Either::Right(skipping_penalised_targets_iterator)
         }
 
-        #[cpp_contracts_macros::contract(exits(unwind))]
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn report_request(&self, node: &Node, latency: Duration) {
-            let node_avgs_guard = self.node_avgs.read().unwrap();
+            let node_avgs_guard = self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             if let Some(previous_node_avg) = node_avgs_guard.get(&node.host_id) {
                 // The usual path, the node has been already noticed.
-                let mut node_avg_guard = previous_node_avg.write().unwrap();
+                let mut node_avg_guard =
+                    previous_node_avg.write().unwrap_or_else(|e| e.into_inner());
                 let previous_node_avg = *node_avg_guard;
                 *node_avg_guard =
                     TimestampedAverage::compute_next(previous_node_avg, latency, self.scale_secs);
             } else {
                 // We drop the read lock not to deadlock while taking write lock.
                 std::mem::drop(node_avgs_guard);
-                let mut node_avgs_guard = self.node_avgs.write().unwrap();
+                let mut node_avgs_guard = self.node_avgs.write().unwrap_or_else(|e| e.into_inner());
 
                 // We have to read this again, as other threads may race with us.
                 let previous_node_avg = node_avgs_guard
                     .get(&node.host_id)
-                    .and_then(|rwlock| *rwlock.read().unwrap());
+                    .and_then(|rwlock| *rwlock.read().unwrap_or_else(|e| e.into_inner()));
 
                 // We most probably need to add the node to the map.
                 // (this will be Some only in an unlikely case that another thread raced with us and won)
@@ -3997,7 +3994,7 @@ mod latency_awareness {
         No { average: Duration },
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn fast_enough(
         average_latencies: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>>,
         node: Uuid,
@@ -4008,7 +4005,7 @@ mod latency_awareness {
     ) -> FastEnough {
         let Some(avg) = average_latencies
             .get(&node)
-            .and_then(|avgs| *avgs.read().unwrap())
+            .and_then(|avgs| *avgs.read().unwrap_or_else(|e| e.into_inner()))
         else {
             return FastEnough::Yes;
         };

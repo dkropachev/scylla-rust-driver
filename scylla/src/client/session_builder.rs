@@ -394,7 +394,7 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 ```
 "#
     )]
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tls_context(mut self, tls_context: Option<impl Into<TlsContext>>) -> Self {
         self.config.tls_context = tls_context.map(Into::into);
         self

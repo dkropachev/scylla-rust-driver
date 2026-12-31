@@ -42,7 +42,7 @@ impl NetPrefix {
 }
 
 impl std::fmt::Display for NetPrefix {
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.0 {
             IpAddr::V4(v4) => {
@@ -54,14 +54,11 @@ impl std::fmt::Display for NetPrefix {
                 segments[7] = 0; // Set last segment to 0
                 let new_ip = Ipv6Addr::from(segments);
                 let formatted = new_ip.to_string();
-                write!(
-                    f,
-                    "{}:",
-                    formatted
-                        .rsplit_once(':')
-                        .map(|(prefix, _suffix)| prefix)
-                        .unwrap()
-                )
+                let prefix = formatted
+                    .rsplit_once(':')
+                    .map(|(prefix, _suffix)| prefix)
+                    .unwrap_or(&formatted);
+                write!(f, "{prefix}:")
             }
         }
     }

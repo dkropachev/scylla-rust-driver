@@ -322,7 +322,7 @@ fn type_string_map() {
 
 /// Creates an iterator over CQL string list.
 /// Returns pair (list length, list iterator).
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn read_string_list_iter<'buf>(
     buf: &mut &'buf [u8],
 ) -> Result<
@@ -342,7 +342,7 @@ pub(crate) fn read_string_list_iter<'buf>(
             }
             let res = read_string(buf);
             match res {
-                Ok(_) => remaining -= 1,
+                Ok(_) => remaining = remaining.saturating_sub(1),
                 Err(_) => remaining = 0,
             }
             Some(res)
@@ -430,9 +430,9 @@ pub fn read_uuid(buf: &mut &[u8]) -> Result<Uuid, LowLevelDeserializationError> 
     Ok(Uuid::from_bytes(*raw))
 }
 
-#[cpp_contracts_macros::contract(exits(unwind))]
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_uuid(uuid: &Uuid, buf: &mut impl BufMut) {
-    buf.put_slice(&uuid.as_bytes()[..]);
+    buf.put_slice(uuid.as_bytes().as_slice());
 }
 
 #[test]

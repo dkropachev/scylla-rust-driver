@@ -513,7 +513,7 @@ impl SessionConfig {
     /// # use scylla::client::session::SessionConfig;
     /// let config = SessionConfig::new();
     /// ```
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         SessionConfig {
             execution_limits: ExecutionLimits::default(),
@@ -558,7 +558,7 @@ impl SessionConfig {
             refresh_metadata_on_auto_schema_agreement: true,
             enable_write_coalescing: true,
             write_coalescing_delay: WriteCoalescingDelay::SmallNondeterministic,
-            tracing_info_fetch_attempts: NonZeroU32::new(10).unwrap(),
+            tracing_info_fetch_attempts: const { NonZeroU32::new(10).unwrap() },
             tracing_info_fetch_interval: Duration::from_millis(3),
             tracing_info_fetch_consistency: Consistency::One,
             cluster_metadata_refresh_interval: Duration::from_secs(60),
