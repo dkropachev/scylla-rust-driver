@@ -25,6 +25,8 @@ use crate::utils::parse::ParseErrorCause;
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum LowLevelDeserializationError {
+    #[error("Parser did not leave a suffix of its input")]
+    InvalidPrefixRemainder,
     #[error(transparent)]
     IoError(Arc<std::io::Error>),
     #[error(transparent)]
@@ -676,6 +678,10 @@ pub enum ResultMetadataAndRowsCountParseError {
 // TODO(2.0): Remove the "ParseError" postfix from variants.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ResultMetadataParseError {
+    /// A metadata parser returned a cursor outside the input.
+    #[error("Invalid metadata prefix: {0}")]
+    InvalidPrefix(#[from] LowLevelDeserializationError),
+
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
     FlagsParseError(LowLevelDeserializationError),

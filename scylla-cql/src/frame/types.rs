@@ -22,28 +22,34 @@ pub use scylla_cql_core::frame::types::{
     read_string, read_string_list, read_value,
 };
 
-/// Parses a prefix of `bytes` with `parse`, then drops the parsed prefix.
+/// Parses a prefix of `bytes`, then drops the parsed prefix on success.
+/// Errors leave the original bytes unchanged.
 ///
 /// Unlike slicing `bytes`, this doesn't clone them. The first clone of `Bytes`
 /// created from a `Vec`, which response bodies are, allocates a shared header.
 // Without `#[inline]`, release builds don't inline it, which costs every SELECT
 // ~0.3% instructions.
 #[inline]
-#[cpp_contracts_macros::contract(exits(unwind))]
-pub(crate) fn parse_prefix<R>(bytes: &mut Bytes, parse: impl FnOnce(&mut &[u8]) -> R) -> R {
+#[cpp_contracts_macros::contract(ensures(true))]
+pub(crate) fn parse_prefix<R, E: From<LowLevelDeserializationError>>(
+    bytes: &mut Bytes,
+    parse: impl FnOnce(&mut &[u8]) -> Result<R, E>,
+) -> Result<R, E> {
     #[expect(
         clippy::disallowed_types,
-        reason = "advance() drops the prefix without cloning, and can't panic: parsed <= bytes.len()"
+        reason = "advance() drops a validated prefix without cloning the buffer"
     )]
     use bytes::Buf;
 
-    let mut buf = &bytes[..];
-    let ret = parse(&mut buf);
-    // Readers only consume the front of the buffer.
-    debug_assert_eq!(buf.as_ptr_range().end, bytes.as_ptr_range().end);
-    let parsed = bytes.len() - buf.len();
+    let mut buf = bytes.as_ref();
+    let ret = parse(&mut buf)?;
+    let parsed = bytes
+        .len()
+        .checked_sub(buf.len())
+        .filter(|_| buf.as_ptr_range().end == bytes.as_ptr_range().end)
+        .ok_or(LowLevelDeserializationError::InvalidPrefixRemainder)?;
     bytes.advance(parsed);
-    ret
+    Ok(ret)
 }
 
 #[cpp_contracts_macros::contract(modifies(buf), ensures(true))]
@@ -556,4 +562,35 @@ fn type_inet() {
         read_inet(&mut buf_valid_port.as_slice()).unwrap(),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 1)
     );
+}
+
+#[test]
+fn prefix_parser_only_commits_a_valid_suffix() {
+    let original = Bytes::from_static(b"abc");
+    let mut bytes = original.clone();
+    for other in [b"x".as_slice(), b"longer"] {
+        let result: Result<(), LowLevelDeserializationError> = parse_prefix(&mut bytes, |cursor| {
+            *cursor = other;
+            Ok(())
+        });
+        assert_matches!(
+            result,
+            Err(LowLevelDeserializationError::InvalidPrefixRemainder)
+        );
+        assert_eq!(bytes, original);
+    }
+    let failure = parse_prefix(&mut bytes, |cursor| {
+        read_byte(cursor)?;
+        read_byte(cursor)?;
+        read_short(cursor).map_err(LowLevelDeserializationError::from)
+    });
+    assert!(failure.is_err());
+    assert_eq!(bytes, original);
+    assert_eq!(
+        parse_prefix(&mut bytes, |buf| read_short(buf)
+            .map_err(LowLevelDeserializationError::from))
+        .unwrap(),
+        0x6162
+    );
+    assert_eq!(bytes.as_ref(), b"c");
 }

@@ -985,8 +985,10 @@ impl Result {
     ) -> StdResult<Result, CqlResultParseError> {
         use self::Result::*;
         Ok(
-            match types::parse_prefix(&mut buf_bytes, types::read_int)
-                .map_err(|err| CqlResultParseError::ResultIdParseError(err.into()))?
+            match types::parse_prefix(&mut buf_bytes, |buf| {
+                types::read_int(buf).map_err(LowLevelDeserializationError::from)
+            })
+            .map_err(CqlResultParseError::ResultIdParseError)?
             {
                 0x0001 => Void,
                 0x0002 => Rows(DeserializedMetadataAndRawRows::deserialize(
