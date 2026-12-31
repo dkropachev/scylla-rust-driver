@@ -147,16 +147,16 @@ impl TypedValue<CqlValue> {
 
 impl<V: SerializeValue> TypedValue<V> {
     /// Serializes the value `n` times.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn serialize_n(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn serialize_n(&self, n: usize) -> anyhow::Result<()> {
         for _ in 0..n {
             // A new buffer each time, as each request serializes its values
             // into a new one.
             let mut buf = Vec::new();
             self.value
-                .serialize(&self.typ, CellWriter::new(&mut buf))
-                .expect("serialization failed");
+                .serialize(&self.typ, CellWriter::new(&mut buf))?;
             black_box(buf);
         }
+        Ok(())
     }
 }

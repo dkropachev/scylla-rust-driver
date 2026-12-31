@@ -7,7 +7,10 @@
 
 #![allow(missing_docs)]
 
-cpp_contracts_macros::contract_macros!(exits(unwind));
+mod support;
+use support::require_success;
+
+cpp_contracts_macros::contract_macros!(ensures(true));
 
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
@@ -31,20 +34,25 @@ type State = (SerializedValue, usize);
 #[cpp_contracts_macros::contract(ensures(true))]
 fn setup_list_int(n: usize) -> State {
     (
-        SerializedValue::new(TypedValue::list_int(COLLECTION_LEN)),
+        require_success(SerializedValue::new(TypedValue::list_int(COLLECTION_LEN))),
         n,
     )
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
 fn setup_set_int(n: usize) -> State {
-    (SerializedValue::new(TypedValue::set_int(COLLECTION_LEN)), n)
+    (
+        require_success(SerializedValue::new(TypedValue::set_int(COLLECTION_LEN))),
+        n,
+    )
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
 fn setup_map_int_bigint(n: usize) -> State {
     (
-        SerializedValue::new(TypedValue::map_int_bigint(COLLECTION_LEN)),
+        require_success(SerializedValue::new(TypedValue::map_int_bigint(
+            COLLECTION_LEN,
+        ))),
         n,
     )
 }
@@ -52,14 +60,19 @@ fn setup_map_int_bigint(n: usize) -> State {
 #[cpp_contracts_macros::contract(ensures(true))]
 fn setup_vector_float(n: usize) -> State {
     (
-        SerializedValue::new(TypedValue::vector_float(VECTOR_DIMENSIONS)),
+        require_success(SerializedValue::new(TypedValue::vector_float(
+            VECTOR_DIMENSIONS,
+        ))),
         n,
     )
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
 fn setup_udt(n: usize) -> State {
-    (SerializedValue::new(TypedValue::udt_of_ints(UDT_FIELDS)), n)
+    (
+        require_success(SerializedValue::new(TypedValue::udt_of_ints(UDT_FIELDS))),
+        n,
+    )
 }
 
 // Dropping the state is done in teardown so that it is not attributed to the
@@ -72,44 +85,44 @@ fn teardown<T>(state: T) {
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_list_int, teardown = teardown)]
 fn list_to_vec(state: State) -> State {
-    state.0.deserialize_n::<Vec<i32>>(black_box(state.1));
+    require_success(state.0.deserialize_n::<Vec<i32>>(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_set_int, teardown = teardown)]
 fn set_to_hash_set(state: State) -> State {
-    state.0.deserialize_n::<HashSet<i32>>(black_box(state.1));
+    require_success(state.0.deserialize_n::<HashSet<i32>>(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_map_int_bigint, teardown = teardown)]
 fn map_to_hash_map(state: State) -> State {
-    state
+    require_success(state
         .0
-        .deserialize_n::<HashMap<i32, i64>>(black_box(state.1));
+        .deserialize_n::<HashMap<i32, i64>>(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_vector_float, teardown = teardown)]
 fn vector_to_vec(state: State) -> State {
-    state.0.deserialize_n::<Vec<f32>>(black_box(state.1));
+    require_success(state.0.deserialize_n::<Vec<f32>>(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_list_int, teardown = teardown)]
 fn list_to_cql_value(state: State) -> State {
-    state.0.deserialize_n::<CqlValue>(black_box(state.1));
+    require_success(state.0.deserialize_n::<CqlValue>(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_udt, teardown = teardown)]
 fn udt_to_cql_value(state: State) -> State {
-    state.0.deserialize_n::<CqlValue>(black_box(state.1));
+    require_success(state.0.deserialize_n::<CqlValue>(black_box(state.1)));
     state
 }
 

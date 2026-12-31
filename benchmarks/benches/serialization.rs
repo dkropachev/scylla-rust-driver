@@ -6,7 +6,10 @@
 
 #![allow(missing_docs)]
 
-cpp_contracts_macros::contract_macros!(exits(unwind));
+mod support;
+use support::require_success;
+
+cpp_contracts_macros::contract_macros!(ensures(true));
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -58,35 +61,35 @@ fn teardown<T>(state: T) {
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_list_int, teardown = teardown)]
 fn vec_to_list(state: State<Vec<i32>>) -> State<Vec<i32>> {
-    state.0.serialize_n(black_box(state.1));
+    require_success(state.0.serialize_n(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_map_int_bigint, teardown = teardown)]
 fn btree_map_to_map(state: State<BTreeMap<i32, i64>>) -> State<BTreeMap<i32, i64>> {
-    state.0.serialize_n(black_box(state.1));
+    require_success(state.0.serialize_n(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_vector_float, teardown = teardown)]
 fn vec_to_float_vector(state: State<Vec<f32>>) -> State<Vec<f32>> {
-    state.0.serialize_n(black_box(state.1));
+    require_success(state.0.serialize_n(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_vector_text, teardown = teardown)]
 fn vec_to_text_vector(state: State<Vec<String>>) -> State<Vec<String>> {
-    state.0.serialize_n(black_box(state.1));
+    require_success(state.0.serialize_n(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_udt, teardown = teardown)]
 fn cql_value_to_udt(state: State<CqlValue>) -> State<CqlValue> {
-    state.0.serialize_n(black_box(state.1));
+    require_success(state.0.serialize_n(black_box(state.1)));
     state
 }
 
