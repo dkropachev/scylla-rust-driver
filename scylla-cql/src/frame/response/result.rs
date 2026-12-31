@@ -1022,6 +1022,22 @@ impl Result {
     }
 }
 
+/// Failure to serialize metadata into a test response.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+pub enum MetadataSerializationError {
+    /// A string, byte sequence or count does not fit its wire field.
+    #[error("Metadata field is too long")]
+    Length(#[from] std::num::TryFromIntError),
+    /// The test response encoder does not support a custom or unknown column type.
+    #[error("Unsupported column type in test response metadata")]
+    UnsupportedColumnType,
+    /// The bind marker or sequence does not describe a valid partition key.
+    #[error("Invalid partition key in test response metadata")]
+    InvalidPartitionKey,
+}
+
 // This is not #[cfg(test)], because it is used by scylla crate.
 // Unfortunately, this attribute does not apply recursively to
 // child items. Therefore, every test-only `pub` item here must
@@ -1045,11 +1061,11 @@ mod test_utils {
         Ok(())
     }
 
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    fn column_type_id(typ: &ColumnType<'_>) -> u16 {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn column_type_id(typ: &ColumnType<'_>) -> StdResult<u16, MetadataSerializationError> {
         use NativeType::*;
         #[deny(clippy::wildcard_enum_match_arm)]
-        match typ {
+        Ok(match typ {
             ColumnType::Native(Ascii) => 0x0001,
             ColumnType::Native(BigInt) => 0x0002,
             ColumnType::Native(Blob) => 0x0003,
@@ -1083,22 +1099,24 @@ mod test_utils {
                 ..
             } => 0x0022,
             ColumnType::Vector { .. } => {
-                unimplemented!();
+                return Err(MetadataSerializationError::UnsupportedColumnType);
             }
             ColumnType::UserDefinedType { .. } => 0x0030,
             ColumnType::Tuple(_) => 0x0031,
             // Catch future variants from #[non_exhaustive] enums.
-            ColumnType::Native(_) | ColumnType::Collection { .. } | _ => unreachable!(),
-        }
+            ColumnType::Native(_) | ColumnType::Collection { .. } | _ => {
+                return Err(MetadataSerializationError::UnsupportedColumnType);
+            }
+        })
     }
 
     // Only for use in tests
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn serialize_column_type(
         typ: &ColumnType<'_>,
         buf: &mut impl BufMut,
-    ) -> StdResult<(), TryFromIntError> {
-        let id = column_type_id(typ);
+    ) -> StdResult<(), MetadataSerializationError> {
+        let id = column_type_id(typ)?;
         types::write_short(id, buf);
 
         #[deny(clippy::wildcard_enum_match_arm)]
@@ -1130,7 +1148,7 @@ mod test_utils {
                 }
             }
             ColumnType::Vector { .. } => {
-                unimplemented!()
+                return Err(MetadataSerializationError::UnsupportedColumnType);
             }
             ColumnType::UserDefinedType {
                 definition: udt, ..
@@ -1144,7 +1162,9 @@ mod test_utils {
                 }
             }
             // Catch future variants from #[non_exhaustive] enums.
-            ColumnType::Collection { .. } | _ => unreachable!(),
+            ColumnType::Collection { .. } | _ => {
+                return Err(MetadataSerializationError::UnsupportedColumnType);
+            }
         }
 
         Ok(())
@@ -1173,7 +1193,7 @@ mod test_utils {
             no_metadata: bool,
             global_tables_spec: bool,
             paging_state: Option<&[u8]>,
-        ) -> StdResult<(), TryFromIntError> {
+        ) -> StdResult<(), MetadataSerializationError> {
             let global_table_spec = global_tables_spec
                 .then(|| self.col_specs.first().map(|col_spec| col_spec.table_spec()))
                 .flatten();
@@ -1209,7 +1229,7 @@ mod test_utils {
         col_specs: &[ColumnSpec<'_>],
         global_table_spec: Option<&TableSpec<'_>>,
         buf: &mut impl BufMut,
-    ) -> StdResult<(), TryFromIntError> {
+    ) -> StdResult<(), MetadataSerializationError> {
         if let Some(spec) = global_table_spec {
             serialize_table_spec(spec, buf)?;
         }
@@ -1233,7 +1253,10 @@ mod test_utils {
         /// The result metadata ID is written only if `result_metadata` has one, so it
         /// must be set exactly when the ScyllaDB metadata ID extension was negotiated.
         #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
-        pub fn serialize(&self, buf: &mut impl BufMut) -> StdResult<(), TryFromIntError> {
+        pub fn serialize(
+            &self,
+            buf: &mut impl BufMut,
+        ) -> StdResult<(), MetadataSerializationError> {
             types::write_short_bytes(&self.id, buf)?;
             if let Some(result_metadata_id) = self.result_metadata.id() {
                 types::write_short_bytes(result_metadata_id, buf)?;
@@ -1246,10 +1269,31 @@ mod test_utils {
             types::write_int_length(metadata.pk_indexes.len(), buf)?;
             // `pk_indexes` are sorted by bind marker, but they go on the wire
             // in the partition key order.
-            let mut pk_indexes = metadata.pk_indexes.clone();
-            pk_indexes.sort_unstable_by_key(|pk_index| pk_index.sequence);
-            for pk_index in pk_indexes {
-                types::write_short(pk_index.index, buf);
+            let count = metadata.pk_indexes.len();
+            if count > metadata.col_count || count > 1 << 16 {
+                return Err(MetadataSerializationError::InvalidPartitionKey);
+            }
+            let mut by_sequence = vec![None; count];
+            let mut previous = None;
+            for key in &metadata.pk_indexes {
+                if usize::from(key.index) >= metadata.col_count
+                    || previous.is_some_and(|i| i >= key.index)
+                {
+                    return Err(MetadataSerializationError::InvalidPartitionKey);
+                }
+                previous = Some(key.index);
+                let slot = by_sequence
+                    .get_mut(usize::from(key.sequence))
+                    .ok_or(MetadataSerializationError::InvalidPartitionKey)?;
+                if slot.replace(key.index).is_some() {
+                    return Err(MetadataSerializationError::InvalidPartitionKey);
+                }
+            }
+            for index in by_sequence {
+                types::write_short(
+                    index.ok_or(MetadataSerializationError::InvalidPartitionKey)?,
+                    buf,
+                );
             }
             serialize_col_specs(&metadata.col_specs, None, buf)?;
 
@@ -1305,6 +1349,20 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_metadata_returns_an_error() {
+        let vector = ColumnType::Vector {
+            typ: Box::new(ColumnType::Native(NativeType::Int)),
+            dimensions: 3,
+        };
+        let mut output = Vec::new();
+        assert!(matches!(
+            test_utils::serialize_column_type(&vector, &mut output),
+            Err(MetadataSerializationError::UnsupportedColumnType)
+        ));
+        assert!(output.is_empty());
+    }
+
+    #[test]
     fn prepared_serialization_roundtrip() {
         let col_spec = |name: &str| {
             ColumnSpec::owned(
@@ -1341,6 +1399,15 @@ mod tests {
                 .map(|pk_index| (pk_index.index, pk_index.sequence))
                 .collect::<Vec<_>>()
         };
+
+        let mut invalid = prepared.prepared_metadata.pk_indexes.clone();
+        invalid[1].sequence = invalid[0].sequence;
+        std::mem::swap(&mut invalid, &mut prepared.prepared_metadata.pk_indexes);
+        assert!(matches!(
+            prepared.serialize(&mut Vec::new()),
+            Err(MetadataSerializationError::InvalidPartitionKey)
+        ));
+        prepared.prepared_metadata.pk_indexes = invalid;
 
         // Without and with the ScyllaDB metadata ID extension.
         let mut features = ProtocolFeatures::default();

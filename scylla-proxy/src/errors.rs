@@ -20,8 +20,10 @@ pub enum ForgeError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ForgedRowsError {
-    #[error("Result metadata does not fit in the frame: {0}")]
-    Metadata(#[from] std::num::TryFromIntError),
+    #[error("Failed to encode result metadata: {0}")]
+    Metadata(#[from] scylla_cql::frame::response::result::MetadataSerializationError),
+    #[error("Row count exceeds the protocol limit")]
+    TooManyRows,
     #[error("Failed to serialize a row: {0}")]
     Row(#[from] SerializationError),
 }

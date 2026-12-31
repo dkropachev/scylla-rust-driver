@@ -10,7 +10,9 @@ use scylla_cql::frame::request::{Request, RequestDeserializationError};
 pub use scylla_cql::frame::response::ResponseOpcode;
 use scylla_cql::frame::response::error::DbError;
 use scylla_cql::frame::response::event::SchemaChangeEvent;
-use scylla_cql::frame::response::result::{ColumnSpec, Prepared, PreparedMetadata, ResultMetadata};
+use scylla_cql::frame::response::result::{
+    ColumnSpec, MetadataSerializationError, Prepared, PreparedMetadata, ResultMetadata,
+};
 use scylla_cql::frame::types;
 use scylla_cql::serialize::RowWriter;
 use scylla_cql::serialize::row::{RowSerializationContext, SerializeRow};
@@ -239,7 +241,7 @@ impl ResponseFrame {
     ///
     /// If `paging_state` is `Some`, the response announces more pages,
     /// and the driver will request the next one with this paging state.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn forged_rows<R: SerializeRow>(
         request_params: FrameParams,
         col_specs: &[ColumnSpec<'_>],
@@ -248,10 +250,13 @@ impl ResponseFrame {
     ) -> Result<Self, ForgedRowsError> {
         let ctx = RowSerializationContext::from_specs(col_specs);
         let mut rows_buf = Vec::new();
-        let mut rows_count: usize = 0;
-        for row in rows {
+        let mut rows_count: i32 = 0;
+        // Even an unbounded iterator can supply at most one excess row.
+        for row in rows.into_iter().take(i32::MAX as usize + 1) {
+            rows_count = rows_count
+                .checked_add(1)
+                .ok_or(ForgedRowsError::TooManyRows)?;
             row.serialize(&ctx, &mut RowWriter::new(&mut rows_buf))?;
-            rows_count += 1;
         }
 
         Self::forged_result(request_params, ResultKind::Rows, |buf| {
@@ -262,7 +267,7 @@ impl ResponseFrame {
                 false,
                 paging_state,
             )?;
-            types::write_int(i32::try_from(rows_count)?, buf);
+            types::write_int(rows_count, buf);
             buf.extend_from_slice(&rows_buf);
             Ok(())
         })
@@ -279,7 +284,7 @@ impl ResponseFrame {
         id: &[u8],
         bind_col_specs: &[ColumnSpec<'_>],
         result_col_specs: &[ColumnSpec<'_>],
-    ) -> Result<Self, std::num::TryFromIntError> {
+    ) -> Result<Self, MetadataSerializationError> {
         let into_owned = |col_specs: &[ColumnSpec<'_>]| {
             col_specs
                 .iter()
