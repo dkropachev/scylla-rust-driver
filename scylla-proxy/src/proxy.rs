@@ -1685,90 +1685,90 @@ impl ProxyWorker {
                             executed_query,
                         };
                         let mut guard = lock_state(&request_rules);
-                        '_ruleloop: for (i, request_rule) in guard.iter_mut().enumerate() {
-                            if request_rule.0.eval(&ctx) {
-                                debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
-                                debug!("-> Applied rule: {:?}", request_rule);
-                                debug!("-> To request: {:?}", ctx.opcode);
-                                trace!("{:?}", request);
+                        if let Some(i) = guard.iter_mut().position(|rule| rule.0.eval(&ctx))
+                            && let Some(request_rule) = guard.get(i)
+                        {
+                            debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
+                            debug!("-> Applied rule: {:?}", request_rule);
+                            debug!("-> To request: {:?}", ctx.opcode);
+                            trace!("{:?}", request);
 
-                                if let Some(ref tx) = request_rule.1.feedback_channel {
-                                    tx.send((request.clone(), shard)).unwrap_or_else(|err|
-                                        warn!("Could not send received request as feedback: {}", err)
-                                    );
-                                }
+                            if let Some(ref tx) = request_rule.1.feedback_channel {
+                                tx.send((request.clone(), shard)).unwrap_or_else(|err|
+                                    warn!("Could not send received request as feedback: {}", err)
+                                );
+                            }
 
-                                let request_rule = request_rule.clone();
-                                let to_addressee_action = request_rule.1.to_addressee;
-                                let to_sender_action = request_rule.1.to_sender;
-                                let drop_connection_action = request_rule.1.drop_connection;
+                            let request_rule = request_rule.clone();
+                            let to_addressee_action = request_rule.1.to_addressee;
+                            let to_sender_action = request_rule.1.to_sender;
+                            let drop_connection_action = request_rule.1.drop_connection;
 
-                                let cluster_tx_clone = cluster_tx.clone();
-                                let request_clone = request.clone();
-                                let pass_action = async move {
-                                    if let Some(ref pass_action) = to_addressee_action {
-                                        if let Some(time) = pass_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let passed_frame = match pass_action.msg_processor {
-                                            Some(ref processor) => processor(request_clone),
-                                            None => request_clone,
-                                        };
-                                        let _ = cluster_tx_clone.send(passed_frame);
+                            let cluster_tx_clone = cluster_tx.clone();
+                            let request_clone = request.clone();
+                            let pass_action = async move {
+                                if let Some(ref pass_action) = to_addressee_action {
+                                    if let Some(time) = pass_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let passed_frame = match pass_action.msg_processor {
+                                        Some(ref processor) => processor(request_clone),
+                                        None => request_clone,
                                     };
+                                    let _ = cluster_tx_clone.send(passed_frame);
                                 };
+                            };
 
-                                let driver_tx_clone = driver_tx.clone();
-                                let request_clone = request.clone();
-                                let forge_errors = errors.clone();
-                                let close_on_error = connection_close_signaler.clone();
-                                let forge_action = async move {
-                                    if let Some(ref forge_action) = to_sender_action {
-                                        if let Some(time) = forge_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let result = match &forge_action.msg_processor {
-                                            Some(processor) => processor(request_clone).map_err(WorkerError::ErrorResponse),
-                                            None => Err(WorkerError::MissingProcessor),
-                                        };
-                                        match result {
-                                            Ok(frame) => { let _ = driver_tx_clone.send(frame); }
-                                            Err(err) => {
-                                                let _ = forge_errors.send(err.into());
-                                                let _ = close_on_error.send(());
-                                            }
-                                        }
+                            let driver_tx_clone = driver_tx.clone();
+                            let request_clone = request.clone();
+                            let forge_errors = errors.clone();
+                            let close_on_error = connection_close_signaler.clone();
+                            let forge_action = async move {
+                                if let Some(ref forge_action) = to_sender_action {
+                                    if let Some(time) = forge_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let result = match &forge_action.msg_processor {
+                                        Some(processor) => processor(request_clone).map_err(WorkerError::ErrorResponse),
+                                        None => Err(WorkerError::MissingProcessor),
                                     };
-                                };
-
-                                let connection_close_signaler_clone =
-                                    connection_close_signaler.clone();
-                                let drop_action = async move {
-                                    if let Some(ref delay) = drop_connection_action {
-                                        if let Some(time) = delay {
-                                            tokio::time::sleep(*time).await;
+                                    match result {
+                                        Ok(frame) => { let _ = driver_tx_clone.send(frame); }
+                                        Err(err) => {
+                                            let _ = forge_errors.send(err.into());
+                                            let _ = close_on_error.send(());
                                         }
-                                        // close connection.
-                                        info!(
-                                            "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
-                                            driver_addr,
-                                            DisplayableRealAddrOption(real_addr),
-                                            DisplayableShard(shard),
-                                        );
-                                        let _ = connection_close_signaler_clone.send(());
                                     }
                                 };
+                            };
 
-                                let mut stop = stop.clone();
-                                let completion = errors.clone();
-                                crate::spawn(async move {
-                                    let work = futures::future::join3(pass_action, forge_action, drop_action);
-                                    let _ = until_stopped(stop.changed(), work).await;
-                                    drop(completion);
-                                });
+                            let connection_close_signaler_clone =
+                                connection_close_signaler.clone();
+                            let drop_action = async move {
+                                if let Some(ref delay) = drop_connection_action {
+                                    if let Some(time) = delay {
+                                        tokio::time::sleep(*time).await;
+                                    }
+                                    // close connection.
+                                    info!(
+                                        "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
+                                        driver_addr,
+                                        DisplayableRealAddrOption(real_addr),
+                                        DisplayableShard(shard),
+                                    );
+                                    let _ = connection_close_signaler_clone.send(());
+                                }
+                            };
 
-                                continue 'mainloop; // only one rule can be applied to one frame
-                            }
+                            let mut stop = stop.clone();
+                            let completion = errors.clone();
+                            crate::spawn(async move {
+                                let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                let _ = until_stopped(stop.changed(), work).await;
+                                drop(completion);
+                            });
+
+                            continue 'mainloop; // only one rule can be applied to one frame
                         }
                         let _ = cluster_tx.send(request); // default action
                     }
@@ -1827,90 +1827,90 @@ impl ProxyWorker {
                             executed_query: None,
                         };
                         let mut guard = lock_state(&response_rules);
-                        '_ruleloop: for (i, response_rule) in guard.iter_mut().enumerate() {
-                            if response_rule.0.eval(&ctx) {
-                                debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
-                                debug!("-> Applied rule: {:?}", response_rule);
-                                debug!("-> To response: {:?}", ctx.opcode);
-                                trace!("{:?}", response);
+                        if let Some(i) = guard.iter_mut().position(|rule| rule.0.eval(&ctx))
+                            && let Some(response_rule) = guard.get(i)
+                        {
+                            debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
+                            debug!("-> Applied rule: {:?}", response_rule);
+                            debug!("-> To response: {:?}", ctx.opcode);
+                            trace!("{:?}", response);
 
-                                if let Some(ref tx) = response_rule.1.feedback_channel {
-                                    tx.send((response.clone(), shard)).unwrap_or_else(|err| warn!(
-                                        "Could not send received response as feedback: {}", err
-                                    ));
-                                }
+                            if let Some(ref tx) = response_rule.1.feedback_channel {
+                                tx.send((response.clone(), shard)).unwrap_or_else(|err| warn!(
+                                    "Could not send received response as feedback: {}", err
+                                ));
+                            }
 
-                                let response_rule = response_rule.clone();
-                                let to_addressee_action = response_rule.1.to_addressee;
-                                let to_sender_action = response_rule.1.to_sender;
-                                let drop_connection_action = response_rule.1.drop_connection;
+                            let response_rule = response_rule.clone();
+                            let to_addressee_action = response_rule.1.to_addressee;
+                            let to_sender_action = response_rule.1.to_sender;
+                            let drop_connection_action = response_rule.1.drop_connection;
 
-                                let response_clone = response.clone();
-                                let driver_tx_clone = driver_tx.clone();
-                                let pass_action = async move {
-                                    if let Some(ref pass_action) = to_addressee_action {
-                                        if let Some(time) = pass_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let passed_frame = match pass_action.msg_processor {
-                                            Some(ref processor) => processor(response_clone),
-                                            None => response_clone,
-                                        };
-                                        let _ = driver_tx_clone.send(passed_frame);
+                            let response_clone = response.clone();
+                            let driver_tx_clone = driver_tx.clone();
+                            let pass_action = async move {
+                                if let Some(ref pass_action) = to_addressee_action {
+                                    if let Some(time) = pass_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let passed_frame = match pass_action.msg_processor {
+                                        Some(ref processor) => processor(response_clone),
+                                        None => response_clone,
                                     };
+                                    let _ = driver_tx_clone.send(passed_frame);
                                 };
+                            };
 
-                                let response_clone = response.clone();
-                                let cluster_tx_clone = cluster_tx.clone();
-                                let forge_errors = errors.clone();
-                                let close_on_error = connection_close_signaler.clone();
-                                let forge_action = async move {
-                                    if let Some(ref forge_action) = to_sender_action {
-                                        if let Some(time) = forge_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let result = match &forge_action.msg_processor {
-                                            Some(processor) => Ok(processor(response_clone)),
-                                            None => Err(WorkerError::MissingProcessor),
-                                        };
-                                        match result {
-                                            Ok(frame) => { let _ = cluster_tx_clone.send(frame); }
-                                            Err(err) => {
-                                                let _ = forge_errors.send(err.into());
-                                                let _ = close_on_error.send(());
-                                            }
-                                        }
+                            let response_clone = response.clone();
+                            let cluster_tx_clone = cluster_tx.clone();
+                            let forge_errors = errors.clone();
+                            let close_on_error = connection_close_signaler.clone();
+                            let forge_action = async move {
+                                if let Some(ref forge_action) = to_sender_action {
+                                    if let Some(time) = forge_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let result = match &forge_action.msg_processor {
+                                        Some(processor) => Ok(processor(response_clone)),
+                                        None => Err(WorkerError::MissingProcessor),
                                     };
-                                };
-
-                                let connection_close_signaler_clone =
-                                    connection_close_signaler.clone();
-                                let drop_action = async move {
-                                    if let Some(ref delay) = drop_connection_action {
-                                        if let Some(time) = delay {
-                                            tokio::time::sleep(*time).await;
+                                    match result {
+                                        Ok(frame) => { let _ = cluster_tx_clone.send(frame); }
+                                        Err(err) => {
+                                            let _ = forge_errors.send(err.into());
+                                            let _ = close_on_error.send(());
                                         }
-                                        // close connection.
-                                        info!(
-                                            "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
-                                            driver_addr,
-                                            DisplayableRealAddrOption(real_addr),
-                                            DisplayableShard(shard)
-                                        );
-                                        let _ = connection_close_signaler_clone.send(());
                                     }
                                 };
+                            };
 
-                                let mut stop = stop.clone();
-                                let completion = errors.clone();
-                                crate::spawn(async move {
-                                    let work = futures::future::join3(pass_action, forge_action, drop_action);
-                                    let _ = until_stopped(stop.changed(), work).await;
-                                    drop(completion);
-                                });
+                            let connection_close_signaler_clone =
+                                connection_close_signaler.clone();
+                            let drop_action = async move {
+                                if let Some(ref delay) = drop_connection_action {
+                                    if let Some(time) = delay {
+                                        tokio::time::sleep(*time).await;
+                                    }
+                                    // close connection.
+                                    info!(
+                                        "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
+                                        driver_addr,
+                                        DisplayableRealAddrOption(real_addr),
+                                        DisplayableShard(shard)
+                                    );
+                                    let _ = connection_close_signaler_clone.send(());
+                                }
+                            };
 
-                                continue 'mainloop;
-                            }
+                            let mut stop = stop.clone();
+                            let completion = errors.clone();
+                            crate::spawn(async move {
+                                let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                let _ = until_stopped(stop.changed(), work).await;
+                                drop(completion);
+                            });
+
+                            continue 'mainloop;
                         }
                         let _ = driver_tx.send(response); // default action
                     }
