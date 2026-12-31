@@ -52,6 +52,7 @@ async fn refresh_is_served_with_interval(interval: Duration) -> bool {
                 .fetch_schema_metadata(false)
                 .periodic_metadata_fetch_mode(PeriodicFetchMode::FullMetadata)
                 .cluster_metadata_refresh_interval(interval)
+                .unwrap()
                 .build()
                 .await
                 .unwrap();

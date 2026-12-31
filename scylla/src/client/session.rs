@@ -481,11 +481,7 @@ pub struct SessionConfig {
     /// in [`Session::get_tracing_info`].
     pub tracing_info_fetch_consistency: Consistency,
 
-    /// Interval between refreshing cluster metadata. This
-    /// can be configured according to the traffic pattern
-    /// for e.g: if they do not want unexpected traffic
-    /// or they expect the topology to change frequently.
-    pub cluster_metadata_refresh_interval: Duration,
+    cluster_metadata_refresh_interval: Duration,
 
     /// What the periodic metadata refresh re-reads. By default only the
     /// keyspaces whose schema `SCHEMA_CHANGE` events reported as changed.
@@ -646,6 +642,31 @@ impl Default for SessionConfig {
 }
 
 impl SessionConfig {
+    /// Returns the interval between periodic metadata refreshes.
+    #[cpp_contracts_macros::contract(ensures(result == self.cluster_metadata_refresh_interval))]
+    pub fn cluster_metadata_refresh_interval(&self) -> Duration {
+        self.cluster_metadata_refresh_interval
+    }
+
+    /// Sets the interval between periodic metadata refreshes.
+    /// A zero interval would schedule the next refresh immediately. It returns
+    /// [NewSessionError::IllegalConfig] and leaves the current interval unchanged.
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.cluster_metadata_refresh_interval == old(self.cluster_metadata_refresh_interval))
+    )]
+    pub fn set_cluster_metadata_refresh_interval(
+        &mut self,
+        interval: Duration,
+    ) -> Result<(), NewSessionError> {
+        if interval.is_zero() {
+            return Err(NewSessionError::IllegalConfig(
+                "Cluster metadata refresh interval must be non-zero".into(),
+            ));
+        }
+        self.cluster_metadata_refresh_interval = interval;
+        Ok(())
+    }
+
     /// The socket options connections are opened with, mapping the individual
     /// `tcp_*` fields in one place rather than at the use site.
     #[cpp_contracts_macros::contract(ensures(result.keepalive_interval == self.tcp_keepalive_interval && result.linger == self.tcp_linger && result.nodelay == self.tcp_nodelay && result.recv_buffer_size == self.tcp_recv_buffer_size && result.reuse_address == self.tcp_reuse_address && result.send_buffer_size == self.tcp_send_buffer_size))]

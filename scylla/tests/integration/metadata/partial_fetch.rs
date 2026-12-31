@@ -127,6 +127,7 @@ async fn assert_event_triggers_only_a_topology_fetch(
                 // established control connection is the one the injected event
                 // triggers.
                 .cluster_metadata_refresh_interval(Duration::from_secs(10_000))
+                .unwrap()
                 .build()
                 .await
                 .unwrap();
@@ -200,6 +201,7 @@ async fn failed_peers_query_does_not_shrink_the_topology() {
                 .address_translator(Arc::new(translation_map.clone()))
                 .host_filter(Arc::clone(&filter) as Arc<dyn HostFilter>)
                 .cluster_metadata_refresh_interval(Duration::from_secs(10_000))
+                .unwrap()
                 .build()
                 .await
                 .unwrap();
@@ -490,6 +492,7 @@ fn new_schema_watching_session(
         .known_node(proxy_uris[0].as_str())
         .address_translator(Arc::new(translation_map.clone()))
         .cluster_metadata_refresh_interval(SCHEMA_REFRESH_INTERVAL)
+        .unwrap()
         // Off, so that the DDL of the tests is answered by the event handling
         // under test rather than by an explicit full refresh.
         .refresh_metadata_on_auto_schema_agreement(false)

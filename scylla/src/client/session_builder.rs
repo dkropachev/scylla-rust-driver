@@ -152,11 +152,10 @@ impl GenericSessionBuilder<ClientRoutesMode> {
     /// ```
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(config: super::client_routes::ClientRoutesConfig) -> Self {
+        let mut session = SessionConfig::new();
+        session.client_routes_config = Some(config);
         ClientRoutesSessionBuilder {
-            config: SessionConfig {
-                client_routes_config: Some(config),
-                ..SessionConfig::new()
-            },
+            config: session,
             kind: PhantomData,
         }
     }
@@ -1534,7 +1533,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// [`periodic_metadata_fetch_mode`](Self::periodic_metadata_fetch_mode)
     /// for making the refresh re-read the whole metadata instead.
     ///
-    /// The default is 60 seconds.
+    /// The default is 60 seconds. A zero interval returns [NewSessionError::IllegalConfig].
     ///
     /// In the given example, we have set the duration value to 20 seconds, which
     /// means that the metadata is refreshed every 20 seconds.
@@ -1545,16 +1544,20 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     ///     let session: Session = SessionBuilder::new()
     ///         .known_node("127.0.0.1:9042")
-    ///         .cluster_metadata_refresh_interval(std::time::Duration::from_secs(20))
+    ///         .cluster_metadata_refresh_interval(std::time::Duration::from_secs(20))?
     ///         .build()
     ///         .await?;
     /// #   Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
-    pub fn cluster_metadata_refresh_interval(mut self, interval: Duration) -> Self {
-        self.config.cluster_metadata_refresh_interval = interval;
-        self
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn cluster_metadata_refresh_interval(
+        mut self,
+        interval: Duration,
+    ) -> Result<Self, NewSessionError> {
+        self.config
+            .set_cluster_metadata_refresh_interval(interval)?;
+        Ok(self)
     }
 
     /// Set what the periodic metadata refresh re-reads.
@@ -1935,11 +1938,28 @@ mod tests {
     }
 
     #[test]
+    fn zero_refresh_interval_is_rejected_without_mutating_config() {
+        let mut builder = SessionBuilder::new();
+        let previous = builder.config.cluster_metadata_refresh_interval();
+        assert!(matches!(
+            builder
+                .config
+                .set_cluster_metadata_refresh_interval(std::time::Duration::ZERO),
+            Err(NewSessionError::IllegalConfig(_))
+        ));
+        assert_eq!(builder.config.cluster_metadata_refresh_interval(), previous);
+        assert!(matches!(
+            builder.cluster_metadata_refresh_interval(std::time::Duration::ZERO),
+            Err(NewSessionError::IllegalConfig(_))
+        ));
+    }
+
+    #[test]
     fn cluster_metadata_refresh_interval() {
         setup_tracing();
         let builder = SessionBuilder::new();
         assert_eq!(
-            builder.config.cluster_metadata_refresh_interval,
+            builder.config.cluster_metadata_refresh_interval(),
             std::time::Duration::from_secs(60)
         );
     }
@@ -1979,7 +1999,9 @@ mod tests {
         builder = builder.tcp_nodelay(true);
         builder = builder.use_keyspace("ks_name", true);
         builder = builder.fetch_schema_metadata(false);
-        builder = builder.cluster_metadata_refresh_interval(Duration::from_secs(1));
+        builder = builder
+            .cluster_metadata_refresh_interval(Duration::from_secs(1))
+            .unwrap();
 
         assert_eq!(
             builder.config.known_nodes,
@@ -1996,7 +2018,7 @@ mod tests {
         assert_eq!(builder.config.compression, Some(Compression::Snappy));
         assert!(builder.config.tcp_nodelay);
         assert_eq!(
-            builder.config.cluster_metadata_refresh_interval,
+            builder.config.cluster_metadata_refresh_interval(),
             Duration::from_secs(1)
         );
 

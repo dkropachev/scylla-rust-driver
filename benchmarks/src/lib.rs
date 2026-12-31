@@ -144,7 +144,7 @@ impl BenchContext {
                 let builder = SessionBuilder::new()
                     .known_node(node)
                     .keepalive_interval(BACKGROUND_WORK_INTERVAL)
-                    .cluster_metadata_refresh_interval(BACKGROUND_WORK_INTERVAL);
+                    .cluster_metadata_refresh_interval(BACKGROUND_WORK_INTERVAL)?;
                 let session: Session = builder.build().await?;
 
                 session

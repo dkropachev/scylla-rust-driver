@@ -21,7 +21,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .known_node("127.0.0.72:4321")
         .known_node("localhost:8000")
         .connection_timeout(Duration::from_secs(3))
-        .cluster_metadata_refresh_interval(Duration::from_secs(10))
+        .cluster_metadata_refresh_interval(Duration::from_secs(10))?
         .known_node_addr(SocketAddr::new(
             IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
             9000,
@@ -83,7 +83,7 @@ Even a successful refresh can therefore contain older schema data.
 Topology and client routes are refreshed in reaction to the server events announcing a change.
 Schema changes are different: the keyspaces that `SCHEMA_CHANGE` events name are accumulated and re-read by a periodic refresh, which batches the burst of events that a single DDL statement produces.
 
-That refresh runs every 60 seconds by default; `cluster_metadata_refresh_interval` sets the interval. A shorter one picks schema changes up sooner, at the cost of more frequent metadata queries.
+That refresh runs every 60 seconds by default. Use `cluster_metadata_refresh_interval` to set a positive interval. The builder rejects zero. A shorter one picks schema changes up sooner, at the cost of more frequent metadata queries.
 
 Only the affected keyspaces are re-read, not the whole schema.
 If your cluster's events cannot be relied upon, `periodic_metadata_fetch_mode(PeriodicFetchMode::FullMetadata)` makes each refresh re-read the whole metadata instead.
