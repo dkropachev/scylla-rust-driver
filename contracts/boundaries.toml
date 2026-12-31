@@ -484,6 +484,65 @@ category = "callback_and_policy"
 title = "Arbitrary user callbacks, custom policies, and open generic trait instantiations"
 boundary_kind = "impossible-unconditional-guarantee"
 target_patterns = [
+    # Required public trait items. Each signature has separate rustc evidence.
+    # A new public slot requires explicit review, including under existing globs.
+    "scylla::authentication::AuthenticatorProvider::start_authentication_session",
+    "scylla::authentication::AuthenticatorSession::evaluate_challenge",
+    "scylla::authentication::AuthenticatorSession::success",
+    "scylla::observability::history::HistoryListener::log_attempt_error",
+    "scylla::observability::history::HistoryListener::log_attempt_start",
+    "scylla::observability::history::HistoryListener::log_attempt_success",
+    "scylla::observability::history::HistoryListener::log_new_speculative_fiber",
+    "scylla::observability::history::HistoryListener::log_request_error",
+    "scylla::observability::history::HistoryListener::log_request_start",
+    "scylla::observability::history::HistoryListener::log_request_success",
+    "scylla::policies::address_translator::AddressTranslator::translate_address",
+    "scylla::policies::host_filter::HostFilter::accept",
+    "scylla::policies::host_listener::HostListener::on_event",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::fallback",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::name",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::pick",
+    "scylla::policies::retry::retry_policy::RetryPolicy::new_session",
+    "scylla::policies::retry::retry_policy::RetrySession::decide_should_retry",
+    "scylla::policies::retry::retry_policy::RetrySession::reset",
+    "scylla::policies::speculative_execution::SpeculativeExecutionPolicy::max_retry_count",
+    "scylla::policies::speculative_execution::SpeculativeExecutionPolicy::retry_interval",
+    "scylla::policies::timestamp_generator::TimestampGenerator::next_timestamp",
+    "scylla::routing::partitioner::Partitioner::build_hasher",
+    "scylla::routing::partitioner::PartitionerHasher::finish",
+    "scylla::routing::partitioner::PartitionerHasher::write",
+    "scylla_cql::frame::request::DeserializableRequest::deserialize",
+    "scylla_cql::frame::request::SerializableRequest::OPCODE",
+    "scylla_cql::frame::request::SerializableRequest::serialize",
+    "scylla_cql::serialize::raw_batch::RawBatchValues::batch_values_iter",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::is_empty_next",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::serialize_next",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::skip_next",
+    "scylla_cql_core::_macro_internal::PartialSerializeRowByName::check_missing",
+    "scylla_cql_core::_macro_internal::PartialSerializeRowByName::serialize_field",
+    "scylla_cql_core::_macro_internal::SerializeRowByName::partial",
+    "scylla_cql_core::_macro_internal::SerializeRowInOrder::serialize_in_order",
+    "scylla_cql_core::deserialize::row::DeserializeRow::deserialize",
+    "scylla_cql_core::deserialize::row::DeserializeRow::type_check",
+    "scylla_cql_core::deserialize::value::DeserializeValue::deserialize",
+    "scylla_cql_core::deserialize::value::DeserializeValue::type_check",
+    "scylla_cql_core::serialize::batch::BatchValues::batch_values_iter",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::is_empty_next",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::serialize_next",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::skip_next",
+    "scylla_cql_core::serialize::row::SerializeRow::is_empty",
+    "scylla_cql_core::serialize::row::SerializeRow::serialize",
+    "scylla_cql_core::serialize::value::SerializeValue::serialize",
+    "scylla_proxy::actions::Reaction::delay",
+    "scylla_proxy::actions::Reaction::drop_connection",
+    "scylla_proxy::actions::Reaction::drop_connection_with_delay",
+    "scylla_proxy::actions::Reaction::drop_frame",
+    "scylla_proxy::actions::Reaction::forge_response",
+    "scylla_proxy::actions::Reaction::forge_response_with_delay",
+    "scylla_proxy::actions::Reaction::noop",
+    "scylla_proxy::actions::Reaction::transform_frame",
+    "scylla_proxy::actions::Reaction::with_feedback_when_performed",
+    # Existing policy orchestration and dispatch boundaries.
     "scylla::policies::retry::*",
     "scylla::policies::load_balancing::*",
     "scylla::policies::host_filter::*",
@@ -521,7 +580,7 @@ scope = "symbol-scoped"
 [[entries.required_assumptions]]
 id = "user_callback_termination_and_contract"
 category = "caller_callback_contract"
-description = "User-supplied policies, callbacks, and generic trait implementations terminate and respect documented invariants."
+description = "Downstream implementations of the listed trait items must obey the documented input, output and state invariants, provide valid associated constants, and return without panic. Progress also requires termination and timely service of their futures."
 discharge_path = "Verify CallbackTargets.antt, Extensions.antt, and Retry.antt with explicit callback assumptions."
 
 [entries.progress_policy]

@@ -2,6 +2,19 @@
 
 Set the [verifier environment](../README.md#running-generic-source-linked-verification) before running the commands below.
 
+The boundary registry lists the public required trait items that can have
+downstream implementations. For each compilation the verifier checks the
+actual rustc declaration, signature, visibility and HIR identity and tracks
+each local implementation by its compiler identity. A required method has
+no default body to verify. Its entry records which local implementations
+passed and which downstream behavior the caller has to assume. The same
+rule applies to the request opcode supplied by an implementation.
+
+Adding a new public slot requires checking the caller obligations and
+listing the exact slot in the callback boundary. A wildcard does not cover
+that review. The premise leaves downstream code, caller-defined types and
+the scheduling of user futures outside the local proof.
+
 [Issue #217](https://github.com/dkropachev/cpp-contracts/issues/217)
 asks whether *every* implementation of a callback or policy returns,
 preserves request invariants and permits completion. Safe Rust permits all
