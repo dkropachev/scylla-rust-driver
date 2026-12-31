@@ -1976,7 +1976,7 @@ pub fn get_exclusive_local_address() -> std::io::Result<IpAddr> {
         Err(VarError::NotPresent) => {
             static NEXT: AtomicU32 = AtomicU32::new(4242);
             let next = NEXT
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                     if n > 0x00ff_ffff {
                         None
                     } else {
@@ -2005,7 +2005,7 @@ fn nextest_address(slot: u16, last: &AtomicU8) -> std::io::Result<IpAddr> {
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "nextest slot out of range"))?
         .to_be_bytes();
     let c = last
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
         .map_err(|_| {
             Error::new(
                 ErrorKind::AddrNotAvailable,
