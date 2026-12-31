@@ -12,6 +12,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -32,12 +33,12 @@ const HEADER: &str = "\
 // Repo root discovery
 // ---------------------------------------------------------------------------
 
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn find_repo_root() -> PathBuf {
-    let mut dir = std::env::current_dir().expect("Failed to get current directory");
+#[cpp_contracts_macros::contract(ensures(true))]
+fn find_repo_root() -> io::Result<PathBuf> {
+    let mut dir = std::env::current_dir()?;
     loop {
         if dir.join("docs/source/SUMMARY.md").is_file() {
-            return dir;
+            return Ok(dir);
         }
         if !dir.pop() {
             eprintln!(
@@ -88,19 +89,19 @@ fn extract_md_path(line: &str) -> Option<&str> {
 }
 
 /// Return a flat list of `.md` paths referenced in SUMMARY.md, in order.
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn parse_summary(summary_path: &Path) -> Vec<String> {
-    let content = fs::read_to_string(summary_path).expect("Failed to read SUMMARY.md");
-    content
+#[cpp_contracts_macros::contract(ensures(true))]
+fn parse_summary(summary_path: &Path) -> io::Result<Vec<String>> {
+    let content = fs::read_to_string(summary_path)?;
+    Ok(content
         .lines()
         .filter_map(|line| extract_md_path(line).map(String::from))
-        .collect()
+        .collect())
 }
 
 /// Return `.md` files under `source_dir` that SUMMARY.md doesn't reference.
 /// mdbook silently skips such chapters, so their code blocks would go untested.
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> Vec<PathBuf> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let listed: HashSet<PathBuf> = summary_paths
         .iter()
         .map(String::as_str)
@@ -111,8 +112,8 @@ fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> Vec<Pa
     let mut unlisted = Vec::new();
     let mut dirs = vec![source_dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir).expect("Failed to read directory") {
-            let path = entry.expect("Failed to read directory entry").path();
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|ext| ext == "md") && !listed.contains(&path) {
@@ -120,18 +121,17 @@ fn find_unlisted_chapters(summary_paths: &[String], source_dir: &Path) -> Vec<Pa
             }
         }
     }
-    unlisted.sort();
-    unlisted
+    Ok(unlisted)
 }
 
 // ---------------------------------------------------------------------------
 // Rust code block detection
 // ---------------------------------------------------------------------------
 
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn has_rust_code_blocks(path: &Path) -> bool {
-    let content = fs::read_to_string(path).expect("Failed to read markdown file");
-    content.lines().any(|line| line.starts_with("```rust"))
+#[cpp_contracts_macros::contract(ensures(true))]
+fn has_rust_code_blocks(path: &Path) -> io::Result<bool> {
+    let content = fs::read_to_string(path)?;
+    Ok(content.lines().any(|line| line.starts_with("```rust")))
 }
 
 // ---------------------------------------------------------------------------
@@ -157,8 +157,8 @@ fn path_to_module_name(stem: &str) -> String {
 // Code generation
 // ---------------------------------------------------------------------------
 
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn generate(summary_paths: &[String], source_dir: &Path) -> String {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn generate(summary_paths: &[String], source_dir: &Path) -> io::Result<String> {
     let mut lines: Vec<String> = vec![HEADER.to_string()];
 
     // Group paths by directory (first path component).
@@ -172,14 +172,13 @@ fn generate(summary_paths: &[String], source_dir: &Path) -> String {
             eprintln!("WARNING: {rel_path} referenced in SUMMARY.md does not exist");
             continue;
         }
-        if !has_rust_code_blocks(&md_abs) {
+        if !has_rust_code_blocks(&md_abs)? {
             continue;
         }
 
-        let group = match rel_path.find('/') {
-            Some(pos) => rel_path[..pos].to_string(),
-            None => String::new(),
-        };
+        let group = rel_path
+            .split_once('/')
+            .map_or_else(String::new, |(dir, _)| dir.to_owned());
 
         if let Some(entry) = groups.iter_mut().find(|(g, _)| *g == group) {
             entry.1.push(rel_path.clone());
@@ -197,8 +196,15 @@ fn generate(summary_paths: &[String], source_dir: &Path) -> String {
         }
 
         for rel_path in paths {
-            let file_name = rel_path.rsplit('/').next().unwrap();
-            let stem = file_name.strip_suffix(".md").unwrap();
+            let file_name = rel_path
+                .rsplit_once('/')
+                .map_or(rel_path.as_str(), |(_, name)| name);
+            let stem = file_name.strip_suffix(".md").ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Invalid chapter path {rel_path}"),
+                )
+            })?;
             let mod_name = path_to_module_name(stem);
             let include = format!("{INCLUDE_PREFIX}{rel_path}");
 
@@ -220,18 +226,18 @@ fn generate(summary_paths: &[String], source_dir: &Path) -> String {
         lines.push(String::new());
     }
 
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
-#[cpp_contracts_macros::contract(exits(unwind))]
-fn main() {
-    let check_mode = std::env::args().any(|a| a == "--check");
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> io::Result<()> {
+    let check_mode = std::env::args_os().any(|a| a == "--check");
 
-    let repo_root = find_repo_root();
+    let repo_root = find_repo_root()?;
     let summary_path = repo_root.join("docs/source/SUMMARY.md");
     let source_dir = repo_root.join("docs/source");
     let output_path = repo_root.join("scylla/src/book_tests.rs");
@@ -241,12 +247,12 @@ fn main() {
         process::exit(1);
     }
 
-    let summary_paths = parse_summary(&summary_path);
+    let summary_paths = parse_summary(&summary_path)?;
 
-    let unlisted = find_unlisted_chapters(&summary_paths, &source_dir);
+    let unlisted = find_unlisted_chapters(&summary_paths, &source_dir)?;
     if !unlisted.is_empty() {
         for path in &unlisted {
-            let rel_path = path.strip_prefix(&source_dir).unwrap();
+            let rel_path = path.strip_prefix(&source_dir).unwrap_or(path);
             eprintln!(
                 "ERROR: {} is not referenced in SUMMARY.md",
                 rel_path.display()
@@ -255,7 +261,7 @@ fn main() {
         process::exit(1);
     }
 
-    let content = generate(&summary_paths, &source_dir);
+    let content = generate(&summary_paths, &source_dir)?;
 
     if check_mode {
         if !output_path.is_file() {
@@ -265,8 +271,7 @@ fn main() {
             );
             process::exit(1);
         }
-        let existing =
-            fs::read_to_string(&output_path).expect("Failed to read existing output file");
+        let existing = fs::read_to_string(&output_path)?;
         if existing == content {
             println!("book_tests.rs is up to date.");
         } else {
@@ -275,7 +280,8 @@ fn main() {
             process::exit(1);
         }
     } else {
-        fs::write(&output_path, &content).expect("Failed to write output file");
+        fs::write(&output_path, &content)?;
         println!("Generated {}", output_path.display());
     }
+    Ok(())
 }
