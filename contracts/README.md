@@ -6,6 +6,8 @@ configuration, boundary registries, inline `#[contract(...)]` annotations, and
 CI workflows live in this repository (`dkropachev/scylla-rust-driver`), and are
 invoked through generic `contracts` CLI commands only.
 
+See [Migrating to the verification branch](MIGRATION.md) for the API changes and caller examples.
+
 ## Files in this repository
 
 - [`../contracts.toml`](../contracts.toml) — project manifest, declared profiles (`rust-dev`, `rust-release`), feature-interference configuration, incremental budgets, and pinned dual-kernel AnTT toolchain image.
