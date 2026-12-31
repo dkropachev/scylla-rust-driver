@@ -1002,10 +1002,17 @@ impl ControlConnection {
             // This logic checks if either tables, views, or UDTs have such inner error, and returns it if so.
             // Notice that in the error branch, return value is wrapped in `Ok` - but this is the
             // outer error, so it just means there was no error while querying the cluster.
-            let (tables, views, user_defined_types) = match (tables, views, user_defined_types) {
-                (Ok(t), Ok(v), Ok(u)) => (t, v, u),
-                (Err(e), _, _) | (_, Err(e), _) => return Ok((keyspace_name, Err(e))),
-                (_, _, Err(e)) => {
+            let tables = match tables {
+                Ok(tables) => tables,
+                Err(e) => return Ok((keyspace_name, Err(e))),
+            };
+            let views = match views {
+                Ok(views) => views,
+                Err(e) => return Ok((keyspace_name, Err(e))),
+            };
+            let user_defined_types = match user_defined_types {
+                Ok(types) => types,
+                Err(e) => {
                     return Ok((
                         keyspace_name,
                         Err(SingleKeyspaceMetadataError::MissingUDT(e)),

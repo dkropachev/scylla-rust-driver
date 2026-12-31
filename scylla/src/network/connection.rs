@@ -2315,12 +2315,12 @@ impl Connection {
     ) -> Result<(), BrokenConnectionError> {
         // On channel EOF the last batch has already been flushed.
         while let Some(mut req) = request_receiver.recv().await {
-            let mut num_requests = 0;
+            let mut num_requests = 0usize;
             let mut total_sent = 0usize;
             loop {
                 let req_data: &[u8] = req.get_data();
                 total_sent = total_sent.saturating_add(req_data.len());
-                num_requests += 1;
+                num_requests = num_requests.saturating_add(1);
                 write_half
                     .write_all(req_data)
                     .await
@@ -2411,9 +2411,9 @@ impl Connection {
         )
     )]
     async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
-        let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
+        let mut next_check = tokio::time::Instant::now();
         loop {
-            interval.tick().await;
+            tokio::time::sleep_until(next_check).await;
             let old_orphan_count = streams.old_orphans_count();
             if old_orphan_count > OLD_ORPHAN_COUNT_THRESHOLD {
                 warn!("Too many old orphaned stream ids: {}", old_orphan_count);
@@ -2422,6 +2422,15 @@ impl Connection {
                 )
                 .into());
             }
+            // Preserve the fixed cadence, including missed periods. If the
+            // next instant cannot be represented, avoid a busy retry loop.
+            next_check = match next_check.checked_add(OLD_AGE_ORPHAN_THRESHOLD) {
+                Some(deadline) => deadline,
+                None => {
+                    tokio::time::sleep(OLD_AGE_ORPHAN_THRESHOLD).await;
+                    tokio::time::Instant::now()
+                }
+            };
         }
     }
 
@@ -2470,28 +2479,24 @@ impl Connection {
         }
 
         if let Some(keepalive_interval) = keepalive_interval {
-            let mut interval = tokio::time::interval(keepalive_interval);
-            interval.tick().await; // Use up the first, instant tick.
-
-            // Default behaviour (Burst) is not suitable for sending keepalives.
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
+            use futures::future::{Either, select};
+            use std::pin::pin;
+            if keepalive_interval.is_zero() {
+                return Err(BrokenConnectionErrorKind::ZeroKeepaliveInterval.into());
+            }
+            let mut delay_until_probe = keepalive_interval;
             loop {
-                // A lost wakeup is impossible here: `Notify::notify_one` stores a permit
-                // when no task is awaiting `notified()`, so a hint that arrives while this
-                // loop is busy sending a keepalive is consumed by the next iteration.
-                tokio::select! {
-                    _ = interval.tick() => {}
-                    () = router_handle.keepalive_hint.notified() => {
-                        debug!(
-                            "Received a keepalive hint for the connection to node {} - issuing a keepalive request immediately",
-                            node_address
-                        );
-                        // The keepalive that is about to be sent restarts the idle period,
-                        // so the next periodic keepalive should be a full interval away.
-                        interval.reset();
-                    }
+                // Start the next period when issuing a probe. A slow probe
+                // can cause one immediate retry, never a burst of missed ticks.
+                let delay = tokio::time::sleep(delay_until_probe);
+                let hint = router_handle.keepalive_hint.notified();
+                if let Either::Left(_) = select(pin!(hint), pin!(delay)).await {
+                    debug!(
+                        "Received a keepalive hint for the connection to node {} - issuing a keepalive request immediately",
+                        node_address
+                    );
                 }
+                let started = tokio::time::Instant::now();
 
                 let keepalive_query = issue_keepalive_query(&router_handle);
                 let query_result = if let Some(timeout) = keepalive_timeout {
@@ -2519,6 +2524,7 @@ impl Connection {
                     return Err(err);
                 }
 
+                delay_until_probe = keepalive_interval.saturating_sub(started.elapsed());
                 trace!(
                     "Keepalive request successful on connection to node {}",
                     node_address
@@ -2940,7 +2946,7 @@ pub(crate) async fn open_connection(
                 .router_handle
                 .compression
                 .set(*compression)
-                .expect("compression selected once per connection");
+                .map_err(|_| ConnectionError::CompressionAlreadySelected)?;
             options.insert(
                 Cow::Borrowed(options::COMPRESSION),
                 Cow::Borrowed(compression_str),

@@ -650,6 +650,10 @@ pub enum ConnectionPoolError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ConnectionError {
+    /// The connection already negotiated a compression algorithm.
+    #[error("Compression has already been selected for this connection")]
+    CompressionAlreadySelected,
+
     /// Provided connect timeout elapsed.
     #[error("Connect timeout elapsed")]
     ConnectTimeout,
@@ -927,6 +931,10 @@ impl BrokenConnectionError {
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BrokenConnectionErrorKind {
+    /// A keepalive timer cannot run with a zero period.
+    #[error("Keepalive interval must be positive")]
+    ZeroKeepaliveInterval,
+
     /// A completed response future was polled a second time.
     #[error("Response was already taken")]
     ResponseAlreadyTaken,

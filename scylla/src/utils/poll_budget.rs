@@ -40,7 +40,7 @@ impl Future for Charge<'_> {
             cx.waker().wake_by_ref();
             Poll::Pending
         } else {
-            *remaining -= 1;
+            *remaining = remaining.saturating_sub(1);
             Poll::Ready(())
         }
     }

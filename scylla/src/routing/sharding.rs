@@ -315,7 +315,10 @@ impl Sharder {
         Either::Left(
             (pivot..=last_index)
                 .chain(0..pivot)
-                .map(move |i| (first + u32::from(i) * step) as u16),
+                .filter_map(move |i| {
+                    let offset = u32::from(i).checked_mul(step)?;
+                    u16::try_from(first.checked_add(offset)?).ok()
+                }),
         )
     }
 }
