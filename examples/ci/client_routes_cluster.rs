@@ -20,9 +20,9 @@
 use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
-use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::client_routes::{ClientRoute, publish_client_routes};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::Topology;
 use scylla_proxy::nlb::{NlbFrontend, RunningNlbFrontend};
 use uuid::Uuid;

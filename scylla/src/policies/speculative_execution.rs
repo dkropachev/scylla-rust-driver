@@ -260,7 +260,10 @@ where
             None => {
                 let before = retries_remaining;
                 if reserve_retry(&mut retries_remaining) {
-                    async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = before)));
+                    async_tasks.push(query_runner_generator(true).instrument(trace_span!(
+                        "Speculative execution",
+                        retries_remaining = before
+                    )));
                     sleep.set(tokio::time::sleep(retry_interval));
                 }
             }

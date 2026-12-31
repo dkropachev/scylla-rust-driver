@@ -423,18 +423,20 @@ async fn test_mixed_cluster() {
         scylla_proxy::ShardAwareness::QueryNode,
         async move |proxy_uris, translation_map, mut running_proxy| {
             // Disable the extension on node 0
-            running_proxy.running_nodes[0].change_response_rules(Some(vec![ResponseRule(
-                ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
-                ResponseReaction::transform_frame(Arc::new(|mut response: ResponseFrame| {
-                    let mut msg = Supported::deserialize(&mut &*response.body).unwrap();
-                    msg.options.remove("SCYLLA_USE_METADATA_ID");
-                    // scylla-cql has no capability to serialize responses...
-                    let mut new_body = Vec::new();
-                    types::write_string_multimap(&msg.options, &mut new_body).unwrap();
-                    response.body = new_body.into();
-                    response
-                })),
-            )])).expect("real proxy node");
+            running_proxy.running_nodes[0]
+                .change_response_rules(Some(vec![ResponseRule(
+                    ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
+                    ResponseReaction::transform_frame(Arc::new(|mut response: ResponseFrame| {
+                        let mut msg = Supported::deserialize(&mut &*response.body).unwrap();
+                        msg.options.remove("SCYLLA_USE_METADATA_ID");
+                        // scylla-cql has no capability to serialize responses...
+                        let mut new_body = Vec::new();
+                        types::write_string_multimap(&msg.options, &mut new_body).unwrap();
+                        response.body = new_body.into();
+                        response
+                    })),
+                )]))
+                .expect("real proxy node");
 
             fn apply_prepare_rules(running_proxy: &mut RunningProxy) {
                 // We want to only PREPARE on the node without extension,

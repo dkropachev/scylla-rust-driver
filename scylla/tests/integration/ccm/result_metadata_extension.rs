@@ -48,10 +48,12 @@ async fn setup_proxy_and_session(cluster: &Cluster) -> (Session, RunningProxy, P
 
     // Capture SUPPORTED response to determine ProtocolFeatures.
     let (tx_supported, mut rx_supported) = tokio::sync::mpsc::unbounded_channel();
-    running_proxy.running_nodes[0].prepend_response_rules(vec![ResponseRule(
-        Condition::ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
-        ResponseReaction::noop().with_feedback_when_performed(tx_supported),
-    )]).expect("real proxy node");
+    running_proxy.running_nodes[0]
+        .prepend_response_rules(vec![ResponseRule(
+            Condition::ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
+            ResponseReaction::noop().with_feedback_when_performed(tx_supported),
+        )])
+        .expect("real proxy node");
 
     let session = SessionBuilder::new()
         .known_node(format!("{}", proxy_addr))
@@ -137,12 +139,14 @@ async fn test_special_query_behavior(
 
     // Set up response feedback channel.
     let (tx_result, mut rx_result) = tokio::sync::mpsc::unbounded_channel();
-    running_proxy.running_nodes[0].prepend_response_rules(vec![ResponseRule(
-        Condition::not(Condition::ConnectionRegisteredAnyEvent).and(Condition::ResponseOpcode(
-            scylla_proxy::ResponseOpcode::Result,
-        )),
-        ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
-    )]).expect("real proxy node");
+    running_proxy.running_nodes[0]
+        .prepend_response_rules(vec![ResponseRule(
+            Condition::not(Condition::ConnectionRegisteredAnyEvent).and(Condition::ResponseOpcode(
+                scylla_proxy::ResponseOpcode::Result,
+            )),
+            ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
+        )])
+        .expect("real proxy node");
 
     // Execute #1: First execution after PREPARE.
     // If PREPARED had NO_METADATA, driver should send skip_metadata=false,

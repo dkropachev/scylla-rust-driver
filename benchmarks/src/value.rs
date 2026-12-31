@@ -153,8 +153,7 @@ impl<V: SerializeValue> TypedValue<V> {
             // A new buffer each time, as each request serializes its values
             // into a new one.
             let mut buf = Vec::new();
-            self.value
-                .serialize(&self.typ, CellWriter::new(&mut buf))?;
+            self.value.serialize(&self.typ, CellWriter::new(&mut buf))?;
             black_box(buf);
         }
         Ok(())

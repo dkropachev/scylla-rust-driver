@@ -669,8 +669,7 @@ impl ClientRoutesCluster {
             new_chain.nlb_addr(),
         );
 
-        config.per_node_chains
-            .insert(node_id, new_chain);
+        config.per_node_chains.insert(node_id, new_chain);
 
         // Re-post routes so the driver picks up the new NLB port.
         self.post_client_routes_to_cluster()
@@ -1098,7 +1097,7 @@ async fn build_dc_configs(
                     .await
             }
             .await
-                .with_context(|| format!("Failed to start per-DC contact-point NLB for DC {}", dc));
+            .with_context(|| format!("Failed to start per-DC contact-point NLB for DC {}", dc));
 
             let contact_point_nlb = match nlb_result {
                 Ok(nlb) => nlb,
@@ -1209,9 +1208,9 @@ async fn make_cheap_session(contact_point: SocketAddr) -> Result<Session, Error>
         //
         // Contact points will always be Untranslatable, which is always accepted
         // by the AllowListHostFilter, so we don't need to create the allowlist.
-        .host_filter(Arc::new(
-            AllowListHostFilter::new(std::iter::empty::<&str>())?,
-        ))
+        .host_filter(Arc::new(AllowListHostFilter::new(
+            std::iter::empty::<&str>(),
+        )?))
         .fetch_schema_metadata(false)
         .keyspaces_to_fetch(std::iter::empty::<String>())
         .pool_size(PoolSize::PerHost(NonZero::<usize>::MIN))

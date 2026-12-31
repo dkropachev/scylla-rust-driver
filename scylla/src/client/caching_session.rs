@@ -636,8 +636,11 @@ mod tests {
             CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
         let _: CachingSession<CustomBuildHasher> =
             CachingSession::from(connect(proxy_addr).await, 2usize.try_into().unwrap());
-        let _: CachingSession<CustomBuildHasher> =
-            CachingSession::with_hasher(connect(proxy_addr).await, 2usize.try_into().unwrap(), Default::default());
+        let _: CachingSession<CustomBuildHasher> = CachingSession::with_hasher(
+            connect(proxy_addr).await,
+            2usize.try_into().unwrap(),
+            Default::default(),
+        );
 
         let _ = proxy.finish().await;
     }

@@ -47,15 +47,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .map(|arg| arg.into_string().map_err(|_| "invalid proxy address"))
         .transpose()?;
     let node_real_addr = SocketAddr::new(
-        std::net::IpAddr::V4(
-            Ipv4Addr::from_str(real_addr.as_deref().unwrap_or("127.0.0.2"))?,
-        ),
+        std::net::IpAddr::V4(Ipv4Addr::from_str(
+            real_addr.as_deref().unwrap_or("127.0.0.2"),
+        )?),
         9042,
     );
     let node_proxy_addr = SocketAddr::new(
-        std::net::IpAddr::V4(
-            Ipv4Addr::from_str(proxy_addr.as_deref().unwrap_or("127.0.0.66"))?,
-        ),
+        std::net::IpAddr::V4(Ipv4Addr::from_str(
+            proxy_addr.as_deref().unwrap_or("127.0.0.66"),
+        )?),
         9042,
     );
     let proxy = Proxy::new([Node::new(

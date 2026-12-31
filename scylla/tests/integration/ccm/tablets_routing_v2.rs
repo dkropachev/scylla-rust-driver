@@ -47,8 +47,8 @@ use scylla_proxy::{
 
 use tokio::sync::mpsc;
 
-use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::{Datacenter, Rack, Topology};
 
 use crate::utils::{
@@ -171,9 +171,12 @@ async fn run_proxied_test(
     }
 
     let proxy_addrs: [SocketAddr; 3] = std::array::from_fn(|_| {
-        format!("{}:9042", get_exclusive_local_address().expect("test loopback address"))
-            .parse()
-            .unwrap()
+        format!(
+            "{}:9042",
+            get_exclusive_local_address().expect("test loopback address")
+        )
+        .parse()
+        .unwrap()
     });
 
     let proxy = Proxy::new(std::iter::zip(proxy_addrs, real_addrs).map(

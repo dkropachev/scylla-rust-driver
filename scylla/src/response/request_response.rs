@@ -117,7 +117,6 @@ impl NonErrorQueryResponse {
 
         Ok(result)
     }
-
 }
 
 pub(crate) enum NonErrorStartupResponse {

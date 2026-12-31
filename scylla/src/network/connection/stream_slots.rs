@@ -542,8 +542,7 @@ impl StreamSlots {
 
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn old_orphans_count(&self) -> usize {
-        lock_state(&self.orphans)
-            .orphans_older_than(OLD_AGE_ORPHAN_THRESHOLD)
+        lock_state(&self.orphans).orphans_older_than(OLD_AGE_ORPHAN_THRESHOLD)
     }
 }
 

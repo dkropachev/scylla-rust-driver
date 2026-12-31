@@ -398,14 +398,7 @@ impl<C> QueryRowsResult<C> {
     /// directly. Intended for use in CPP-Rust Driver only.
     #[cfg(all(scylla_unstable, feature = "unstable-cpp-rs"))]
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn into_inner(
-        self,
-    ) -> (
-        DeserializedMetadataAndRawRows,
-        Option<Uuid>,
-        Vec<String>,
-        C,
-    ) {
+    pub fn into_inner(self) -> (DeserializedMetadataAndRawRows, Option<Uuid>, Vec<String>, C) {
         let Self {
             raw_rows_with_metadata,
             tracing_id,
@@ -582,8 +575,7 @@ mod tests {
         // Check tracing ID
         for tracing_id in [None, Some(Uuid::from_u128(0x_feed_dead))] {
             for raw_rows in [None, Some(sample_raw_rows(7, 6))] {
-                let qr =
-                    QueryResult::new((), raw_rows, tracing_id, Box::default());
+                let qr = QueryResult::new((), raw_rows, tracing_id, Box::default());
                 assert_eq!(qr.tracing_id(), tracing_id);
             }
         }
@@ -708,18 +700,8 @@ mod tests {
             {
                 let rr_good_data = sample_raw_rows(2, 1);
                 let rr_bad_data = sample_raw_rows_invalid_bytes(2, 1);
-                let rqr_good_data = QueryResult::new(
-                    (),
-                    Some(rr_good_data),
-                    None,
-                    Box::default(),
-                );
-                let rqr_bad_data = QueryResult::new(
-                    (),
-                    Some(rr_bad_data),
-                    None,
-                    Box::default(),
-                );
+                let rqr_good_data = QueryResult::new((), Some(rr_good_data), None, Box::default());
+                let rqr_bad_data = QueryResult::new((), Some(rr_bad_data), None, Box::default());
 
                 for rqr in [&rqr_good_data, &rqr_bad_data] {
                     assert_matches!(rqr.result_not_rows(), Err(ResultNotRowsError));

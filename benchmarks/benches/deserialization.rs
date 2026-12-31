@@ -99,9 +99,11 @@ fn set_to_hash_set(state: State) -> State {
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_map_int_bigint, teardown = teardown)]
 fn map_to_hash_map(state: State) -> State {
-    require_success(state
-        .0
-        .deserialize_n::<HashMap<i32, i64>>(black_box(state.1)));
+    require_success(
+        state
+            .0
+            .deserialize_n::<HashMap<i32, i64>>(black_box(state.1)),
+    );
     state
 }
 

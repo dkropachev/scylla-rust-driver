@@ -54,9 +54,7 @@ async fn run() -> Result<()> {
     let (value_idx, _) = col_specs
         .get_by_name("value")
         .ok_or_else(|| anyhow!("No value column found"))?;
-    let rows = rows_result
-        .rows::<Row>()?
-        .collect::<Result<Vec<_>, _>>()?;
+    let rows = rows_result.rows::<Row>()?.collect::<Result<Vec<_>, _>>()?;
     println!("ck           |  value");
     println!("---------------------");
     for row in rows {

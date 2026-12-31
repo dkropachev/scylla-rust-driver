@@ -1435,14 +1435,16 @@ If you are using this API, you are probably doing something wrong."
                 // enabled, and then at most once for the whole paged request: `cluster_state`
                 // is a fixed snapshot, so the replica set cannot change between pages.
                 if replicas.is_none() {
-                    *replicas = Some(cluster_state
-                        .get_token_endpoints_iter(table_spec, token)
-                        .ok()
-                        .map(|replicas| {
-                            replicas
-                                .map(|(node, shard)| (node.clone(), shard))
-                                .collect()
-                        }));
+                    *replicas = Some(
+                        cluster_state
+                            .get_token_endpoints_iter(table_spec, token)
+                            .ok()
+                            .map(|replicas| {
+                                replicas
+                                    .map(|(node, shard)| (node.clone(), shard))
+                                    .collect()
+                            }),
+                    );
                 }
                 if let Some(Some(replicas)) = replicas {
                     span.record_replicas(replicas.iter().map(|(node, shard)| (node, *shard)));

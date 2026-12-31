@@ -452,7 +452,10 @@ mod tests {
             LoggedCmd::new()
                 .run_command_sync(
                     "sh",
-                    ["-c", "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2"],
+                    [
+                        "-c",
+                        "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2",
+                    ],
                     RunOptions::new(),
                 )
                 .unwrap();

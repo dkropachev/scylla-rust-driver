@@ -15,13 +15,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Connecting to {uri} ...");
 
-    let session: Session = SessionBuilder::new()
-        .known_node(uri)
-        .build()
-        .await?;
-    session
-        .refresh_metadata()
-        .await?;
+    let session: Session = SessionBuilder::new().known_node(uri).build().await?;
+    session.refresh_metadata().await?;
     let state = session.get_cluster_state();
     let mut stale = false;
     for (name, _) in state.keyspaces_iter() {

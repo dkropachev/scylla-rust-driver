@@ -594,10 +594,7 @@ impl_strict_type!(
 );
 
 #[cpp_contracts_macros::contract(ensures(result.is_ok() ==> val.is_empty()))]
-fn decode_duration(
-    typ: &ColumnType,
-    val: &mut &[u8],
-) -> Result<CqlDuration, DeserializationError> {
+fn decode_duration(typ: &ColumnType, val: &mut &[u8]) -> Result<CqlDuration, DeserializationError> {
     macro_rules! mk_err {
         ($err: expr) => {
             mk_deser_err::<CqlDuration>(typ, $err)
@@ -631,10 +628,12 @@ fn decode_duration(
     })?;
 
     if !val.is_empty() {
-        return Err(mk_err!(BuiltinDeserializationErrorKind::ByteLengthMismatch {
-            expected: input_len - val.len(),
-            got: input_len,
-        }));
+        return Err(mk_err!(
+            BuiltinDeserializationErrorKind::ByteLengthMismatch {
+                expected: input_len - val.len(),
+                got: input_len,
+            }
+        ));
     }
 
     Ok(CqlDuration {

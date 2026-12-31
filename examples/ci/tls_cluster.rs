@@ -18,8 +18,8 @@ use rcgen::{
     SanType,
 };
 use scylla::client::session_builder::SessionBuilder;
-use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::Topology;
 use std::path::Path;
 

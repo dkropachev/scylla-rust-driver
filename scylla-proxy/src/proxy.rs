@@ -1105,7 +1105,9 @@ impl Doorkeeper {
                 let (mut stream, mut addr) = v.map_err(driver_connection_error)?;
                 stream.set_nodelay(true).map_err(driver_connection_error)?;
                 if self.node.proxy_protocol() {
-                    addr = proxy_protocol::read_header(&mut stream).await.map_err(driver_connection_error)?;
+                    addr = proxy_protocol::read_header(&mut stream)
+                        .await
+                        .map_err(driver_connection_error)?;
                 }
                 (Either::Left(stream), addr)
             }
@@ -3459,10 +3461,9 @@ mod tests {
             .await
             .unwrap();
 
-            let received_request =
-                read_request_frame(server_socket_ref, &no_compression())
-                    .await
-                    .unwrap();
+            let received_request = read_request_frame(server_socket_ref, &no_compression())
+                .await
+                .unwrap();
             assert_eq!(received_request.opcode, req_opcode);
 
             write_frame(
@@ -3475,10 +3476,9 @@ mod tests {
             .await
             .unwrap();
 
-            let received_response =
-                read_response_frame(client_socket_ref, &no_compression())
-                    .await
-                    .unwrap();
+            let received_response = read_response_frame(client_socket_ref, &no_compression())
+                .await
+                .unwrap();
             assert_eq!(received_response.opcode, resp_opcode);
         }
 

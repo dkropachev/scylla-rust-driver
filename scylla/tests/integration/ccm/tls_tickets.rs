@@ -448,11 +448,10 @@ async fn test_tls_session_tickets() {
         let proxy_map = Arc::clone(&proxy_map);
         move |mut params: CertificateParams, node: &Node| {
             let real_ip = node.broadcast_rpc_address();
-            let proxy_ip = *proxy_map
-                .lock()
-                .unwrap()
-                .entry(real_ip)
-                .or_insert_with(|| get_exclusive_local_address().expect("test loopback address"));
+            let proxy_ip =
+                *proxy_map.lock().unwrap().entry(real_ip).or_insert_with(|| {
+                    get_exclusive_local_address().expect("test loopback address")
+                });
             // The driver verifies the contact point against the proxy IP, and discovered
             // peers against their (translated, also proxy) IPs; include the real IP too so
             // the same cert works regardless of which address is used for verification.

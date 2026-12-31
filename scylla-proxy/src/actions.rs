@@ -113,10 +113,12 @@ impl Condition {
                     return true;
                 };
                 std::str::from_utf8(pattern).is_ok()
-                    && ctx
-                        .frame_body
-                        .windows(width.get())
-                        .any(|window| window.iter().zip(pattern.iter()).all(|(a, b)| a.eq_ignore_ascii_case(b)))
+                    && ctx.frame_body.windows(width.get()).any(|window| {
+                        window
+                            .iter()
+                            .zip(pattern.iter())
+                            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+                    })
             }
             Condition::RandomWithProbability(probability) => {
                 (0.0..=1.0).contains(probability) && rand::rng().random_bool(*probability)

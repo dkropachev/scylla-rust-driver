@@ -312,14 +312,10 @@ impl Sharder {
         let pivot = rand::rng().random_range(0..=last_index);
         let step = u32::from(self.nr_shards.get());
         let first = u32::from(first_valid_port);
-        Either::Left(
-            (pivot..=last_index)
-                .chain(0..pivot)
-                .filter_map(move |i| {
-                    let offset = u32::from(i).checked_mul(step)?;
-                    u16::try_from(first.checked_add(offset)?).ok()
-                }),
-        )
+        Either::Left((pivot..=last_index).chain(0..pivot).filter_map(move |i| {
+            let offset = u32::from(i).checked_mul(step)?;
+            u16::try_from(first.checked_add(offset)?).ok()
+        }))
     }
 }
 

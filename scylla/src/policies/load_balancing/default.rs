@@ -3747,10 +3747,12 @@ mod latency_awareness {
             let min_avg = averages
                 .values()
                 .filter_map(|avg| {
-                    avg.read().unwrap_or_else(|e| e.into_inner()).and_then(|timestamped_average| {
-                        (timestamped_average.num_measures >= self.minimum_measurements)
-                            .then_some(timestamped_average.average)
-                    })
+                    avg.read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .and_then(|timestamped_average| {
+                            (timestamped_average.num_measures >= self.minimum_measurements)
+                                .then_some(timestamped_average.average)
+                        })
                 })
                 .min();
             if let Some(min_avg) = min_avg {
@@ -3960,7 +3962,6 @@ mod latency_awareness {
                 scale,
             )
         }
-
     }
 
     impl Default for LatencyAwarenessBuilder {

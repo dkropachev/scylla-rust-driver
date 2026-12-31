@@ -22,11 +22,11 @@ use crate::utils::{
     CapturedLogs, HEALTHCHECK_QUERY, run_capturing_logs, setup_tracing,
     wait_until_all_shards_are_connected,
 };
-use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::client_routes::{
     ClientRoutesCluster, FeedbackItem, NodePort, drain_feedback, run_client_routes_test,
 };
 use scylla_ccm_bridge::cluster::ClusterOptions;
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::node::NodeId;
 use scylla_ccm_bridge::topology::Topology;
 

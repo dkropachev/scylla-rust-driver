@@ -355,10 +355,7 @@ impl BenchContext {
     pub fn run_batches(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
             for _ in 0..n {
-                let result = self
-                    .session
-                    .batch(&self.batch, &self.batch_values)
-                    .await?;
+                let result = self.session.batch(&self.batch, &self.batch_values).await?;
                 black_box(result);
             }
             Ok(())

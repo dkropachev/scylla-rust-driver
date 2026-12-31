@@ -389,7 +389,9 @@ pub fn compress_append(
                 Ok(size) => size,
                 Err(err) => {
                     out.truncate(old_size);
-                    return Err(CqlRequestSerializationError::SnapCompressError(Arc::new(err)));
+                    return Err(CqlRequestSerializationError::SnapCompressError(Arc::new(
+                        err,
+                    )));
                 }
             };
             if compressed_size > MAX_BODY_SIZE {
