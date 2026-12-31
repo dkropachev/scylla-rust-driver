@@ -45,7 +45,7 @@ impl Statement {
     /// Sets the page size for this CQL statement.
     ///
     /// Use [`PageSize::new`] to validate a row count.
-    #[cpp_contracts_macros::contract(modifies(self), ensures(self.page_size == page_size))]
+    #[cpp_contracts_macros::contract(modifies(self), ensures(self.page_size == page_size.0))]
     pub fn set_page_size(&mut self, page_size: PageSize) {
         self.page_size = page_size;
     }
