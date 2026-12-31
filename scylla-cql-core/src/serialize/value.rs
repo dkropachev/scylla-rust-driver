@@ -765,7 +765,7 @@ fn serialize_cql_value<'b>(
                     }
                 }
             };
-            serialize_tuple_like(typ, fields.iter(), t.iter(), writer)
+            serialize_tuple_like(typ, fields, t.iter(), writer)
         }
         CqlValue::Uuid(u) => <_ as SerializeValue>::serialize(&u, typ, writer),
         CqlValue::Varint(v) => <_ as SerializeValue>::serialize(&v, typ, writer),
@@ -950,7 +950,7 @@ impl<'a> UdtFieldValues<'a> {
 #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn serialize_tuple_like<'t, 'b>(
     typ: &ColumnType,
-    field_types: impl ExactSizeIterator<Item = &'t ColumnType<'t>>,
+    field_types: &'t [ColumnType<'t>],
     field_values: impl Iterator<Item = &'t Option<CqlValue>>,
     writer: CellWriter<'b>,
 ) -> Result<WrittenCellProof<'b>, SerializationError> {

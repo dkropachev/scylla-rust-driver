@@ -14,10 +14,7 @@ fn main() {
     let rows: &[(&str, usize)] = include!(concat!(env!("OUT_DIR"), "/error_types.rs"));
 
     // Keep the declaration order of types that occupy the same space.
-    let mut by_size = std::collections::BTreeMap::new();
-    for &(name, size) in rows {
-        by_size.entry(size).or_insert_with(Vec::new).push(name);
-    }
+    let sizes = rows.iter().map(|&(_, size)| size);
 
     let name_col = rows
         .iter()
@@ -32,10 +29,14 @@ fn main() {
     println!("{separator}");
     println!("| {:<name_col$} | {:>size_col$} |", "type", "size (bytes)");
     println!("{separator}");
-    for (size, names) in by_size.into_iter().rev() {
-        for name in names {
-            println!("| {name:<name_col$} | {size:>size_col$} |");
+    let mut next = sizes.clone().max();
+    while let Some(size) = next {
+        for &(name, bytes) in rows {
+            if size == bytes {
+                println!("| {name:<name_col$} | {size:>size_col$} |");
+            }
         }
+        next = sizes.clone().filter(|&n| n < size).max();
     }
     println!("{separator}");
 }

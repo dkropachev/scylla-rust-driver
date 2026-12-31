@@ -264,7 +264,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                 }
             }
         });
-        let numbers = 0usize..;
+        let numbers = 0..required_fields_count;
 
         parse_quote! {
             #[#macro_internal::contract(ensures(true))]

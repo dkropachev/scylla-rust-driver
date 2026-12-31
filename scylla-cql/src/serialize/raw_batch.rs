@@ -94,7 +94,7 @@ impl<'r> RawBatchValuesIterator<'r> for std::slice::Iter<'r, SerializedValues> {
     #[inline]
     #[cpp_contracts_macros::contract(ensures(true))]
     fn count(self) -> usize {
-        self.len()
+        self.size_hint().0
     }
 }
 
