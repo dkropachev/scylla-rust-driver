@@ -173,6 +173,16 @@ jobs:
                 jq "{whole_driver, fingerprint, profiles: [.profiles[] | {id, status, reachable_nodes, reachable_boundaries, edges}]}" \
                   /driver/build/verify/rust-workspace-coverage.json \
                   > /driver/build/verify/rust-workspace-coverage-summary.json
+                # Exercise candidate requirements against fresh proof receipts.
+                # Independent approval remains a separate release check.
+                "$CLI" --container never --root /driver expectations mutate --all-profiles \
+                  --rust-coverage /driver/build/verify/rust-workspace-coverage.json \
+                  > /driver/build/verify/rust-expectations.json
+                jq -e ".assessment | .gaps == [] and (.adequacy |
+                  .candidates > 0 and .source_proved == .candidates and
+                  .implication_proved == .candidates and .non_vacuous == .candidates and
+                  .required_mutations > 0 and .detected_mutations == .required_mutations)" \
+                  /driver/build/verify/rust-expectations.json
                 rm -f /driver/build/verify/rust-workspace-coverage.json
                 exit 0
               fi

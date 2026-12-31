@@ -61,6 +61,27 @@ contracts --root /driver verify \
   --json
 ```
 
+## Behavioral requirements and release approval
+
+The [expectation inventory](expectations.json) currently covers the default
+write-timeout eligibility predicate. The [policy note](limits/write-timeout-policy.md)
+records the reference policy, the four possible inputs and the scope of the
+decision. The inventory job checks each truth-table row and its opposite
+result on freshly rebuilt dev and release MIR. Use the same inventory to
+check a candidate locally in the proof container.
+
+```sh
+contracts --root /driver --container never expectations mutate --all-profiles \
+  --rust-coverage /driver/build/verify/rust-workspace-coverage.json
+```
+
+Candidate checks cannot authorize release. The integration owner must supply
+a trusted `CONTRACTS_EXPECTATION_BASELINE` outside the checkout after an
+authorized human other than the author has approved the reviewed commit
+and the PR has merged. The approval check needs the corresponding Git objects
+and authenticated GitHub access. The ordinary offline CI job cannot establish
+that approval. The strict gate retains this blocker in its output.
+
 ## Running the stricter audit
 
 Run the following command in the offline proof container with the workspace
