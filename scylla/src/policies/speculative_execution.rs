@@ -4,7 +4,7 @@
 //! or node load.
 
 use futures::{
-    future::FutureExt,
+    future::{Either, select},
     stream::{FuturesUnordered, StreamExt},
 };
 #[cfg(feature = "metrics")]
@@ -242,39 +242,41 @@ where
             .instrument(trace_span!("Speculative execution: original query")),
     );
 
-    let sleep = tokio::time::sleep(retry_interval).fuse();
-    tokio::pin!(sleep);
+    let mut sleep = std::pin::pin!(tokio::time::sleep(retry_interval));
 
     // Boxed, as it is set only after an ignored error: inline, its size and
     // 16-byte alignment would weigh on the future of every request.
     let mut last_error: Option<Box<Result<T, RequestError>>> = None;
     loop {
-        futures::select! {
-            _ = &mut sleep => {
+        // Prefer completed attempts when the deadline and a result are
+        // ready together. A drained set can still have a retry scheduled.
+        let next = crate::utils::race::some(async_tasks.next());
+        let timer = crate::utils::race::when(retries_remaining != 0, sleep.as_mut());
+        let result = match select(std::pin::pin!(next), std::pin::pin!(timer)).await {
+            Either::Left((result, _)) => Some(result),
+            Either::Right(_) => None,
+        };
+        match result {
+            None => {
                 let before = retries_remaining;
                 if reserve_retry(&mut retries_remaining) {
                     async_tasks.push(query_runner_generator(true).instrument(trace_span!("Speculative execution", retries_remaining = before)));
-
-                    // reset the timeout
-                    sleep.set(tokio::time::sleep(retry_interval).fuse());
+                    sleep.set(tokio::time::sleep(retry_interval));
                 }
             }
-            res = async_tasks.select_next_some() => {
-                if let Some(r) = res {
-                    if !can_be_ignored(&r) {
-                        return r;
-                    } else {
-                        set_boxed(&mut last_error, r);
-                    }
-                } else {
-                    // Either the plan or the shared attempt budget ran out.
-                    // Stop launching fibers and let the existing ones finish.
-                    retries_remaining = 0;
+            Some(Some(result)) => {
+                if !can_be_ignored(&result) {
+                    return result;
                 }
-                if async_tasks.is_empty() && retries_remaining == 0 {
-                    return last_error.map_or(Err(EMPTY_PLAN_ERROR), |result| *result);
-                }
+                set_boxed(&mut last_error, result);
             }
+            Some(None) => {
+                // The plan or shared budget ran out. Let existing attempts finish.
+                retries_remaining = 0;
+            }
+        }
+        if async_tasks.is_empty() && retries_remaining == 0 {
+            return last_error.map_or(Err(EMPTY_PLAN_ERROR), |result| *result);
         }
     }
 }
