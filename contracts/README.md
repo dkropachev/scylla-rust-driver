@@ -52,7 +52,45 @@ contracts --root /driver verify \
   --json
 ```
 
-## Honest verification status
+## Running the stricter audit
+
+Run the following command in the offline proof container with the workspace
+mounted at `/driver`, the reconstructed lockfile in place, and writable
+`/driver/build`. Set the two tool paths to the binaries built from
+`contracts/verifier.rev`. The stable toolchain compiles the derive probes.
+The verifier selects the pinned nightly compiler for MIR extraction.
+
+```sh
+cd /driver
+RUSTUP_TOOLCHAIN=stable \
+CONTRACTS_CLI=/workspace/rust/target/release/contracts \
+CPP_CONTRACTS_DRIVER_BIN=/workspace/rust/driver/target/release/cpp-contracts-rustc-driver \
+python3 contracts/audit.py
+```
+
+Each run creates a new directory under `build`. It compiles the four exported
+derive macros against raw identifiers, borrowed fields, shadowed macros, strict
+lints, generics and attribute combinations. For each successful compilation,
+the report includes a separate proof receipt for the generated methods.
+The audit extracts the workspace inventory and verifies all targets with
+error-source checking and the proof cache disabled in each configured profile.
+The scorecard and public API unwind gate use the same fresh verdicts.
+A policy failure leaves the remaining checks running and returns exit code 1
+at the end. A tool failure stops the run with exit code 2.
+
+The audit checks whether compression restores the output length on error,
+whether a successful duration decode consumes the entire input, and whether
+the frame cursor survives a failed read. Shard shifts, refresh intervals,
+latency settings and reconnect delay growth have explicit constraints.
+The runtime boundary identifies task spawning and interval creation as calls
+that can panic. A failed contract needs investigation. Several callers can
+depend on the same failed callee.
+
+## Historical verification status
+
+The figures below describe the earlier experiment with verifier `2005354b`.
+They do not describe the stricter audit above. The original regression baseline
+remains in place.
 
 Every verdict is backed by fresh `rustc_driver` MIR extraction from actual
 driver source code and live offline dual-kernel AnTT discharge (`antt check --no-cache` +

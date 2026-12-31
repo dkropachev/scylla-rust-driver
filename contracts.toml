@@ -83,3 +83,32 @@ discharged_by_safety = false
 [progress.defaults]
 async_premises = ["runnable_eventually_polled", "wake_eventually_delivered"]
 boundary_id = "runtime/tokio-cooperative-deadlines"
+
+[proc_macros]
+crates = ["scylla-macros"]
+dependencies = { scylla = "scylla" }
+sample_borrowed_types = ["&'a str", "::std::borrow::Cow<'a, str>"]
+
+[proc_macros.derives.SerializeRow]
+derive_path = "scylla::SerializeRow"
+skip_attr = "#[scylla(skip)]"
+container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
+field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+
+[proc_macros.derives.SerializeValue]
+derive_path = "scylla::SerializeValue"
+skip_attr = "#[scylla(skip)]"
+container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
+field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+
+[proc_macros.derives.DeserializeRow]
+derive_path = "scylla::DeserializeRow"
+skip_attr = "#[scylla(skip)]"
+container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
+field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+
+[proc_macros.derives.DeserializeValue]
+derive_path = "scylla::DeserializeValue"
+skip_attr = "#[scylla(skip)]"
+container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
+field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
