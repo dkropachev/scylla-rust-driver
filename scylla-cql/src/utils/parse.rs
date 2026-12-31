@@ -49,7 +49,8 @@ impl<'s> ParserState<'s> {
     }
 
     /// Applies given parsing function until it returns false
-    /// and returns the final parser state.
+    /// and returns the final parser state. Each continuing step must
+    /// consume at least one byte of the current input.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn parse_while(
         self,
@@ -60,6 +61,11 @@ impl<'s> ParserState<'s> {
             let (proceed, new_me) = parser(me)?;
             if !proceed {
                 return Ok(new_me);
+            }
+            if new_me.s.len() >= me.s.len()
+                || new_me.s.as_bytes().as_ptr_range().end != me.s.as_bytes().as_ptr_range().end
+            {
+                return Err(me.error(ParseErrorCause::Other("parser did not consume a prefix")));
             }
             me = new_me;
         }
@@ -104,7 +110,9 @@ impl<'s> ParserState<'s> {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn take_while(self, mut pred: impl FnMut(char) -> bool) -> (&'s str, Self) {
         let idx = self.s.find(move |c| !pred(c)).unwrap_or(self.s.len());
-        let (taken, rest) = self.s.split_at_checked(idx).unwrap_or((self.s, ""));
+        // `find` returns a UTF-8 boundary, including for a multibyte delimiter.
+        let taken = self.s.get(..idx).unwrap_or(self.s);
+        let rest = self.s.get(idx..).unwrap_or_default();
         (taken, Self { s: rest })
     }
 
@@ -143,4 +151,23 @@ fn calculate_position(original: &str, remaining: usize) -> Option<usize> {
     let prefix_len = original.len().checked_sub(remaining)?;
     let prefix = original.get(..prefix_len)?;
     prefix.chars().count().checked_add(1)
+}
+
+#[test]
+fn repeated_parsers_must_advance() {
+    let start = ParserState::new("aéλ");
+    assert!(start.parse_while(|p| Ok((true, p))).is_err());
+    assert!(
+        start
+            .parse_while(|_| Ok((true, ParserState::new("b"))))
+            .is_err()
+    );
+    let (prefix, rest) = start.take_while(|c| c != 'λ');
+    assert_eq!(prefix, "aé");
+    assert_eq!(rest.s, "λ");
+    let result = start.parse_while(|p| match p.accept("a") {
+        Ok(next) => Ok((true, next)),
+        Err(_) => Ok((false, p)),
+    });
+    assert!(matches!(result, Ok(p) if p.s == "éλ"));
 }
