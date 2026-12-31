@@ -854,14 +854,16 @@ impl PoolRefiller {
                 .as_ref()
                 .map(|switch| switch.deadline);
 
-            tokio::select! {
-                Some(_) = OptionFuture::from(scheduled_refill.as_ref().map(|r| tokio::time::sleep_until(r.when))) => {
+            let accept_keyspace = self.pending_keyspace_switch.is_none();
+            crate::utils::race::race! {
+                _refill = crate::utils::race::some(OptionFuture::from(scheduled_refill.as_ref().map(|r| tokio::time::sleep_until(r.when)))) => {
                     self.had_error_since_last_refill = false;
                     self.start_filling();
                     scheduled_refill = None;
                 }
 
-                evt = self.ready_connections.select_next_some(), if !self.ready_connections.is_empty() => {
+                opened = crate::utils::race::some(self.ready_connections.next()) => {
+                    let evt = opened;
                     self.handle_ready_connection(evt);
 
                     if self.is_full() {
@@ -877,28 +879,29 @@ impl PoolRefiller {
                     }
                 }
 
-                evt = self.connection_errors.select_next_some(), if !self.connection_errors.is_empty() => {
+                disconnected = crate::utils::race::some(self.connection_errors.next()) => {
+                    let evt = disconnected;
                     if let Some(conn) = evt.connection.upgrade() {
                         debug!("[{}] Got error for connection {:p}: {:?}", self.endpoint_description(), Arc::as_ptr(&conn), evt.error);
                         self.remove_connection(&conn, evt.error);
                     }
                 }
 
-                Some(evt) = OptionFuture::from(
+                evt = crate::utils::race::some(OptionFuture::from(
                     self.pending_keyspace_switch
                         .as_mut()
                         .map(|switch| switch.switches.select_next_some()),
-                ) => {
+                )) => {
                     self.handle_keyspace_switch_event(evt);
                 }
 
-                Some(()) = OptionFuture::from(
+                _timeout = crate::utils::race::some(OptionFuture::from(
                     keyspace_switch_deadline.map(tokio::time::sleep_until),
-                ) => {
+                )) => {
                     self.time_out_keyspace_switch();
                 }
 
-                req = use_keyspace_request_receiver.recv(), if self.pending_keyspace_switch.is_none() => {
+                req = crate::utils::race::when(accept_keyspace, use_keyspace_request_receiver.recv()) => {
                     if let Some(req) = req {
                         debug!("[{}] Requested keyspace change: {}", self.endpoint_description(), req.keyspace_name.as_str());
                         self.use_keyspace(req.keyspace_name, req.response_sender);
@@ -911,7 +914,7 @@ impl PoolRefiller {
                     }
                 }
 
-                _ = self.refill_now_notify.notified() => {
+                _immediate = self.refill_now_notify.notified() => {
                     debug!(
                         "[{}] Immediate refill requested, resetting backoff",
                         self.endpoint_description()

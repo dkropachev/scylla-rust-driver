@@ -768,43 +768,45 @@ impl MetadataWorker {
         // in [`PendingFetches`].
         let mut fetch: FullFetch<'_> = Box::pin(cc.query_metadata());
         loop {
-            tokio::select! {
+            crate::utils::race::race! {
                 fetch_result = &mut fetch => {
                     return fetch_result.map(|topology_update| (topology_update, plan));
                 }
 
-                cc_event = cc_events.wait_for_event() => match cc_event {
-                    ControlConnectionEvent::ServerEvent(event) => {
-                        // `Break` (the cluster worker is gone) is deliberately
-                        // ignored.
-                        // Returning Err will cause ControlConnectionEstablisher to move to the next
-                        // node in the plan, which is pointless on shutdown. It will only
-                        // cause unnecessary connections, and weird errors, potentially
-                        // even returning dummy metadata on initial fetch.
-                        // If ClusterWorker is shutting down (which is the only case this
-                        // could happen), then we will shutdown soon too, so ignoring is not a problem.
-                        let _ = Self::handle_server_event(updates.as_deref_mut(), event, &mut plan);
+                cc_event = cc_events.wait_for_event() => {
+                    match cc_event {
+                        ControlConnectionEvent::ServerEvent(event) => {
+                            // `Break` (the cluster worker is gone) is deliberately
+                            // ignored.
+                            // Returning Err will cause ControlConnectionEstablisher to move to the next
+                            // node in the plan, which is pointless on shutdown. It will only
+                            // cause unnecessary connections, and weird errors, potentially
+                            // even returning dummy metadata on initial fetch.
+                            // If ClusterWorker is shutting down (which is the only case this
+                            // could happen), then we will shutdown soon too, so ignoring is not a problem.
+                            let _ = Self::handle_server_event(updates.as_deref_mut(), event, &mut plan);
+                        }
+                        ControlConnectionEvent::Broken(err) => {
+                            return Err(MetadataError::ConnectionPoolError(
+                                ConnectionPoolError::Broken {
+                                    last_connection_error: err,
+                                },
+                            ));
+                        }
+                        ControlConnectionEvent::Shutdown => {
+                            // The runtime is shutting down; the connection's router
+                            // is gone without a farewell. Fail the candidate with
+                            // the closest error the vocabulary offers.
+                            return Err(MetadataError::ConnectionPoolError(
+                                ConnectionPoolError::Broken {
+                                    last_connection_error: ConnectionError::BrokenConnection(
+                                        BrokenConnectionErrorKind::ChannelError.into(),
+                                    ),
+                                },
+                            ));
+                        }
                     }
-                    ControlConnectionEvent::Broken(err) => {
-                        return Err(MetadataError::ConnectionPoolError(
-                            ConnectionPoolError::Broken {
-                                last_connection_error: err,
-                            },
-                        ));
-                    }
-                    ControlConnectionEvent::Shutdown => {
-                        // The runtime is shutting down; the connection's router
-                        // is gone without a farewell. Fail the candidate with
-                        // the closest error the vocabulary offers.
-                        return Err(MetadataError::ConnectionPoolError(
-                            ConnectionPoolError::Broken {
-                                last_connection_error: ConnectionError::BrokenConnection(
-                                    BrokenConnectionErrorKind::ChannelError.into(),
-                                ),
-                            },
-                        ));
-                    }
-                },
+                }
             }
         }
     }
@@ -904,8 +906,8 @@ impl MetadataWorker {
             // makes us attempt earlier.
             let sleep_until = deadline_after(attempt_time, CONTROL_CONNECTION_REPAIR_INTERVAL);
 
-            tokio::select! {
-                _sleep_finished = tokio::time::sleep_until(sleep_until) => (),
+            crate::utils::race::race! {
+                _sleep_finished = tokio::time::sleep_until(sleep_until) => {}
 
                 maybe_refresh_request = self.refresh_channel.recv() => {
                     match maybe_refresh_request {
@@ -1061,7 +1063,7 @@ impl MetadataWorker {
             // borrow `pending_fetches`: the fetch branch polls it mutably.
             let full_fetch_in_flight = matches!(pending_fetches, PendingFetches::Full { .. });
 
-            tokio::select! {
+            crate::utils::race::race! {
                 fetch_outcome = &mut pending_fetches => {
                     relocation.note_fetch_completed();
                     match fetch_outcome {
@@ -1144,7 +1146,7 @@ impl MetadataWorker {
                 // request, so its data may predate it. With this guard, a
                 // request is only received when the starter step can begin a
                 // full fetch for it right away.
-                maybe_refresh_request = self.refresh_channel.recv(), if !full_fetch_in_flight => {
+                maybe_refresh_request = crate::utils::race::when(!full_fetch_in_flight, self.refresh_channel.recv()) => {
                     match maybe_refresh_request {
                         Some(request) => {
                             self.set_pending_request(request);
@@ -1187,7 +1189,7 @@ impl MetadataWorker {
                 // it is reset when the fetch completes. Once no full fetch
                 // runs, a passed deadline completes this branch immediately and
                 // the starter step begins the periodic fetch.
-                _deadline_passed = tokio::time::sleep_until(next_refresh_deadline), if !full_fetch_in_flight => {
+                _deadline_passed = crate::utils::race::when(!full_fetch_in_flight, tokio::time::sleep_until(next_refresh_deadline)) => {
                     // Nothing to do here: the starter step notices the passed
                     // deadline.
                 }

@@ -268,7 +268,7 @@ impl ControlConnectionEvents {
         )
     )]
     pub(super) async fn wait_for_event(&mut self) -> ControlConnectionEvent {
-        tokio::select! {
+        crate::utils::race::race! {
             // Why only `Some`? `None` means that event channel was dropped.
             // In current implementation (as of writing this comment)
             // this should not be possible: events sender is stored in HostConnectionConfig,
@@ -279,7 +279,7 @@ impl ControlConnectionEvents {
             //  - `tokio::select!` chose this branch instead of error channel.
             // The best thing we can imo do is ignore this `None`. `error_channel` should receive
             // info about connection shutdown very soon.
-            Some(cql_event) = self.events_channel.recv() => {
+            cql_event = crate::utils::race::some(self.events_channel.recv()) => {
                 ControlConnectionEvent::ServerEvent(cql_event)
             },
             maybe_control_connection_failed = &mut self.error_channel => {
@@ -290,7 +290,7 @@ impl ControlConnectionEvents {
                         // was dropped without sending anything. This is definitely a bug in the driver!
                         // We could theoretically recover by dropping a connection and creating new one,
                         // but we would need to add an error variant to `BrokenConnectionErrorKind` that
-                        // could basically never happen. Let's panic instead.
+                        // could basically never happen. Treat this as shutdown.
                         warn!(concat!("Error sender of control connection unexpectedly dropped. The only case when this ",
                         "may happen is during runtime shutdown. If you see this and the runtime isn't shutting down, ",
                         "this is a bug in the driver. Then please open an issue!"));

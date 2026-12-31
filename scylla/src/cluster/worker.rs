@@ -371,7 +371,8 @@ impl ClusterWorker {
         loop {
             let mut tablets = Vec::new();
 
-            tokio::select! {
+            let accept_keyspace = self.pending_use_keyspace.is_none();
+            crate::utils::race::race! {
                 tablets_count = self.tablets_channel.recv_many(&mut tablets, TABLET_CHANNEL_SIZE) => {
                     tracing::trace!("Performing tablets update - received {} tablets", tablets_count);
                     if tablets_count == 0 {
@@ -431,13 +432,13 @@ impl ClusterWorker {
                 }
 
                 // A `None` yielded by the `OptionFuture` means there is no fanout in progress.
-                // The pattern then does not match, which disables this branch for this iteration
+                // The branch then stays pending for this iteration
                 // of the loop instead of completing it immediately.
-                Some(()) = OptionFuture::from(self.pending_use_keyspace.as_mut()) => {
+                _completed = crate::utils::race::some(OptionFuture::from(self.pending_use_keyspace.as_mut())) => {
                     self.pending_use_keyspace = None;
                 }
 
-                maybe_use_keyspace_request = self.use_keyspace_channel.recv(), if self.pending_use_keyspace.is_none() => {
+                maybe_use_keyspace_request = crate::utils::race::when(accept_keyspace, self.use_keyspace_channel.recv()) => {
                     match maybe_use_keyspace_request {
                         Some(request) => {
                             self.node_config.used_keyspace = Some(request.keyspace_name.clone());
