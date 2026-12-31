@@ -1242,7 +1242,7 @@ mod compression {
     pub(crate) enum CompressionError {
         /// Body Snap compression failed.
         #[error("Snap compression error: {0}")]
-        SnapCompressError(Arc<dyn Error + Sync + Send>),
+        SnapCompressError(#[source] Arc<dyn Error + Sync + Send>),
 
         /// Frame is to be compressed, but no compression was negotiated for the connection.
         #[error("Frame is to be compressed, but no compression negotiated for connection.")]

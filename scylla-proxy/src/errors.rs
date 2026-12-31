@@ -29,27 +29,27 @@ pub enum ReadFrameError {
 #[derive(Debug, Error)]
 pub enum DoorkeeperError {
     #[error("Listen on {0} failed with {1}")]
-    Listen(SocketAddr, std::io::Error),
+    Listen(SocketAddr, #[source] std::io::Error),
     #[error("Connection attempt from driver to proxy {0} failed with {1}")]
-    DriverConnectionAttempt(SocketAddr, std::io::Error),
+    DriverConnectionAttempt(SocketAddr, #[source] std::io::Error),
     #[error("Connection to node {0} failed with {1}")]
-    NodeConnectionAttempt(SocketAddr, std::io::Error),
+    NodeConnectionAttempt(SocketAddr, #[source] std::io::Error),
     #[error("Could not create TCP socket: {0}")]
-    SocketCreate(std::io::Error),
+    SocketCreate(#[source] std::io::Error),
     #[error("Could not bind socket to ephemeral port: {0}")]
-    SocketBind(std::io::Error),
+    SocketBind(#[source] std::io::Error),
     #[error("Shard-aware connection failed, because no more possible ports are left")]
     NoMorePorts,
     #[error("Could not send Options frame for obtaining shards number: {0}")]
-    ObtainingShardNumber(std::io::Error),
+    ObtainingShardNumber(#[source] std::io::Error),
     #[error("Could not send read Supported frame for obtaining shards number: {0}")]
-    ObtainingShardNumberFrame(ReadFrameError),
+    ObtainingShardNumberFrame(#[source] ReadFrameError),
     #[error("Could not read Supported options: {0}")]
-    ObtainingShardNumberParseOptions(LowLevelDeserializationError),
+    ObtainingShardNumberParseOptions(#[source] LowLevelDeserializationError),
     #[error("ShardInfo parameters missing")]
     ObtainingShardNumberNoShardInfo,
     #[error("Could not parse shard number: {0}")]
-    ObtainingShardNumberParseShardNumber(std::num::ParseIntError),
+    ObtainingShardNumberParseShardNumber(#[source] std::num::ParseIntError),
     #[error("0 as number of shards!")]
     ObtainingShardNumberGotZero,
 }
@@ -67,9 +67,9 @@ pub enum WorkerError {
 #[derive(Debug, Error)]
 pub enum ProxyError {
     #[error("Doorkeeper failed: {0}")]
-    Doorkeeper(DoorkeeperError),
+    Doorkeeper(#[source] DoorkeeperError),
     #[error("Worker failed: {0}")]
-    Worker(WorkerError),
+    Worker(#[source] WorkerError),
     #[error("Could not await proxy finish: {0}")]
     AwaitFinishFailure(String),
     #[error("All error reporting channels have already been closed")]
@@ -87,5 +87,25 @@ impl From<DoorkeeperError> for ProxyError {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: DoorkeeperError) -> Self {
         ProxyError::Doorkeeper(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DoorkeeperError, ProxyError};
+    use std::error::Error;
+
+    #[test]
+    fn connection_attempt_preserves_address_and_io_cause() {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 9042));
+        let io = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        let err = ProxyError::from(DoorkeeperError::NodeConnectionAttempt(addr, io));
+        assert!(err.to_string().contains(&addr.to_string()));
+        let cause = err.source().unwrap().source().unwrap();
+        assert_eq!(
+            cause.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::ConnectionRefused
+        );
+        assert!(DoorkeeperError::NoMorePorts.source().is_none());
     }
 }
