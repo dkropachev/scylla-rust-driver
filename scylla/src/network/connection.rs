@@ -152,6 +152,7 @@ struct RouterConfig {
     write_coalescing_delay: Option<WriteCoalescingDelay>,
     keepalive_interval: Option<Duration>,
     keepalive_timeout: Option<Duration>,
+    orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
 }
 
@@ -162,6 +163,7 @@ impl RouterConfig {
             write_coalescing_delay: config.write_coalescing_delay.clone(),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: config.orphan_lifetime,
             event_sender: config
                 .event_sender
                 .as_ref()
@@ -381,6 +383,7 @@ pub(crate) struct ConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
 
     pub(crate) identity: SelfIdentity<'static>,
 
@@ -463,6 +466,7 @@ impl ConnectionConfig {
             write_coalescing_delay: self.write_coalescing_delay.clone(),
             keepalive_interval: self.keepalive_interval,
             keepalive_timeout: self.keepalive_timeout,
+            orphan_lifetime: self.orphan_lifetime,
             tablet_sender,
             identity: self.identity.clone(),
             session_id: self.session_id,
@@ -495,6 +499,7 @@ pub(crate) struct HostConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
     pub(crate) tablet_sender: Option<mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)>>,
 
     pub(crate) identity: SelfIdentity<'static>,
@@ -526,6 +531,7 @@ impl Default for HostConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             tablet_sender: None,
 
@@ -563,6 +569,7 @@ impl Default for ConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             identity: SelfIdentity::default(),
 
@@ -599,6 +606,7 @@ pub(crate) type ErrorReceiver = tokio::sync::oneshot::Receiver<ConnectionError>;
 /// they are passed by a single reference: an async fn keeps arguments taken by
 /// value twice in its state, and the caller's future keeps them too.
 pub(crate) struct ExecuteArgs<'a> {
+    pub(crate) attempts: crate::client::limits::AttemptBudget,
     pub(crate) prepared_statement: &'a PreparedStatement,
     pub(crate) values: &'a SerializedValues,
     pub(crate) consistency: Consistency,
@@ -1529,7 +1537,10 @@ impl Connection {
                     return Ok(query_response);
                 };
                 // An unrelated ID cannot authorize replay of this statement.
-                if statement_id != prepared_statement.get_id() || reprepared {
+                if statement_id != prepared_statement.get_id()
+                    || reprepared
+                    || !args.attempts.admit()
+                {
                     return Ok(query_response);
                 }
                 debug!(
@@ -1602,6 +1613,7 @@ impl Connection {
         consistency: Consistency,
         serial_consistency: Option<SerialConsistency>,
         routing_hint: batch::BatchRoutingHint,
+        attempts: crate::client::limits::AttemptBudget,
     ) -> Result<QueryResponse, RequestAttemptError> {
         // Set only if some statements had to be prepared. Boxed, as a `Cow` would
         // take a whole `Batch` in this future's state even when borrowing.
@@ -1679,7 +1691,7 @@ impl Connection {
 
                 match query_response.response {
                     Response::Error(err) => match err.error {
-                        DbError::Unprepared { statement_id } => statement_id,
+                        DbError::Unprepared { statement_id } if attempts.admit() => statement_id,
                         _ => return Err(err.into()),
                     },
                     Response::Result(_) => {
@@ -2201,7 +2213,7 @@ impl Connection {
             &mut guard.receiver,
             write_coalescing_delay,
         );
-        let o = Self::orphaner(streams);
+        let o = Self::orphaner(streams, config.orphan_lifetime);
 
         // Unlike `try_join!`, this gives each future its own waker, so a wakeup
         // polls only the futures that were woken. Reads and writes then don't
@@ -2362,6 +2374,34 @@ impl Connection {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
+    async fn orphaner(
+        streams: &StreamSlots,
+        orphan_lifetime: Option<Duration>,
+    ) -> Result<(), BrokenConnectionError> {
+        let count = Self::count_old_orphans(streams);
+        match orphan_lifetime {
+            None => count.await,
+            Some(limit) => {
+                // Both monitors run until they fail. Either error tears down
+                // the connection, never an individual unresolved stream.
+                futures::future::try_join(count, streams.expire_orphan(limit)).await?;
+                Ok(())
+            }
+        }
+    }
+
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
@@ -2376,7 +2416,7 @@ impl Connection {
             eventually(RespondedOrClosed)
         )
     )]
-    async fn orphaner(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
+    async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
         let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
         loop {
             interval.tick().await;

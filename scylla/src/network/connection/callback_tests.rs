@@ -69,6 +69,7 @@ async fn run(
     let metrics = Arc::new(Metrics::new());
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
+        attempts: Default::default(),
         params: RequestExecutionParams::new_for_session_apis(
             &statement.config,
             &profile.0,
@@ -77,7 +78,7 @@ async fn run(
         ),
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: |_, _| async {
+        run_once: |_, _, _| async {
             attempts.set(attempts.get() + 1);
             if attempts.get() > failures {
                 // End the finite prefix even if the policy would keep retrying.

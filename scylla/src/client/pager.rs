@@ -21,6 +21,7 @@ use crate::client::execution::{
     RunRequestResult, SingleConnectionTarget, choose_tablet_block_hint,
 };
 use crate::client::in_flight::{InFlightGuard, InFlightRequests};
+use crate::client::limits::{AttemptBudget, ExecutionLimits};
 use crate::client::session::Session;
 use crate::cluster::{ClusterState, Node};
 use crate::deserialize::DeserializeOwnedRow;
@@ -134,6 +135,7 @@ enum ShouldFetchMorePages {
 /// - turning each successful page into a [`NextReceivedPage`] sent over the
 ///   channel, and stopping once the server reports no more pages.
 struct PagingExecutor {
+    execution_limits: ExecutionLimits,
     cluster_state: Arc<ClusterState>,
     load_balancing_policy: Arc<dyn LoadBalancingPolicy>,
     retry_policy: Arc<dyn RetryPolicy>,
@@ -160,6 +162,7 @@ impl PagingExecutor {
             .access();
 
         Self {
+            execution_limits: session.execution_limits,
             cluster_state: session.get_cluster_state(),
             load_balancing_policy: Arc::clone(
                 statement
@@ -223,49 +226,28 @@ impl PagingExecutor {
         sender: SlotSender<ResultNextPage>,
         page_query: QueryFunc,
         routing_info: RoutingInfo<'_>,
-        span_creator: SpanCreator,
+        mut span_creator: SpanCreator,
     ) where
-        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
-        SpanCreator: Fn(&ClusterState) -> RequestSpan,
+        SpanCreator: FnMut(&ClusterState) -> RequestSpan,
     {
         // Iterates over pages until exhaustion or non-retriable error.
         let mut budget = PollBudget::new();
         loop {
             budget.charge().await;
-            // After a session shutdown starts, the pager must not send new requests.
-            let Some(request_token) = self.in_flight.try_enter() else {
-                let _ = sender.send(Err(SessionShutDownError.into())).await;
-                return;
-            };
-
-            let page_span = span_creator(&self.cluster_state);
-
-            let page_res = await_in_span!(
-                self.fetch_one_page(&request_token, &routing_info, &page_span, &page_query),
-                page_span.span()
-            );
-
-            // The request is complete. Release it before the page waits in the
-            // channel: a user who does not read the pager must not delay a shutdown.
-            drop(request_token);
-
-            let page_res = match page_res {
-                Ok(RequestExecutionOutcome {
-                    result: RunRequestResult::IgnoredWriteError,
-                    coordinator: _,
-                }) => {
-                    warn!("Ignoring error during fetching pages; stopping fetching.");
-                    return;
-                }
-                Ok(RequestExecutionOutcome {
-                    result: RunRequestResult::Completed(page),
-                    coordinator,
-                }) => self.process_next_page(coordinator, &page_span, page),
-                Err(err) => Err(err),
-            };
+            let page_res = self
+                .execution_limits
+                .run(
+                    self.fetch_next_page(&routing_info, &page_query, &mut span_creator),
+                    |duration| {
+                        NextPageError::RequestFailure(RequestError::RequestTimeout(duration))
+                    },
+                )
+                .await;
             match page_res {
-                Ok((page, should_fetch_more_pages)) => {
+                Ok(None) => return,
+                Ok(Some((page, should_fetch_more_pages))) => {
                     if sender.send(Ok(page)).await.is_err() {
                         // Channel was closed (pager dropped) - stop fetching pages.
                         return;
@@ -279,10 +261,54 @@ impl PagingExecutor {
                     }
                 }
                 Err(err) => {
-                    let _ = sender.send(Err(NextPageError::RequestFailure(err))).await;
+                    let _ = sender.send(Err(err)).await;
                     return;
                 }
             }
+        }
+    }
+
+    // Keep admission through result processing under one timer. Receive-side
+    // backpressure must hold neither the request token nor an active timer.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
+    async fn fetch_next_page<QueryFunc, QueryFut, SpanCreator>(
+        &mut self,
+        routing_info: &RoutingInfo<'_>,
+        page_query: &QueryFunc,
+        span_creator: &mut SpanCreator,
+    ) -> Result<Option<(NextReceivedPage, ShouldFetchMorePages)>, NextPageError>
+    where
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
+        QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
+        SpanCreator: FnMut(&ClusterState) -> RequestSpan,
+    {
+        let request_token = self.in_flight.try_enter().ok_or(SessionShutDownError)?;
+        let page_span = span_creator(&self.cluster_state);
+        let outcome = await_in_span!(
+            self.fetch_one_page(&request_token, routing_info, &page_span, page_query),
+            page_span.span()
+        )?;
+        drop(request_token);
+        match outcome.result {
+            RunRequestResult::IgnoredWriteError => {
+                warn!("Ignoring error during fetching pages; stopping fetching.");
+                Ok(None)
+            }
+            RunRequestResult::Completed(page) => Ok(Some(self.process_next_page(
+                outcome.coordinator,
+                &page_span,
+                page,
+            )?)),
         }
     }
 
@@ -309,7 +335,7 @@ impl PagingExecutor {
         page_query: &QueryFunc,
     ) -> Result<(FirstReceivedPage, ShouldFetchMorePages), RequestError>
     where
-        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
     {
         let fetch_result = await_in_span!(
@@ -367,7 +393,7 @@ impl PagingExecutor {
         page_query: &PageQuery,
     ) -> Result<RequestExecutionOutcome<Coordinator>, RequestError>
     where
-        PageQuery: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        PageQuery: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
     {
         let exec_params = RequestExecutionParams {
@@ -385,11 +411,12 @@ impl PagingExecutor {
             request_kind: RequestPaging::Automatic,
         };
 
-        // Adapt the paging-aware `page_query` to the two-argument closure
-        // expected by the execution core, injecting the current paging state
-        // and normalizing error responses.
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| async move {
-            page_query(connection, consistency, self.paging_state.clone())
+        // Pass the page state and the shared attempt budget to the page query.
+        // Normalize error responses for the execution core.
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| async move {
+            page_query(connection, consistency, self.paging_state.clone(), attempts)
                 .await
                 .and_then(QueryResponse::into_non_error_query_response)
         };
@@ -428,6 +455,7 @@ impl PagingExecutor {
             params: exec_params,
             routing_info: routing_info.clone(),
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: page_span,
         };
         request.run_request_no_side_effects(&mut plan).await
@@ -647,25 +675,27 @@ impl SingleConnectionPagingExecutor {
             node_location_preference: &NodeLocationPreference::Any,
         };
 
-        let run_request_once = |connection: Arc<Connection>, consistency: Consistency| {
-            let args = ExecuteArgs {
-                prepared_statement: &self.prepared,
-                values: &self.values,
-                consistency,
-                serial_consistency: self.serial_consistency,
-                page_size: Some(self.page_size),
-                paging_state,
-                // This API executes on one given connection and has no `ClusterState`
-                // to consult, so there is no cached tablet version to probe.
-                tablet_block_hint: 0,
+        let run_request_once =
+            |connection: Arc<Connection>, consistency: Consistency, attempts: AttemptBudget| {
+                let args = ExecuteArgs {
+                    attempts,
+                    prepared_statement: &self.prepared,
+                    values: &self.values,
+                    consistency,
+                    serial_consistency: self.serial_consistency,
+                    page_size: Some(self.page_size),
+                    paging_state,
+                    // This API executes on one given connection and has no `ClusterState`
+                    // to consult, so there is no cached tablet version to probe.
+                    tablet_block_hint: 0,
+                };
+                async move {
+                    connection
+                        .execute_raw_with_consistency(&args)
+                        .await
+                        .and_then(QueryResponse::into_non_error_query_response)
+                }
             };
-            async move {
-                connection
-                    .execute_raw_with_consistency(&args)
-                    .await
-                    .and_then(QueryResponse::into_non_error_query_response)
-            }
-        };
 
         let mut plan = std::iter::once(SingleConnectionTarget::new(Arc::clone(&self.connection)));
 
@@ -673,6 +703,7 @@ impl SingleConnectionPagingExecutor {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: AttemptBudget::default(),
             span: request_span,
         };
         request.run_request_no_side_effects(&mut plan).await
@@ -1248,7 +1279,8 @@ If you are using this API, you are probably doing something wrong."
         let statement_ref = &statement;
         let page_query = |connection: Arc<Connection>,
                           consistency: Consistency,
-                          paging_state: PagingState| {
+                          paging_state: PagingState,
+                          _: AttemptBudget| {
             async move {
                 connection
                     .query_raw_with_consistency(
@@ -1300,20 +1332,20 @@ If you are using this API, you are probably doing something wrong."
                     };
 
                     let statement_ref = &statement;
-                    let page_query =
-                        |connection: Arc<Connection>,
-                         consistency: Consistency,
-                         paging_state: PagingState| async move {
-                            connection
-                                .query_raw_with_consistency(
-                                    statement_ref,
-                                    consistency,
-                                    serial_consistency,
-                                    Some(page_size),
-                                    paging_state,
-                                )
-                                .await
-                        };
+                    let page_query = |connection: Arc<Connection>,
+                                      consistency: Consistency,
+                                      paging_state: PagingState,
+                                      _: AttemptBudget| async move {
+                        connection
+                            .query_raw_with_consistency(
+                                statement_ref,
+                                consistency,
+                                serial_consistency,
+                                Some(page_size),
+                                paging_state,
+                            )
+                            .await
+                    };
 
                     let span_creator = move |_: &ClusterState| create_span(&statement_ref.contents);
 
@@ -1448,9 +1480,11 @@ If you are using this API, you are probably doing something wrong."
             choose_tablet_block_hint(&executor.cluster_state, table_spec, token);
         let page_query = move |connection: Arc<Connection>,
                                consistency: Consistency,
-                               paging_state: PagingState| async move {
+                               paging_state: PagingState,
+                               attempts: AttemptBudget| async move {
             connection
                 .execute_raw_with_consistency(&ExecuteArgs {
+                    attempts,
                     prepared_statement: prepared_ref,
                     values: values_ref,
                     consistency,
@@ -1508,9 +1542,11 @@ If you are using this API, you are probably doing something wrong."
                     let page_query =
                         move |connection: Arc<Connection>,
                               consistency: Consistency,
-                              paging_state: PagingState| async move {
+                              paging_state: PagingState,
+                              attempts: AttemptBudget| async move {
                             connection
                                 .execute_raw_with_consistency(&ExecuteArgs {
+                                    attempts,
                                     prepared_statement: prepared,
                                     values: values_ref,
                                     consistency,

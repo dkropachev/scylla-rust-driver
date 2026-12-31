@@ -164,6 +164,7 @@ async fn router_propagates_original_failure_once_to_each_live_waiter() {
             write_coalescing_delay: None,
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
             event_sender: Some(tx),
         };
         let (id, mut delivered) = waiting(&handle.streams);

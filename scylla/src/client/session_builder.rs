@@ -1,7 +1,7 @@
 //! SessionBuilder provides an easy way to create new Sessions
 
 use super::execution_profile::ExecutionProfileHandle;
-use super::session::{Session, SessionConfig};
+use super::session::{ExecutionLimits, Session, SessionConfig};
 use super::{Compression, PoolSize, SelfIdentity, WriteCoalescingDelay};
 use crate::authentication::{AuthenticatorProvider, PlainTextAuthenticator};
 use crate::client::session::TlsContext;
@@ -404,6 +404,14 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 // This block contains configuration options that make sense both for any `Session` type.
 // If an option fit only some of them, it should be put in a specialised block.
 impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
+    /// Replace all optional request and cleanup limits for the session.
+    /// See [`ExecutionLimits`] for the scope and ordering of each limit.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
+    pub fn execution_limits(mut self, limits: ExecutionLimits) -> Self {
+        self.config.execution_limits = limits;
+        self
+    }
+
     /// Set username and password for plain text authentication.
     ///
     /// # Example

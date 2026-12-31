@@ -19,6 +19,7 @@ where
     let metrics = Arc::new(Metrics::new());
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
+        attempts: Default::default(),
         params: RequestExecutionParams::new_for_session_apis(
             &statement.config,
             &profile.0,
@@ -27,7 +28,7 @@ where
         ),
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: |_, _| attempt(),
+        run_once: |_, _, _| attempt(),
     };
     let mut plan = std::iter::once(SingleConnectionTarget::new(connection));
     request
@@ -103,3 +104,37 @@ async fn timeout_return_waits_for_synchronous_cleanup() {
     assert!(dropping.get().unwrap().elapsed() >= WORK);
 }
 
+#[tokio::test(start_paused = true)]
+async fn outer_expiry_during_inner_cleanup_preserves_the_inner_error() {
+    use crate::client::session::ExecutionLimits;
+    use futures::FutureExt as _;
+
+    struct Cleanup<'a>(&'a Cell<Option<tokio::time::Instant>>);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            self.0.set(Some(tokio::time::Instant::now()));
+            // Advance the paused clock synchronously in this destructor.
+            // Tokio changes the clock before yielding on the first poll.
+            let _ = advance(LIMIT).now_or_never();
+        }
+    }
+
+    let dropping = Cell::new(None);
+    let limits = ExecutionLimits {
+        max_request_duration: Some(2 * LIMIT),
+        ..Default::default()
+    };
+    let start = tokio::time::Instant::now();
+    let result = limits
+        .run(
+            timed_attempt(LIMIT, || async {
+                let _guard = Cleanup(&dropping);
+                std::future::pending().await
+            }),
+            RequestError::RequestTimeout,
+        )
+        .await;
+    assert_eq!(dropping.get(), Some(start + LIMIT));
+    assert_eq!(start.elapsed(), 2 * LIMIT);
+    assert!(matches!(result, Err(RequestError::RequestTimeout(LIMIT))));
+}

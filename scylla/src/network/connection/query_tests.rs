@@ -164,6 +164,7 @@ async fn execute_and_mixed_batch_preserve_binding_order_and_options() {
     .await
     .unwrap();
     let args = ExecuteArgs {
+        attempts: Default::default(),
         prepared_statement: &ps,
         values: &ps.serialize_values(&(17_i32,)).unwrap(),
         consistency: Consistency::Quorum,
@@ -215,6 +216,7 @@ async fn execute_and_mixed_batch_preserve_binding_order_and_options() {
         Consistency::One,
         Some(SerialConsistency::Serial),
         batch::BatchRoutingHint::without_routing_statement(),
+        Default::default(),
     );
     let server = async {
         let prepare = text("INSERT INTO ks.t (v) VALUES (?) USING TTL 60");
@@ -257,6 +259,7 @@ async fn empty_and_maximum_batch_counts_are_encoded_exactly() {
             Consistency::One,
             None,
             batch::BatchRoutingHint::without_routing_statement(),
+            Default::default(),
         );
         let result = exchange(&mut peer, request, (13, 0, &expected), Some((8, 0, VOID)))
             .await

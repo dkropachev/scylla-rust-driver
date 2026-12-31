@@ -81,6 +81,7 @@ async fn retries(
     let metrics = Arc::new(Metrics::new());
     let span = RequestSpan::new_query(&statement.contents);
     let request = Request {
+        attempts: Default::default(),
         params: RequestExecutionParams::new_for_session_apis(
             &statement.config,
             &profile.0,
@@ -89,7 +90,7 @@ async fn retries(
         ),
         routing_info: RoutingInfo::default(),
         span: &span,
-        run_once: |conn: Arc<Connection>, consistency| {
+        run_once: |conn: Arc<Connection>, consistency, _| {
             let count = attempts.get() + 1;
             assert!(count <= 32 * usize::from(QUANTUM), "poll did not yield");
             if count > 1 {

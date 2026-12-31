@@ -390,3 +390,30 @@ async fn prepared_page_retries_after_disconnect_and_releases_admission() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn timeout_callback_uses_the_supplied_pointer_and_retains_the_duration() {
+    use super::{ExecutionLimits, PagerExecutionError, pager_timeout};
+    use std::future::{pending, ready};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn count(duration: Duration) -> Duration {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        duration
+    }
+
+    let limit = Duration::from_millis(123);
+    let limits = ExecutionLimits {
+        max_request_duration: Some(limit),
+        ..Default::default()
+    };
+    assert_eq!(limits.run(ready(Ok(7)), count).await, Ok(7));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+    assert_eq!(limits.run::<(), _>(pending(), count).await, Err(limit));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        limits.run::<(), _>(pending(), pager_timeout).await,
+        Err(PagerExecutionError::NextPageError(
+            NextPageError::RequestFailure(RequestError::RequestTimeout(actual))
+        )) if actual == limit
+    ));
+}
