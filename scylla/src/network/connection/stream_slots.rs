@@ -7,7 +7,7 @@
 use super::{OLD_AGE_ORPHAN_THRESHOLD, TaskResponse};
 use crate::errors::{BrokenConnectionError, BrokenConnectionErrorKind};
 use crate::frame::SerializedRequest;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{self, AtomicU64};
@@ -503,7 +503,7 @@ impl StreamSlots {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn remaining_lifetime(&self, limit: Duration) -> Option<Duration> {
         let tracker = lock_state(&self.orphans);
-        let (since, _) = tracker.by_orphaning_times.first()?;
+        let since = tracker.oldest_time()?;
         Some(limit.saturating_sub(since.elapsed()))
     }
 
@@ -657,9 +657,19 @@ impl Drop for AllocatedStream<'_> {
     }
 }
 
+// Cancellations are recorded under one mutex in monotonic clock order.
+// Link entries by stream id so any late response can unlink its entry
+// without scanning the queue or leaving stale entries behind on id reuse.
+struct Orphan {
+    since: Instant,
+    previous: Option<i16>,
+    next: Option<i16>,
+}
+
 struct OrphanageTracker {
-    orphans: HashMap<i16, Instant>,
-    by_orphaning_times: BTreeSet<(Instant, i16)>,
+    orphans: HashMap<i16, Orphan>,
+    oldest: Option<i16>,
+    newest: Option<i16>,
 }
 
 impl OrphanageTracker {
@@ -667,35 +677,69 @@ impl OrphanageTracker {
     fn new() -> Self {
         Self {
             orphans: HashMap::new(),
-            by_orphaning_times: BTreeSet::new(),
+            oldest: None,
+            newest: None,
         }
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
+    fn oldest_time(&self) -> Option<Instant> {
+        Some(self.orphans.get(&self.oldest?)?.since)
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn insert(&mut self, stream_id: i16) {
-        let now = Instant::now();
-        self.orphans.insert(stream_id, now);
-        self.by_orphaning_times.insert((now, stream_id));
+        // Repeated cancellation cannot extend a reservation's lifetime.
+        if self.orphans.contains_key(&stream_id) {
+            return;
+        }
+        self.orphans.insert(
+            stream_id,
+            Orphan {
+                since: Instant::now(),
+                previous: self.newest,
+                next: None,
+            },
+        );
+        if let Some(last) = self.newest.and_then(|id| self.orphans.get_mut(&id)) {
+            last.next = Some(stream_id);
+        } else {
+            self.oldest = Some(stream_id);
+        }
+        self.newest = Some(stream_id);
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn remove(&mut self, stream_id: i16) {
-        if let Some(time) = self.orphans.remove(&stream_id) {
-            self.by_orphaning_times.remove(&(time, stream_id));
+        let Some(entry) = self.orphans.remove(&stream_id) else {
+            return;
+        };
+        if let Some(previous) = entry.previous.and_then(|id| self.orphans.get_mut(&id)) {
+            previous.next = entry.next;
+        } else {
+            self.oldest = entry.next;
+        }
+        if let Some(next) = entry.next.and_then(|id| self.orphans.get_mut(&id)) {
+            next.previous = entry.previous;
+        } else {
+            self.newest = entry.previous;
         }
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn orphans_older_than(&self, age: std::time::Duration) -> usize {
-        let Some(minimal_age) = Instant::now().checked_sub(age) else {
+        let Some(cutoff) = Instant::now().checked_sub(age) else {
             return 0;
         };
-        self.by_orphaning_times
-            .range(..(minimal_age, i16::MAX))
-            .count() // This has linear time complexity, but in terms of
-        // the number of old orphans. Healthy connection - one
-        // that does not have old orphaned stream ids, will
-        // calculate this function quickly.
+        // Only visit the expired prefix and its immediate successor.
+        std::iter::successors(self.oldest, |id| self.orphans.get(id)?.next)
+            .take(self.orphans.len())
+            .take_while(|id| {
+                self.orphans
+                    .get(id)
+                    .is_some_and(|entry| entry.since <= cutoff)
+            })
+            .count()
     }
 }
 
@@ -1092,6 +1136,37 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn orphan_order_survives_out_of_order_responses_and_id_reuse() {
+        use tokio::time::{Duration, Instant, advance};
+        let mut tracker = super::OrphanageTracker::new();
+        let started = Instant::now();
+        let tick = Duration::from_secs(1);
+        tracker.insert(i16::MAX);
+        advance(tick).await;
+        tracker.insert(1);
+        tracker.insert(2);
+        tracker.insert(3);
+        tracker.insert(i16::MAX);
+        assert_eq!(tracker.oldest_time(), Some(started));
+        assert_eq!(tracker.orphans_older_than(tick), 1);
+        tracker.remove(2);
+        tracker.remove(3);
+        tracker.remove(i16::MAX);
+        tracker.remove(2);
+        assert_eq!(tracker.oldest_time(), Some(started + tick));
+        assert_eq!(tracker.orphans_older_than(tick), 0);
+        advance(tick).await;
+        tracker.insert(2);
+        assert_eq!(tracker.orphans_older_than(tick), 1);
+        tracker.remove(1);
+        assert_eq!(tracker.oldest_time(), Some(started + 2 * tick));
+        tracker.remove(2);
+        assert_eq!(tracker.oldest_time(), None);
+        assert_eq!(tracker.newest, None);
+        assert!(tracker.orphans.is_empty());
+    }
+
     #[test]
     fn orphan_age_above_clock_range_is_empty() {
         let mut orphans = super::OrphanageTracker::new();
@@ -1129,8 +1204,8 @@ mod tests {
             assert!(reserved());
             {
                 let tracker = streams.orphans.lock().unwrap();
-                let time = tracker.orphans[&id];
-                assert!(tracker.by_orphaning_times.contains(&(time, id)));
+                assert_eq!(tracker.oldest, Some(id));
+                assert_eq!(tracker.oldest_time(), Some(tracker.orphans[&id].since));
             }
             let neighbor = channel.submit(&streams, id + 1);
             assert!(streams.complete(id, task_response(Bytes::from_static(b"late"))));
@@ -1138,7 +1213,8 @@ mod tests {
             {
                 let tracker = streams.orphans.lock().unwrap();
                 assert!(tracker.orphans.is_empty());
-                assert!(tracker.by_orphaning_times.is_empty());
+                assert!(tracker.oldest.is_none());
+                assert!(tracker.newest.is_none());
             }
             assert!(streams.complete(id + 1, task_response(Bytes::new())));
             drop(neighbor);
