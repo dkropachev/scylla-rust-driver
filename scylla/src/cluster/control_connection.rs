@@ -528,11 +528,9 @@ mod tests {
 
         // Simulated ScyllaDB node (sharding info present in SUPPORTED)
         {
-            proxy.running_nodes[0].change_request_rules(Some(make_rules(Some(ShardInfo {
-                shard: 2,
-                nr_shards: NonZeroU16::new(4).unwrap(),
-                msb_ignore: 1,
-            }))));
+            proxy.running_nodes[0].change_request_rules(Some(make_rules(Some(
+                ShardInfo::new(2, NonZeroU16::new(4).unwrap(), 1).unwrap(),
+            ))));
 
             test_metadata_timeouts(proxy_addr, &mut feedback_rx).await;
         }

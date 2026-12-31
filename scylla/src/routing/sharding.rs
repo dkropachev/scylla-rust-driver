@@ -61,10 +61,11 @@ pub type ShardCount = NonZeroU16;
 /// Sharding information for a ScyllaDB node, read from the server's SUPPORTED frame.
 #[derive(PartialEq, Eq, Clone, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_invariant(self.msb_ignore < 64)]
 pub(crate) struct ShardInfo {
     pub(crate) shard: u16,
     pub(crate) nr_shards: ShardCount,
-    pub(crate) msb_ignore: u8,
+    msb_ignore: u8,
 }
 
 /// Utility that can do calculation related to sharding:
@@ -79,7 +80,7 @@ pub struct Sharder {
     /// Number of shards in the node.
     pub nr_shards: ShardCount,
     /// Number of most significant bits to ignore when calculating the shard.
-    pub msb_ignore: u8,
+    msb_ignore: u8,
 }
 
 impl std::str::FromStr for Token {
@@ -107,6 +108,10 @@ impl ShardInfo {
                 shard,
                 nr_shards: nr_shards.get(),
             });
+        }
+
+        if msb_ignore >= 64 {
+            return Err(ShardingError::InvalidMsbIgnore(msb_ignore));
         }
 
         Ok(ShardInfo {
@@ -167,20 +172,36 @@ fn within_range(candidate: u32, end: u16) -> bool {
 
 impl Sharder {
     /// Creates a new `Sharder` with the given number of shards and MSB ignore value.
-    // TODO(2.0): Make this crate-private.
+    ///
+    /// Returns `None` if `msb_ignore` is 64 or larger.
+    #[cpp_contracts_macros::contract(ensures(result.is_some() == (msb_ignore < 64)))]
+    pub fn new(nr_shards: ShardCount, msb_ignore: u8) -> Option<Self> {
+        if msb_ignore >= 64 {
+            return None;
+        }
+        Some(Self::from_validated(nr_shards, msb_ignore))
+    }
+
     #[cpp_contracts_macros::contract(
+        requires(msb_ignore < 64),
         ensures(result.nr_shards == nr_shards && result.msb_ignore == msb_ignore)
     )]
-    pub fn new(nr_shards: ShardCount, msb_ignore: u8) -> Self {
+    fn from_validated(nr_shards: ShardCount, msb_ignore: u8) -> Self {
         Sharder {
             nr_shards,
             msb_ignore,
         }
     }
 
+    /// Returns the number of high bits ignored during token routing.
+    #[cpp_contracts_macros::contract(ensures(result == self.msb_ignore))]
+    pub fn msb_ignore(&self) -> u8 {
+        self.msb_ignore
+    }
+
     /// Assuming the node is a replica for a given token, returns the shard that owns this token.
     ///
-    /// Requires `msb_ignore < 64` to shift a 64-bit token.
+    /// The constructor checks that the shift fits a 64-bit token.
     #[cpp_contracts_macros::contract(
         requires(self.msb_ignore < 64),
         ensures(result < self.nr_shards &&
@@ -203,14 +224,14 @@ impl Sharder {
 
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
     ///
-    /// The port is chosen from ephemeral port range [49152, 65535].
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn draw_source_port_for_shard(&self, shard: Shard) -> u16 {
+    /// Returns `None` if the shard is invalid or has no port in the
+    /// ephemeral range [49152, 65535].
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn draw_source_port_for_shard(&self, shard: Shard) -> Option<u16> {
         self.draw_source_port_for_shard_from_range(
             shard,
             &ShardAwarePortRange::EPHEMERAL_PORT_RANGE,
         )
-        .expect("Impossible to draw any port from provided range")
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
@@ -222,6 +243,10 @@ impl Sharder {
         let (range_start, range_end) = (*port_range.0.start(), *port_range.0.end());
         let nr_shards = self.nr_shards.get();
 
+        if shard >= nr_shards {
+            return None;
+        }
+
         // Compare before narrowing. A candidate above u16::MAX cannot
         // lie in any valid port range.
         let candidate = first_candidate(range_start, shard, nr_shards);
@@ -231,30 +256,14 @@ impl Sharder {
     /// Randomly choose a source port `p` such that `shard == shard_of_source_port(p)`.
     ///
     /// The port is chosen from the provided port range.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn draw_source_port_for_shard_from_range(
         &self,
         shard: Shard,
         port_range: &ShardAwarePortRange,
     ) -> Option<u16> {
-        assert!(shard < self.nr_shards.get() as u32);
-        // Correct because of the above assert.
-        let shard: u16 = shard as u16;
-
-        let (_range_start, range_end) = (*port_range.0.start(), *port_range.0.end());
-
-        let first_valid_port = self.calculate_lowest_port_for_shard_in_range(shard, port_range)?;
-        let mut valid_ports = (first_valid_port..=range_end).step_by(self.nr_shards.get().into());
-        let valid_ports_count = <_ as ExactSizeIterator>::len(&valid_ports);
-        // `first_valid_port` is lower or equal to `range_end`, so `(first_valid_port..=range_end)`
-        // is a non-empty range. `step_by` always returns first element of the iterator at least,
-        // so the `valid_ports` iterator is non empty, so `valid_ports_count` is greater than 0.
-        assert!(valid_ports_count > 0);
-        // `valid_ports_count` is greater than 0, so `0..valid_ports_count` is non-empty,
-        // so `random_range` won't panic.
-        let port_index = rand::rng().random_range(0..valid_ports_count);
-        let port = valid_ports.nth(port_index).unwrap();
-        Some(port)
+        self.iter_source_ports_for_shard_from_range(shard, port_range)
+            .next()
     }
 
     /// Returns iterator over source ports `p` such that `shard == shard_of_source_port(p)`.
@@ -262,6 +271,7 @@ impl Sharder {
     /// Stops once all possible ports have been returned
     ///
     /// The ports are chosen from ephemeral port range [49152, 65535].
+    /// Invalid shards yield an empty iterator.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter_source_ports_for_shard(&self, shard: Shard) -> impl Iterator<Item = u16> + use<> {
         self.iter_source_ports_for_shard_from_range(
@@ -275,14 +285,15 @@ impl Sharder {
     /// Stops once all possible ports have been returned
     ///
     /// The ports are chosen from the provided port range.
-    #[cpp_contracts_macros::contract(exits(unwind))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn iter_source_ports_for_shard_from_range(
         &self,
         shard: Shard,
         port_range: &ShardAwarePortRange,
     ) -> impl Iterator<Item = u16> + use<> {
-        assert!(shard < self.nr_shards.get() as u32);
-        // Correct because of the above assert (nr_shards is u16).
+        if shard >= u32::from(self.nr_shards.get()) {
+            return Either::Right(std::iter::empty());
+        }
         let shard = shard as u16;
 
         let range_end = port_range.0.end();
@@ -295,15 +306,17 @@ impl Sharder {
             return Either::Right(std::iter::empty());
         };
 
-        let valid_ports = (first_valid_port..=*range_end).step_by(self.nr_shards.get().into());
-        let valid_ports_count = <_ as ExactSizeIterator>::len(&valid_ports);
-
-        let pivot_element_index = rand::rng().random_range(0..valid_ports_count);
-
-        let before_wrap = valid_ports.clone().skip(pivot_element_index);
-        let after_wrap = valid_ports.take(pivot_element_index);
-
-        Either::Left(before_wrap.chain(after_wrap))
+        // Index zero always exists. The largest index maps to a port
+        // at most range_end, including when range_end is u16::MAX.
+        let last_index = range_end.saturating_sub(first_valid_port) / self.nr_shards;
+        let pivot = rand::rng().random_range(0..=last_index);
+        let step = u32::from(self.nr_shards.get());
+        let first = u32::from(first_valid_port);
+        Either::Left(
+            (pivot..=last_index)
+                .chain(0..pivot)
+                .map(move |i| (first + u32::from(i) * step) as u16),
+        )
     }
 }
 
@@ -332,6 +345,9 @@ pub(crate) enum ShardingError {
         "Sharding info contains an invalid shard id ({shard}); it must be lower than the number of shards ({nr_shards})"
     )]
     ShardIdOutOfRange { shard: u16, nr_shards: u16 },
+
+    #[error("Cannot ignore {0} bits in a 64-bit token")]
+    InvalidMsbIgnore(u8),
 
     /// A bug in Scylla. Failed to parse string to number.
     #[error("Failed to parse a sharding info parameter's value: {0}")]
@@ -449,7 +465,7 @@ mod tests {
             assert_eq!(super::bias_token(value as u64), bias);
             for count in [1, 2, 3, 16, u16::MAX] {
                 for shift in 0..64 {
-                    let sharder = Sharder::new(ShardCount::new(count).unwrap(), shift);
+                    let sharder = Sharder::new(ShardCount::new(count).unwrap(), shift).unwrap();
                     let expected = ((u128::from(bias << shift) * u128::from(count)) >> 64) as Shard;
                     assert_eq!(sharder.shard_of(Token { value }), expected);
                 }
@@ -461,7 +477,7 @@ mod tests {
     fn source_port_routing_matches_nonzero_remainder() {
         for count in [1, 2, 3, 7, 16, 256, 4095, 32768, u16::MAX] {
             let shards = ShardCount::new(count).unwrap();
-            let sharder = Sharder::new(shards, 0);
+            let sharder = Sharder::new(shards, 0).unwrap();
             for port in 0..=u16::MAX {
                 let shard = sharder.shard_of_source_port(port);
                 assert_eq!(shard, (port % shards) as Shard);
@@ -473,7 +489,7 @@ mod tests {
     #[test]
     fn lowest_port_matches_original_checked_offset() {
         for count in [1u16, 2, 3, 7, 16, 257, 32768, u16::MAX] {
-            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0).unwrap();
             for start in 1024..=u16::MAX {
                 for shard in [0, start % count, count / 2, count - 1] {
                     let offset = (u32::from(count) - u32::from(start % count) + u32::from(shard))
@@ -497,7 +513,7 @@ mod tests {
     fn test_shard_of() {
         setup_tracing();
         /* Test values taken from the gocql driver.  */
-        let sharder = Sharder::new(ShardCount::new(4).unwrap(), 12);
+        let sharder = Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap();
         assert_eq!(
             sharder.shard_of(Token {
                 value: -9219783007514621794
@@ -570,7 +586,7 @@ mod tests {
     #[test]
     fn source_port_choices_match_filtered_range_up_to_rotation() {
         for count in [1, 2, 7, 512, u16::MAX] {
-            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0);
+            let sharder = Sharder::new(ShardCount::new(count).unwrap(), 0).unwrap();
             for shard in [0, count / 2, count - 1] {
                 for (start, end) in [(1024, 1024), (1024, 1056), (65400, 65535), (65535, 65535)] {
                     let range = ShardAwarePortRange::new(start..=end).unwrap();
@@ -607,7 +623,7 @@ mod tests {
             let max_port_num = port_range.0.end();
             let min_port_num = port_range.0.start();
 
-            let sharder = Sharder::new(ShardCount::new(nr_shards).unwrap(), 12);
+            let sharder = Sharder::new(ShardCount::new(nr_shards).unwrap(), 12).unwrap();
 
             // Test for each shard
             for shard in 0..nr_shards {
@@ -656,7 +672,7 @@ mod tests {
 
     #[test]
     fn test_iter_source_ports_for_shard_from_too_small_range_is_empty() {
-        let sharder = Sharder::new(ShardCount::new(4).unwrap(), 12);
+        let sharder = Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap();
         let port_range = ShardAwarePortRange::new(49152..=49152).unwrap();
 
         let ports: Vec<u16> = sharder
@@ -666,14 +682,27 @@ mod tests {
         assert!(ports.is_empty());
     }
 
-    // draw_source_port_for_shard uses ephemeral port range.
-    // If we use a big shard number for which there is no entry in
-    // this ephemeral range, then the function should panic.
     #[test]
-    #[should_panic]
-    fn draw_source_port_for_shard_panics_on_no_choice() {
-        let sharder = Sharder::new(ShardCount::new(40000).unwrap(), 12);
+    fn invalid_or_unreachable_shard_has_no_source_ports() {
+        let sharder = Sharder::new(ShardCount::new(40000).unwrap(), 12).unwrap();
+        for shard in [30000, 40000, 65536, Shard::MAX] {
+            assert_eq!(sharder.draw_source_port_for_shard(shard), None);
+            assert_eq!(sharder.iter_source_ports_for_shard(shard).next(), None);
+        }
+    }
 
-        let _port: u16 = sharder.draw_source_port_for_shard(30000);
+    #[test]
+    fn rejects_out_of_range_shifts_from_callers_and_server() {
+        let count = ShardCount::new(4).unwrap();
+        assert_eq!(Sharder::new(count, 63).unwrap().msb_ignore(), 63);
+        for shift in 64..=u8::MAX {
+            assert!(Sharder::new(count, shift).is_none());
+            let mut options = sharding_options(1, 4);
+            options.insert(MSB_IGNORE_ENTRY.to_owned(), vec![shift.to_string()]);
+            assert!(matches!(
+                ShardInfo::try_from(&options),
+                Err(ShardingError::InvalidMsbIgnore(bits)) if bits == shift
+            ));
+        }
     }
 }

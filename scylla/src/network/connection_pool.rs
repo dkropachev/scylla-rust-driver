@@ -215,7 +215,7 @@ impl std::fmt::Debug for PoolConnections {
                 f,
                 "sharded(nr_shards:{}, msb_ignore_bits:{}): {:?}",
                 sharder.nr_shards,
-                sharder.msb_ignore,
+                sharder.msb_ignore(),
                 ShardedConnectionVectorWrapper(connections)
             ),
         }
@@ -2157,7 +2157,7 @@ mod tests {
             )),
             requested_shard: Some(RequestedShard {
                 shard: 0,
-                sharder: Sharder::new(ShardCount::new(1).unwrap(), 12),
+                sharder: Sharder::new(ShardCount::new(1).unwrap(), 12).unwrap(),
             }),
             keyspace_name: None,
         });
@@ -2373,7 +2373,7 @@ mod tests {
         // This does not have to be the real sharder,
         // the test is only about port collisions, not connecting
         // to the right shard
-        let sharder = Sharder::new(ShardCount::new(3).unwrap(), 12);
+        let sharder = Sharder::new(ShardCount::new(3).unwrap(), 12).unwrap();
 
         let endpoint = UntranslatedEndpoint::ContactPoint(ResolvedContactPoint {
             address: connect_address,
@@ -2457,7 +2457,7 @@ mod tests {
 
         let mut refiller = mock_pool_refiller();
         // Pretend that OPTIONS revealed a sharded node with a shard-aware port.
-        refiller.sharder = Some(Sharder::new(ShardCount::new(4).unwrap(), 12));
+        refiller.sharder = Some(Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap());
         refiller.shard_aware_port = Some(19042);
         assert!(refiller.can_use_shard_aware_port());
 
@@ -2545,11 +2545,7 @@ mod tests {
     async fn resharding_discards_old_connections_and_balances_metrics() {
         setup_tracing();
 
-        let initial_shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let initial_shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (mut proxy, endpoint) = start_simulated_node(initial_shard_info).await;
         proxy.running_nodes[0].change_request_rules(Some(dry_mode_handshake_rules()));
         let mut refiller = mock_pool_refiller();
@@ -2559,11 +2555,7 @@ mod tests {
         refiller.handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         assert!(refiller.sharder.is_none());
 
-        let new_shard_info = ShardInfo {
-            shard: 1,
-            nr_shards: ShardCount::new(2).unwrap(),
-            msb_ignore: 12,
-        };
+        let new_shard_info = ShardInfo::new(1, ShardCount::new(2).unwrap(), 12).unwrap();
         let new_sharder = new_shard_info.get_sharder();
         proxy.running_nodes[0].change_request_rules(Some(vec![
             RequestRule(
@@ -2608,11 +2600,7 @@ mod tests {
     async fn excess_connection_limit_clears_connections_and_balances_metrics() {
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
         let mut refiller = mock_pool_refiller();
         let metrics = refiller.metrics.clone();
@@ -2637,11 +2625,7 @@ mod tests {
     async fn full_pool_clears_excess_connections_and_balances_metrics() {
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
         let mut refiller = mock_pool_refiller();
         let metrics = refiller.metrics.clone();
@@ -2716,11 +2700,7 @@ mod tests {
         setup_tracing();
 
         // The simulated node always reports shard 0.
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(4).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(4).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
 
@@ -2755,12 +2735,8 @@ mod tests {
         setup_tracing();
 
         // The node used to have 4 shards; it now reports 2 shards and always shard 0.
-        let stale_sharder = Sharder::new(ShardCount::new(4).unwrap(), 12);
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(2).unwrap(),
-            msb_ignore: 12,
-        };
+        let stale_sharder = Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap();
+        let shard_info = ShardInfo::new(0, ShardCount::new(2).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
 
@@ -2807,11 +2783,7 @@ mod tests {
 
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(4).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(4).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         // Listens only at the route, not at the shard-aware port it advertises.
         let (proxy, route_endpoint) = start_simulated_node(shard_info).await;

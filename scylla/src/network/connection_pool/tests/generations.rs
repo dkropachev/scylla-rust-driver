@@ -8,11 +8,7 @@ use std::num::NonZeroUsize;
 use tokio::time::timeout;
 
 fn layout(shard: u16, count: u16) -> ShardInfo {
-    ShardInfo {
-        shard,
-        nr_shards: ShardCount::new(count).unwrap(),
-        msb_ignore: 12,
-    }
+    ShardInfo::new(shard, ShardCount::new(count).unwrap(), 12).unwrap()
 }
 
 // Use the production snapshot, including publication on refiller drop.

@@ -1042,6 +1042,6 @@ fn composite_token_and_shard_match_partitioning_vector() {
     let token = Murmur3Partitioner.hash_one(&key);
     assert_eq!(token.value(), -4_364_077_770_776_998_647);
     assert_eq!(CDCPartitioner.hash_one(&key).value(), 1_407_374_882_439_168);
-    let sharder = Sharder::new(ShardCount::new(7).unwrap(), 1);
+    let sharder = Sharder::new(ShardCount::new(7).unwrap(), 1).unwrap();
     assert_eq!(sharder.shard_of(token), 3);
 }
