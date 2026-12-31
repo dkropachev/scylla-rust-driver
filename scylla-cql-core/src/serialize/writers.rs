@@ -306,9 +306,11 @@ impl<'buf> CellValueBuilder<'buf> {
     fn write_vint_size(buf: &mut Vec<u8>, starting_pos: usize) -> Result<(), CellOverflowError> {
         // `new` set aside one byte at `starting_pos` for the size, and the
         // contents follow it.
-        let contents_start = starting_pos.saturating_add(1);
-        let contents_end = buf.len();
-        let value_len = contents_end.saturating_sub(contents_start);
+        let contents_start = starting_pos.checked_add(1).ok_or(CellOverflowError)?;
+        let value_len = buf
+            .len()
+            .checked_sub(contents_start)
+            .ok_or(CellOverflowError)?;
         // A cell can't be longer than i32::MAX, whatever its size prefix.
         i32::try_from(value_len).map_err(|_| CellOverflowError)?;
 
@@ -322,23 +324,18 @@ impl<'buf> CellValueBuilder<'buf> {
             return Err(CellOverflowError);
         };
 
-        // Sizes below 128 take one byte: the one set aside for them.
-        if let Some(slot) = buf.get_mut(starting_pos) {
-            *slot = first;
-        }
+        // The first byte goes in the reserved slot. For longer sizes,
+        // append the remaining prefix bytes and rotate just this cell's
+        // payload so the prefix ends up immediately before it.
+        *buf.get_mut(starting_pos).ok_or(CellOverflowError)? = first;
         if !rest.is_empty() {
-            // Longer sizes need `rest.len()` more bytes between the first one
-            // and the contents. Grow the buffer by that much (what is appended
-            // doesn't matter: the move overwrites it), move the contents to the
-            // end, and write the rest of the size into the gap. Not
-            // `Vec::splice`: like `push`, it hides from the compiler that the
-            // buffer isn't kept.
+            let width = rest.len();
             buf.extend_from_slice(rest);
-            let new_contents_start = contents_start.saturating_add(rest.len());
-            buf.copy_within(contents_start..contents_end, new_contents_start);
-            if let Some(gap) = buf.get_mut(contents_start..new_contents_start) {
-                gap.copy_from_slice(rest);
+            let tail = buf.get_mut(contents_start..).ok_or(CellOverflowError)?;
+            if width > tail.len() {
+                return Err(CellOverflowError);
             }
+            tail.rotate_right(width);
         }
         Ok(())
     }
@@ -462,6 +459,22 @@ mod tests {
         expected.extend_from_slice(&[128, 200]);
         expected.extend_from_slice(&[7; 200]);
         assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn vint_prefix_matches_the_direct_writer_at_width_changes() {
+        for len in [0, 1, 127, 128, 129, 16383, 16384, 16385] {
+            let payload: Vec<_> = (0..len).map(|n| n as u8).collect();
+            let mut expected = vec![3, 1, 2, 3];
+            let mut actual = expected.clone();
+            CellWriter::new_with_vint_size(&mut expected)
+                .set_value(&payload)
+                .unwrap();
+            let mut cell = CellWriter::new_with_vint_size(&mut actual).into_value_builder();
+            cell.append_bytes(&payload);
+            cell.finish().unwrap();
+            assert_eq!(actual, expected, "cell length {len}");
+        }
     }
 
     #[test]
