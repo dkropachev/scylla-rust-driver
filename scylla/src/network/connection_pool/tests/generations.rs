@@ -257,7 +257,8 @@ async fn worker_recovers_and_shutdown_cancels_backoff() {
         let slow = PoolConfig {
             reconnect_policy: Arc::new(
                 ExponentialReconnectPolicy::new()
-                    .with_backoff_limits(Duration::from_secs(60), Duration::from_secs(60)),
+                    .with_backoff_limits(Duration::from_secs(60), Duration::from_secs(60))
+                    .unwrap(),
             ),
             ..Default::default()
         };

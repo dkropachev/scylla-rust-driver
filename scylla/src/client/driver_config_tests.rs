@@ -406,7 +406,8 @@ fn reconnection_policies() -> [(&'static str, Arc<dyn ReconnectPolicy>, Value); 
             "sub-millisecond exponential reconnection",
             Arc::new(
                 ExponentialReconnectPolicy::new()
-                    .with_backoff_limits(Duration::from_micros(1), Duration::from_micros(2)),
+                    .with_backoff_limits(Duration::from_micros(1), Duration::from_micros(2))
+                    .unwrap(),
             ),
             serde_json::json!({"type": "exponential", "base-ms": 1, "max-ms": 1}),
         ),

@@ -854,7 +854,7 @@ impl DriverConfigReporter {
             // Both keys are required and `positiveInteger`, so neither may be
             // omitted or floored away. The schema also demands
             // `max-ms >= base-ms`; the policy's only constructors are `new` and
-            // `with_backoff_limits`, which asserts `min <= max`, and flooring is
+            // `with_backoff_limits`, which checks `0 < min <= max`, and flooring is
             // monotone, so the reported pair preserves the ordering.
             ReconnectionPolicyReport::Exponential {
                 base_ms: positive_millis(policy.min_fill_backoff),
