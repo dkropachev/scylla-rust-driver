@@ -16,6 +16,7 @@
 
 use std::borrow::BorrowMut;
 use std::cell::Cell;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Formatter};
 use std::net::{IpAddr, SocketAddr};
@@ -206,7 +207,7 @@ impl ControlConnection {
         let keyspaces: HashMap<String, Result<Arc<Keyspace>, SingleKeyspaceMetadataError>>;
 
         (fetched_peers, client_routes, keyspaces) =
-            tokio::try_join!(peers_query, client_routes_query, keyspaces_query)?;
+            future::try_join3(peers_query, client_routes_query, keyspaces_query).await?;
 
         let (peers, cluster_name, fetched_from) = fetched_peers;
 
@@ -973,7 +974,7 @@ impl ControlConnection {
         };
 
         let ((mut all_tables, mut all_views, mut all_user_defined_types), scylladb_specific) =
-            tokio::try_join!(schema_query, scylladb_specific_query)?;
+            future::try_join(schema_query, scylladb_specific_query).await?;
 
         rows.map(|row_result| {
             let (keyspace_name, strategy_map, durable_writes) = row_result?;
@@ -1137,9 +1138,10 @@ impl ControlConnection {
             } = udt_row;
 
             let keyspace_name_clone = keyspace_name.clone();
-            let keyspace_udts_result = udts
-                .entry(keyspace_name)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let keyspace_udts_result = match udts.entry(keyspace_name) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
 
             // If there was previously an error in this keyspace then it makes no sense to process this UDT.
             let Ok(keyspace_udts) = keyspace_udts_result else {
@@ -1195,8 +1197,8 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     // Build an indegree map: for each node in the graph, how many directly depending types it has.
-    let mut indegs = udts
-        .drain(..)
+    let mut indegs = std::mem::take(udts)
+        .into_iter()
         .map(|def| {
             (
                 (def.keyspace_name.clone(), def.type_name.clone()),
@@ -1262,7 +1264,6 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     let owned_sorted = sorted.into_iter().cloned().collect::<Vec<_>>();
-    udts.clear();
     for key in owned_sorted.into_iter().rev() {
         if let Some((def, _)) = indegs.remove(&key) {
             udts.push(def);
@@ -1474,9 +1475,10 @@ impl ControlConnection {
                 pk_column_specs: vec![],
             }));
 
-            let mut entry = result
-                .entry(keyspace_and_table_name.0)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let mut entry = match result.entry(keyspace_and_table_name.0) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
             match (&mut entry, table) {
                 (Ok(tables), Ok(table)) => {
                     let _ = tables.insert(keyspace_and_table_name.1, table);
@@ -1543,9 +1545,10 @@ impl ControlConnection {
                     base_table_name,
                 });
 
-            let mut entry = result
-                .entry(keyspace_and_view_name.0)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let mut entry = match result.entry(keyspace_and_view_name.0) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
 
             match (&mut entry, materialized_view) {
                 (Ok(views), Ok(view)) => {
@@ -1717,28 +1720,6 @@ impl ControlConnection {
                 }
             };
 
-            #[cpp_contracts_macros::contract(ensures(true))]
-            fn validate_key_columns(
-                mut key_columns: Vec<(i32, String)>,
-            ) -> Result<Vec<String>, i32> {
-                key_columns.sort_unstable_by_key(|(position, _)| *position);
-
-                key_columns
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (position, column_name))| {
-                        let Ok(idx): Result<i32, _> = idx.try_into() else {
-                            return Err(i32::MAX);
-                        };
-                        if idx == position {
-                            Ok(column_name)
-                        } else {
-                            Err(idx)
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            }
-
             let partition_key = match validate_key_columns(partition_key_columns) {
                 Ok(partition_key_columns) => partition_key_columns,
                 Err(position) => {
@@ -1769,19 +1750,30 @@ impl ControlConnection {
                 .remove(&keyspace_and_table_name)
                 .unwrap_or_default();
 
-            // unwrap of get() result: all column names in `partition_key` are at this
-            // point guaranteed to be present in `columns`. See the construction of `partition_key`
-            let pk_column_specs = partition_key
-                .iter()
-                .map(|column_name| (column_name, columns.get(column_name).unwrap().clone().typ))
-                .map(|(name, typ)| {
-                    let table_spec = TableSpec::owned(
-                        keyspace_and_table_name.0.clone(),
-                        keyspace_and_table_name.1.clone(),
+            let mut pk_column_specs = Vec::new();
+            for (position, name) in partition_key.iter().enumerate() {
+                let Some(column) = columns
+                    .get(name)
+                    .filter(|c| c.kind == ColumnKind::PartitionKey)
+                else {
+                    result.insert(
+                        keyspace_and_table_name,
+                        Err(SingleKeyspaceMetadataError::IncompletePartitionKey(
+                            i32::try_from(position).unwrap_or(i32::MAX),
+                        )),
                     );
-                    ColumnSpec::owned(name.to_owned(), typ, table_spec)
-                })
-                .collect();
+                    continue 'tables_loop;
+                };
+                let table_spec = TableSpec::owned(
+                    keyspace_and_table_name.0.clone(),
+                    keyspace_and_table_name.1.clone(),
+                );
+                pk_column_specs.push(ColumnSpec::owned(
+                    name.clone(),
+                    column.typ.clone(),
+                    table_spec,
+                ));
+            }
 
             result.insert(
                 keyspace_and_table_name,
@@ -1797,6 +1789,20 @@ impl ControlConnection {
 
         Ok(result)
     }
+}
+
+// The expected positions are exactly 0..len. Every duplicate, negative or
+// out-of-range position leaves at least one of those slots unfilled.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn validate_key_columns(key_columns: Vec<(i32, String)>) -> Result<Vec<String>, i32> {
+    let len = key_columns.len();
+    let mut by_position: HashMap<_, _> = key_columns.into_iter().collect();
+    (0..len)
+        .map(|index| {
+            let position = i32::try_from(index).map_err(|_| i32::MAX)?;
+            by_position.remove(&position).ok_or(position)
+        })
+        .collect()
 }
 
 #[cpp_contracts_macros::contract(ensures(true))]
@@ -2245,6 +2251,19 @@ mod tests {
     use crate::test_utils::setup_tracing;
 
     use super::*;
+
+    #[test]
+    fn key_columns_require_contiguous_positions() {
+        let columns = |a, b| vec![(a, String::from("a")), (b, String::from("b"))];
+        assert_eq!(validate_key_columns(vec![]), Ok(vec![]));
+        assert_eq!(
+            validate_key_columns(columns(1, 0)),
+            Ok(vec!["b".into(), "a".into()])
+        );
+        assert_eq!(validate_key_columns(columns(0, 0)), Err(1));
+        assert_eq!(validate_key_columns(columns(-1, 1)), Err(0));
+        assert_eq!(validate_key_columns(columns(0, i32::MAX)), Err(1));
+    }
 
     #[test]
     fn test_consistency_mode_parsing() {
