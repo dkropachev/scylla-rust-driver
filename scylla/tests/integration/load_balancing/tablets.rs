@@ -998,7 +998,7 @@ fn install_feedback_channels(
             Condition::ResponseOpcode(ResponseOpcode::Result)
                 .and(Condition::not(Condition::ConnectionRegisteredAnyEvent)),
             ResponseReaction::noop().with_feedback_when_performed(tx),
-        )]));
+        )])).expect("real proxy node");
     }
     feedback_rxs
 }

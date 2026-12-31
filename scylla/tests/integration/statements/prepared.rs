@@ -611,7 +611,7 @@ async fn test_skip_result_metadata() {
                 Condition::ResponseOpcode(ResponseOpcode::Result).and(Condition::BodyContainsCaseSensitive(Box::new(*body_rows))),
                 ResponseReaction::noop().with_feedback_when_performed(tx.clone())
             );
-            node.change_response_rules(Some(vec![rule]));
+            node.change_response_rules(Some(vec![rule])).expect("real proxy node");
         }
 
         async fn test_with_flags_predicate(

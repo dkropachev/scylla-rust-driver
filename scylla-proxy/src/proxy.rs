@@ -524,62 +524,80 @@ pub struct RunningNode {
     cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
 }
 
+// These locks protect plain containers. Recover their contents after a
+// worker unwinds and release the guard before dropping replaced callbacks.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn lock_state<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn replace_rules<T>(lock: &Mutex<Vec<T>>, rules: Vec<T>) {
+    let old = std::mem::replace(&mut *lock_state(lock), rules);
+    drop(old);
+}
+
 impl RunningNode {
     /// Replaces the previous request rules with the new ones.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn change_request_rules(&mut self, rules: Option<Vec<RequestRule>>) {
-        *self.request_rules.lock().unwrap() = rules.unwrap_or_default();
+        replace_rules(&self.request_rules, rules.unwrap_or_default());
     }
 
     /// Adds new request rules to the end of the list (so with lowest priority)
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_request_rules(&mut self, mut rules: Vec<RequestRule>) {
-        self.request_rules.lock().unwrap().append(&mut rules);
+        lock_state(&self.request_rules).append(&mut rules);
     }
 
     /// Adds new request rules to the beginning of the list (so with highest priority)
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepend_request_rules(&mut self, rules: Vec<RequestRule>) {
         let mut new_rules = rules;
-        let mut old_rules_guard = self.request_rules.lock().unwrap();
+        let mut old_rules_guard = lock_state(&self.request_rules);
         new_rules.append(&mut *old_rules_guard);
         *old_rules_guard = new_rules;
     }
 
-    /// Replaces the previous response rules with the new ones.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn change_response_rules(&mut self, rules: Option<Vec<ResponseRule>>) {
-        *self
-            .response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap() = rules.unwrap_or_default();
-    }
-
-    /// Adds new response rules to the end of the list (so with lowest priority)
-    #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn append_response_rules(&mut self, mut rules: Vec<ResponseRule>) {
+    fn response_rules(&self) -> Result<&Mutex<Vec<ResponseRule>>, ProxyError> {
         self.response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap()
-            .append(&mut rules);
+            .as_deref()
+            .ok_or(ProxyError::SimulatedNode)
     }
 
-    /// Adds new response rules to the beginning of the list (so with highest priority)
+    /// Replaces response rules, or returns an error for a simulated node.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn prepend_response_rules(&mut self, rules: Vec<ResponseRule>) {
-        let mut old_rules_guard = self
-            .response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap();
-        let mut new_rules = rules;
-        new_rules.append(&mut *old_rules_guard);
-        *old_rules_guard = new_rules;
+    pub fn change_response_rules(
+        &mut self,
+        rules: Option<Vec<ResponseRule>>,
+    ) -> Result<(), ProxyError> {
+        replace_rules(self.response_rules()?, rules.unwrap_or_default());
+        Ok(())
+    }
+
+    /// Appends low-priority rules, or returns an error for a simulated node.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn append_response_rules(
+        &mut self,
+        mut rules: Vec<ResponseRule>,
+    ) -> Result<(), ProxyError> {
+        lock_state(self.response_rules()?).append(&mut rules);
+        Ok(())
+    }
+
+    /// Prepends high-priority rules, or returns an error for a simulated node.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn prepend_response_rules(
+        &mut self,
+        mut rules: Vec<ResponseRule>,
+    ) -> Result<(), ProxyError> {
+        let mut old = lock_state(self.response_rules()?);
+        rules.append(&mut old);
+        *old = rules;
+        Ok(())
     }
 
     /// Injects a CQL EVENT frame into all registered control connections.
@@ -593,7 +611,7 @@ impl RunningNode {
     /// registered or all sends failed.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inject_event_to_cc(&self, body: Bytes) -> bool {
-        let mut guard = self.cc_event_sender.lock().unwrap();
+        let mut guard = lock_state(&self.cc_event_sender);
         if guard.is_empty() {
             return false;
         }
@@ -637,9 +655,9 @@ impl RunningProxy {
             .iter_mut()
             .map(|node| (&node.request_rules, &node.response_rules))
         {
-            request_rules.lock().unwrap().clear();
+            replace_rules(request_rules, Vec::new());
             if let Some(response_rules) = response_rules {
-                response_rules.lock().unwrap().clear();
+                replace_rules(response_rules, Vec::new());
             }
         }
     }
@@ -685,8 +703,10 @@ impl RunningProxy {
         std::mem::drop(self.terminate_signaler);
 
         if self.finish_waiter.recv().await.is_some() {
-            unreachable!();
-        };
+            return Err(ProxyError::AwaitFinishFailure(
+                "unexpected worker completion message".into(),
+            ));
+        }
         info!("All workers have finished.");
 
         match self.error_sink.try_recv() {
@@ -694,7 +714,9 @@ impl RunningProxy {
             Err(TryRecvError::Disconnected) => Ok(()),
             Err(TryRecvError::Empty) => {
                 // As we have already awaited finish of all workers, there must be a logic bug.
-                unreachable!("Worker await logic bug!");
+                Err(ProxyError::AwaitFinishFailure(
+                    "worker error channel still open after shutdown".into(),
+                ))
             }
         }
     }
@@ -1627,7 +1649,7 @@ impl ProxyWorker {
                             // Expose this connection's driver-facing sender so
                             // that RunningNode::inject_event_to_cc() can push
                             // unsolicited EVENT frames to this control connection.
-                            cc_event_sender.lock().unwrap().insert(connection_no, driver_tx.clone());
+                            lock_state(&cc_event_sender).insert(connection_no, driver_tx.clone());
                             info!(
                                 "REGISTER seen on connection {} ({} →  {} ({})); registered cc_event_sender",
                                 connection_no,
@@ -1666,7 +1688,7 @@ impl ProxyWorker {
                             connection_has_events: event_registered_flag.load(Ordering::Relaxed),
                             executed_query,
                         };
-                        let mut guard = request_rules.lock().unwrap();
+                        let mut guard = lock_state(&request_rules);
                         '_ruleloop: for (i, request_rule) in guard.iter_mut().enumerate() {
                             if request_rule.0.eval(&ctx) {
                                 debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
@@ -1761,7 +1783,7 @@ impl ProxyWorker {
         // as the worker's future is dropped if the close signal (sent also on a
         // disconnect) or the terminate signal stops it.
         if registered.load(Ordering::Relaxed) {
-            cc_senders.lock().unwrap().remove(&connection_no);
+            lock_state(&cc_senders).remove(&connection_no);
             info!(
                 "Control connection {} ({} →  {} ({})) closed; removed cc_event_sender",
                 connection_no,
@@ -1803,7 +1825,7 @@ impl ProxyWorker {
                             connection_has_events: event_registered_flag.load(Ordering::Relaxed),
                             executed_query: None,
                         };
-                        let mut guard = response_rules.lock().unwrap();
+                        let mut guard = lock_state(&response_rules);
                         '_ruleloop: for (i, response_rule) in guard.iter_mut().enumerate() {
                             if response_rule.0.eval(&ctx) {
                                 debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
@@ -2026,6 +2048,22 @@ mod tests {
             };
             assert_eq!(socket.local_addr().unwrap(), bind_addr);
             assert_eq!(socket.local_addr().unwrap().is_ipv4(), real_addr.is_ipv4());
+        }
+    }
+
+    #[test]
+    fn simulated_nodes_reject_response_rules() {
+        let mut node = RunningNode {
+            request_rules: Arc::default(),
+            response_rules: None,
+            cc_event_sender: Arc::default(),
+        };
+        for result in [
+            node.change_response_rules(None),
+            node.prepend_response_rules(Vec::new()),
+            node.append_response_rules(Vec::new()),
+        ] {
+            assert!(matches!(result, Err(ProxyError::SimulatedNode)));
         }
     }
 
@@ -3899,7 +3937,7 @@ mod tests {
         let cc_event_sender = Arc::clone(&running_proxy.running_nodes[0].cc_event_sender);
         let wait_until_unregistered = || async {
             tokio::time::timeout(Duration::from_secs(5), async {
-                while !cc_event_sender.lock().unwrap().is_empty() {
+                while !lock_state(&cc_event_sender).is_empty() {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             })
@@ -3914,7 +3952,7 @@ mod tests {
         )
         .await;
         send_register(&mut driver_conn, &mut node_conn).await;
-        assert_eq!(cc_event_sender.lock().unwrap().len(), 1);
+        assert_eq!(lock_state(&cc_event_sender).len(), 1);
         let params = FrameParams {
             flags: 0,
             version: 0x04,
@@ -3938,7 +3976,7 @@ mod tests {
         )
         .await;
         send_register(&mut driver_conn, &mut node_conn).await;
-        assert_eq!(cc_event_sender.lock().unwrap().len(), 1);
+        assert_eq!(lock_state(&cc_event_sender).len(), 1);
         mem::drop(driver_conn);
         wait_until_unregistered().await;
 

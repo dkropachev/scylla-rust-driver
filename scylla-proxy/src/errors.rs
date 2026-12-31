@@ -84,6 +84,8 @@ pub enum WorkerError {
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
 pub enum ProxyError {
+    #[error("Response rules require a real node")]
+    SimulatedNode,
     #[error("Doorkeeper failed: {0}")]
     Doorkeeper(#[source] DoorkeeperError),
     #[error("Worker failed: {0}")]

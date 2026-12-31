@@ -392,7 +392,8 @@ fn capture_requests_and_results(
             Condition::not(Condition::ConnectionRegisteredAnyEvent)
                 .and(Condition::ResponseOpcode(ResponseOpcode::Result)),
             ResponseReaction::noop().with_feedback_when_performed(tx_resp.clone()),
-        )]);
+        )])
+        .expect("real proxy node");
     });
     (rx_req, rx_resp)
 }
@@ -681,7 +682,8 @@ async fn test_tablets_routing_v2_mixed_feature_connections() {
             // Hide the extension from node 0 only, so the driver negotiates V2
             // with nodes 1 and 2 but not with node 0.
             running_proxy.running_nodes[0]
-                .change_response_rules(Some(vec![hide_v2_extension_rule()]));
+                .change_response_rules(Some(vec![hide_v2_extension_rule()]))
+                .expect("real proxy node");
 
             let session: Session = SessionBuilder::new()
                 .known_node(proxy_uris[0].as_str())
@@ -1264,7 +1266,8 @@ async fn test_tablets_routing_v1_used_when_v2_unavailable() {
 
             // Hide the extension from every node so no connection negotiates V2.
             for node in running_proxy.running_nodes.iter_mut() {
-                node.change_response_rules(Some(vec![hide_v2_extension_rule()]));
+                node.change_response_rules(Some(vec![hide_v2_extension_rule()]))
+                    .expect("real proxy node");
             }
 
             let session: Session = SessionBuilder::new()

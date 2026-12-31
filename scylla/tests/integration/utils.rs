@@ -911,7 +911,7 @@ pub(crate) async fn fetch_negotiated_features(server: Option<String>) -> Protoco
     running_proxy.running_nodes[0].change_response_rules(Some(vec![ResponseRule(
         Condition::ResponseOpcode(ResponseOpcode::Supported),
         ResponseReaction::noop().with_feedback_when_performed(supported_feedback_tx),
-    )]));
+    )])).expect("real proxy node");
 
     let _session = SessionBuilder::new()
         .address_translator(Arc::new(translation_map))

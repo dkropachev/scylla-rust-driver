@@ -582,7 +582,8 @@ async fn check_cache_identity(
         node.change_response_rules(Some(vec![ResponseRule(
             prepared,
             ResponseReaction::noop().with_feedback_when_performed(tx),
-        )]));
+        )]))
+        .expect("real proxy node");
         responses.push(rx);
     }
     let delayed = Statement::new(format!("{select} "));
@@ -600,7 +601,7 @@ async fn check_cache_identity(
     .await
     .expect("missing PREPARED response before USE");
     for node in &mut proxy.running_nodes {
-        node.change_response_rules(None);
+        node.change_response_rules(None).expect("real proxy node");
     }
     session.use_keyspace(&spaces[0], false).await.unwrap();
     let old = miss.await.unwrap();

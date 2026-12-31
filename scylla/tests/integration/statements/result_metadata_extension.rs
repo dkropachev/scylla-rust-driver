@@ -205,6 +205,7 @@ async fn perform_test_for_proxy(
                 .and(ResponseOpcode(scylla_proxy::ResponseOpcode::Result)),
             ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
         )])
+        .expect("real proxy node")
     });
 
     tracing::info!("Executing statement 2");
@@ -312,7 +313,8 @@ async fn test_insert_sends_empty_result_metadata_id() {
                     Condition::not(ConnectionRegisteredAnyEvent)
                         .and(ResponseOpcode(scylla_proxy::ResponseOpcode::Result)),
                     ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
-                )]);
+                )])
+                .expect("real proxy node");
             });
 
             // Execute the INSERT 3 times and verify each time.
@@ -432,7 +434,7 @@ async fn test_mixed_cluster() {
                     response.body = new_body.into();
                     response
                 })),
-            )]));
+            )])).expect("real proxy node");
 
             fn apply_prepare_rules(running_proxy: &mut RunningProxy) {
                 // We want to only PREPARE on the node without extension,

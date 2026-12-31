@@ -48,7 +48,7 @@ fn mismatched_host_id_is_reported() {
                 running_proxy.running_nodes[0].change_response_rules(Some(vec![ResponseRule(
                     Condition::ResponseOpcode(ResponseOpcode::Supported),
                     ResponseReaction::noop().with_feedback_when_performed(supported_tx),
-                )]));
+                )])).expect("real proxy node");
 
                 // Every node address the driver discovers is translated to node 0's proxy address. The
                 // map must cover all three nodes, the local one included: `query_peers` marks it

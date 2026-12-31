@@ -326,7 +326,7 @@ async fn test_coordinator_shard_fallback() {
 
             frame
         })),
-    )]));
+    )])).expect("real proxy node");
 
     let session = SessionBuilder::new()
         .known_node(&proxy_uri)

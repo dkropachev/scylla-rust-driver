@@ -531,7 +531,8 @@ fn count_metadata_requests(running_proxy: &mut RunningProxy) -> MetadataRequestF
             Condition::ConnectionRegisteredAnyEvent
                 .and(Condition::ResponseOpcode(ResponseOpcode::Error)),
             ResponseReaction::noop().with_feedback_when_performed(error_tx.clone()),
-        )]);
+        )])
+        .expect("real proxy node");
     }
     MetadataRequestFeedback { executes, errors }
 }
@@ -580,6 +581,7 @@ fn drop_all_events(running_proxy: &mut RunningProxy) {
         node.prepend_response_rules(vec![ResponseRule(
             Condition::ResponseOpcode(ResponseOpcode::Event),
             ResponseReaction::drop_frame(),
-        )]);
+        )])
+        .expect("real proxy node");
     }
 }

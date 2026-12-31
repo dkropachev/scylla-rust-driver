@@ -53,13 +53,21 @@ impl ConnectionPreparedStatements {
         let Some(query) = rest.get(..len).and_then(|q| std::str::from_utf8(q).ok()) else {
             return;
         };
-        self.pending.lock().unwrap().insert(stream, query.into());
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(stream, query.into());
     }
 
     /// Notes the statement id from the response to a PREPARE request.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn on_response(&self, stream: i16, opcode: ResponseOpcode, body: &[u8]) {
-        let Some(query) = self.pending.lock().unwrap().remove(&stream) else {
+        let Some(query) = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&stream)
+        else {
             return;
         };
         if opcode != ResponseOpcode::Result {
@@ -72,7 +80,11 @@ impl ConnectionPreparedStatements {
             return;
         }
         if let Some(id) = Self::read_short_bytes(rest) {
-            self.all.queries.lock().unwrap().insert(id.to_vec(), query);
+            self.all
+                .queries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.to_vec(), query);
         }
     }
 
@@ -81,7 +93,12 @@ impl ConnectionPreparedStatements {
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn query_of_execute(&self, body: &[u8]) -> Option<Arc<str>> {
         let id = Self::read_short_bytes(body)?;
-        self.all.queries.lock().unwrap().get(id).cloned()
+        self.all
+            .queries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .cloned()
     }
 
     #[cpp_contracts_macros::contract(ensures(true))]
