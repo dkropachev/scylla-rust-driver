@@ -21,7 +21,11 @@ jobs check the downloaded binaries against the build's SHA-256 manifest and
 mount them read-only. Each job extracts its own evidence from the pinned driver
 checkout. No proof reports or MIR caches travel with the tools.
 
-The workspace and feature-plan jobs use `verify --cargo-check` for source
+The inventory job runs the boundary checks, both feature plans and both
+coverage profiles alongside the dev and release source jobs. It uses separate
+Cargo target directories and publishes its own reports for the combined summary.
+
+The workspace source and feature-plan jobs use `verify --cargo-check` for source
 proofs in both profiles. Each selected target still produces fresh MIR.
 These steps skip final code generation and linking for ordinary targets.
 The sealed suite name ends in `:cargo-check`. Omit the flag to check
