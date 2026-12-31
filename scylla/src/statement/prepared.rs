@@ -320,12 +320,10 @@ impl PreparedStatement {
 
     /// Sets the page size for this CQL query.
     ///
-    /// Panics if given number is nonpositive.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn set_page_size(&mut self, page_size: i32) {
-        self.page_size = page_size
-            .try_into()
-            .unwrap_or_else(|err| panic!("PreparedStatement::set_page_size: {err}"));
+    /// Use [`PageSize::new`] to validate a row count.
+    #[cpp_contracts_macros::contract(modifies(self), ensures(self.page_size == page_size))]
+    pub fn set_page_size(&mut self, page_size: PageSize) {
+        self.page_size = page_size;
     }
 
     /// Returns the page size for this CQL query.

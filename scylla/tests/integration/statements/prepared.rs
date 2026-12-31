@@ -151,7 +151,8 @@ async fn test_prepared_statement() {
         assert_eq!(r, &(17, 16, String::from("I'm prepared!!!")));
 
         let mut results_from_manual_paging = vec![];
-        let query = Statement::new(format!("SELECT a, b, c FROM {ks}.t2")).with_page_size(1);
+        let query = Statement::new(format!("SELECT a, b, c FROM {ks}.t2"))
+            .with_page_size(1.try_into().unwrap());
         let prepared_paged = session.prepare(query).await.unwrap();
         let mut paging_state = PagingState::start();
         let mut watchdog = 0;
@@ -214,7 +215,7 @@ async fn test_prepared_config() {
 
     let mut query = Statement::new("SELECT * FROM system_schema.tables");
     query.set_is_idempotent(true);
-    query.set_page_size(42);
+    query.set_page_size(42.try_into().unwrap());
     query.set_consistency(Consistency::One);
     query.set_serial_consistency(Some(SerialConsistency::LocalSerial));
     query.set_tracing(true);
@@ -687,7 +688,7 @@ async fn test_skip_result_metadata() {
                 let mut results_from_manual_paging: Vec<RowT> = vec![];
                 let mut prepared_paged = session.prepare(select_query).await.unwrap();
                 prepared_paged.set_use_cached_result_metadata(true);
-                prepared_paged.set_page_size(1);
+                prepared_paged.set_page_size(1.try_into().unwrap());
                 let mut paging_state = PagingState::start();
                 let mut watchdog = 0;
                 loop {

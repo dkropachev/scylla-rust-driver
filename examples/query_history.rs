@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
     }
 
     let mut iter_query: Statement = Statement::new("SELECT * FROM examples_ks.query_history");
-    iter_query.set_page_size(8);
+    iter_query.set_page_size(8.try_into()?);
     let iter_history_listener = Arc::new(HistoryCollector::new());
     iter_query.set_history_listener(iter_history_listener.clone());
 

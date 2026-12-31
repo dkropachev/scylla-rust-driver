@@ -14,6 +14,7 @@ use crate::routing::Token;
 use crate::serialize::SerializationError;
 use crate::serialize::row::{SerializeRow, SerializedValues};
 
+use super::PageSize;
 use super::prepared::{PartitionKey, PartitionKeyError, PreparedStatement};
 
 /// Represents a prepared statement together with its values already bound.
@@ -59,9 +60,9 @@ impl BoundStatement {
 
     /// Sets the page size for this CQL query.
     ///
-    /// Panics if the given number is nonpositive.
+    /// Use [`PageSize::new`] to validate a row count.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn set_page_size(&mut self, page_size: i32) {
+    pub fn set_page_size(&mut self, page_size: PageSize) {
         self.prepared.set_page_size(page_size);
     }
 

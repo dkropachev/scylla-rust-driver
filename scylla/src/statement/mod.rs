@@ -60,22 +60,25 @@ impl StatementConfig {
 #[error("Invalid page size provided: {0}; valid values are [1, i32::MAX]")]
 /// Invalid page size was provided.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub(crate) struct InvalidPageSize(i32);
+pub struct InvalidPageSize(i32);
 
 /// Size of a single page when performing paged queries to the DB.
 /// Configurable on statements, used in `Session::{query,execute}_{iter,single_page}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
-pub(crate) struct PageSize(i32);
+pub struct PageSize(i32);
 
 impl PageSize {
+    pub(crate) const TRACING_QUERY: Self = Self(1024);
+    pub(crate) const METADATA_QUERY: Self = Self(1024);
+
     /// Creates a new positive page size. If a non-positive number is passed,
     /// returns an [InvalidPageSize] error.
     #[inline]
     #[cpp_contracts_macros::contract(
         ensures(if size > 0 { result.tag == 0 && result.Ok == size } else { result.tag == 1 && result.Err == size })
     )]
-    pub(crate) fn new(size: i32) -> Result<Self, InvalidPageSize> {
+    pub fn new(size: i32) -> Result<Self, InvalidPageSize> {
         if size > 0 {
             Ok(Self(size))
         } else {

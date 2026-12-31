@@ -188,7 +188,7 @@ impl BenchContext {
                 let mut prepared_select_all = session
                     .prepare(format!("SELECT a, b, c FROM {KEYSPACE}.{TABLE}"))
                     .await?;
-                prepared_select_all.set_page_size(config.page_size);
+                prepared_select_all.set_page_size(config.page_size.try_into()?);
 
                 // Build the batch once so that the measured loop only executes it.
                 let mut batch = Batch::new(BatchType::Unlogged);

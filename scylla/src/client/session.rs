@@ -1806,7 +1806,7 @@ impl Session {
     fn get_tracing_session_statement(&self) -> &Statement {
         self.internal_statements.tracing_session.get_or_init(|| {
             let mut stmt = Statement::new(crate::observability::tracing::TRACES_SESSION_QUERY_STR);
-            stmt.set_page_size(crate::observability::tracing::TRACING_QUERY_PAGE_SIZE);
+            stmt.set_page_size(PageSize::TRACING_QUERY);
             stmt.set_consistency(self.tracing_info_fetch_consistency);
             stmt.set_is_idempotent(true);
             stmt
@@ -1818,7 +1818,7 @@ impl Session {
     fn get_tracing_events_statement(&self) -> &Statement {
         self.internal_statements.tracing_events.get_or_init(|| {
             let mut stmt = Statement::new(crate::observability::tracing::TRACES_EVENTS_QUERY_STR);
-            stmt.set_page_size(crate::observability::tracing::TRACING_QUERY_PAGE_SIZE);
+            stmt.set_page_size(PageSize::TRACING_QUERY);
             stmt.set_consistency(self.tracing_info_fetch_consistency);
             stmt.set_is_idempotent(true);
             stmt

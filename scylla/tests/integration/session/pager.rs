@@ -81,7 +81,7 @@ async fn test_pager_single_page(ks: &str, session: &Session) {
         .await
         .unwrap();
     // page_size larger than row count — everything fits in one page.
-    prepared.set_page_size(10);
+    prepared.set_page_size(10.try_into().unwrap());
 
     let mut row_stream = session
         .execute_iter(prepared, (1,))
@@ -124,7 +124,7 @@ async fn test_pager_multi_page(ks: &str, session: &Session) {
         .await
         .unwrap();
     // page_size=1 forces one row per page: 1 fetched eagerly + 9 by the worker.
-    prepared.set_page_size(1);
+    prepared.set_page_size(1.try_into().unwrap());
 
     let mut row_stream = session
         .execute_iter(prepared, (1,))
@@ -167,7 +167,7 @@ async fn test_independent_pagers(ks: &str, session: &Session) {
         ))
         .await
         .unwrap();
-    select.set_page_size(2);
+    select.set_page_size(2.try_into().unwrap());
     let open = async |pk: i32| {
         session
             .execute_iter(select.clone(), (pk,))
@@ -374,7 +374,7 @@ async fn test_iter_methods_when_altering_table() {
         .prepare(format!("SELECT * FROM {ks}.t",))
         .await
         .unwrap();
-    select_stmt.set_page_size(10);
+    select_stmt.set_page_size(10.try_into().unwrap());
     select_stmt.set_use_cached_result_metadata(false);
     let pager = session.execute_iter(select_stmt, &[]).await.unwrap();
     let mut stream = pager.rows_stream::<(i32, i32, Option<i32>)>().unwrap();
@@ -454,7 +454,7 @@ async fn test_pager_timeouts() {
                 .await
                 .unwrap();
             // Important to have multiple pages.
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             // Important for retries to fire.
             prepared.set_is_idempotent(true);
 
@@ -691,7 +691,7 @@ async fn test_pager_retry_receives_current_consistency() {
             //
             // Pass the first Execute through (first page succeeds), then forge
             // errors on all subsequent Execute requests.
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_execution_profile_handle(Some(profile2.into_handle()));
             running_proxy.running_nodes.iter_mut().for_each(|node| {
                 node.change_request_rules(Some(vec![
@@ -834,7 +834,7 @@ async fn test_pager_consistency_reset_between_pages() {
                 .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 5")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_is_idempotent(true);
 
             // Rule 1: pass page 1 through silently (no feedback needed).
@@ -962,7 +962,7 @@ async fn test_token_unaware_pager() {
     {
         let label = "case 1: unprepared Statement";
         let mut stmt = Statement::from("SELECT peer FROM system.peers");
-        stmt.set_page_size(1);
+        stmt.set_page_size(1.try_into().unwrap());
         let stream = session
             .query_iter(stmt, ())
             .await
@@ -985,7 +985,7 @@ async fn test_token_unaware_pager() {
             !prepared.is_token_aware(),
             "[{label}] expected non-token-aware statement"
         );
-        prepared.set_page_size(1);
+        prepared.set_page_size(1.try_into().unwrap());
         let stream = session
             .execute_iter(prepared, ())
             .await
@@ -1016,7 +1016,7 @@ async fn test_token_unaware_pager() {
             !prepared.is_token_aware(),
             "[{label}] expected non-token-aware statement"
         );
-        prepared.set_page_size(1);
+        prepared.set_page_size(1.try_into().unwrap());
         let stream = session
             .execute_iter(prepared, (0_i32,))
             .await
@@ -1165,7 +1165,7 @@ async fn test_pager_per_page_plan_prevents_exhaustion() {
                 .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 5")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_is_idempotent(true);
             prepared.set_execution_profile_handle(Some(profile));
 
@@ -1231,7 +1231,7 @@ async fn test_pager_coordinator_stability() {
                 .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 5")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_is_idempotent(true);
             prepared.set_execution_profile_handle(Some(profile));
 
@@ -1344,7 +1344,7 @@ async fn test_pager_coordinator_switches_on_error() {
                 .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 7")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_is_idempotent(true);
             prepared.set_execution_profile_handle(Some(profile));
 
@@ -1499,7 +1499,7 @@ async fn test_pager_drop_cancels_in_flight_page_fetch() {
                 .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 5")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_execution_profile_handle(Some(profile));
 
             // `prepared` and the profile are moved into the call, so only

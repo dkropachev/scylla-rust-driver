@@ -197,7 +197,7 @@ async fn test_shutdown_with_unread_pager() {
     }
 
     let mut select = Statement::new(format!("SELECT ck FROM {ks}.t WHERE pk = 0"));
-    select.set_page_size(1);
+    select.set_page_size(1.try_into().unwrap());
     let mut rows = session
         .query_iter(select, ())
         .await

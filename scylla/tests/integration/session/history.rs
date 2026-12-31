@@ -245,7 +245,7 @@ async fn pager_query_history() {
     }
 
     let mut paged_query: Statement = Statement::new("SELECT * FROM t");
-    paged_query.set_page_size(8);
+    paged_query.set_page_size(8.try_into().unwrap());
     let history_collector = Arc::new(HistoryCollector::new());
     paged_query.set_history_listener(history_collector.clone());
 
@@ -546,7 +546,7 @@ async fn pager_ignore_write_error_history() {
                 .prepare("SELECT keyspace_name FROM system_schema.keyspaces")
                 .await
                 .unwrap();
-            prepared.set_page_size(1);
+            prepared.set_page_size(1.try_into().unwrap());
             prepared.set_history_listener(history_collector.clone());
 
             // Let the first Execute through; forge a server error on all

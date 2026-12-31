@@ -42,7 +42,7 @@ async fn main() -> Result<()> {
     let select_stmt = {
         let mut stmt = Statement::new("SELECT a FROM examples_ks.metrics");
         // To force multiple pages on our small example.
-        stmt.set_page_size(10);
+        stmt.set_page_size(10.try_into()?);
         stmt
     };
 

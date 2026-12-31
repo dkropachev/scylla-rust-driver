@@ -22,8 +22,6 @@ use crate::serialize::row::SerializeRow;
 use crate::statement::Statement;
 use crate::statement::prepared::PreparedStatement;
 
-const METADATA_QUERY_PAGE_SIZE: i32 = 1024;
-
 /// How much longer the client-side timeout of a control connection request is
 /// than the server-side one it is derived from.
 const CLIENTSIDE_TIMEOUT_MARGIN: Duration = Duration::from_secs(1);
@@ -202,7 +200,7 @@ impl ControlConnection {
 
         let mut statement = Statement::new(statement_str);
         self.maybe_append_timeout_override(&mut statement);
-        statement.set_page_size(METADATA_QUERY_PAGE_SIZE);
+        statement.set_page_size(crate::statement::PageSize::METADATA_QUERY);
         statement.set_is_idempotent(true);
         let prepared = Arc::clone(&self.conn).prepare(&statement).await?;
         // Inserting with pre-`maybe_append_timeout_override` key, because

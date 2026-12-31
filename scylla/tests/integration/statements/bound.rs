@@ -161,7 +161,7 @@ async fn bound_statement_inherits_prepared_statement_config(session: &Session) {
     let load_balancing_policy: Arc<dyn LoadBalancingPolicy> = DefaultPolicy::builder().build();
     let execution_profile_handle = ExecutionProfile::builder().build().into_handle();
 
-    prepared.set_page_size(3);
+    prepared.set_page_size(3.try_into().unwrap());
     prepared.set_consistency(Consistency::One);
     prepared.set_serial_consistency(Some(SerialConsistency::LocalSerial));
     prepared.set_is_idempotent(true);
@@ -219,7 +219,7 @@ async fn bound_statement_can_be_configured_after_binding(session: &Session) {
         .prepare("SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?")
         .await
         .unwrap();
-    prepared.set_page_size(3);
+    prepared.set_page_size(3.try_into().unwrap());
     prepared.set_consistency(Consistency::One);
     prepared.set_serial_consistency(Some(SerialConsistency::LocalSerial));
     let mut bound = prepared.bind(&("system_schema",)).unwrap();
@@ -229,7 +229,7 @@ async fn bound_statement_can_be_configured_after_binding(session: &Session) {
     let execution_profile_handle = ExecutionProfile::builder().build().into_handle();
     let history_listener: Arc<dyn HistoryListener> = Arc::new(HistoryCollector::new());
 
-    bound.set_page_size(7);
+    bound.set_page_size(7.try_into().unwrap());
     bound.set_consistency(Consistency::Two);
 
     // Options changed on the bound statement override the prepared statement,
@@ -305,7 +305,7 @@ async fn bound_statement_is_executed_with_inherited_config(session: &Session) {
     let mut select = session
         .prepare(
             Statement::new("SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?")
-                .with_page_size(1),
+                .with_page_size(1.try_into().unwrap()),
         )
         .await
         .unwrap();

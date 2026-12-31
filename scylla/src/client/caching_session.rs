@@ -708,7 +708,7 @@ mod tests {
             statement.set_consistency(consistency);
             statement.set_serial_consistency(Some(serial_consistency));
             statement.set_timestamp(Some(timestamp));
-            statement.set_page_size(page_size);
+            statement.set_page_size(page_size.try_into().unwrap());
 
             session
                 .execute_single_page(statement, (1,), PagingState::start())

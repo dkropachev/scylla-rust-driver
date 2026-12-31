@@ -35,21 +35,19 @@ impl Statement {
 
     /// Returns self with page size set to the given value.
     ///
-    /// Panics if given number is nonpositive.
+    /// Use [`PageSize::new`] to validate a row count.
     #[cpp_contracts_macros::contract(ensures(true))]
-    pub fn with_page_size(mut self, page_size: i32) -> Self {
+    pub fn with_page_size(mut self, page_size: PageSize) -> Self {
         self.set_page_size(page_size);
         self
     }
 
     /// Sets the page size for this CQL statement.
     ///
-    /// Panics if given number is nonpositive.
-    #[cpp_contracts_macros::contract(exits(unwind))]
-    pub fn set_page_size(&mut self, page_size: i32) {
-        self.page_size = page_size
-            .try_into()
-            .unwrap_or_else(|err| panic!("Query::set_page_size: {err}"));
+    /// Use [`PageSize::new`] to validate a row count.
+    #[cpp_contracts_macros::contract(modifies(self), ensures(self.page_size == page_size))]
+    pub fn set_page_size(&mut self, page_size: PageSize) {
+        self.page_size = page_size;
     }
 
     /// Returns the page size for this CQL statement.
@@ -289,5 +287,22 @@ impl<'a> From<&'a str> for Statement {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn from(s: &'a str) -> Statement {
         Statement::new(s.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_size_rejects_nonpositive_counts_before_assignment() {
+        let mut statement =
+            Statement::new("SELECT a FROM ks.t").with_page_size(PageSize::new(1).unwrap());
+        for count in [i32::MIN, -1, 0] {
+            assert!(PageSize::try_from(count).is_err());
+            assert_eq!(statement.get_page_size(), 1);
+        }
+        statement.set_page_size(i32::MAX.try_into().unwrap());
+        assert_eq!(statement.get_page_size(), i32::MAX);
     }
 }

@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
     }
 
     let paged_query =
-        Statement::new("SELECT a, b, c FROM examples_ks.select_paging").with_page_size(6);
+        Statement::new("SELECT a, b, c FROM examples_ks.select_paging").with_page_size(6.try_into()?);
 
     // Manual paging in a loop, unprepared statement.
     let mut paging_state = PagingState::start();
@@ -79,7 +79,10 @@ async fn main() -> Result<()> {
     }
 
     let paged_prepared = session
-        .prepare(Statement::new("SELECT a, b, c FROM examples_ks.select_paging").with_page_size(7))
+        .prepare(
+            Statement::new("SELECT a, b, c FROM examples_ks.select_paging")
+                .with_page_size(7.try_into()?),
+        )
         .await?;
 
     // Manual paging in a loop, prepared statement.

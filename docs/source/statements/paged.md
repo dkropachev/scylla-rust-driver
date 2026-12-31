@@ -103,6 +103,9 @@ while let Some(next_row_res) = rows_stream.next().await {
 Statement values can be passed to `query_iter` and `execute_iter` just like in an [unprepared statement](unprepared.md)
 
 ### Configuring page size
+
+Statement setters accept a validated `scylla::statement::PageSize`.
+Convert an `i32` with `try_into()?` to reject zero and negative values before changing the statement.
 It's possible to configure the size of a single page.
 
 On a `Statement`:
@@ -114,7 +117,7 @@ On a `Statement`:
 use scylla::statement::unprepared::Statement;
 
 let mut query: Statement = Statement::new("SELECT a, b FROM ks.t");
-query.set_page_size(16);
+query.set_page_size(16.try_into()?);
 
 let _ = session.query_iter(query, &[]).await?; // ...
 # Ok(())
@@ -133,7 +136,7 @@ let mut prepared: PreparedStatement = session
     .prepare("SELECT a, b FROM ks.t")
     .await?;
 
-prepared.set_page_size(16);
+prepared.set_page_size(16.try_into()?);
 
 let _ = session.execute_iter(prepared, &[]).await?; // ...
 # Ok(())
@@ -157,7 +160,7 @@ use scylla::statement::unprepared::Statement;
 use scylla::response::{PagingState, PagingStateResponse};
 use std::ops::ControlFlow;
 
-let paged_query = Statement::new("SELECT a, b, c FROM ks.t").with_page_size(6);
+let paged_query = Statement::new("SELECT a, b, c FROM ks.t").with_page_size(6.try_into()?);
 
 let mut paging_state = PagingState::start();
 loop {
@@ -204,7 +207,7 @@ use scylla::response::{PagingState, PagingStateResponse};
 use std::ops::ControlFlow;
 
 let paged_prepared = session
-    .prepare(Statement::new("SELECT a, b, c FROM ks.t").with_page_size(7))
+    .prepare(Statement::new("SELECT a, b, c FROM ks.t").with_page_size(7.try_into()?))
     .await?;
 
 let mut paging_state = PagingState::start();
