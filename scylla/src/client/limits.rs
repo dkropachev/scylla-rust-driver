@@ -89,11 +89,37 @@ impl AttemptBudget {
         let Some(counter) = &self.0 else {
             return true;
         };
-        let mut remaining = counter.lock().unwrap();
-        if *remaining == 0 {
+        // A poisoned budget cannot safely admit another attempt.
+        let Ok(mut remaining) = counter.lock() else {
             return false;
-        }
-        *remaining -= 1;
+        };
+        let Some(next) = remaining.checked_sub(1) else {
+            return false;
+        };
+        *remaining = next;
         true
     }
+}
+
+#[test]
+fn attempts_share_a_bounded_counter_and_stop_on_poison() {
+    let limits = ExecutionLimits {
+        max_retries: Some(1),
+        ..Default::default()
+    };
+    let attempts = limits.attempts();
+    assert!(attempts.admit());
+    assert!(attempts.clone().admit());
+    assert!(!attempts.admit());
+    assert!(!attempts.admit());
+
+    let attempts = limits.attempts();
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _guard = attempts.0.as_ref().unwrap().lock().unwrap();
+            panic!("poison attempt counter")
+        })
+        .is_err()
+    );
+    assert!(!attempts.admit());
 }

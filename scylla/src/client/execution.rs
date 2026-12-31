@@ -113,7 +113,8 @@ where
 
     #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
-        self.iter.lock().unwrap().next()
+        // Do not resume a user-supplied query plan that unwound mid-step.
+        self.iter.lock().ok()?.next()
     }
 }
 

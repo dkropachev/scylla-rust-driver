@@ -413,7 +413,11 @@ impl AddressTranslator for ClientRoutesAddressTranslator {
         let host_id = untranslated_peer.host_id;
 
         let hostport = {
-            let client_routes_guard = self.client_routes.read().unwrap();
+            // A failed update must not cause a direct connection to the node.
+            let client_routes_guard = self
+                .client_routes
+                .read()
+                .map_err(|_| TranslationError::NoRuleForHost(host_id))?;
 
             let Some(host_routes) = client_routes_guard.get(&host_id) else {
                 // If the node is not present in client_routes, we return an error.
