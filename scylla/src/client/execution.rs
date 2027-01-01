@@ -386,6 +386,7 @@ struct ExecuteRequestContext<'a> {
     /// an allocation on the happy path (where no retry is ever needed).
     retry_session: Option<Box<dyn RetrySession>>,
     history_data: Option<HistoryData<'a>>,
+    is_speculative: bool,
 }
 
 impl ExecuteRequestContext<'_> {
@@ -511,6 +512,14 @@ impl<'a, F> Request<'a, F> {
             .history_listener
             .map(|hl| (hl, hl.log_request_start()));
 
+        // Tokio polls the runner before the timer. Preserve a ready result
+        // while preventing that poll from admitting additional attempts.
+        let deadline = self.params.request_timeout.and_then(|timeout| {
+            tokio::time::Instant::now()
+                .checked_add(timeout)
+                .map(|at| (at, timeout))
+        });
+
         let runner = async {
             match self.params.metrics_and_speculative_policy {
                 #[cfg_attr(not(feature = "metrics"), expect(unused_variables))]
@@ -520,6 +529,12 @@ impl<'a, F> Request<'a, F> {
                     };
 
                     let request_runner_generator = async |is_speculative: bool| {
+                        if is_speculative
+                            && let Some((at, timeout)) = deadline
+                            && tokio::time::Instant::now() >= at
+                        {
+                            return Some(Err(RequestError::RequestTimeout(timeout)));
+                        }
                         let history_data: Option<HistoryData> =
                             history_listener_and_id.map(|(listener, request_id)| {
                                 let speculative_id: Option<history::SpeculativeId> = is_speculative
@@ -538,11 +553,16 @@ impl<'a, F> Request<'a, F> {
                         let mut context = ExecuteRequestContext {
                             retry_session: None,
                             history_data,
+                            is_speculative,
                         };
                         // Passed to the fiber by value, the context would be stored
                         // twice in the fiber's future.
-                        self.run_request_speculative_fiber(&shared_request_plan, &mut context)
-                            .await
+                        self.run_request_speculative_fiber(
+                            &shared_request_plan,
+                            &mut context,
+                            deadline.as_ref(),
+                        )
+                        .await
                     };
 
                     let context = speculative_execution::Context {
@@ -563,32 +583,36 @@ impl<'a, F> Request<'a, F> {
                     let mut context = ExecuteRequestContext {
                         retry_session: None,
                         history_data,
+                        is_speculative: false,
                     };
-                    self.run_request_speculative_fiber(request_plan, &mut context)
-                        .await
-                        .unwrap_or(Err(RequestError::EmptyPlan))
+                    self.run_request_speculative_fiber(
+                        request_plan,
+                        &mut context,
+                        deadline.as_ref(),
+                    )
+                    .await
+                    .unwrap_or(Err(RequestError::EmptyPlan))
                 }
             }
         };
 
-        // Matched by reference, so that this future keeps a reference rather
-        // than the duration while waiting.
         let result = match &self.params.request_timeout {
-            Some(timeout) => tokio::time::timeout(*timeout, runner).await.unwrap_or_else(
-                |_: tokio::time::error::Elapsed| {
-                    self.params.inc_request_timeouts();
-
-                    let timeout_error = RequestError::RequestTimeout(*timeout);
-                    trace!(
-                        parent: self.span.span(),
-                        error = %timeout_error,
-                        "Request timed out"
-                    );
-                    Err(timeout_error)
-                },
-            ),
+            Some(timeout) => {
+                let timed = match deadline {
+                    Some((at, _)) => tokio::time::timeout_at(at, runner),
+                    // Preserve Tokio's handling of unrepresentable deadlines.
+                    None => tokio::time::timeout(*timeout, runner),
+                };
+                timed
+                    .await
+                    .unwrap_or_else(|_| Err(RequestError::RequestTimeout(*timeout)))
+            }
             None => runner.await,
         };
+        if let Err(error @ RequestError::RequestTimeout(_)) = &result {
+            self.params.inc_request_timeouts();
+            trace!(parent: self.span.span(), error = %error, "Request timed out");
+        }
 
         if let Some((history_listener, request_id)) = history_listener_and_id {
             match &result {
@@ -624,6 +648,7 @@ impl<'a, F> Request<'a, F> {
         // Taken by reference: an async fn keeps arguments taken by value twice in
         // its state.
         context: &mut ExecuteRequestContext<'a>,
+        deadline: Option<&(tokio::time::Instant, Duration)>,
     ) -> Option<Result<RequestExecutionOutcome<Target::Coordinator>, RequestError>>
     where
         Target: AttemptTarget,
@@ -641,6 +666,14 @@ impl<'a, F> Request<'a, F> {
             'same_target_retries: loop {
                 // Charge failed connection selection as well as both retry routes.
                 budget.charge().await;
+                // Recheck after the speculative callback, plan selection and
+                // any yield. Only the original attempt gets a poll at zero.
+                if (context.is_speculative || last_error.is_some())
+                    && let Some(&(at, timeout)) = deadline
+                    && tokio::time::Instant::now() >= at
+                {
+                    return Some(Err(RequestError::RequestTimeout(timeout)));
+                }
                 if !self.attempts.admit() {
                     // A speculative fiber without a first attempt reports
                     // exhaustion. Already admitted fibers can still win.

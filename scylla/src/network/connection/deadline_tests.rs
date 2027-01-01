@@ -95,10 +95,15 @@ async fn run_with_plan(
             .and_then(QueryResponse::into_non_error_query_response)
         },
     };
-    request
-        .run_request_no_side_effects(&mut plan)
-        .await
-        .map(|_| ())
+    let result = request.run_request_no_side_effects(&mut plan).await;
+    // Count a timeout only if the caller actually observes it. A ready
+    // sibling can still win when another fiber is refused a retry.
+    #[cfg(feature = "metrics")]
+    assert_eq!(
+        metrics.get_request_timeouts(),
+        u64::from(matches!(result, Err(RequestError::RequestTimeout(_))))
+    );
+    result.map(|_| ())
 }
 
 fn submitted(queue: &mut mpsc::Receiver<SerializedRequest>) -> i16 {
@@ -159,14 +164,26 @@ async fn profile_deadline_cancels_both_fibers_and_late_replies_retire_them() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn zero_timeout_still_polls_the_original_attempt() {
+    let (connection, mut queue) = fixture();
+    assert!(matches!(
+        run(&connection, None, Some(Duration::ZERO), true).await,
+        Err(RequestError::RequestTimeout(Duration::ZERO))
+    ));
+    let first = submitted(&mut queue);
+    assert!(queue.try_recv().is_err());
+    reply(&connection, first);
+}
+
+#[tokio::test(start_paused = true)]
 async fn ready_response_wins_at_expiry_and_no_timeout_waits() {
-    for timeout in [Some(LIMIT), None] {
+    for timeout in [Some(LIMIT), Some(Duration::MAX), None] {
         let (connection, mut queue) = fixture();
         let mut request = Box::pin(run(&connection, None, timeout, false));
         assert!(poll!(&mut request).is_pending());
         let id = submitted(&mut queue);
         advance(LIMIT).await;
-        if timeout.is_none() {
+        if timeout != Some(LIMIT) {
             advance(Duration::from_secs(3600)).await;
             assert!(poll!(&mut request).is_pending());
         }

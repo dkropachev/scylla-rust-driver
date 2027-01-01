@@ -14,6 +14,14 @@ The default is 30 seconds. Set the profile timeout to `None` to disable this
 timer for statements without an override. The timer covers the execution
 runner, including retries and speculative attempts.
 
+The initial attempt gets a poll even at zero duration. The runner checks
+the same deadline before starting a speculative fiber or admitting a
+retry on the same or next target. It rechecks the deadline after the
+speculative history callback. At expiry a ready success or terminal
+failure from a sibling can still win. An error the speculative policy
+would ignore cannot replace a timeout. An attempt admitted earlier may
+continue through a callback or reach the server after the deadline.
+
 ```rust
 # extern crate scylla;
 # use std::error::Error;

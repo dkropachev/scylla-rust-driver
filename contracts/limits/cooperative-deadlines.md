@@ -99,3 +99,43 @@ inject attempt work and control polling. They require no server.
 The paused clock controls event order. The blocking witnesses assert only
 lower bounds. These tests demonstrate specific schedules. The parameterized
 callback argument rules out a universal wall-clock bound.
+
+## Additional attempts at the deadline
+
+[Driver issue #113](https://github.com/dkropachev/scylla-rust-driver/issues/113)
+distinguishes finishing an existing attempt from admitting another one.
+Use the statement timeout when present, otherwise the profile timeout.
+Keep the initial poll and allow a ready response to win at expiry. A retry
+or speculative attempt needs time remaining at the point of admission.
+The [session-wide duration limit](../../docs/source/statements/timeouts.md)
+is a separate outer timer.
+
+To reproduce the failure on the contracts commit, run the
+[connection fixture](../../scylla/src/network/connection/deadline_tests/consistency.rs)
+with a paused clock, one pending idempotent write and a ten-second timeout.
+Withhold polling until ten seconds. Either deliver a retryable
+`BATCH_LOG` timeout or leave the write pending with speculation due at
+five seconds. In both runs the caller observes `RequestTimeout` and the
+writer queue contains a second query. The follow-up admission checks must
+leave that queue empty. A timeout cannot recall the original query or
+establish what the server persisted.
+
+The same fixture overlaps two attempts under the
+[downgrading policy](../../docs/source/retry-policy/downgrading-consistency.md).
+Two replies to an `UNLOGGED_BATCH` write at `ALL` permit the original
+fiber to retry at `TWO`. The speculative fiber must still start at `ALL`
+and may retry a `BATCH_LOG` timeout once at `ALL`. The checks inspect
+serialized query bodies for both the regular and serial levels. They
+also reject either extra attempt on a non-idempotent write.
+
+The [retry input constructor](../../scylla/src/policies/retry/retry_policy.rs)
+has a separate postcondition for preserving the failed attempt's error,
+idempotence flag and current consistency. It is available with
+`scylla_unstable` and `unstable-python-rs`. The runner constructs this
+value directly. The constructor contract does not prove the runner's
+dispatch, session isolation or timing behavior. A candidate postcondition
+on `RequestExecutionParams::new_for_session_apis` for forwarding
+`statement_config.is_idempotent` remains unsupported by the pinned
+verifier, which rejects the projected input. The wire checks provide
+regression evidence for specific schedules. A source proof of admission
+across the timer, scheduler and policy callbacks remains open.

@@ -157,9 +157,8 @@ fn can_be_ignored<ResT>(result: &Result<ResT, RequestError>) -> bool {
             // in the future, it should not be ignored.
             RequestError::EmptyPlan => false,
 
-            // Request execution timed out.
-            // This error should not appear here. Anyway, if it possibly could
-            // in the future, it should not be ignored.
+            // The request deadline applies to all fibers. The executor
+            // handles this case before classifying other errors.
             RequestError::RequestTimeout(_) => false,
 
             // Can try on another node.
@@ -268,10 +267,21 @@ where
                 }
             }
             Some(Some(result)) => {
-                if !can_be_ignored(&result) {
+                if matches!(result, Err(RequestError::RequestTimeout(_))) {
+                    // No new attempts can start. Let an already-ready sibling
+                    // finish before the outer timeout cancels pending work.
+                    retries_remaining = 0;
+                } else if !can_be_ignored(&result) {
                     return result;
                 }
-                set_boxed(&mut last_error, result);
+                // A transient error must not displace a timeout observed
+                // first. The wake order of two fibers is unspecified.
+                if !matches!(
+                    last_error.as_deref(),
+                    Some(Err(RequestError::RequestTimeout(_)))
+                ) {
+                    set_boxed(&mut last_error, result);
+                }
             }
             Some(None) => {
                 // The plan or shared budget ran out. Let existing attempts finish.

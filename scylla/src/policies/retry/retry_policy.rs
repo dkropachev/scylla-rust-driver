@@ -28,7 +28,10 @@ pub struct RequestInfo<'a> {
 impl<'a> RequestInfo<'a> {
     /// Creates a new `RequestInfo` instance.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.error == error && result.is_idempotent == is_idempotent &&
+            result.consistency == consistency)
+    )]
     pub fn new(
         error: &'a RequestAttemptError,
         is_idempotent: bool,
@@ -106,4 +109,18 @@ pub trait RetrySession: Send + Sync {
 
     /// Reset before using for a new request
     fn reset(&mut self);
+}
+
+#[cfg(all(test, scylla_unstable, feature = "unstable-python-rs"))]
+#[test]
+fn retry_info_preserves_the_failed_attempt() {
+    let error = RequestAttemptError::UnableToAllocStreamId;
+    for idempotent in [false, true] {
+        for level in [Consistency::All, Consistency::Two, Consistency::Serial] {
+            let info = RequestInfo::new(&error, idempotent, level);
+            assert!(std::ptr::eq(&error, info.error));
+            assert_eq!(info.is_idempotent, idempotent);
+            assert_eq!(info.consistency, level);
+        }
+    }
 }
