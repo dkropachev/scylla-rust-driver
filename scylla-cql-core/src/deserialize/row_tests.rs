@@ -336,3 +336,28 @@ fn tuple_decode_checks_column_count_without_type_check() {
         );
     }
 }
+
+#[test]
+fn truncated_row_keeps_first_error_and_exact_length() {
+    use crate::deserialize::result::RawRowIterator;
+    let columns = [
+        spec("first", ColumnType::Native(NativeType::Int)),
+        spec("second", ColumnType::Native(NativeType::Int)),
+    ];
+    let bytes = serialize_cells([val_int(1), val_int(2), val_int(3)]);
+    let mut rows = RawRowIterator::new(4, &columns, FrameSlice::new(&bytes));
+    assert!(rows.next().unwrap().is_ok());
+    for left in (0..3).rev() {
+        let err = rows.next().unwrap().unwrap_err();
+        assert_matches!(
+            &get_deser_err_inner(&err).kind,
+            BuiltinDeserializationErrorKind::RawColumnDeserializationFailed {
+                column_index: 1,
+                column_name,
+                ..
+            } if column_name == "second"
+        );
+        assert_eq!(rows.len(), left);
+    }
+    assert!(rows.next().is_none());
+}

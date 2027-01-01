@@ -60,6 +60,22 @@ pub fn invalid_udt_metadata<T>(
     )
 }
 
+/// In ordered mode, only an absent field may use its default. Search
+/// the remaining schema without advancing the caller's field iterator.
+#[inline]
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
+pub fn udt_field_follows(
+    fields: std::slice::Iter<'_, (std::borrow::Cow<'_, str>, ColumnType<'_>)>,
+    expected: &str,
+) -> bool {
+    for (name, _) in fields {
+        if name == expected {
+            return true;
+        }
+    }
+    false
+}
+
 /// Represents a set of values that can be sent along a CQL statement when serializing by name
 ///
 /// For now this trait is an implementation detail of `#[derive(SerializeRow)]` when
@@ -71,7 +87,7 @@ pub fn invalid_udt_metadata<T>(
 - `{Self}` does not use `#[derive(SerializeRow)]`
 - `{Self}` uses `#[scylla(flavor = \"enforce_order\")]`"
 )]
-pub trait SerializeRowByName {
+pub trait SerializeRowByName: SerializeRow {
     /// A type that can handle serialization of this struct column-by-column
     type Partial<'d>: PartialSerializeRowByName
     where
@@ -124,7 +140,7 @@ pub trait PartialSerializeRowByName {
 - `{Self}` does not use `#[derive(SerializeRow)]`
 - `{Self}` uses `#[scylla(flavor = \"match_by_name\")]` (which is the default)"
 )]
-pub trait SerializeRowInOrder {
+pub trait SerializeRowInOrder: SerializeRow {
     fn serialize_in_order(
         &self,
         columns: &mut self::ser::row::NextColumnSerializer<'_, '_>,

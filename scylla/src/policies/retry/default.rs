@@ -559,8 +559,18 @@ mod tests {
             (read(2, true), 1, false),
             (read(2, false), 1, true),
             (read(3, false), 1, true),
-            (write(WriteType::Simple), 2, false),
-            (write(WriteType::BatchLog), 2, true),
+            // Exercise the protocol mapping and the actual retry decision.
+            // BATCH means the batch log was written successfully. Only
+            // BATCH_LOG can consume the write retry allowance.
+            (write(WriteType::from("SIMPLE")), 2, false),
+            (write(WriteType::from("BATCH")), 2, false),
+            (write(WriteType::from("UNLOGGED_BATCH")), 2, false),
+            (write(WriteType::from("COUNTER")), 2, false),
+            (write(WriteType::from("CAS")), 2, false),
+            (write(WriteType::from("VIEW")), 2, false),
+            (write(WriteType::from("CDC")), 2, false),
+            (write(WriteType::from("UNKNOWN")), 2, false),
+            (write(WriteType::from("BATCH_LOG")), 2, true),
         ];
         let other = DefaultRetrySession::new();
         for mask in 0..8 {

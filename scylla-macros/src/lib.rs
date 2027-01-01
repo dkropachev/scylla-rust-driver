@@ -295,7 +295,8 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 ///
 /// Inline fields from a field into the parent struct. In other words, use this field's
 /// `SerializeRow` implementation to serialize into possibly multiple columns as part of the parent
-/// struct's serialization process.
+/// struct's serialization process. A row containing only flattened fields is empty
+/// when all of those fields are empty. Each nested row is checked for missing columns.
 ///
 /// Note that the name of this field is ignored and hence the `rename` attribute does not make sense
 /// here and will cause a compilation error.
@@ -582,7 +583,8 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// `#[scylla(allow_missing)]`
 ///
 /// If the UDT definition does not contain this field, it will be initialized
-/// with `Default::default()`.
+/// with `Default::default()`. With `enforce_order` and name checks enabled,
+/// a field present later in the UDT is an ordering error.
 ///
 /// `#[scylla(default_when_null)]`
 ///

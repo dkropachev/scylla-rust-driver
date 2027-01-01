@@ -135,6 +135,74 @@ mod derive_macros_integration {
             do_serialize_result(t, typ).unwrap()
         }
 
+        #[derive(
+            scylla_macros::SerializeValue, scylla_macros::DeserializeValue, Debug, PartialEq,
+        )]
+        #[scylla(crate = crate, flavor = "enforce_order")]
+        struct OrderedOptional {
+            #[scylla(allow_missing, rename = "optional")]
+            first: i32,
+            #[scylla(rename = "required")]
+            second: i32,
+        }
+
+        #[test]
+        fn ordered_optional_must_be_absent_to_default() {
+            let int = ColumnType::Native(NativeType::Int);
+            let absent = udt_def_with_fields([("required", int.clone())]);
+            let swapped = udt_def_with_fields([("required", int.clone()), ("optional", int)]);
+            let value = OrderedOptional {
+                first: 1,
+                second: 2,
+            };
+            let bytes = Bytes::from(do_serialize(&value, &absent));
+            assert_eq!(
+                deserialize::<OrderedOptional>(&absent, &bytes).unwrap(),
+                OrderedOptional {
+                    first: 0,
+                    second: 2
+                }
+            );
+            let fields = Bytes::from_static(&[0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 1]);
+            assert!(
+                OrderedOptional::deserialize(&swapped, Some(FrameSlice::new(&fields))).is_err()
+            );
+            assert!(OrderedOptional::type_check(&swapped).is_err());
+            assert!(do_serialize_result(&value, &swapped).is_err());
+        }
+
+        #[test]
+        fn ordered_optional_errors_use_cql_names() {
+            use crate::deserialize::value::{
+                BuiltinDeserializationError, BuiltinTypeCheckError, BuiltinTypeCheckErrorKind,
+                UdtDeserializationErrorKind, UdtTypeCheckErrorKind,
+            };
+            let empty = udt_def_with_fields([] as [(&str, ColumnType); 0]);
+            let err = OrderedOptional::type_check(&empty).unwrap_err();
+            let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
+            let BuiltinTypeCheckErrorKind::UdtError(UdtTypeCheckErrorKind::TooFewFields {
+                required_fields,
+                ..
+            }) = &err.kind
+            else {
+                panic!("{err:?}")
+            };
+            assert_eq!(required_fields.as_slice(), &["required"]);
+
+            let typ = udt_def_with_fields([("required", ColumnType::Native(NativeType::Int))]);
+            OrderedOptional::type_check(&typ).unwrap();
+            let bytes = Bytes::from_static(&[0, 0, 0, 4, 1]);
+            let err =
+                OrderedOptional::deserialize(&typ, Some(FrameSlice::new(&bytes))).unwrap_err();
+            let err = err.downcast_ref::<BuiltinDeserializationError>().unwrap();
+            std::assert_matches!(
+                &err.kind,
+                BuiltinDeserializationErrorKind::UdtError(
+                    UdtDeserializationErrorKind::FieldDeserializationFailed {field_name, ..}
+                ) if field_name == "required"
+            );
+        }
+
         #[test]
         fn derive_serialize_and_deserialize_value_loose_ordering() {
             #[derive(
@@ -242,7 +310,7 @@ mod derive_macros_integration {
             assert_matches!(
                 &err.kind,
                 BuiltinTypeCheckErrorKind::UdtError(
-                    UdtTypeCheckErrorKind::ValueMissingForUdtField { field_name }
+                    UdtTypeCheckErrorKind::NoSuchFieldInUdt { field_name }
                 ) if field_name == "b"
             );
 
@@ -256,7 +324,7 @@ mod derive_macros_integration {
             assert_matches!(
                 &err.kind,
                 BuiltinTypeCheckErrorKind::UdtError(
-                    UdtTypeCheckErrorKind::ValueMissingForUdtField { field_name }
+                    UdtTypeCheckErrorKind::NoSuchFieldInUdt { field_name }
                 ) if field_name == "c"
             );
         }
@@ -693,7 +761,7 @@ mod derive_macros_integration {
                 assert_matches!(
                     err.kind,
                     BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
+                        UdtTypeCheckErrorKind::NoSuchFieldInUdt { .. }
                     )
                 );
 
@@ -973,7 +1041,7 @@ mod derive_macros_integration {
                 assert_matches!(
                     err.kind,
                     BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
+                        UdtTypeCheckErrorKind::NoSuchFieldInUdt { .. }
                     )
                 );
 
@@ -1177,7 +1245,7 @@ mod derive_macros_integration {
                 assert_matches!(
                     err.kind,
                     BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::NoSuchFieldInUdt { .. }
+                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
                     )
                 );
 
@@ -1211,7 +1279,7 @@ mod derive_macros_integration {
                 assert_matches!(
                     err.kind,
                     BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::NoSuchFieldInUdt { .. }
+                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
                     )
                 );
             }
@@ -1262,7 +1330,7 @@ mod derive_macros_integration {
                 assert_matches!(
                     err.kind,
                     BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::NoSuchFieldInUdt { .. }
+                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
                     )
                 );
             }
@@ -2849,6 +2917,61 @@ mod derive_macros_integration {
             let mut builder = RowWriter::new(&mut ret);
             t.serialize(&ctx, &mut builder).unwrap();
             ret
+        }
+
+        #[test]
+        fn empty_flattened_rows_still_check_later_fields() {
+            #[derive(scylla_macros::SerializeRow)]
+            #[scylla(crate = crate)]
+            struct Empty {}
+
+            #[derive(scylla_macros::SerializeRow)]
+            #[scylla(crate = crate)]
+            struct Required {
+                a: i32,
+            }
+
+            #[derive(scylla_macros::SerializeRow)]
+            #[scylla(crate = crate)]
+            struct Nested<T> {
+                #[scylla(flatten)]
+                first: Empty,
+                #[scylla(flatten)]
+                second: T,
+            }
+            let empty = Nested {
+                first: Empty {},
+                second: Empty {},
+            };
+            assert!(empty.is_empty());
+            assert!(do_serialize(empty, &[]).is_empty());
+
+            let row = Nested {
+                first: Empty {},
+                second: Required { a: 7 },
+            };
+            assert!(!row.is_empty());
+            let ctx = RowSerializationContext::from_specs(&[]);
+            let mut buf = Vec::new();
+            assert!(row.serialize(&ctx, &mut RowWriter::new(&mut buf)).is_err());
+            let specs = [spec("a", ColumnType::Native(NativeType::Int))];
+            assert_eq!(do_serialize(row, &specs), do_serialize((7i32,), &specs));
+        }
+
+        #[test]
+        fn ordered_empty_flattened_row_has_no_values() {
+            #[derive(scylla_macros::SerializeRow)]
+            #[scylla(crate = crate, flavor = "enforce_order")]
+            struct Empty {}
+            #[derive(scylla_macros::SerializeRow)]
+            #[scylla(crate = crate, flavor = "enforce_order")]
+            struct Nested<T> {
+                #[scylla(flatten)]
+                inner: T,
+            }
+            let row = Nested { inner: &Empty {} };
+            assert!(row.is_empty());
+            assert!(do_serialize(row, &[]).is_empty());
         }
 
         #[test]

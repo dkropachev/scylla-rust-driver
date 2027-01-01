@@ -228,6 +228,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for CqlValue {
                     }
                 }
                 Tuple(type_names) => {
+                    let input_len = frame_slice.as_slice().len();
                     let t = collect_exact_vec(type_names.iter().map(
                         |typ| -> Result<_, DeserializationError> {
                             let raw = if frame_slice.is_empty() {
@@ -246,6 +247,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for CqlValue {
                             raw.map(|v| CqlValue::deserialize(typ, Some(v))).transpose()
                         },
                     ))?;
+                    check_tuple_end::<Self>(typ, input_len, frame_slice.as_slice())?;
                     CqlValue::Tuple(t)
                 }
             },
@@ -1526,35 +1528,26 @@ where
 
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        if let Some(element_length) = self.element_length {
-            // Fast path: fixed-size elements — skip n elements by advancing the frame
-            // slice by n * element_length bytes, without deserializing each skipped element.
+        if let Some(width) = self.element_length {
             if n >= self.remaining {
                 self.remaining = 0;
                 return None;
             }
-            if n > 0 {
-                let bytes_to_skip = n.saturating_mul(element_length);
-                if let Err(err) = self.slice.read_exact_bytes(bytes_to_skip) {
-                    // We checked that `n < self.remaining`, so this won't cause
-                    // negative overflow.
-                    self.remaining = self.remaining.saturating_sub(n.saturating_add(1));
-                    return Some(Err(mk_deser_err::<Self>(
-                        self.collection_type,
-                        BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
-                    )));
-                }
+            // A truncated vector can have fewer complete elements than
+            // declared. Skip only those bytes, preserving the partial element
+            // so the next read reports the same error as repeated next().
+            let complete = self.slice.as_slice().len().checked_div(width).unwrap_or(0);
+            let offset = n.min(complete).saturating_mul(width);
+            if let Some((_, rest)) = self.slice.split_at_checked(offset) {
+                self.slice = rest;
                 self.remaining = self.remaining.saturating_sub(n);
+                return self.next_constant_length_elem(width);
             }
-            self.next_constant_length_elem(element_length)
-        } else {
-            // Variable-length elements: fall back to the default sequential behaviour.
-            for _ in 0..n {
-                // Discard the item (which may be Ok or Err); only stop on exhaustion.
-                let _ = self.next_variable_length_elem()?;
-            }
-            self.next_variable_length_elem()
         }
+        for _ in 0..n {
+            let _ = self.next()?;
+        }
+        self.next()
     }
 }
 
@@ -1841,6 +1834,32 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata>
 
 // tuples
 
+// Missing trailing fields are null. Bytes after the last declared field
+// cannot belong to another value because the enclosing cell is length-delimited.
+#[cpp_contracts_macros::contract(ensures(result.is_ok() ==> rest.is_empty()))]
+fn check_tuple_end<T>(
+    typ: &ColumnType,
+    input_len: usize,
+    rest: &[u8],
+) -> Result<(), DeserializationError> {
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let Some(consumed) = input_len.checked_sub(rest.len()) else {
+        return Err(mk_deser_err::<T>(
+            typ,
+            BuiltinDeserializationErrorKind::ValueOverflow,
+        ));
+    };
+    Err(mk_deser_err::<T>(
+        typ,
+        BuiltinDeserializationErrorKind::ByteLengthMismatch {
+            expected: consumed,
+            got: input_len,
+        },
+    ))
+}
+
 // Implements tuple deserialization.
 // The generated impl expects that the serialized data contains exactly the given amount of values.
 macro_rules! impl_tuple {
@@ -1874,6 +1893,7 @@ macro_rules! impl_tuple {
                 let mut v = ensure_not_null_frame_slice::<Self>(typ, v)?;
                 // The empty tuple still checks for null but reads no fields.
                 let _ = &mut v;
+                let input_len = v.as_slice().len();
                 let ret = (
                     $(
                         {
@@ -1898,6 +1918,7 @@ macro_rules! impl_tuple {
                         },
                     )*
                 );
+                check_tuple_end::<Self>(typ, input_len, v.as_slice())?;
                 Ok(ret)
             }
         }
