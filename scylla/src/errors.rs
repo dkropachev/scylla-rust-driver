@@ -318,27 +318,27 @@ pub enum TracingError {
 
     /// Failed to convert result of system_traces.sessions query to rows result.
     #[error("Failed to convert result of system_traces.sessions query to rows result: {0}")]
-    TracesSessionIntoRowsResultError(IntoRowsResultError),
+    TracesSessionIntoRowsResultError(#[source] IntoRowsResultError),
 
     /// system_traces.sessions has invalid column type.
     #[error("system_traces.sessions has invalid column type: {0}")]
-    TracesSessionInvalidColumnType(TypeCheckError),
+    TracesSessionInvalidColumnType(#[source] TypeCheckError),
 
     /// Response to system_traces.sessions failed to deserialize.
     #[error("Response to system_traces.sessions failed to deserialize: {0}")]
-    TracesSessionDeserializationFailed(DeserializationError),
+    TracesSessionDeserializationFailed(#[source] DeserializationError),
 
     /// Failed to convert result of system_traces.events query to rows result.
     #[error("Failed to convert result of system_traces.events query to rows result: {0}")]
-    TracesEventsIntoRowsResultError(IntoRowsResultError),
+    TracesEventsIntoRowsResultError(#[source] IntoRowsResultError),
 
     /// system_traces.events has invalid column type.
     #[error("system_traces.events has invalid column type: {0}")]
-    TracesEventsInvalidColumnType(TypeCheckError),
+    TracesEventsInvalidColumnType(#[source] TypeCheckError),
 
     /// Response to system_traces.events failed to deserialize.
     #[error("Response to system_traces.events failed to deserialize: {0}")]
-    TracesEventsDeserializationFailed(DeserializationError),
+    TracesEventsDeserializationFailed(#[source] DeserializationError),
 
     /// All tracing queries returned an empty result.
     #[error(
@@ -858,7 +858,7 @@ pub enum ConnectionSetupRequestErrorKind {
 
     /// Received a server error in response to connection setup request.
     #[error("Database returned an error: {0}, Error message: {1}")]
-    DbError(DbError, String),
+    DbError(#[source] DbError, String),
 
     /// Received an unexpected response from the server.
     #[error("Received unexpected response from the server: {0}")]
@@ -1133,7 +1133,7 @@ pub enum RequestAttemptError {
 
     /// Database sent a response containing some error with a message
     #[error("Database returned an error: {0}, Error message: {1}")]
-    DbError(DbError, String),
+    DbError(#[source] DbError, String),
 
     /// Received an unexpected response from the server.
     #[error("Received unexpected response from the server (opcode kind {0})")]
@@ -1384,6 +1384,63 @@ mod tests {
             source::<Arc<io::Error>>(source::<DnsLookupError>(&dns)),
             &io
         ));
+    }
+
+    #[test]
+    fn database_errors_retain_the_server_reason_and_typed_cause() {
+        use super::{ConnectionSetupRequestError, ConnectionSetupRequestErrorKind, CqlRequestKind};
+
+        let response = crate::frame::response::error::Error {
+            error: DbError::Invalid,
+            reason: "missing keyspace".into(),
+        };
+        let request = RequestError::from(RequestAttemptError::from(response.clone()));
+        let execution = request.into_execution_error();
+        let setup = ConnectionSetupRequestError::new(
+            CqlRequestKind::Startup,
+            ConnectionSetupRequestErrorKind::DbError(response.error, response.reason),
+        );
+        assert!(std::ptr::eq(
+            source::<ConnectionSetupRequestErrorKind>(&setup),
+            setup.get_error()
+        ));
+        for error in [&execution as &dyn Error, setup.get_error()] {
+            assert_eq!(source::<DbError>(error), &DbError::Invalid);
+            assert!(error.to_string().contains("missing keyspace"));
+        }
+    }
+
+    #[test]
+    fn tracing_exposes_errors_from_both_system_tables() {
+        use super::{DeserializationError, IntoRowsResultError, TracingError, TypeCheckError};
+        use crate::frame::frame_errors::{
+            LowLevelDeserializationError, ResultMetadataAndRowsCountParseError,
+        };
+
+        let rows =
+            IntoRowsResultError::from(ResultMetadataAndRowsCountParseError::RowsCountParseError(
+                LowLevelDeserializationError::InvalidPrefixRemainder,
+            ));
+        let columns = TypeCheckError::new(io::Error::from(io::ErrorKind::InvalidData));
+        let data = DeserializationError::new(io::Error::from(io::ErrorKind::UnexpectedEof));
+        for err in [
+            TracingError::TracesSessionIntoRowsResultError(rows.clone()),
+            TracingError::TracesEventsIntoRowsResultError(rows),
+        ] {
+            assert!(err.source().unwrap().is::<IntoRowsResultError>());
+        }
+        for err in [
+            TracingError::TracesSessionInvalidColumnType(columns.clone()),
+            TracingError::TracesEventsInvalidColumnType(columns),
+        ] {
+            assert!(err.source().unwrap().is::<TypeCheckError>());
+        }
+        for err in [
+            TracingError::TracesSessionDeserializationFailed(data.clone()),
+            TracingError::TracesEventsDeserializationFailed(data),
+        ] {
+            assert!(err.source().unwrap().is::<DeserializationError>());
+        }
     }
 
     #[test]
