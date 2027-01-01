@@ -52,7 +52,10 @@ pub(crate) fn parse_prefix<R, E: From<LowLevelDeserializationError>>(
     Ok(ret)
 }
 
-#[cpp_contracts_macros::contract(modifies(buf), ensures(true))]
+#[cpp_contracts_macros::contract(
+    modifies(buf),
+    ensures(result == (count <= old(buf.len)) && buf.len == if result { old(buf.len) - count } else { old(buf.len) })
+)]
 pub(crate) fn read_raw_bytes<'a>(
     count: usize,
     buf: &mut &'a [u8],
@@ -594,3 +597,7 @@ fn prefix_parser_only_commits_a_valid_suffix() {
     );
     assert_eq!(bytes.as_ref(), b"c");
 }
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod wire_tests;
