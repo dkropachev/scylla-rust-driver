@@ -2408,9 +2408,9 @@ impl Connection {
             assumes(
                 runnable_eventually_polled,
                 wake_eventually_delivered,
-                peer_eventually_responds_or_closes
+                timer_eventually_fires
             ),
-            eventually(RespondedOrClosed)
+            eventually(OrphanCountCheckedOrClosed)
         )
     )]
     async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {

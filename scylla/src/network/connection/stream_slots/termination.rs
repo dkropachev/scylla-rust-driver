@@ -50,6 +50,88 @@ fn router(
     )
 }
 
+#[tokio::test(start_paused = true)]
+async fn timeout_late_reply_and_shutdown_preserve_slot_ownership() {
+    use super::super::test_support::WakeCount;
+    use futures::FutureExt;
+    use std::task::{Context, Waker};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[cfg(not(miri))]
+    setup_tracing();
+    let (handle, guard) = fixture();
+    let (stream, mut peer) = io::duplex(64);
+    let mut worker = Box::pin(router(guard, stream));
+    let used = || handle.streams.used[0].load(Ordering::Relaxed);
+    let send = || Box::pin(handle.send_request(options()));
+    let limit = Duration::from_secs(1);
+    let mut first = Box::pin(tokio::time::timeout(limit, send()));
+    assert!(poll!(&mut first).is_pending());
+
+    // Stream 0 fills the queue. Cancelling a queued reservation owns no ID.
+    let mut queued = send();
+    assert!(poll!(&mut queued).is_pending());
+    drop(queued);
+    assert_eq!(used(), 1);
+    assert!(poll!(&mut worker).is_pending());
+    let mut frame = [0; 9];
+    peer.read_exact(&mut frame).now_or_never().unwrap().unwrap();
+    assert_eq!(frame, *b"\x04\0\0\0\x05\0\0\0\0");
+    tokio::time::advance(limit).await;
+    assert!(matches!(poll!(&mut first), Poll::Ready(Err(_))));
+    drop(first);
+    assert_eq!(used(), 1);
+
+    // The deadline leaves 0 reserved. Its late SUPPORTED frame releases 0
+    // without waking the request now waiting on 1.
+    let mut second = send();
+    let reply_wakes = Arc::<WakeCount>::default();
+    let waker = Waker::from(reply_wakes.clone());
+    let cx = &mut Context::from_waker(&waker);
+    assert!(second.as_mut().poll(cx).is_pending());
+    assert_eq!(used(), 3);
+    assert!(poll!(&mut worker).is_pending());
+    peer.read_exact(&mut frame).now_or_never().unwrap().unwrap();
+    assert_eq!(frame, *b"\x04\0\0\x01\x05\0\0\0\0");
+    peer.write_all(b"\x84\0\0\0\x06\0\0\0\x02\0\0")
+        .await
+        .unwrap();
+    assert!(poll!(&mut worker).is_pending());
+    assert_eq!(used(), 2);
+    assert_eq!(reply_wakes.0.load(Ordering::Relaxed), 0);
+
+    // The reader wins on 1. Aborting the router must only fail the new 0.
+    let mut replacement = send();
+    let shutdown_wakes = Arc::<WakeCount>::default();
+    let waker = Waker::from(shutdown_wakes.clone());
+    assert!(
+        replacement
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    assert_eq!(used(), 3);
+    peer.write_all(b"\x84\0\0\x01\x06\0\0\0\x02\0\0")
+        .await
+        .unwrap();
+    assert!(poll!(&mut worker).is_pending());
+    peer.read_exact(&mut frame).now_or_never().unwrap().unwrap();
+    assert_eq!(frame, *b"\x04\0\0\0\x05\0\0\0\0");
+    assert_eq!(reply_wakes.0.load(Ordering::Relaxed), 1);
+    assert_eq!(shutdown_wakes.0.load(Ordering::Relaxed), 0);
+    drop(worker);
+    assert_eq!(reply_wakes.0.load(Ordering::Relaxed), 1);
+    assert_eq!(shutdown_wakes.0.load(Ordering::Relaxed), 1);
+    assert!(matches!(poll!(&mut second), Poll::Ready(Ok(reply)) if reply.params.stream == 1));
+    assert_eq!(used(), 1);
+    assert!(matches!(
+        poll!(&mut replacement),
+        Poll::Ready(Err(InternalRequestError::BrokenConnection(_)))
+    ));
+    assert_eq!(used(), 0);
+}
+
 #[tokio::test]
 async fn id_exhaustion_returns_the_permit_without_sending() {
     #[cfg(not(miri))]

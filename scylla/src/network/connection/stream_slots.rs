@@ -74,7 +74,8 @@ fn stream_mask(offset: u32) -> u64 {
 #[cpp_contracts_macros::contract(
     ordering(Acquire),
     modifies(word),
-    ensures(result == old(word) && word == (old(word) | bit) && (word & bit) == bit)
+    ensures(result == old(word) && word == (old(word) | bit) && (word & bit) == bit &&
+        ((word ^ result) & bit) == (word ^ result))
 )]
 fn claim_bit(word: &AtomicU64, bit: u64) -> u64 {
     word.fetch_or(bit, atomic::Ordering::Acquire)
@@ -90,7 +91,8 @@ fn won_claim(previous: u64, bit: u64) -> bool {
 #[cpp_contracts_macros::contract(
     ordering(Release),
     modifies(word),
-    ensures(result == old(word) && word == (old(word) & keep))
+    ensures(result == old(word) && word == (old(word) & keep) &&
+        (word & keep) == (result & keep))
 )]
 fn clear_bit(word: &AtomicU64, keep: u64) -> u64 {
     word.fetch_and(keep, atomic::Ordering::Release)
@@ -517,9 +519,9 @@ impl StreamSlots {
             assumes(
                 runnable_eventually_polled,
                 wake_eventually_delivered,
-                peer_eventually_responds_or_closes
+                timer_eventually_fires
             ),
-            eventually(SlotOrClosed)
+            eventually(OrphanRetiredOrExpired)
         )
     )]
     pub(super) async fn expire_orphan(&self, limit: Duration) -> Result<(), BrokenConnectionError> {
@@ -800,6 +802,7 @@ mod tests {
             assert_eq!(super::stream_id(block, offset), previous);
             assert_eq!(previous as usize, id);
             assert_eq!(bit, 1u64 << (id % super::BLOCK_BITS));
+            assert!(bit.is_power_of_two());
         }
     }
 
