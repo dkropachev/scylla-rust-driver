@@ -75,10 +75,12 @@ impl FromField for Field {
 }
 
 impl DeserializeCommonFieldAttrs for Field {
+    #[cpp_contracts_macros::contract(ensures(result == !self.skip))]
     fn needs_deserialization_impl(&self) -> bool {
         !self.skip
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == (self.skip || self.default_when_null)))]
     fn needs_default(&self) -> bool {
         self.skip || self.default_when_null
     }
@@ -154,7 +156,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
 impl Field {
     // Returns whether this field is mandatory for deserialization.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == !self.skip))]
     fn is_required(&self) -> bool {
         !self.skip
     }
