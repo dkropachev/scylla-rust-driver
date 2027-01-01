@@ -64,6 +64,8 @@ running `generate-book-tests --chek` on the disposable book exited with
 status 0 and replaced the stale file. Only the no-argument invocation
 should authorize a write. Invalid input must fail before opening the
 book. The first commit preserves this failure for reproduction.
+The generator now rejects a misspelled flag, duplicate flag or extra
+argument with status 2 and preserves the stale file in each case.
 
 ## Reproduction and limits
 

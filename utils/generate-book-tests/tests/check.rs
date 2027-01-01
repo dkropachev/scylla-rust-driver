@@ -39,5 +39,15 @@ fn check_reports_stale_content_without_overwriting_it() {
             .contains("out of date")
     );
     assert_eq!(fs::read_to_string(&output).unwrap(), "stale");
+    for args in [
+        &["--chek"][..],
+        &["--check", "unexpected"],
+        &["--check", "--check"],
+    ] {
+        let invalid = run(args);
+        assert_eq!(fs::read_to_string(&output).unwrap(), "stale", "{args:?}");
+        assert_eq!(invalid.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8(invalid.stderr).unwrap().contains("Usage"));
+    }
     fs::remove_dir_all(root).unwrap();
 }
