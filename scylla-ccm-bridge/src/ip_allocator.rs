@@ -245,6 +245,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_release_makes_the_nextest_subnet_available_again() {
+        let mut allocator = IpAllocator::Nextest(Some(LocalSubnetIdentifier(21, 37)));
+        let prefix = allocator.alloc_ip_prefix().unwrap();
+        assert_eq!(prefix.to_ipaddress(1), Ipv4Addr::new(127, 21, 37, 1));
+        assert!(allocator.alloc_ip_prefix().is_err());
+        allocator.free_ip_prefix(&prefix).unwrap();
+        assert!(allocator.free_ip_prefix(&prefix).is_err());
+        let reused = allocator.alloc_ip_prefix().unwrap();
+        assert_eq!(reused.to_ipaddress(1), prefix.to_ipaddress(1));
+    }
+
+    #[test]
     fn test_subnet_identifier_to_ipv4() {
         let subnet_id = LocalSubnetIdentifier(21, 37);
         let ipv4 = Ipv4Addr::from(subnet_id);

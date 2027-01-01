@@ -268,3 +268,39 @@ impl NodeDecommission<'_> {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_start_limits_and_updateconf_values_in_separate_arguments() {
+        let mut node = NodeCcm::new(
+            "/tmp/config dir".into(),
+            Arc::new(LoggedCmd::new()),
+            "node2".into(),
+        );
+        assert!(node.node_start().scylla_args().is_empty());
+        let args = node
+            .node_start()
+            .scylla_mem_megabytes(2048)
+            .scylla_smp(3)
+            .scylla_args();
+        assert_eq!(args, ["--jvm_arg=--smp=3", "--jvm_arg=--memory=2048M"]);
+
+        let config = node
+            .node_updateconf()
+            .config([("cluster_name", "test cluster"), ("listen_address", "::1")]);
+        assert_eq!(
+            config.args,
+            [
+                "node2",
+                "updateconf",
+                "--config-dir",
+                "/tmp/config dir",
+                "cluster_name:test cluster",
+                "listen_address:::1",
+            ]
+        );
+    }
+}

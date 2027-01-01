@@ -52,3 +52,23 @@ impl SerializedValue {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scylla::frame::response::result::NativeType;
+
+    #[test]
+    fn decodes_an_unprefixed_int_and_reports_truncation() {
+        let mut cell = SerializedValue::new(TypedValue {
+            typ: ColumnType::Native(NativeType::Int),
+            value: 0x1234_5678_i32,
+        })
+        .unwrap();
+        assert_eq!(cell.bytes, [0x12, 0x34, 0x56, 0x78]);
+        cell.deserialize_n::<i32>(2).unwrap();
+        cell.bytes.pop();
+        cell.deserialize_n::<i32>(0).unwrap();
+        assert!(cell.deserialize_n::<i32>(1).is_err());
+    }
+}
