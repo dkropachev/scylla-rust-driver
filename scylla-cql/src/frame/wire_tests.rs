@@ -168,3 +168,20 @@ fn byte_fields_consume_only_complete_parts() {
         }
     }
 }
+
+#[test]
+fn optional_bytes_use_one_view_for_the_length_and_payload() {
+    use std::cell::Cell;
+
+    struct ChangingBytes(Cell<bool>);
+
+    impl AsRef<[u8]> for ChangingBytes {
+        fn as_ref(&self) -> &[u8] {
+            if self.0.replace(true) { &[1, 2] } else { &[1] }
+        }
+    }
+
+    let mut bytes = Vec::new();
+    write_bytes_opt(Some(ChangingBytes(Cell::new(false))), &mut bytes).unwrap();
+    assert_eq!(bytes, [0, 0, 0, 1, 1]);
+}

@@ -43,6 +43,13 @@ payload must come from the same borrowed slice.
 The canonical optional null is `ff ff ff ff`. An empty payload has a zero
 length. A negative length consumes only the header.
 
+The original `write_bytes_opt` borrowed an `AsRef<[u8]>` twice. When the
+first view was `01` and the second was `01 02`, it wrote `00 00 00 01 01 02`.
+The extra byte became part of the next field. The regression
+`optional_bytes_use_one_view_for_the_length_and_payload` fails on that
+implementation. Passing a single view to `write_bytes` restores the expected
+`00 00 00 01 01` without changing the API.
+
 ## Exit conditions
 
 - A complete integer consumes exactly its width. A truncated integer

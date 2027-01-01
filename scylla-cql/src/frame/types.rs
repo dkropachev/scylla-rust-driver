@@ -186,10 +186,7 @@ pub fn write_bytes_opt(
     buf: &mut impl BufMut,
 ) -> Result<(), std::num::TryFromIntError> {
     match v {
-        Some(bytes) => {
-            write_int_length(bytes.as_ref().len(), buf)?;
-            buf.put_slice(bytes.as_ref());
-        }
+        Some(bytes) => write_bytes(bytes.as_ref(), buf)?,
         None => write_int(-1, buf),
     }
 
