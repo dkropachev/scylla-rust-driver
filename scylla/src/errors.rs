@@ -127,6 +127,7 @@ pub enum PrepareError {
     )]
     AllAttemptsFailed {
         /// Error that the first attempt failed with.
+        #[source]
         first_attempt: RequestAttemptError,
     },
 
@@ -317,27 +318,27 @@ pub enum TracingError {
 
     /// Failed to convert result of system_traces.sessions query to rows result.
     #[error("Failed to convert result of system_traces.sessions query to rows result: {0}")]
-    TracesSessionIntoRowsResultError(IntoRowsResultError),
+    TracesSessionIntoRowsResultError(#[source] IntoRowsResultError),
 
     /// system_traces.sessions has invalid column type.
     #[error("system_traces.sessions has invalid column type: {0}")]
-    TracesSessionInvalidColumnType(TypeCheckError),
+    TracesSessionInvalidColumnType(#[source] TypeCheckError),
 
     /// Response to system_traces.sessions failed to deserialize.
     #[error("Response to system_traces.sessions failed to deserialize: {0}")]
-    TracesSessionDeserializationFailed(DeserializationError),
+    TracesSessionDeserializationFailed(#[source] DeserializationError),
 
     /// Failed to convert result of system_traces.events query to rows result.
     #[error("Failed to convert result of system_traces.events query to rows result: {0}")]
-    TracesEventsIntoRowsResultError(IntoRowsResultError),
+    TracesEventsIntoRowsResultError(#[source] IntoRowsResultError),
 
     /// system_traces.events has invalid column type.
     #[error("system_traces.events has invalid column type: {0}")]
-    TracesEventsInvalidColumnType(TypeCheckError),
+    TracesEventsInvalidColumnType(#[source] TypeCheckError),
 
     /// Response to system_traces.events failed to deserialize.
     #[error("Response to system_traces.events failed to deserialize: {0}")]
-    TracesEventsDeserializationFailed(DeserializationError),
+    TracesEventsDeserializationFailed(#[source] DeserializationError),
 
     /// All tracing queries returned an empty result.
     #[error(
@@ -675,9 +676,9 @@ pub enum ConnectionError {
     #[error("Connect timeout elapsed")]
     ConnectTimeout,
 
-    /// Input/Output error occurred.
-    #[error(transparent)]
-    IoError(Arc<std::io::Error>),
+    /// Input/output error. The source is the same shared error across clones.
+    #[error("{0}")]
+    IoError(#[source] Arc<std::io::Error>),
 
     /// Driver was unable to find a free source port for given shard.
     #[error("Could not find free source port for shard {0}")]
@@ -711,6 +712,7 @@ impl ConnectionError {
     /// Checks if this error indicates that a chosen source port/address cannot be bound.
     /// This is caused by one of the following:
     /// - The source address is already used by another socket,
+    /// - The source address is unavailable on the local machine,
     /// - The source address is reserved and the process does not have sufficient privileges to use it.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_address_unavailable_for_use(&self) -> bool {
@@ -767,18 +769,19 @@ pub enum TranslationError {
         /// The invalid translated address string.
         translated_addr_str: &'static str,
         /// Reason why the string is not a valid address.
+        #[source]
         reason: AddrParseError,
     },
 
     // TODO(2.0): This variant is unused, and should be removed.
     /// An I/O error occurred during address translation.
     #[error("An I/O error occurred during address translation: {0}")]
-    IoError(Arc<std::io::Error>),
+    IoError(#[source] Arc<std::io::Error>),
 
     // TODO(2.0): This variant is unused, and should be removed.
     /// DNS lookup failed during address translation.
     #[error("DNS lookup failed: {0}")]
-    DnsLookupFailed(DnsLookupError),
+    DnsLookupFailed(#[source] DnsLookupError),
 
     /// DNS lookup failed during client-route address translation.
     #[non_exhaustive]
@@ -855,7 +858,7 @@ pub enum ConnectionSetupRequestErrorKind {
 
     /// Received a server error in response to connection setup request.
     #[error("Database returned an error: {0}, Error message: {1}")]
-    DbError(DbError, String),
+    DbError(#[source] DbError, String),
 
     /// Received an unexpected response from the server.
     #[error("Received unexpected response from the server: {0}")]
@@ -962,11 +965,11 @@ pub enum BrokenConnectionErrorKind {
 
     /// Driver sent a keepalive request to the database, but request execution failed.
     #[error("Failed to execute keepalive request: {0}")]
-    KeepaliveRequestError(Arc<dyn Error + Sync + Send>),
+    KeepaliveRequestError(#[source] Arc<dyn Error + Sync + Send>),
 
     /// Failed to deserialize response frame header.
     #[error("Failed to deserialize frame: {0}")]
-    FrameHeaderParseError(FrameHeaderParseError),
+    FrameHeaderParseError(#[source] FrameHeaderParseError),
 
     /// Failed to handle a CQL event (server response received on stream -1).
     #[error("Failed to handle server event: {0}")]
@@ -978,7 +981,7 @@ pub enum BrokenConnectionErrorKind {
 
     /// IO error - server failed to write data to the socket.
     #[error("Failed to write data: {0}")]
-    WriteError(std::io::Error),
+    WriteError(#[source] std::io::Error),
 
     /// Maximum number of orphaned streams exceeded.
     #[error("Too many orphaned stream ids: {0}")]
@@ -1130,7 +1133,7 @@ pub enum RequestAttemptError {
 
     /// Database sent a response containing some error with a message
     #[error("Database returned an error: {0}, Error message: {1}")]
-    DbError(DbError, String),
+    DbError(#[source] DbError, String),
 
     /// Received an unexpected response from the server.
     #[error("Received unexpected response from the server (opcode kind {0})")]
@@ -1283,13 +1286,166 @@ pub enum ClusterStateTokenError {
 #[cfg(test)]
 mod tests {
     use crate::frame::types::Consistency;
+    use std::error::Error;
+    use std::io;
+    use std::sync::Arc;
 
-    use super::{DbError, ExecutionError, RequestAttemptError, WriteType};
+    use super::{
+        BrokenConnectionError, BrokenConnectionErrorKind, ConnectionError, ConnectionPoolError,
+        DbError, DnsLookupError, ExecutionError, FrameHeaderParseError, MetadataError,
+        NewSessionError, PrepareError, RequestAttemptError, RequestError, TranslationError,
+        WriteType,
+    };
+
+    fn source<T: Error + 'static>(err: &dyn Error) -> &T {
+        err.source()
+            .and_then(|cause| cause.downcast_ref())
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected {} as source of {err:?}",
+                    std::any::type_name::<T>()
+                )
+            })
+    }
+
+    #[test]
+    fn broken_pool_preserves_io_across_session_and_request_conversions() {
+        let io = Arc::new(io::Error::from(io::ErrorKind::AddrNotAvailable));
+        let connection = ConnectionError::IoError(Arc::clone(&io));
+        assert_eq!(connection.to_string(), io.to_string());
+        assert!(connection.is_address_unavailable_for_use());
+        let pool = ConnectionPoolError::Broken {
+            last_connection_error: connection,
+        };
+        let execution = RequestError::from(pool.clone()).into_execution_error();
+        let session = NewSessionError::from(MetadataError::from(pool));
+        for pool in [
+            source::<ConnectionPoolError>(&execution),
+            source::<ConnectionPoolError>(source::<MetadataError>(&session)),
+        ] {
+            let connection = source::<ConnectionError>(pool);
+            assert!(Arc::ptr_eq(source::<Arc<io::Error>>(connection), &io));
+        }
+        assert!(ConnectionError::ConnectTimeout.source().is_none());
+    }
+
+    #[test]
+    fn prepare_exposes_first_attempt_and_underlying_read_error() {
+        for frame in [
+            FrameHeaderParseError::HeaderIoError(io::ErrorKind::UnexpectedEof.into()),
+            FrameHeaderParseError::BodyChunkIoError(2, io::ErrorKind::UnexpectedEof.into()),
+        ] {
+            let broken = BrokenConnectionError::from(
+                BrokenConnectionErrorKind::FrameHeaderParseError(frame),
+            );
+            let error = ExecutionError::from(PrepareError::AllAttemptsFailed {
+                first_attempt: RequestAttemptError::from(broken),
+            });
+            let attempt = source::<RequestAttemptError>(source::<PrepareError>(&error));
+            let reason = source::<Arc<dyn Error + Send + Sync>>(attempt);
+            assert!(reason.is::<BrokenConnectionErrorKind>());
+            let frame = source::<FrameHeaderParseError>(reason);
+            assert_eq!(
+                source::<io::Error>(frame).kind(),
+                io::ErrorKind::UnexpectedEof
+            );
+        }
+    }
+
+    #[test]
+    fn broken_connection_exposes_write_and_keepalive_failures() {
+        let write = BrokenConnectionErrorKind::WriteError(io::ErrorKind::BrokenPipe.into());
+        assert_eq!(
+            source::<io::Error>(&write).kind(),
+            io::ErrorKind::BrokenPipe
+        );
+
+        let request: Arc<dyn Error + Send + Sync> =
+            Arc::new(RequestAttemptError::UnableToAllocStreamId);
+        let keepalive = BrokenConnectionErrorKind::KeepaliveRequestError(Arc::clone(&request));
+        assert!(Arc::ptr_eq(
+            source::<Arc<dyn Error + Send + Sync>>(&keepalive),
+            &request
+        ));
+    }
+
+    #[test]
+    fn translation_exposes_address_dns_and_io_causes() {
+        let invalid = TranslationError::InvalidAddressInRule {
+            translated_addr_str: "bad",
+            reason: "bad".parse::<std::net::SocketAddr>().unwrap_err(),
+        };
+        assert!(invalid.source().unwrap().is::<std::net::AddrParseError>());
+        let io = Arc::new(io::Error::from(io::ErrorKind::ConnectionRefused));
+        let direct = TranslationError::IoError(Arc::clone(&io));
+        let dns = TranslationError::DnsLookupFailed(DnsLookupError::IoError(Arc::clone(&io)));
+        assert!(Arc::ptr_eq(source::<Arc<io::Error>>(&direct), &io));
+        assert!(Arc::ptr_eq(
+            source::<Arc<io::Error>>(source::<DnsLookupError>(&dns)),
+            &io
+        ));
+    }
+
+    #[test]
+    fn database_errors_retain_the_server_reason_and_typed_cause() {
+        use super::{ConnectionSetupRequestError, ConnectionSetupRequestErrorKind, CqlRequestKind};
+
+        let response = crate::frame::response::error::Error {
+            error: DbError::Invalid,
+            reason: "missing keyspace".into(),
+        };
+        let request = RequestError::from(RequestAttemptError::from(response.clone()));
+        let execution = request.into_execution_error();
+        let setup = ConnectionSetupRequestError::new(
+            CqlRequestKind::Startup,
+            ConnectionSetupRequestErrorKind::DbError(response.error, response.reason),
+        );
+        assert!(std::ptr::eq(
+            source::<ConnectionSetupRequestErrorKind>(&setup),
+            setup.get_error()
+        ));
+        for error in [&execution as &dyn Error, setup.get_error()] {
+            assert_eq!(source::<DbError>(error), &DbError::Invalid);
+            assert!(error.to_string().contains("missing keyspace"));
+        }
+    }
+
+    #[test]
+    fn tracing_exposes_errors_from_both_system_tables() {
+        use super::{DeserializationError, IntoRowsResultError, TracingError, TypeCheckError};
+        use crate::frame::frame_errors::{
+            LowLevelDeserializationError, ResultMetadataAndRowsCountParseError,
+        };
+
+        let rows =
+            IntoRowsResultError::from(ResultMetadataAndRowsCountParseError::RowsCountParseError(
+                LowLevelDeserializationError::InvalidPrefixRemainder,
+            ));
+        let columns = TypeCheckError::new(io::Error::from(io::ErrorKind::InvalidData));
+        let data = DeserializationError::new(io::Error::from(io::ErrorKind::UnexpectedEof));
+        for err in [
+            TracingError::TracesSessionIntoRowsResultError(rows.clone()),
+            TracingError::TracesEventsIntoRowsResultError(rows),
+        ] {
+            assert!(err.source().unwrap().is::<IntoRowsResultError>());
+        }
+        for err in [
+            TracingError::TracesSessionInvalidColumnType(columns.clone()),
+            TracingError::TracesEventsInvalidColumnType(columns),
+        ] {
+            assert!(err.source().unwrap().is::<TypeCheckError>());
+        }
+        for err in [
+            TracingError::TracesSessionDeserializationFailed(data.clone()),
+            TracingError::TracesEventsDeserializationFailed(data),
+        ] {
+            assert!(err.source().unwrap().is::<DeserializationError>());
+        }
+    }
 
     #[test]
     fn metadata_errors_expose_the_full_cause_chain() {
         use super::{KeyspaceStrategyError, KeyspacesMetadataError};
-        use std::error::Error;
 
         let invalid = "bad".parse::<u32>().unwrap_err();
         let cause = KeyspaceStrategyError::ReplicationFactorParseError(invalid);

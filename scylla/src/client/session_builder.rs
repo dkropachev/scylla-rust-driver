@@ -405,7 +405,7 @@ impl<K: SessionBuilderKindSupportsTls> GenericSessionBuilder<K> {
 impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// Replace all optional request and cleanup limits for the session.
     /// See [`ExecutionLimits`] for the scope and ordering of each limit.
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.execution_limits == limits))]
     pub fn execution_limits(mut self, limits: ExecutionLimits) -> Self {
         self.config.execution_limits = limits;
         self
@@ -541,7 +541,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.shard_aware_local_port_range == port_range))]
     pub fn shard_aware_local_port_range(mut self, port_range: ShardAwarePortRange) -> Self {
         self.config.shard_aware_local_port_range = port_range;
         self
@@ -565,7 +565,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.compression == compression))]
     pub fn compression(mut self, compression: Option<Compression>) -> Self {
         self.config.compression = compression;
         self
@@ -626,7 +626,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.schema_agreement_interval == timeout))]
     pub fn schema_agreement_interval(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_interval = timeout;
         self
@@ -679,7 +679,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.tcp_nodelay == nodelay))]
     pub fn tcp_nodelay(mut self, nodelay: bool) -> Self {
         self.config.tcp_nodelay = nodelay;
         self
@@ -922,7 +922,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.connect_timeout == duration))]
     pub fn connection_timeout(mut self, duration: Duration) -> Self {
         self.config.connect_timeout = duration;
         self
@@ -949,7 +949,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.connection_pool_size == size))]
     pub fn pool_size(mut self, size: PoolSize) -> Self {
         self.config.connection_pool_size = size;
         self
@@ -995,7 +995,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.disallow_shard_aware_port == disallow))]
     pub fn disallow_shard_aware_port(mut self, disallow: bool) -> Self {
         self.config.disallow_shard_aware_port = disallow;
         self
@@ -1074,7 +1074,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.fetch_schema_metadata == fetch))]
     pub fn fetch_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_schema_metadata = fetch;
         self
@@ -1111,7 +1111,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.fetch_full_schema_metadata == fetch))]
     pub fn fetch_full_schema_metadata(mut self, fetch: bool) -> Self {
         self.config.fetch_full_schema_metadata = fetch;
         self
@@ -1270,7 +1270,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.schema_agreement_timeout == timeout))]
     pub fn schema_agreement_timeout(mut self, timeout: Duration) -> Self {
         self.config.schema_agreement_timeout = timeout;
         self
@@ -1292,7 +1292,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.schema_agreement_automatic_waiting == enabled))]
     pub fn auto_await_schema_agreement(mut self, enabled: bool) -> Self {
         self.config.schema_agreement_automatic_waiting = enabled;
         self
@@ -1316,7 +1316,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.hostname_resolution_timeout == duration))]
     pub fn hostname_resolution_timeout(mut self, duration: Option<Duration>) -> Self {
         self.config.hostname_resolution_timeout = duration;
         self
@@ -1373,7 +1373,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.refresh_metadata_on_auto_schema_agreement == refresh_metadata))]
     pub fn refresh_metadata_on_auto_schema_agreement(mut self, refresh_metadata: bool) -> Self {
         self.config.refresh_metadata_on_auto_schema_agreement = refresh_metadata;
         self
@@ -1404,7 +1404,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.tracing_info_fetch_attempts == attempts))]
     pub fn tracing_info_fetch_attempts(mut self, attempts: NonZeroU32) -> Self {
         self.config.tracing_info_fetch_attempts = attempts;
         self
@@ -1435,7 +1435,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.tracing_info_fetch_interval == interval))]
     pub fn tracing_info_fetch_interval(mut self, interval: Duration) -> Self {
         self.config.tracing_info_fetch_interval = interval;
         self
@@ -1459,7 +1459,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.tracing_info_fetch_consistency == consistency))]
     pub fn tracing_info_fetch_consistency(mut self, consistency: Consistency) -> Self {
         self.config.tracing_info_fetch_consistency = consistency;
         self
@@ -1493,7 +1493,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.enable_write_coalescing == enable))]
     pub fn write_coalescing(mut self, enable: bool) -> Self {
         self.config.enable_write_coalescing = enable;
         self
@@ -1519,7 +1519,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.write_coalescing_delay == delay))]
     pub fn write_coalescing_delay(mut self, delay: WriteCoalescingDelay) -> Self {
         self.config.write_coalescing_delay = delay;
         self
@@ -1585,7 +1585,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// #   Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.periodic_metadata_fetch_mode == mode))]
     pub fn periodic_metadata_fetch_mode(mut self, mode: PeriodicFetchMode) -> Self {
         self.config.periodic_metadata_fetch_mode = mode;
         self
@@ -1653,7 +1653,7 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     /// # Ok(())
     /// # }
     /// ```
-    #[cpp_contracts_macros::contract(ensures(result == self))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.config.driver_config_reporting == report))]
     pub fn driver_config_reporting(mut self, report: bool) -> Self {
         self.config.driver_config_reporting = report;
         self
@@ -1689,6 +1689,60 @@ mod tests {
 
         assert!(builder.config.known_nodes.is_empty());
         assert_eq!(builder.config.compression, None);
+    }
+
+    #[test]
+    fn metadata_timeout_precedence_is_independent_of_setter_order() {
+        let defaults = SessionBuilder::new().config.metadata_request_timeouts();
+        assert_eq!(defaults.serverside(true), Some(Duration::from_secs(30)));
+        assert_eq!(defaults.serverside(false), None);
+        assert_eq!(defaults.clientside(), Duration::from_secs(31));
+
+        let server = Duration::from_secs(12);
+        let client = Duration::from_secs(7);
+        let derived = SessionBuilder::new().metadata_request_serverside_timeout(server);
+        assert_eq!(
+            derived.config.metadata_request_timeouts().clientside(),
+            Duration::from_secs(13)
+        );
+        for builder in [
+            derived.metadata_request_clientside_timeout(client),
+            SessionBuilder::new()
+                .metadata_request_clientside_timeout(client)
+                .metadata_request_serverside_timeout(server),
+        ] {
+            let effective = builder.config.metadata_request_timeouts();
+            assert_eq!(effective.serverside(true), Some(server));
+            assert_eq!(effective.serverside(false), None);
+            assert_eq!(effective.clientside(), client);
+        }
+    }
+
+    #[test]
+    fn repeated_setters_replace_only_the_selected_option() {
+        let builder = SessionBuilder::new();
+        assert_eq!(builder.config.connect_timeout, Duration::from_secs(5));
+        assert_eq!(
+            builder.config.hostname_resolution_timeout,
+            Some(Duration::from_secs(5))
+        );
+        let connect = Duration::from_secs(9);
+        let keepalive = Duration::from_secs(4);
+        let builder = builder
+            .connection_timeout(Duration::from_secs(2))
+            .tcp_nodelay(false)
+            .tcp_keepalive_interval(keepalive)
+            .hostname_resolution_timeout(None)
+            .connection_timeout(connect);
+        assert_eq!(builder.config.connect_timeout, connect);
+        assert_eq!(builder.config.hostname_resolution_timeout, None);
+        assert_eq!(
+            builder.config.keepalive_interval,
+            Some(Duration::from_secs(30))
+        );
+        let socket = builder.config.tcp_socket_options();
+        assert!(!socket.nodelay);
+        assert_eq!(socket.keepalive_interval, Some(keepalive));
     }
 
     #[test]
@@ -1848,12 +1902,13 @@ mod tests {
     #[tokio::test]
     async fn zero_keepalive_interval_is_rejected() {
         setup_tracing();
-        let error = SessionBuilder::new()
-            .known_node("127.0.0.1:9042")
-            .keepalive_interval(Duration::ZERO)
-            .build()
-            .await
-            .unwrap_err();
+        let builder = SessionBuilder::new().keepalive_interval(Duration::ZERO);
+        assert!(matches!(
+            builder.build().await,
+            Err(NewSessionError::EmptyKnownNodesList)
+        ));
+        let builder = builder.known_node("127.0.0.1:9042");
+        let error = builder.build().await.unwrap_err();
 
         assert!(matches!(error, NewSessionError::IllegalConfig(_)));
         assert!(
@@ -1861,6 +1916,30 @@ mod tests {
                 .to_string()
                 .contains("Keepalive interval must be non-zero")
         );
+        assert_eq!(builder.config.keepalive_interval, Some(Duration::ZERO));
+    }
+
+    #[cfg(feature = "unstable-client-routes")]
+    #[tokio::test]
+    async fn client_routes_rejects_a_manual_address_translator() {
+        use crate::client::client_routes::{ClientRoutesConfig, ClientRoutesConfigError};
+        use crate::client::session::{Session, SessionConfig};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        assert!(matches!(
+            ClientRoutesConfig::new(Vec::new()),
+            Err(ClientRoutesConfigError::EmptyConnectionIds)
+        ));
+        let mut config = SessionConfig::new();
+        config.add_known_node("127.0.0.1:9042");
+        config.client_routes_config =
+            Some(ClientRoutesConfig::new(vec![String::from("proxy").into()]).unwrap());
+        config.address_translator = Some(Arc::new(HashMap::<SocketAddr, SocketAddr>::new()));
+        assert!(matches!(
+            Session::connect(config).await,
+            Err(NewSessionError::IllegalConfig(reason)) if reason.contains("address translator")
+        ));
     }
 
     #[test]
@@ -1939,8 +2018,12 @@ mod tests {
 
     #[test]
     fn zero_refresh_interval_is_rejected_without_mutating_config() {
-        let mut builder = SessionBuilder::new();
-        let previous = builder.config.cluster_metadata_refresh_interval();
+        let previous = Duration::from_secs(17);
+        let mut builder = SessionBuilder::new()
+            .fetch_schema_metadata(false)
+            .cluster_metadata_refresh_interval(previous)
+            .unwrap();
+        assert_eq!(builder.config.cluster_metadata_refresh_interval(), previous);
         assert!(matches!(
             builder
                 .config
@@ -1948,6 +2031,7 @@ mod tests {
             Err(NewSessionError::IllegalConfig(_))
         ));
         assert_eq!(builder.config.cluster_metadata_refresh_interval(), previous);
+        assert!(!builder.config.fetch_schema_metadata);
         assert!(matches!(
             builder.cluster_metadata_refresh_interval(std::time::Duration::ZERO),
             Err(NewSessionError::IllegalConfig(_))
