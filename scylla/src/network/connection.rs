@@ -956,12 +956,12 @@ impl Connection {
             eventually(RespondedOrClosed)
         )
     )]
-    async fn reprepare(
+    async fn reprepare<'a>(
         &self,
-        query: impl Into<Statement>,
-        previous_prepared: &PreparedStatement,
+        previous_prepared: &'a PreparedStatement,
+        mut others_with_same_id: impl Iterator<Item = &'a PreparedStatement>,
     ) -> Result<(), RequestAttemptError> {
-        let reprepare_query: Statement = query.into();
+        let reprepare_query = Statement::new(previous_prepared.get_statement());
         let raw_prepared = self.prepare_raw(&reprepare_query).await?;
 
         // Reprepared statement should keep its id - it's the md5 sum
@@ -976,7 +976,11 @@ impl Connection {
 
         // The statement ID need not include the schema. Reusing bytes
         // serialized before a type or marker change can silently misbind.
-        if !raw_prepared.matches_bindings(previous_prepared) {
+        // Distinct handles in a batch may span different schema versions.
+        // Check all of them before publishing metadata or replaying the batch.
+        if !raw_prepared.matches_bindings(previous_prepared)
+            || others_with_same_id.any(|other| !raw_prepared.matches_bindings(other))
+        {
             return Err(RequestAttemptError::RepreparedMetadataChanged);
         }
 
@@ -1555,8 +1559,7 @@ impl Connection {
 
             // Repreparing is rare, so it is boxed to keep its state out of every
             // request's future.
-            Box::pin(self.reprepare(prepared_statement.get_statement(), prepared_statement))
-                .await?;
+            Box::pin(self.reprepare(prepared_statement, std::iter::empty())).await?;
             reprepared = true;
         }
     }
@@ -1727,16 +1730,16 @@ impl Connection {
                 "Connection::batch: got DbError::Unprepared - repreparing statement with id {:?}",
                 statement_id
             );
-            let Some(prepared_statement) = batch.statements.iter().find_map(|s| match s {
+            let mut matching = batch.statements.iter().filter_map(|s| match s {
                 BatchStatement::PreparedStatement(s) if *s.get_id() == statement_id => Some(s),
                 _ => None,
-            }) else {
+            });
+            let Some(prepared_statement) = matching.next() else {
                 return Err(RequestAttemptError::RepreparedIdMissingInBatch);
             };
             // Repreparing is rare, so it is boxed to keep its state out of every
             // request's future.
-            Box::pin(self.reprepare(prepared_statement.get_statement(), prepared_statement))
-                .await?;
+            Box::pin(self.reprepare(prepared_statement, matching)).await?;
         }
     }
 

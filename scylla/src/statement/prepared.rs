@@ -180,8 +180,10 @@ impl RawPreparedStatement<'_> {
 /// to insert a value containing this new field, driver will return an error. You will need to drop
 /// the statement and prepare it again. If repreparation detects a different bind layout, it
 /// returns [RepreparedMetadataChanged](crate::errors::RequestAttemptError::RepreparedMetadataChanged)
-/// without resending the old values. Another client can reprepare first without notifying this
-/// driver, so discard old handles and caches when changing bind types.
+/// without resending the old values. If a batch contains multiple handles for the same
+/// prepared ID, each handle must match the new bind layout before the batch can be retried.
+/// Another client can reprepare first without notifying this driver, so discard old
+/// handles and caches when changing bind types.
 /// More obscure way to make prepared metadata stale is to drop a column (that is one of bind markers)
 /// and re-add it with a different type.
 /// This is not allowed by Cassandra, but is by Scylla.
@@ -321,7 +323,19 @@ impl PreparedStatement {
     /// Sets the page size for this CQL query.
     ///
     /// Use [`PageSize::new`] to validate a row count.
-    #[cpp_contracts_macros::contract(modifies(self), ensures(self.page_size == page_size.0))]
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.page_size == page_size.0
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
+                && self.config.consistency.tag == old(self.config.consistency.tag)
+                && (self.config.consistency.tag == 0 || self.config.consistency.Some == old(self.config.consistency.Some))
+        )
+    )]
     pub fn set_page_size(&mut self, page_size: PageSize) {
         self.page_size = page_size;
     }
@@ -495,6 +509,11 @@ impl PreparedStatement {
             self.config.consistency.tag == 1
                 && self.config.consistency.Some == c.tag
                 && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.page_size == old(self.page_size)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
         )
     )]
     pub fn set_consistency(&mut self, c: Consistency) {
@@ -509,6 +528,11 @@ impl PreparedStatement {
         ensures(
             self.config.consistency.tag == 0
                 && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.page_size == old(self.page_size)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
         )
     )]
     pub fn unset_consistency(&mut self) {
@@ -561,6 +585,10 @@ impl PreparedStatement {
                 && self.config.tracing == old(self.config.tracing)
                 && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
                 && self.page_size == old(self.page_size)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
+                && self.config.consistency.tag == old(self.config.consistency.tag)
+                && (self.config.consistency.tag == 0 || self.config.consistency.Some == old(self.config.consistency.Some))
         )
     )]
     pub fn set_is_idempotent(&mut self, is_idempotent: bool) {
@@ -585,6 +613,10 @@ impl PreparedStatement {
                 && self.config.is_idempotent == old(self.config.is_idempotent)
                 && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
                 && self.page_size == old(self.page_size)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
+                && self.config.consistency.tag == old(self.config.consistency.tag)
+                && (self.config.consistency.tag == 0 || self.config.consistency.Some == old(self.config.consistency.Some))
         )
     )]
     pub fn set_tracing(&mut self, should_trace: bool) {
@@ -616,6 +648,10 @@ impl PreparedStatement {
                 && self.config.is_idempotent == old(self.config.is_idempotent)
                 && self.config.tracing == old(self.config.tracing)
                 && self.page_size == old(self.page_size)
+                && self.config.timestamp.tag == old(self.config.timestamp.tag)
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == old(self.config.timestamp.Some))
+                && self.config.consistency.tag == old(self.config.consistency.tag)
+                && (self.config.consistency.tag == 0 || self.config.consistency.Some == old(self.config.consistency.Some))
         )
     )]
     pub fn set_use_cached_result_metadata(&mut self, use_cached_metadata: bool) {
@@ -639,6 +675,11 @@ impl PreparedStatement {
             self.config.timestamp.tag == timestamp.tag
                 && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == timestamp.Some)
                 && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+                && self.page_size == old(self.page_size)
+                && self.config.consistency.tag == old(self.config.consistency.tag)
+                && (self.config.consistency.tag == 0 || self.config.consistency.Some == old(self.config.consistency.Some))
         )
     )]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) {
@@ -666,7 +707,7 @@ impl PreparedStatement {
     }
 
     /// Gets client timeout associated with this query
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.config.request_timeout))]
     pub fn get_request_timeout(&self) -> Option<Duration> {
         self.config.request_timeout
     }

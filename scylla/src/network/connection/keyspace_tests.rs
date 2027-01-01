@@ -136,7 +136,7 @@ async fn a_timed_out_use_still_excludes_reprepare_until_its_reply() {
         );
         assert!(result.is_err());
 
-        let mut recovery = Box::pin(conn.reprepare(TEXT, &prepared));
+        let mut recovery = Box::pin(conn.reprepare(&prepared, std::iter::empty()));
         assert!(poll!(&mut recovery).is_pending());
         peer.ordinary(&conn).await;
         peer.reply(switch, 3, b"\0\x02Ks").await;

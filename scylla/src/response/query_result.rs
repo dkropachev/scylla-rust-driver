@@ -97,7 +97,7 @@ impl QueryResult {
 }
 
 impl<C> QueryResult<C> {
-    #[cpp_contracts_macros::contract(ensures(result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
+    #[cpp_contracts_macros::contract(ensures(result.request_coordinator == request_coordinator && result.deserialized_metadata_and_rows == raw_rows && result.tracing_id == tracing_id && result.warnings == warnings))]
     pub(crate) fn new(
         request_coordinator: C,
         raw_rows: Option<DeserializedMetadataAndRawRows>,
