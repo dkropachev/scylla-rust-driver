@@ -61,6 +61,11 @@ fn configure(
 * Replace `FrameSlice::split_at` with `split_at_checked`. Advance the frame
   through checked reads or keep the returned suffix. The mutable slice
   accessor is removed because it could detach bytes from the owning frame.
+* After a truncated variable-width vector element, `VectorIterator` now
+  reports a read error for each remaining slot. Stop or propagate the error
+  because the next boundary is unknown. An element with a complete payload
+  that fails typed decoding still leaves the following element readable.
+  See [CQL cell commit rules](limits/cell-commit.md).
 * `DbError::code` returns `None` when the required protocol extension was
   not negotiated. `BatchRoutingHint::with_routing_statement` also returns
   an option because the largest 16-bit index is reserved.

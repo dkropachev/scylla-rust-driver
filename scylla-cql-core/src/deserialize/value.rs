@@ -1296,12 +1296,17 @@ where
 ///    are not encoded as the count is known from the vector type
 ///    and the size is known from the element type.
 ///
-/// 2. If the element type is of a variable-length, the iterator reads an vint
+/// 2. If the element type is of a variable length, the iterator reads a VInt
 ///    (variable-length integer) for each element, which indicates the number of bytes
 ///    to read for that element. Then, the iterator reads the specified number of bytes
 ///    and deserializes according to the element type. This, however, is in contradiction
 ///    with the CQL protocol, which specifies that the element count is encoded as a 4 byte int!
 ///    Alas, Cassandra does not respect the protocol, so ScyllaDB and this driver have to follow.
+///
+/// Each call to `next` uses one remaining slot, including on error. If a
+/// length or payload is incomplete, later slots report the same read error.
+/// If the element is complete but its typed decoding fails, iteration can
+/// continue at the following element.
 ///
 /// It would be nice to have a rule to determine if the element type is fixed-length or not,
 /// however, we only have a heuristic. There are a few types that should, for all intents and purposes,
@@ -1467,31 +1472,15 @@ where
     #[cpp_contracts_macros::contract(ensures(true))]
     fn next_variable_length_elem(&mut self) -> Option<<Self as Iterator>::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let size = self.slice.read_unsigned_vint().map_err(|err| {
-            mk_deser_err::<Self>(
-                self.collection_type,
-                BuiltinDeserializationErrorKind::RawCqlBytesReadError(
-                    LowLevelDeserializationError::IoError(Arc::new(err)),
-                ),
-            )
+        let raw = self.slice.read_vint_bytes().map_err(|err| {
+            let kind = match err {
+                LowLevelDeserializationError::TryFromIntError(_) => {
+                    BuiltinDeserializationErrorKind::ValueOverflow
+                }
+                _ => BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
+            };
+            mk_deser_err::<Self>(self.collection_type, kind)
         });
-        let raw = size
-            .and_then(|size| {
-                size.try_into().map_err(|_| {
-                    mk_deser_err::<Self>(
-                        self.collection_type,
-                        BuiltinDeserializationErrorKind::ValueOverflow,
-                    )
-                })
-            })
-            .and_then(|size: usize| {
-                self.slice.read_exact_bytes(size).map_err(|err| {
-                    mk_deser_err::<Self>(
-                        self.collection_type,
-                        BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
-                    )
-                })
-            });
 
         Some(raw.and_then(|raw| {
             T::deserialize(self.element_type, Some(raw)).map_err(|err| {

@@ -37,8 +37,17 @@ The initial contract on `FrameSlice::read_unsigned_vint` requires the
 subslice to stay unchanged on error. The pinned verifier rejects this
 contract in both profiles on the original implementation. The decoder
 receives a mutable reference to the live cursor and consumes a header
-before it discovers a truncated suffix. The second commit must make the
-whole element read atomic.
+before it discovers a truncated suffix. The correction replaces this
+private length reader with `FrameSlice::read_vint_bytes`. The length
+and payload are read through a local copy. Only a complete read commits
+the new cursor. The rollback contract stays on that operation.
+
+With the original reader, `nth(1)` on `03 01 78` returned `Ok("x")`.
+The regression tests compare `nth` and successive `next` calls on
+truncated headers and every incomplete prefix of a 128-byte text
+element. They check the remaining count and slice after errors. A
+separate complete element with invalid UTF-8 leaves its neighbor
+readable.
 
 The contract on `SerializedValues::add_value` requires an unchanged count
 on error. The compiler checks paths that can write that field. Callees
@@ -58,6 +67,18 @@ contracts --container never --root /driver verify --manifest-path /driver/Cargo.
   --driver-bin "$CPP_CONTRACTS_DRIVER_BIN" --json
 cargo test --locked -p scylla-cql-core --lib
 ```
+
+To check each obligation, repeat the tests and verification with one
+change at a time. Restore the original implementation between changes.
+All four changes fail the byte or cursor tests. The two error-path
+contracts detect the changes that violate their respective field rules.
+
+| Change | Observable failure | Source check |
+| --- | --- | --- |
+| Store `rest` in `self.frame_subslice` immediately after reading the VInt | A short payload loses its header | Cursor preservation violated |
+| Remove the final cursor update | A complete element is read again | Conditional |
+| Increment `element_count` before calling the serializer | The failed tuple counts as another cell | Count preservation violated |
+| Keep one extra byte when `PendingCell` truncates a failed append | The next cell starts at the wrong offset | Conditional |
 
 The field checks do not establish exact payload bytes, arbitrary
 serializer behavior, cleanup on unwind, feature equivalence, progress

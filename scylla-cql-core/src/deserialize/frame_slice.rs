@@ -123,12 +123,21 @@ impl<'frame> FrameSlice<'frame> {
         types::read_int_length(&mut self.frame_subslice)
     }
 
+    // A variable-width vector element occupies the length and its payload.
+    // A partial VInt or payload leaves the next boundary unknown.
     #[inline]
     #[cpp_contracts_macros::contract(
         ensures(result.is_err() ==> self.frame_subslice == old(self.frame_subslice))
     )]
-    pub(super) fn read_unsigned_vint(&mut self) -> Result<u64, std::io::Error> {
-        types::unsigned_vint_decode(&mut self.frame_subslice)
+    pub(super) fn read_vint_bytes(&mut self) -> Result<Self, LowLevelDeserializationError> {
+        let mut rest = self.frame_subslice;
+        let size = usize::try_from(types::unsigned_vint_decode(&mut rest)?)?;
+        let payload = types::read_raw_bytes(size, &mut rest)?;
+        self.frame_subslice = rest;
+        Ok(Self {
+            frame_subslice: payload,
+            original_frame: self.original_frame,
+        })
     }
 
     /// Returns a reference to the Bytes object which encompasses the whole frame slice.
