@@ -218,3 +218,196 @@ async fn non_idempotent_write_rejects_speculation_and_downgrade() {
     ));
     assert!(queue.try_recv().is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn deadline_blocks_same_and_next_target_retries() {
+    crate::test_utils::setup_tracing();
+    for next_target in [false, true] {
+        for elapsed in [LIMIT, 2 * LIMIT] {
+            let (first, mut queue) = fixture();
+            let (second, mut retry) = fixture();
+            let mut statement = Statement::new(WRITE);
+            statement.set_request_timeout(Some(LIMIT));
+            statement.set_is_idempotent(true);
+            statement.set_consistency(Consistency::All);
+            statement.set_serial_consistency(None);
+            let profile = ExecutionProfile::builder()
+                .request_timeout(Some(3 * LIMIT))
+                .build();
+            let plan = [first.clone(), second.clone()]
+                .into_iter()
+                .map(SingleConnectionTarget::new);
+            let mut request = Box::pin(run_with_plan(statement, profile, plan));
+            assert!(poll!(&mut request).is_pending());
+            let stream = next_query(&mut queue, Consistency::All, None);
+            advance(elapsed).await;
+            if next_target {
+                first
+                    .router_handle
+                    .streams
+                    .fail_all(&BrokenConnectionErrorKind::ChannelError.into());
+            } else {
+                write_timeout(&first, stream, Consistency::All, "BATCH_LOG", 1);
+            }
+            assert!(matches!(
+                poll!(&mut request),
+                Poll::Ready(Err(RequestError::RequestTimeout(LIMIT)))
+            ));
+            assert!(queue.try_recv().is_err() && retry.try_recv().is_err());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_blocks_overdue_speculation() {
+    crate::test_utils::setup_tracing();
+    for elapsed in [LIMIT, 2 * LIMIT] {
+        let (conn, mut queue) = fixture();
+        let mut request = Box::pin(run(&conn, None, Some(LIMIT), true));
+        assert!(poll!(&mut request).is_pending());
+        let first = submitted(&mut queue);
+        // Both timers are ready on the next poll.
+        advance(elapsed).await;
+        assert!(matches!(
+            poll!(&mut request),
+            Poll::Ready(Err(RequestError::RequestTimeout(LIMIT)))
+        ));
+        assert!(queue.try_recv().is_err());
+        reply(&conn, first);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_terminal_sibling_response_beats_a_rejected_retry_at_expiry() {
+    crate::test_utils::setup_tracing();
+    enum Sibling {
+        Success,
+        TerminalError,
+        TransientError,
+    }
+    for retry_first in [true, false] {
+        for sibling in [
+            Sibling::Success,
+            Sibling::TerminalError,
+            Sibling::TransientError,
+        ] {
+            let (conn, mut queue) = fixture();
+            let mut statement = Statement::new(WRITE);
+            statement.set_is_idempotent(true);
+            statement.set_consistency(Consistency::All);
+            statement.set_serial_consistency(None);
+            let plan = (0..2).map(|_| SingleConnectionTarget::new(conn.clone()));
+            let mut request = Box::pin(run_with_plan(statement, speculative_profile(), plan));
+            assert!(poll!(&mut request).is_pending());
+            let first = next_query(&mut queue, Consistency::All, None);
+            advance(LIMIT / 2).await;
+            assert!(poll!(&mut request).is_pending());
+            let second = next_query(&mut queue, Consistency::All, None);
+            advance(LIMIT / 2).await;
+            // Publish both before polling, alternating the wake order.
+            let retry = || write_timeout(&conn, first, Consistency::All, "BATCH_LOG", 1);
+            let other = || match sibling {
+                Sibling::Success => reply(&conn, second),
+                Sibling::TerminalError => assert!(conn.router_handle.streams.complete(
+                    second,
+                    TaskResponse {
+                        params: FrameParams::default(),
+                        opcode: ResponseOpcode::Error,
+                        body: Bytes::from_static(&[0, 0, 0, 10, 0, 0]), // PROTOCOL_ERROR
+                    },
+                )),
+                Sibling::TransientError => {
+                    write_timeout(&conn, second, Consistency::All, "COUNTER", 1);
+                }
+            };
+            if retry_first {
+                retry();
+                other();
+            } else {
+                other();
+                retry();
+            }
+            let result = poll!(&mut request);
+            match sibling {
+                Sibling::Success => assert!(matches!(result, Poll::Ready(Ok(())))),
+                Sibling::TerminalError => assert!(matches!(
+                    result,
+                    Poll::Ready(Err(RequestError::LastAttemptError(
+                        RequestAttemptError::DbError(DbError::ProtocolError, _)
+                    )))
+                )),
+                Sibling::TransientError => assert!(matches!(
+                    result,
+                    Poll::Ready(Err(RequestError::RequestTimeout(LIMIT)))
+                )),
+            }
+            assert!(queue.try_recv().is_err());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn launching_a_speculative_fiber_can_use_up_the_remaining_time() {
+    use crate::observability::history::{AttemptId, HistoryListener, RequestId, SpeculativeId};
+    use crate::policies::retry::RetryDecision;
+    use futures::FutureExt as _;
+
+    #[derive(Debug)]
+    struct Listener;
+    impl HistoryListener for Listener {
+        fn log_request_start(&self) -> RequestId {
+            RequestId(0)
+        }
+
+        fn log_request_success(&self, _: RequestId) {
+            panic!("unexpected success");
+        }
+
+        fn log_request_error(&self, _: RequestId, error: &RequestError) {
+            assert!(matches!(error, RequestError::RequestTimeout(LIMIT)));
+        }
+
+        fn log_new_speculative_fiber(&self, _: RequestId) -> SpeculativeId {
+            // Tokio advances the paused clock before its first yield.
+            let _ = advance(LIMIT / 2).now_or_never();
+            SpeculativeId(0)
+        }
+
+        fn log_attempt_start(
+            &self,
+            _: RequestId,
+            speculative: Option<SpeculativeId>,
+            _: SocketAddr,
+        ) -> AttemptId {
+            assert!(speculative.is_none(), "admitted after the callback");
+            AttemptId(0)
+        }
+
+        fn log_attempt_success(&self, _: AttemptId) {}
+
+        fn log_attempt_error(&self, _: AttemptId, _: &RequestAttemptError, _: &RetryDecision) {}
+    }
+
+    crate::test_utils::setup_tracing();
+    let (conn, mut queue) = fixture();
+    let mut statement = Statement::new(WRITE);
+    statement.set_is_idempotent(true);
+    statement.set_history_listener(Arc::new(Listener));
+    let plan = (0..2).map(|_| SingleConnectionTarget::new(conn.clone()));
+    let mut request = Box::pin(run_with_plan(statement, speculative_profile(), plan));
+    let start = tokio::time::Instant::now();
+    assert!(poll!(&mut request).is_pending());
+    let first = submitted(&mut queue);
+    advance(LIMIT / 2).await;
+    // The callback advances the clock during this poll. The timer driver
+    // may still need another turn to deliver the wake.
+    let outcome = poll!(&mut request);
+    assert_eq!(start.elapsed(), LIMIT);
+    let result = match outcome {
+        Poll::Ready(result) => result,
+        Poll::Pending => request.await,
+    };
+    assert!(matches!(result, Err(RequestError::RequestTimeout(LIMIT))));
+    assert!(queue.try_recv().is_err());
+    reply(&conn, first);
+}
