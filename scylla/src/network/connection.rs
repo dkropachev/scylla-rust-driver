@@ -2251,7 +2251,11 @@ impl Connection {
         event_sender: Option<mpsc::Sender<Event>>,
         compression: &OnceLock<Compression>,
     ) -> Result<(), BrokenConnectionError> {
+        // Buffered frames can keep every read immediately ready. Let the
+        // router service writes and timers even during a burst of events.
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             let (params, opcode, body) = frame::read_response_frame(&mut read_half)
                 .await
                 .map_err(BrokenConnectionErrorKind::FrameHeaderParseError)?;

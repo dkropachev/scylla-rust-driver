@@ -86,5 +86,10 @@ then delivers a late reply. In the initial implementation it could not
 acquire the slot lock. The caller now drops the old slot contents after
 publishing the transition and releasing both locks.
 
-The initial reader can consume an unbounded sequence of ready frames
-in one poll.
+The [reader test](../../scylla/src/network/connection/reader_tests.rs)
+offers two bursts of ready frames followed by a live reply and EOF.
+The original reader reached EOF on its first poll. It now charges the
+[cooperative budget](../../scylla/src/utils/poll_budget.rs) before each
+frame, including ignored streams and events. After each burst it requests
+a wake and returns control to the router. This bounds frames started per
+poll. It places no bound on elapsed time or scheduling delay.
