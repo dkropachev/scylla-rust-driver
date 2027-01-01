@@ -297,3 +297,175 @@ async fn cancelled_write_cannot_publish_its_reply_to_a_live_query() {
     .await
     .unwrap();
 }
+
+// Prepare a statement with two int markers in the order (v, k), not map order.
+fn prepared_pair(id: u8) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 4, 0, 1, id];
+    data.put_i32(1); // global table
+    data.put_i32(2);
+    data.put_i32(1); // one partition key column
+    data.put_u16(1); // k
+    data.extend(SPEC);
+    data.extend(b"\0\x01k\0\x09");
+    data.extend([0; 8]);
+    data
+}
+
+const UNPREPARED_11: &[u8] = b"\0\0\x25\0\0\x03bad\0\x01\x0b";
+
+#[tokio::test(start_paused = true)]
+async fn execute_preserves_named_bindings_and_rejects_changed_id() {
+    use std::collections::BTreeMap;
+    let (conn, mut peer) = connection().await;
+    let query = Statement::new("UPDATE ks.t SET v = ? WHERE k = ?");
+    let prepare = text(&query.contents);
+    let ps = exchange(
+        &mut peer,
+        conn.prepare(&query),
+        (9, 0, &prepare),
+        Some((8, 0, &prepared_pair(11))),
+    )
+    .await
+    .unwrap();
+    assert!(ps.clone().bind(&(17_i32,)).is_err());
+    assert!(ps.clone().bind(&(17_i32, 23_i32, 29_i32)).is_err());
+    let bound = ps
+        .bind(&BTreeMap::from([("k", 23_i32), ("v", 17_i32)]))
+        .unwrap();
+    let args = ExecuteArgs {
+        attempts: Default::default(),
+        prepared_statement: bound.prepared(),
+        values: &bound.values,
+        consistency: Consistency::One,
+        serial_consistency: None,
+        page_size: None,
+        paging_state: &PagingState::start(),
+        tablet_block_hint: 0,
+    };
+    let mut execute = vec![0, 1, 11, 0, 1, 1, 0, 2];
+    for value in [17, 23] {
+        execute.put_i32(4);
+        execute.put_i32(value);
+    }
+
+    for id in [11, 12] {
+        let server = async {
+            answer(&mut peer, (10, 0, &execute), Some((0, 0, UNPREPARED_11))).await;
+            answer(
+                &mut peer,
+                (9, 0, &prepare),
+                Some((8, 0, &prepared_pair(id))),
+            )
+            .await;
+            if id == 11 {
+                answer(&mut peer, (10, 0, &execute), Some((8, 0, VOID))).await;
+            }
+        };
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(conn.execute_raw_with_consistency(&args), server)
+        })
+        .await
+        .unwrap();
+        if id == 11 {
+            assert!(matches!(
+                outcome.unwrap().response,
+                Response::Result(result::Result::Void)
+            ));
+        } else {
+            assert!(
+                matches!(outcome, Err(RequestAttemptError::RepreparedIdChanged {
+                expected_id, reprepared_id, statement
+            }) if expected_id == [11] && reprepared_id == [12] && statement == query.contents)
+            );
+        }
+        assert_eq!(bound.prepared().get_id().as_ref(), &[11]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn out_of_order_pages_keep_their_rows_and_continuations() {
+    use crate::response::PagingStateResponse;
+    let (conn, mut peer) = connection().await;
+    let queries = [
+        Statement::new("SELECT v FROM ks.t WHERE k = 1"),
+        Statement::new("SELECT v FROM ks.t WHERE k = 2"),
+    ];
+    let query = |index: usize, state| {
+        conn.query_raw_with_consistency(
+            &queries[index],
+            Consistency::One,
+            None,
+            Some(PageSize::new(1).unwrap()),
+            state,
+        )
+    };
+    let request = |index: usize, token: Option<u8>| {
+        let mut data = text(&queries[index].contents);
+        data.extend([0, 1, if token.is_some() { 0x0c } else { 0x04 }]);
+        data.put_i32(1);
+        if let Some(token) = token {
+            data.put_i32(1);
+            data.push(token);
+        }
+        data
+    };
+    let rows = |value: i32, token: Option<u8>| {
+        let mut data = Vec::new();
+        data.put_i32(2);
+        data.put_i32(if token.is_some() { 3 } else { 1 }); // global table, optionally more pages
+        data.put_i32(1);
+        if let Some(token) = token {
+            data.put_i32(1);
+            data.push(token);
+        }
+        data.extend(SPEC);
+        data.put_i32(1);
+        data.put_i32(4);
+        data.put_i32(value);
+        data
+    };
+    let server = async {
+        let first = read_request(&mut peer, (7, 0, &request(0, None))).await;
+        let second = read_request(&mut peer, (7, 0, &request(1, None))).await;
+        assert_ne!(first, second);
+        respond(&mut peer, second, 8, 0, &rows(20, Some(72))).await;
+        respond(&mut peer, first, 8, 0, &rows(10, Some(71))).await;
+    };
+    let (first, second, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(biased; query(0, PagingState::start()), query(1, PagingState::start()), server)
+    })
+    .await
+    .unwrap();
+
+    for (index, reply, value, token) in [(0, first, 10, 71), (1, second, 20, 72)] {
+        let (result, continuation) = reply
+            .unwrap()
+            .into_non_error_query_response()
+            .unwrap()
+            .into_query_result_and_paging_state(())
+            .unwrap();
+        let rows_result = result.into_rows_result().unwrap();
+        assert!(rows_result.single_row::<(String,)>().is_err());
+        assert_eq!(rows_result.single_row::<(i32,)>().unwrap(), (value,));
+        let PagingStateResponse::HasMorePages { state } = continuation else {
+            panic!("missing continuation");
+        };
+        assert_eq!(state.as_bytes_slice().unwrap().as_ref(), &[token]);
+        let reply = exchange(
+            &mut peer,
+            query(index, state),
+            (7, 0, &request(index, Some(token))),
+            Some((8, 0, &rows(value + 1, None))),
+        )
+        .await
+        .unwrap();
+        let final_page = reply
+            .into_non_error_query_response()
+            .unwrap()
+            .into_query_result(())
+            .unwrap()
+            .into_rows_result()
+            .unwrap();
+        assert_eq!(final_page.single_row::<(i32,)>().unwrap(), (value + 1,));
+    }
+}
