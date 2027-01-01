@@ -421,6 +421,81 @@ fn test_deserialize_vector_empty_last_element() {
     deserialize::<Vec<Option<i32>>>(&typ, &make_bytes(&[])).unwrap_err();
 }
 
+/// A raw failure consumes a slot but leaves no known boundary for the next item.
+#[test]
+fn truncated_variable_vector_does_not_decode_a_suffix_as_another_element() {
+    let typ = ColumnType::Vector {
+        typ: Box::new(ColumnType::Native(Text)),
+        dimensions: 3,
+    };
+    // The two-byte length 80 80 declares 128 bytes. Every cut before
+    // the end leaves an incomplete header or an incomplete payload.
+    let mut long = vec![0x80, 0x80];
+    long.extend_from_slice(&[b'a'; 128]);
+    let truncated = (0..long.len()).map(|len| &long[..len]);
+    // These suffixes can each be misread as a complete text element.
+    let short = [&[3, 1, b'x'][..], &[0xc0, 0]];
+    for input in short.into_iter().chain(truncated) {
+        let elements = || {
+            VectorIterator::<&str>::deserialize(&typ, Some(FrameSlice::new_borrowed(input)))
+                .unwrap()
+        };
+        for n in [1, 2] {
+            let mut skipped = elements();
+            let err = skipped.nth(n).unwrap().unwrap_err();
+            assert_matches!(
+                get_deser_err_inner(&err).kind,
+                BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+            );
+            assert_eq!(skipped.len(), 2 - n);
+            assert!(std::ptr::eq(skipped.slice.as_slice(), input));
+        }
+        let mut iter = elements();
+        for remaining in (0..3).rev() {
+            let err = iter.next().unwrap().unwrap_err();
+            assert_matches!(
+                get_deser_err_inner(&err).kind,
+                BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+            );
+            assert_eq!(iter.size_hint(), (remaining, Some(remaining)));
+            assert!(std::ptr::eq(iter.slice.as_slice(), input));
+        }
+        assert_matches!(iter.next(), None);
+    }
+    let mut complete =
+        VectorIterator::<&str>::deserialize(&typ, Some(FrameSlice::new_borrowed(&long))).unwrap();
+    assert_eq!(complete.next().unwrap().unwrap(), "a".repeat(128));
+    assert!(complete.slice.is_empty());
+}
+
+#[test]
+fn invalid_text_in_a_complete_vector_element_leaves_the_next_element_readable() {
+    let typ = ColumnType::Vector {
+        typ: Box::new(ColumnType::Native(Text)),
+        dimensions: 3,
+    };
+    let bytes = Bytes::from_static(&[1, 0xff, 1, b'x', 0]);
+    let mut iter =
+        VectorIterator::<&str>::deserialize(&typ, Some(FrameSlice::new(&bytes))).unwrap();
+    let mut skipped = iter.clone();
+    let err = iter.next().unwrap().unwrap_err();
+    assert_matches!(
+        get_deser_err_inner(&err).kind,
+        BuiltinDeserializationErrorKind::VectorError(
+            VectorDeserializationErrorKind::ElementDeserializationFailed(_)
+        )
+    );
+    assert_eq!(iter.len(), 2);
+    assert!(std::ptr::eq(iter.slice.as_slice(), &bytes[2..]));
+    assert_eq!(iter.next().unwrap().unwrap(), "x");
+    assert_eq!(skipped.nth(1).unwrap().unwrap(), "x");
+    for mut tail in [iter, skipped] {
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail.next().unwrap().unwrap(), "");
+        assert_matches!(tail.next(), None);
+    }
+}
+
 // Tests for VectorIterator::nth, covering both code paths:
 //   - fast path: fixed-size element types (element_length = Some(n)), where nth skips
 //     n * element_length bytes in one shot without deserializing skipped elements.
@@ -969,6 +1044,54 @@ fn test_cql_value() {
         &CqlValue::Set(vec![CqlValue::Text("Ala ma kota".to_owned())]),
         &mut Bytes::new(),
     );
+}
+
+#[test]
+fn incomplete_list_items_keep_the_raw_cursor_at_the_first_missing_boundary() {
+    let typ = ColumnType::Collection {
+        frozen: true,
+        typ: CollectionType::List(Box::new(ColumnType::Native(TinyInt))),
+    };
+    // Two items with a four-byte length each. The enclosing cell is complete
+    // even when the inner list is truncated.
+    let payload = [0, 0, 0, 2, 0, 0, 0, 1, 255, 0, 0, 0, 1, 1];
+    for end in 0..=payload.len() {
+        let cell = make_bytes(&payload[..end]);
+        let parsed = deserialize::<ListlikeIterator<i8>>(&typ, &cell);
+        if end < 4 {
+            assert_matches!(
+                get_deser_err(&parsed.unwrap_err()).kind,
+                BuiltinDeserializationErrorKind::SetOrListError(
+                    SetOrListDeserializationErrorKind::LengthDeserializationFailed(_)
+                )
+            );
+            continue;
+        }
+        let mut items = parsed.unwrap();
+        let mut offset = 4;
+        for expected in [-1, 1] {
+            let result = items.next().unwrap();
+            if end >= offset + 5 {
+                assert_eq!(result.unwrap(), expected);
+                offset += 5;
+            } else {
+                assert_matches!(
+                    get_deser_err_inner(&result.unwrap_err()).kind,
+                    BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+                );
+            }
+            assert!(std::ptr::eq(
+                items.raw_iter.slice.as_slice(),
+                &cell[4 + offset..]
+            ));
+        }
+        assert_eq!(items.len(), 0);
+        assert_matches!(items.next(), None);
+        assert_eq!(
+            deserialize::<Vec<i8>>(&typ, &cell).is_ok(),
+            end == payload.len()
+        );
+    }
 }
 
 #[test]

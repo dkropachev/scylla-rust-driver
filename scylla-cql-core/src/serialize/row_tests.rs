@@ -642,3 +642,59 @@ fn invalid_internal_row_never_resumes_at_a_payload() {
     assert_eq!(iter.next(), None);
     assert_eq!(iter.next(), None);
 }
+
+#[test]
+fn failed_nested_value_rolls_back_before_another_append() {
+    use crate::frame::response::result::CollectionType;
+    use crate::serialize::value::{
+        BuiltinSerializationError as ValueError, BuiltinSerializationErrorKind as ValueErrorKind,
+        SetOrListSerializationErrorKind, TupleSerializationErrorKind,
+    };
+    use crate::value::CqlValue;
+
+    let tiny = ColumnType::Native(NativeType::TinyInt);
+    let typ = ColumnType::Tuple(vec![
+        ColumnType::Native(NativeType::Int),
+        ColumnType::Collection {
+            frozen: true,
+            typ: CollectionType::List(Box::new(tiny.clone())),
+        },
+    ]);
+    let mut row = SerializedValues::new();
+    row.add_value(&7i8, &tiny).unwrap();
+
+    // The first tuple field and the first list element have already been written
+    // when the second element fails its type check.
+    let bad = (42i32, vec![CqlValue::TinyInt(-1), CqlValue::Int(1)]);
+    let error = row.add_value(&bad, &typ).unwrap_err();
+    let ValueErrorKind::TupleError(TupleSerializationErrorKind::ElementSerializationFailed {
+        index: 1,
+        err,
+    }) = &error.downcast_ref::<ValueError>().unwrap().kind
+    else {
+        panic!("expected the second tuple field to fail: {error:?}")
+    };
+    assert_matches!(
+        err.downcast_ref::<ValueError>().unwrap().kind,
+        ValueErrorKind::SetOrListError(
+            SetOrListSerializationErrorKind::ElementSerializationFailed(_)
+        )
+    );
+    assert_eq!(row.element_count(), 1);
+    assert_eq!(row.get_contents(), [0, 0, 0, 1, 7]);
+
+    row.add_value(&(42i32, vec![-1i8, 1]), &typ).unwrap();
+    let mut request = Vec::new();
+    row.write_to_request(&mut request);
+    #[rustfmt::skip]
+    let expected = [
+        0, 2,                       // two cells
+        0, 0, 0, 1, 7,             // tinyint
+        0, 0, 0, 26,                // tuple length
+        0, 0, 0, 4, 0, 0, 0, 42,   // int
+        0, 0, 0, 14, 0, 0, 0, 2,   // list length and count
+        0, 0, 0, 1, 255,           // first element
+        0, 0, 0, 1, 1,             // second element
+    ];
+    assert_eq!(request, expected);
+}
