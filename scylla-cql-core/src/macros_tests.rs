@@ -262,6 +262,71 @@ mod derive_macros_integration {
         }
 
         #[test]
+        fn skipped_udt_field_leaves_its_name_available_to_an_optional_field() {
+            #[derive(crate::SerializeValue, crate::DeserializeValue, Debug, PartialEq)]
+            #[scylla(crate = crate, flavor = "enforce_order")]
+            struct Reading {
+                #[scylla(skip)]
+                previous: i32,
+                #[scylla(rename = "previous", allow_missing, default_when_null)]
+                old: i32,
+                current: i32,
+            }
+
+            let int = ColumnType::Native(NativeType::Int);
+            let full = udt_def_with_fields([("previous", int.clone()), ("current", int.clone())]);
+            let short = udt_def_with_fields([("current", int)]);
+            let reading = Reading {
+                previous: 99,
+                old: 5,
+                current: 7,
+            };
+            let present =
+                Bytes::from_static(&[0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 7]);
+            let absent = Bytes::from_static(&[0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 7]);
+            let null =
+                Bytes::from_static(&[0, 0, 0, 12, 255, 255, 255, 255, 0, 0, 0, 4, 0, 0, 0, 7]);
+
+            assert_eq!(do_serialize(&reading, &full), present);
+            assert_eq!(do_serialize(&reading, &short), absent);
+            for (typ, bytes, old) in [
+                (&full, &present, 5),
+                (&short, &absent, 0),
+                (&full, &null, 0),
+            ] {
+                assert_eq!(
+                    deserialize::<Reading>(typ, bytes).unwrap(),
+                    Reading {
+                        previous: 0,
+                        old,
+                        current: 7
+                    }
+                );
+            }
+        }
+
+        #[test]
+        fn skipped_udt_attributes_do_not_change_positional_decoding() {
+            #[derive(crate::DeserializeValue, Debug, PartialEq)]
+            #[scylla(crate = crate, flavor = "enforce_order", skip_name_checks)]
+            struct Reading {
+                #[scylla(skip, rename = "unused", allow_missing)]
+                previous: i32,
+                current: i32,
+            }
+
+            let typ = udt_def_with_fields([("value", ColumnType::Native(NativeType::Int))]);
+            let bytes = Bytes::from_static(&[0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 7]);
+            assert_eq!(
+                deserialize::<Reading>(&typ, &bytes).unwrap(),
+                Reading {
+                    previous: 0,
+                    current: 7
+                }
+            );
+        }
+
+        #[test]
         fn derive_serialize_and_deserialize_value_strict_ordering() {
             #[derive(
                 scylla_macros::DeserializeValue, scylla_macros::SerializeValue, PartialEq, Eq, Debug,
@@ -2905,6 +2970,69 @@ mod derive_macros_integration {
 
                 assert_eq!(deserialized_row, expected_row);
             }
+        }
+
+        #[test]
+        fn skipped_row_field_does_not_claim_a_column() {
+            use crate::deserialize::row::{BuiltinTypeCheckError, BuiltinTypeCheckErrorKind};
+
+            #[derive(crate::SerializeRow, crate::DeserializeRow, Debug, PartialEq)]
+            #[scylla(crate = crate)]
+            struct Reading {
+                #[scylla(rename = "value")]
+                current: i32,
+                #[scylla(skip)]
+                value: i32,
+                previous: i32,
+            }
+
+            let int = ColumnType::Native(NativeType::Int);
+            let specs = [spec("previous", int.clone()), spec("value", int.clone())];
+            let bytes = Bytes::from_static(&[0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 7]);
+            let reading = Reading {
+                current: 7,
+                value: 99,
+                previous: 5,
+            };
+            assert_eq!(do_serialize(&reading, &specs), bytes);
+            assert_eq!(
+                deserialize::<Reading>(&specs, &bytes).unwrap(),
+                Reading {
+                    value: 0,
+                    ..reading
+                }
+            );
+
+            let duplicate = [spec("value", int.clone()), spec("value", int)];
+            let err = Reading::type_check(&duplicate).unwrap_err();
+            std::assert_matches!(
+                &err.downcast_ref::<BuiltinTypeCheckError>().unwrap().kind,
+                BuiltinTypeCheckErrorKind::DuplicatedColumn {
+                    column_index: 1,
+                    column_name: "value"
+                }
+            );
+        }
+
+        #[test]
+        fn skipped_row_attributes_do_not_change_positional_decoding() {
+            #[derive(crate::DeserializeRow, Debug, PartialEq)]
+            #[scylla(crate = crate, flavor = "enforce_order", skip_name_checks)]
+            struct Reading {
+                #[scylla(skip, rename = "unused")]
+                previous: i32,
+                current: i32,
+            }
+
+            let specs = [spec("value", ColumnType::Native(NativeType::Int))];
+            let bytes = Bytes::from_static(&[0, 0, 0, 4, 0, 0, 0, 7]);
+            assert_eq!(
+                deserialize::<Reading>(&specs, &bytes).unwrap(),
+                Reading {
+                    previous: 0,
+                    current: 7
+                }
+            );
         }
 
         #[test]

@@ -435,7 +435,8 @@ mod deserialize;
 /// `#[scylla(skip)]`
 ///
 /// The field will be completely ignored during deserialization and will
-/// be initialized with `Default::default()`.
+/// be initialized with `Default::default()`. It reserves no column name,
+/// so another field may use that name via `rename`.
 ///
 /// `#[scylla(default_when_null)]`
 ///
@@ -577,7 +578,8 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// `#[scylla(skip)]`
 ///
 /// The field will be completely ignored during deserialization and will
-/// be initialized with `Default::default()`.
+/// be initialized with `Default::default()`. It reserves no UDT field name
+/// and has no effect on the ordering of optional fields.
 ///
 /// `#[scylla(allow_missing)]`
 ///
