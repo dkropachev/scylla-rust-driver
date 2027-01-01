@@ -80,6 +80,17 @@ preparation fails on every connection.
 | `ExecutionError` during preparation | Prepare error, first request attempt, underlying failure |
 | Broken connection during read | Broken connection reason, frame parse error, read error |
 | Broken connection during write or keepalive | Broken connection reason, write or keepalive error |
+| Translation failure | Address parsing error, DNS lookup error or shared I/O error, as applicable |
+
+The four connection regression tests fail on `d5d6d3b9` with the original
+runtime behavior. The pool chain ends at `ConnectionError::IoError`,
+preparation stops at `AllAttemptsFailed`, and the write and translation
+paths stop before the original causes. The follow-up exposes these causes
+through `source()` and links both frame header and body reads to the
+underlying I/O error. Callers can keep matching the same public variants.
+Code walking the chain should expect additional sources. Shared I/O errors
+downcast to `Arc<std::io::Error>`, owned read and write errors to
+`std::io::Error`.
 
 ## Evidence limits
 

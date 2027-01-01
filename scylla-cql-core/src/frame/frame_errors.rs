@@ -264,7 +264,7 @@ pub enum FrameHeaderParseError {
 
     /// Failed to read the frame header from the socket.
     #[error("Failed to read the frame header: {0}")]
-    HeaderIoError(std::io::Error),
+    HeaderIoError(#[source] std::io::Error),
 
     /// Received a frame marked as coming from a client.
     #[error("Received frame marked as coming from a client")]
@@ -287,7 +287,7 @@ pub enum FrameHeaderParseError {
 
     /// Failed to read frame body from the socket.
     #[error("Failed to read a chunk of response body. Expected {0} more bytes, error: {1}")]
-    BodyChunkIoError(usize, std::io::Error),
+    BodyChunkIoError(usize, #[source] std::io::Error),
 
     /// Connection was closed before whole frame was read.
     #[error("Connection was closed before body was read: missing {0} out of {1}")]
