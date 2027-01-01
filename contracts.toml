@@ -93,22 +93,44 @@ sample_borrowed_types = ["&'a str", "::std::borrow::Cow<'a, str>"]
 derive_path = "scylla::SerializeRow"
 skip_attr = "#[scylla(skip)]"
 container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
-field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+field_attrs = [
+    '#[scylla(rename = "first")]',
+    '#[scylla(skip)]',
+    '#[scylla(skip, rename = "b")]',
+    '#[scylla(rename = "first", default_when_null)]',
+]
 
 [proc_macros.derives.SerializeValue]
 derive_path = "scylla::SerializeValue"
 skip_attr = "#[scylla(skip)]"
 container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
-field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+field_attrs = [
+    '#[scylla(rename = "first")]',
+    '#[scylla(skip)]',
+    '#[scylla(skip, rename = "b")]',
+    '#[scylla(rename = "first", default_when_null)]',
+    '#[scylla(allow_missing, rename = "first", default_when_null)]',
+]
 
 [proc_macros.derives.DeserializeRow]
 derive_path = "scylla::DeserializeRow"
 skip_attr = "#[scylla(skip)]"
 container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
-field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+field_attrs = [
+    '#[scylla(rename = "first")]',
+    '#[scylla(skip)]',
+    '#[scylla(skip, rename = "b")]',
+    '#[scylla(rename = "first", default_when_null)]',
+]
 
 [proc_macros.derives.DeserializeValue]
 derive_path = "scylla::DeserializeValue"
 skip_attr = "#[scylla(skip)]"
 container_attrs = ['#[scylla(flavor = "match_by_name")]', '#[scylla(flavor = "enforce_order")]']
-field_attrs = ['#[scylla(rename = "first")]', '#[scylla(skip)]']
+field_attrs = [
+    '#[scylla(rename = "first")]',
+    '#[scylla(skip)]',
+    '#[scylla(skip, rename = "b")]',
+    '#[scylla(rename = "first", default_when_null)]',
+    '#[scylla(allow_missing, rename = "first", default_when_null)]',
+]

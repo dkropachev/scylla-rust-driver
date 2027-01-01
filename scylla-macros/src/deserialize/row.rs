@@ -75,10 +75,12 @@ impl FromField for Field {
 }
 
 impl DeserializeCommonFieldAttrs for Field {
+    #[cpp_contracts_macros::contract(ensures(result == !self.skip))]
     fn needs_deserialization_impl(&self) -> bool {
         !self.skip
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == (self.skip || self.default_when_null)))]
     fn needs_default(&self) -> bool {
         self.skip || self.default_when_null
     }
@@ -112,6 +114,7 @@ pub(crate) fn deserialize_row_derive(
 #[cpp_contracts_macros::contract(ensures(true))]
 fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::Error> {
     let mut errors = darling::Error::accumulator();
+    let active_fields = fields.iter().filter(|field| !field.skip);
 
     if attrs.skip_name_checks {
         // Skipping name checks is only available in enforce_order mode
@@ -122,7 +125,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
         }
 
         // <rename> annotations don't make sense with skipped name checks
-        for field in fields {
+        for field in active_fields {
             if field.rename.is_some() {
                 let err = darling::Error::custom(
                     "<rename> annotations don't make sense with <skip_name_checks> attribute",
@@ -134,7 +137,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
     } else {
         // Detect name collisions caused by `rename`.
         let mut used_names = HashMap::<String, &Field>::new();
-        for field in fields {
+        for field in active_fields {
             let column_name = field.column_name();
             if let Some(other_field) = used_names.get(&column_name) {
                 let other_field_ident = &other_field.ident;
@@ -154,7 +157,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
 impl Field {
     // Returns whether this field is mandatory for deserialization.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == !self.skip))]
     fn is_required(&self) -> bool {
         !self.skip
     }

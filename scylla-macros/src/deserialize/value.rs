@@ -88,10 +88,14 @@ impl FromField for Field {
 }
 
 impl DeserializeCommonFieldAttrs for Field {
+    #[cpp_contracts_macros::contract(ensures(result == !self.skip))]
     fn needs_deserialization_impl(&self) -> bool {
         !self.skip
     }
 
+    #[cpp_contracts_macros::contract(ensures(
+        result == (self.skip || self.default_when_missing || self.default_when_null)
+    ))]
     fn needs_default(&self) -> bool {
         self.skip || self.default_when_missing || self.default_when_null
     }
@@ -125,6 +129,7 @@ pub(crate) fn deserialize_value_derive(
 #[cpp_contracts_macros::contract(ensures(true))]
 fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::Error> {
     let mut errors = darling::Error::accumulator();
+    let active_fields = fields.iter().filter(|field| !field.skip);
 
     if attrs.skip_name_checks {
         // Skipping name checks is only available in enforce_order mode
@@ -135,16 +140,11 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
             errors.push(error);
         }
 
-        // Fields with `allow_missing` are only permitted at the end of the
-        // struct, i.e. no field without `allow_missing` and `skip` is allowed
-        // to be after any field with `allow_missing`.
-        let invalid_default_when_missing_field = fields
-            .iter()
+        // Positional decoding allows only a trailing run of optional fields.
+        let invalid_default_when_missing_field = active_fields
+            .clone()
             .rev()
-            // Skip the whole suffix of <allow_missing> and <skip>.
-            .skip_while(|field| !field.is_required())
-            // skip_while finished either because the iterator is empty or it found a field without both <allow_missing> and <skip>.
-            // In either case, there aren't allowed to be any more fields with `allow_missing`.
+            .skip_while(|field| field.default_when_missing)
             .find(|field| field.default_when_missing);
         if let Some(invalid) = invalid_default_when_missing_field {
             let error =
@@ -156,7 +156,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
         }
 
         // <rename> annotations don't make sense with skipped name checks
-        for field in fields {
+        for field in active_fields {
             if field.rename.is_some() {
                 let err = darling::Error::custom(
                     "<rename> annotations don't make sense with <skip_name_checks> attribute",
@@ -168,7 +168,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
     } else {
         // Detect name collisions caused by <rename>.
         let mut used_names = HashMap::<String, &Field>::new();
-        for field in fields {
+        for field in active_fields {
             let udt_field_name = field.udt_field_name();
             if let Some(other_field) = used_names.get(&udt_field_name) {
                 let other_field_ident = &other_field.ident;
@@ -188,7 +188,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
 impl Field {
     // Returns whether this field is mandatory for deserialization.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == (!self.skip && !self.default_when_missing)))]
     fn is_required(&self) -> bool {
         !self.skip && !self.default_when_missing
     }

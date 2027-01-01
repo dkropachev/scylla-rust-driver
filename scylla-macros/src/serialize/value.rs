@@ -68,7 +68,7 @@ impl Field {
 
     // Returns whether this field must be serialized (can't be ignored in case
     // that there is no corresponding field in UDT).
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == (!self.attrs.skip && !self.attrs.ignore_missing)))]
     fn is_required(&self) -> bool {
         !self.attrs.skip && !self.attrs.ignore_missing
     }
