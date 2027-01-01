@@ -14,16 +14,19 @@ use crate::routing::Token;
 use crate::serialize::SerializationError;
 use crate::serialize::row::{SerializeRow, SerializedValues};
 
+use super::PageSize;
 use super::prepared::{PartitionKey, PartitionKeyError, PreparedStatement};
 
 /// Represents a prepared statement together with its values already bound.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BoundStatement {
     pub(crate) prepared: PreparedStatement,
     pub(crate) values: SerializedValues,
 }
 
 impl BoundStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         prepared: PreparedStatement,
         values: &impl SerializeRow,
@@ -32,6 +35,7 @@ impl BoundStatement {
         Ok(Self { prepared, values })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn extract_partition_key_and_calculate_token<'ps>(
         &'ps self,
     ) -> Result<Option<(PartitionKey<'ps>, Token)>, PartitionKeyError> {
@@ -42,24 +46,28 @@ impl BoundStatement {
     /// Calculates the token for the bound statement.
     ///
     /// Returns the token that would be computed for executing the provided bound statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn calculate_token(&self) -> Result<Option<Token>, PartitionKeyError> {
         self.extract_partition_key_and_calculate_token()
             .map(|p| p.map(|(_, t)| t))
     }
 
     /// Returns the prepared statement behind the `BoundStatement`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepared(&self) -> &PreparedStatement {
         &self.prepared
     }
 
     /// Sets the page size for this CQL query.
     ///
-    /// Panics if the given number is nonpositive.
-    pub fn set_page_size(&mut self, page_size: i32) {
+    /// Use [`PageSize::new`] to validate a row count.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn set_page_size(&mut self, page_size: PageSize) {
         self.prepared.set_page_size(page_size);
     }
 
     /// Sets the consistency to be used when executing this statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_consistency(&mut self, consistency: Consistency) {
         self.prepared.set_consistency(consistency);
     }
@@ -68,6 +76,7 @@ impl BoundStatement {
     ///
     /// The consistency will be derived from the per-statement execution profile,
     /// or from the session's default execution profile if one is not set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unset_consistency(&mut self) {
         self.prepared.unset_consistency();
     }
@@ -75,6 +84,7 @@ impl BoundStatement {
     /// Sets the serial consistency to be used when executing this statement.
     ///
     /// This setting is ignored unless the statement is an LWT.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_serial_consistency(&mut self, serial_consistency: Option<SerialConsistency>) {
         self.prepared.set_serial_consistency(serial_consistency);
     }
@@ -83,6 +93,7 @@ impl BoundStatement {
     ///
     /// The serial consistency will be derived from the per-statement execution
     /// profile, or from the session's default execution profile if one is not set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unset_serial_consistency(&mut self) {
         self.prepared.unset_serial_consistency();
     }
@@ -91,39 +102,46 @@ impl BoundStatement {
     ///
     /// Retry policies use this information to decide whether retrying the
     /// statement is safe.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_is_idempotent(&mut self, is_idempotent: bool) {
         self.prepared.set_is_idempotent(is_idempotent);
     }
 
     /// Enables or disables CQL tracing for this statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_tracing(&mut self, should_trace: bool) {
         self.prepared.set_tracing(should_trace);
     }
 
     /// Sets whether cached result metadata should be used to decode results.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_use_cached_result_metadata(&mut self, use_cached_metadata: bool) {
         self.prepared
             .set_use_cached_result_metadata(use_cached_metadata);
     }
 
     /// Sets the default timestamp for this statement in microseconds.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) {
         self.prepared.set_timestamp(timestamp);
     }
 
     /// Sets the client-side timeout for this statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_request_timeout(&mut self, timeout: Option<Duration>) {
         self.prepared.set_request_timeout(timeout);
     }
 
     /// Sets the retry policy for this statement, overriding the execution
     /// profile's policy when one is provided.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_retry_policy(&mut self, retry_policy: Option<Arc<dyn RetryPolicy>>) {
         self.prepared.set_retry_policy(retry_policy);
     }
 
     /// Sets the load balancing policy for this statement, overriding the
     /// execution profile's policy when one is provided.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_load_balancing_policy(
         &mut self,
         load_balancing_policy: Option<Arc<dyn LoadBalancingPolicy>>,
@@ -133,17 +151,20 @@ impl BoundStatement {
     }
 
     /// Sets the listener that observes this statement's execution history.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_history_listener(&mut self, history_listener: Arc<dyn HistoryListener>) {
         self.prepared.set_history_listener(history_listener);
     }
 
     /// Removes and returns the execution history listener set on this statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn remove_history_listener(&mut self) -> Option<Arc<dyn HistoryListener>> {
         self.prepared.remove_history_listener()
     }
 
     /// Associates this statement with the execution profile referred to by the
     /// provided handle.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_execution_profile_handle(&mut self, profile_handle: Option<ExecutionProfileHandle>) {
         self.prepared.set_execution_profile_handle(profile_handle);
     }

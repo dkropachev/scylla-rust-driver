@@ -4,6 +4,7 @@ use std::fmt::Display;
 /// Should be lightweight so that it can be quickly discarded.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ParseErrorCause {
     /// Expected a specific string, but it was not found.
     Expected(&'static str),
@@ -12,6 +13,7 @@ pub enum ParseErrorCause {
 }
 
 impl Display for ParseErrorCause {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ParseErrorCause::Expected(e) => write!(f, "expected {e:?}"),

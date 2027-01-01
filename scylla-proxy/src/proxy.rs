@@ -1,5 +1,5 @@
 use crate::actions::{EvaluationContext, RequestRule, ResponseRule};
-use crate::errors::{DoorkeeperError, ProxyError, WorkerError};
+use crate::errors::{DoorkeeperError, NodeBuildError, ProxyError, WorkerError};
 use crate::frame::{
     self, FrameOpcode, FrameParams, RequestFrame, ResponseFrame, ResponseOpcode,
     read_response_frame, write_frame,
@@ -7,7 +7,7 @@ use crate::frame::{
 use crate::prepared_statements::{ConnectionPreparedStatements, PreparedStatements};
 use crate::{RequestOpcode, TargetShard, proxy_protocol};
 use bytes::Bytes;
-use compression::no_compression;
+pub(crate) use compression::no_compression;
 use itertools::Either;
 use scylla_cql::frame::types::read_string_multimap;
 use std::collections::HashMap;
@@ -23,13 +23,20 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, error, info, trace, warn};
 
-// Used to notify the user that the proxy finished - this happens when all Senders are dropped.
-type FinishWaiter = mpsc::Receiver<()>;
-type FinishGuard = mpsc::Sender<()>;
+// The running handle owns the only sender. Dropping it also cancels
+// doorkeepers still discovering shards and workers created during shutdown.
+type TerminateNotifier = tokio::sync::watch::Receiver<()>;
+type TerminateSignaler = tokio::sync::watch::Sender<()>;
 
-// Used to tell all the proxy workers to stop when the user requests that with [RunningProxy::finish()].
-type TerminateNotifier = tokio::sync::broadcast::Receiver<()>;
-type TerminateSignaler = tokio::sync::broadcast::Sender<()>;
+/// Poll the stop condition first, including when both futures are ready.
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn until_stopped<T>(stop: impl Future, work: impl Future<Output = T>) -> Option<T> {
+    use futures::future::{Either, select};
+    match select(std::pin::pin!(stop), std::pin::pin!(work)).await {
+        Either::Left(_) => None,
+        Either::Right((value, _)) => Some(value),
+    }
+}
 
 // Used to tell all proxy workers working on same connection to stop when
 // a rule being applied has connection drop set, or when the driver or the node
@@ -49,6 +56,7 @@ static HARDCODED_OPTIONS_PARAMS: FrameParams = FrameParams {
 };
 
 /// Specifies proxy's behaviour regarding shard awareness.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy, Debug)]
 pub enum ShardAwareness {
     /// Acts as if the connection was made to the shard-unaware port.
@@ -59,11 +67,13 @@ pub enum ShardAwareness {
     /// If the queried node does not provide sharding info (e.g. in case of a Cassandra node),
     /// then this mode behaves as Unaware.
     QueryNode,
-    /// Binds to the port that is the same as the driver's port modulo the provided number of shards.
+    /// Binds to a port congruent to the driver's port modulo the shard count.
+    /// A zero shard count is rejected by [Proxy::run].
     FixedNum(u16),
 }
 
 impl ShardAwareness {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_aware(&self) -> bool {
         !matches!(self, Self::Unaware)
     }
@@ -106,6 +116,7 @@ pub struct Node {
 
 impl Node {
     /// Creates an abstract node that is backed by a real Scylla node.
+    #[cpp_contracts_macros::contract(ensures(result.proxy_addr == proxy_addr && result.request_rules == request_rules))]
     pub fn new(
         real_addr: SocketAddr,
         proxy_addr: SocketAddr,
@@ -126,6 +137,7 @@ impl Node {
     }
 
     /// Creates a simulated node that is not backed by any real Scylla node.
+    #[cpp_contracts_macros::contract(ensures(result.proxy_addr == proxy_addr && result.request_rules == request_rules))]
     pub fn new_dry_mode(proxy_addr: SocketAddr, request_rules: Option<Vec<RequestRule>>) -> Self {
         Self {
             proxy_addr,
@@ -135,6 +147,7 @@ impl Node {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> NodeBuilder {
         NodeBuilder {
             real_addr: None,
@@ -157,11 +170,13 @@ pub struct NodeBuilder {
 }
 
 impl NodeBuilder {
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn real_address(mut self, real_addr: SocketAddr) -> Self {
         self.real_addr = Some(real_addr);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn proxy_address(mut self, proxy_addr: SocketAddr) -> Self {
         self.proxy_addr = Some(proxy_addr);
         self
@@ -170,54 +185,64 @@ impl NodeBuilder {
     /// Makes the node expect a PROXY protocol v2 header at the start of each driver connection,
     /// as sent by a load balancer in front of it. The client address from the header then
     /// stands for the driver's address; in particular, shard awareness preserves its port.
+    #[cpp_contracts_macros::contract(ensures(result == self && result.proxy_protocol == proxy_protocol))]
     pub fn proxy_protocol(mut self, proxy_protocol: bool) -> Self {
         self.proxy_protocol = proxy_protocol;
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn shard_awareness(mut self, shard_awareness: ShardAwareness) -> Self {
         self.shard_awareness = Some(shard_awareness);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_rules(mut self, request_rules: Vec<RequestRule>) -> Self {
         self.request_rules = Some(request_rules);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn response_rules(mut self, response_rules: Vec<ResponseRule>) -> Self {
         self.response_rules = Some(response_rules);
         self
     }
 
-    /// Creates an abstract node that is backed by a real Scylla node.
-    pub fn build(self) -> Node {
-        Node {
-            proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
+    /// Builds a real node. Both addresses and the shard policy are required.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build(self) -> Result<Node, NodeBuildError> {
+        Ok(Node {
+            proxy_addr: self.proxy_addr.ok_or(NodeBuildError::MissingProxyAddress)?,
             proxy_protocol: self.proxy_protocol,
             request_rules: self.request_rules,
             node_type: NodeType::Real {
-                real_addr: self.real_addr.expect("Real addr is required!"),
-                shard_awareness: self.shard_awareness.expect("Shard awareness is required!"),
+                real_addr: self.real_addr.ok_or(NodeBuildError::MissingRealAddress)?,
+                shard_awareness: self
+                    .shard_awareness
+                    .ok_or(NodeBuildError::MissingShardPolicy)?,
                 response_rules: self.response_rules,
             },
-        }
+        })
     }
 
-    /// Creates a simulated node that is not backed by any real Scylla node.
-    pub fn build_dry_mode(self) -> Node {
-        Node {
-            proxy_addr: self.proxy_addr.expect("Proxy addr is required!"),
+    /// Builds a simulated node. Only the proxy address is required.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build_dry_mode(self) -> Result<Node, NodeBuildError> {
+        Ok(Node {
+            proxy_addr: self.proxy_addr.ok_or(NodeBuildError::MissingProxyAddress)?,
             proxy_protocol: self.proxy_protocol,
             request_rules: self.request_rules,
             node_type: NodeType::Simulated,
-        }
+        })
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy)]
 struct DisplayableRealAddrOption(Option<SocketAddr>);
 impl Display for DisplayableRealAddrOption {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(addr) = self.0 {
             write!(f, "{addr}")
@@ -227,9 +252,11 @@ impl Display for DisplayableRealAddrOption {
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy)]
 struct DisplayableShard(Option<TargetShard>);
 impl Display for DisplayableShard {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(shard) = self.0 {
             write!(f, "shard {shard}")
@@ -256,24 +283,28 @@ enum InternalNode {
 }
 
 impl InternalNode {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn proxy_addr(&self) -> SocketAddr {
         match *self {
             InternalNode::Real { proxy_addr, .. } => proxy_addr,
             InternalNode::Simulated { proxy_addr, .. } => proxy_addr,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn proxy_protocol(&self) -> bool {
         match *self {
             InternalNode::Real { proxy_protocol, .. } => proxy_protocol,
             InternalNode::Simulated { proxy_protocol, .. } => proxy_protocol,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn real_addr(&self) -> Option<SocketAddr> {
         match *self {
             InternalNode::Real { real_addr, .. } => Some(real_addr),
             InternalNode::Simulated { .. } => None,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn request_rules(&self) -> &Arc<Mutex<Vec<RequestRule>>> {
         match self {
             InternalNode::Real { request_rules, .. } => request_rules,
@@ -283,6 +314,7 @@ impl InternalNode {
 }
 
 impl From<Node> for InternalNode {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(node: Node) -> Self {
         match node.node_type {
             NodeType::Real {
@@ -319,11 +351,13 @@ pub struct ProxyBuilder {
 }
 
 impl ProxyBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn with_node(mut self, node: Node) -> ProxyBuilder {
         self.nodes.push(node);
         self
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn build(self) -> Proxy {
         Proxy::new(self.nodes)
     }
@@ -334,12 +368,14 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(nodes: impl IntoIterator<Item = Node>) -> Self {
         Proxy {
             nodes: nodes.into_iter().map(|node| node.into()).collect(),
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> ProxyBuilder {
         ProxyBuilder { nodes: vec![] }
     }
@@ -347,6 +383,7 @@ impl Proxy {
     /// Build a translation map based on provided proxy and node addresses.
     /// The map can be passed to `Session` `address_translator()` to ensure
     /// that the driver contacts the nodes through the proxy (and not directly).
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn translation_map(&self) -> HashMap<SocketAddr, SocketAddr> {
         let mut translation_map = HashMap::new();
         for node in self.nodes.iter() {
@@ -366,9 +403,9 @@ impl Proxy {
 
     /// Runs the [Proxy], i.e. makes it ready for accepting drivers' connections.
     /// Returns a [RunningProxy] handle that can be used to stop the proxy or change the rules.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn run(self) -> Result<RunningProxy, DoorkeeperError> {
-        let (terminate_signaler, _t) = tokio::sync::broadcast::channel(1);
-        let (finish_guard, finish_waiter) = mpsc::channel(1);
+        let (terminate_signaler, terminate_notifier) = tokio::sync::watch::channel(());
 
         let (error_propagator, error_sink) = mpsc::unbounded_channel();
         let prepared_statements = PreparedStatements::default();
@@ -398,8 +435,7 @@ impl Proxy {
                 let doorkeeper = {
                     Doorkeeper::spawn(
                         node,
-                        terminate_signaler.clone(),
-                        finish_guard.clone(),
+                        terminate_notifier.clone(),
                         error_propagator.clone(),
                         cc_event_sender,
                         prepared_statements.clone(),
@@ -422,7 +458,6 @@ impl Proxy {
 
         Ok(RunningProxy {
             terminate_signaler,
-            finish_waiter,
             running_nodes,
             error_sink,
             transport_factory,
@@ -447,6 +482,7 @@ pub struct TransportFactory {
 }
 
 impl TransportFactory {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn connect(
         &self,
         connect_address: SocketAddr,
@@ -495,56 +531,80 @@ pub struct RunningNode {
     cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
 }
 
+// These locks protect plain containers. Recover their contents after a
+// worker unwinds and release the guard before dropping replaced callbacks.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn lock_state<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn replace_rules<T>(lock: &Mutex<Vec<T>>, rules: Vec<T>) {
+    let old = std::mem::replace(&mut *lock_state(lock), rules);
+    drop(old);
+}
+
 impl RunningNode {
     /// Replaces the previous request rules with the new ones.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn change_request_rules(&mut self, rules: Option<Vec<RequestRule>>) {
-        *self.request_rules.lock().unwrap() = rules.unwrap_or_default();
+        replace_rules(&self.request_rules, rules.unwrap_or_default());
     }
 
     /// Adds new request rules to the end of the list (so with lowest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_request_rules(&mut self, mut rules: Vec<RequestRule>) {
-        self.request_rules.lock().unwrap().append(&mut rules);
+        lock_state(&self.request_rules).append(&mut rules);
     }
 
     /// Adds new request rules to the beginning of the list (so with highest priority)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prepend_request_rules(&mut self, rules: Vec<RequestRule>) {
         let mut new_rules = rules;
-        let mut old_rules_guard = self.request_rules.lock().unwrap();
+        let mut old_rules_guard = lock_state(&self.request_rules);
         new_rules.append(&mut *old_rules_guard);
         *old_rules_guard = new_rules;
     }
 
-    /// Replaces the previous response rules with the new ones.
-    pub fn change_response_rules(&mut self, rules: Option<Vec<ResponseRule>>) {
-        *self
-            .response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap() = rules.unwrap_or_default();
-    }
-
-    /// Adds new response rules to the end of the list (so with lowest priority)
-    pub fn append_response_rules(&mut self, mut rules: Vec<ResponseRule>) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn response_rules(&self) -> Result<&Mutex<Vec<ResponseRule>>, ProxyError> {
         self.response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap()
-            .append(&mut rules);
+            .as_deref()
+            .ok_or(ProxyError::SimulatedNode)
     }
 
-    /// Adds new response rules to the beginning of the list (so with highest priority)
-    pub fn prepend_response_rules(&mut self, rules: Vec<ResponseRule>) {
-        let mut old_rules_guard = self
-            .response_rules
-            .as_ref()
-            .expect("No response rules on a simulated node!")
-            .lock()
-            .unwrap();
-        let mut new_rules = rules;
-        new_rules.append(&mut *old_rules_guard);
-        *old_rules_guard = new_rules;
+    /// Replaces response rules, or returns an error for a simulated node.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn change_response_rules(
+        &mut self,
+        rules: Option<Vec<ResponseRule>>,
+    ) -> Result<(), ProxyError> {
+        replace_rules(self.response_rules()?, rules.unwrap_or_default());
+        Ok(())
+    }
+
+    /// Appends low-priority rules, or returns an error for a simulated node.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn append_response_rules(
+        &mut self,
+        mut rules: Vec<ResponseRule>,
+    ) -> Result<(), ProxyError> {
+        lock_state(self.response_rules()?).append(&mut rules);
+        Ok(())
+    }
+
+    /// Prepends high-priority rules, or returns an error for a simulated node.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn prepend_response_rules(
+        &mut self,
+        mut rules: Vec<ResponseRule>,
+    ) -> Result<(), ProxyError> {
+        let mut old = lock_state(self.response_rules()?);
+        rules.append(&mut old);
+        *old = rules;
+        Ok(())
     }
 
     /// Injects a CQL EVENT frame into all registered control connections.
@@ -556,8 +616,9 @@ impl RunningNode {
     /// Returns `true` if the frame was successfully enqueued to at least one
     /// control connection, `false` if no control connections are currently
     /// registered or all sends failed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inject_event_to_cc(&self, body: Bytes) -> bool {
-        let mut guard = self.cc_event_sender.lock().unwrap();
+        let mut guard = lock_state(&self.cc_event_sender);
         if guard.is_empty() {
             return false;
         }
@@ -586,7 +647,6 @@ impl RunningNode {
 /// A handle that can be used to stop the proxy or change the rules.
 pub struct RunningProxy {
     terminate_signaler: TerminateSignaler,
-    finish_waiter: FinishWaiter,
     pub running_nodes: Vec<RunningNode>,
     error_sink: ErrorSink,
     transport_factory: Arc<TransportFactory>,
@@ -594,21 +654,23 @@ pub struct RunningProxy {
 
 impl RunningProxy {
     /// Disables all the rules in the proxy, effectively making it a pass-through-only proxy.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn turn_off_rules(&mut self) {
         for (request_rules, response_rules) in self
             .running_nodes
             .iter_mut()
             .map(|node| (&node.request_rules, &node.response_rules))
         {
-            request_rules.lock().unwrap().clear();
+            replace_rules(request_rules, Vec::new());
             if let Some(response_rules) = response_rules {
-                response_rules.lock().unwrap().clear();
+                replace_rules(response_rules, Vec::new());
             }
         }
     }
 
     /// Attempts to fetch the first error that has occurred in proxy since last check.
     /// If no errors occurred, returns Ok(()).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn sanity_check(&mut self) -> Result<(), ProxyError> {
         match self.error_sink.try_recv() {
             Ok(err) => Err(err),
@@ -621,41 +683,30 @@ impl RunningProxy {
     }
 
     /// Waits until an error occurs in proxy. If proxy finishes with no errors occurred, returns Err(()).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn wait_for_error(&mut self) -> Option<ProxyError> {
         self.error_sink.recv().await
     }
 
     /// Returns the [`TransportFactory`] object associated with the proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn transport_factory(&self) -> Arc<TransportFactory> {
         Arc::clone(&self.transport_factory)
     }
 
     /// Requests termination of all proxy workers and awaits its completion.
     /// Returns the first error that occurred in proxy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn finish(mut self) -> Result<(), ProxyError> {
-        self.terminate_signaler.send(()).map_err(|err| {
-            ProxyError::AwaitFinishFailure(format!(
-                "Send error in terminate_signaler: {err} (bug!)"
-            ))
-        })?;
-        info!("Sent finish signal to proxy workers.");
-
-        // This to make sure that also workers not-yet-spawned when terminate signal was sent will terminate.
-        std::mem::drop(self.terminate_signaler);
-
-        if self.finish_waiter.recv().await.is_some() {
-            unreachable!();
-        };
-        info!("All workers have finished.");
-
-        match self.error_sink.try_recv() {
-            Ok(err) => Err(err),
-            Err(TryRecvError::Disconnected) => Ok(()),
-            Err(TryRecvError::Empty) => {
-                // As we have already awaited finish of all workers, there must be a logic bug.
-                unreachable!("Worker await logic bug!");
-            }
+        drop(self.terminate_signaler);
+        // Each worker, including delayed rule actions, owns a sender until
+        // its work is complete. Drain all failures before returning the first.
+        let mut first = None;
+        while let Some(error) = self.error_sink.recv().await {
+            first.get_or_insert(error);
         }
+        info!("All workers have finished.");
+        first.map_or(Ok(()), Err)
     }
 }
 
@@ -667,6 +718,7 @@ impl RunningProxy {
 const LISTEN_BACKLOG: u32 = 1024;
 
 /// Like `TcpListener::bind`, but listens with [`LISTEN_BACKLOG`].
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
     let socket = match addr {
         SocketAddr::V4(_) => TcpSocket::new_v4(),
@@ -686,8 +738,7 @@ pub(crate) fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
 struct Doorkeeper {
     node: InternalNode,
     listener: TcpListener,
-    terminate_signaler: TerminateSignaler,
-    finish_guard: FinishGuard,
+    terminate_notifier: TerminateNotifier,
     shards_count: Option<u16>,
     error_propagator: ErrorPropagator,
     cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
@@ -700,14 +751,23 @@ struct Doorkeeper {
 }
 
 impl Doorkeeper {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn spawn(
         node: InternalNode,
-        terminate_signaler: TerminateSignaler,
-        finish_guard: FinishGuard,
+        terminate_notifier: TerminateNotifier,
         error_propagator: ErrorPropagator,
         cc_event_sender: Arc<Mutex<HashMap<usize, mpsc::UnboundedSender<ResponseFrame>>>>,
         prepared_statements: PreparedStatements,
     ) -> Result<UnboundedSender<(DuplexStream, SocketAddr)>, DoorkeeperError> {
+        if matches!(
+            node,
+            InternalNode::Real {
+                shard_awareness: ShardAwareness::FixedNum(0),
+                ..
+            }
+        ) {
+            return Err(DoorkeeperError::ObtainingShardNumberGotZero);
+        }
         let listener = bind_listener(node.proxy_addr())
             .map_err(|err| DoorkeeperError::DriverConnectionAttempt(node.proxy_addr(), err))?;
 
@@ -739,8 +799,7 @@ impl Doorkeeper {
             shards_count: None, // temporarily, until Doorkeeper examines its ShardAwareness
             node,
             listener,
-            terminate_signaler,
-            finish_guard,
+            terminate_notifier,
             error_propagator,
             cc_event_sender,
             prepared_statements,
@@ -751,29 +810,36 @@ impl Doorkeeper {
         Ok(duplex_submitter)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn run(mut self) {
-        self.update_shards_count().await;
-        let mut own_terminate_notifier = self.terminate_signaler.subscribe();
+        let mut stop = self.terminate_notifier.clone();
+        if until_stopped(stop.changed(), self.update_shards_count())
+            .await
+            .is_none()
+        {
+            return;
+        }
         let mut connection_no: usize = 0;
-        loop {
-            tokio::select! {
-                res = self.accept_connection(connection_no) => {
-                    match res {
-                        Ok(()) => connection_no += 1,
-                        Err(err) => {
-                            error!(
-                                "Error in doorkeeper with addr {} for node {}: {}",
-                                self.node.proxy_addr(),
-                                DisplayableRealAddrOption(self.node.real_addr()),
-                                err
-                            );
-                            let _ = self.error_propagator.send(err.into());
-                            break;
-                        },
-                    }
-                },
-                _terminate = own_terminate_notifier.recv() => break
+        while let Some(result) =
+            until_stopped(stop.changed(), self.accept_connection(connection_no)).await
+        {
+            if let Err(err) = result {
+                error!(
+                    "Error in doorkeeper with addr {} for node {}: {}",
+                    self.node.proxy_addr(),
+                    DisplayableRealAddrOption(self.node.real_addr()),
+                    err
+                );
+                let _ = self.error_propagator.send(err.into());
+                break;
             }
+            let Some(next) = connection_no.checked_add(1) else {
+                let _ = self
+                    .error_propagator
+                    .send(DoorkeeperError::ConnectionLimit.into());
+                break;
+            };
+            connection_no = next;
         }
         debug!(
             "Doorkeeper exits: proxy {}, node {}.",
@@ -782,6 +848,7 @@ impl Doorkeeper {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn update_shards_count(&mut self) {
         if let InternalNode::Real {
             real_addr,
@@ -817,13 +884,14 @@ impl Doorkeeper {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn spawn_workers(
         &mut self,
         driver_addr: SocketAddr,
         connection_no: usize,
         driver_read: impl AsyncRead + Send + Unpin + 'static,
         driver_write: impl AsyncWrite + Send + Unpin + 'static,
-        cluster_stream: Option<TcpStream>,
+        cluster: Option<(TcpStream, Arc<Mutex<Vec<ResponseRule>>>)>,
         shard: Option<TargetShard>,
     ) {
         // The receivers are spawned last, after all other workers have subscribed
@@ -831,8 +899,7 @@ impl Doorkeeper {
         // or from the frames they pass on), and a later subscriber would miss it.
         let (connection_close_tx, _) = broadcast::channel::<()>(2);
         let new_worker = || ProxyWorker {
-            terminate_notifier: self.terminate_signaler.subscribe(),
-            finish_guard: self.finish_guard.clone(),
+            terminate_notifier: self.terminate_notifier.clone(),
             connection_close_notifier: connection_close_tx.subscribe(),
             error_propagator: self.error_propagator.clone(),
             driver_addr,
@@ -859,7 +926,7 @@ impl Doorkeeper {
         {
             let worker = new_worker();
             let conn_close_sub = connection_close_tx.subscribe();
-            let term_sub = self.terminate_signaler.subscribe();
+            let term_sub = self.terminate_notifier.clone();
             crate::spawn(async move {
                 worker
                     .sender_to_driver(
@@ -898,15 +965,12 @@ impl Doorkeeper {
                     .await;
             });
         }
-        if let InternalNode::Real {
-            ref response_rules, ..
-        } = self.node
-        {
-            let (cluster_read, cluster_write) = cluster_stream.unwrap().into_split();
+        if let Some((cluster_stream, response_rules)) = cluster {
+            let (cluster_read, cluster_write) = cluster_stream.into_split();
             {
                 let worker = new_worker();
                 let conn_close_sub = connection_close_tx.subscribe();
-                let term_sub = self.terminate_signaler.subscribe();
+                let term_sub = self.terminate_notifier.clone();
                 crate::spawn(async move {
                     worker
                         .sender_to_cluster(
@@ -921,7 +985,6 @@ impl Doorkeeper {
             }
             {
                 let worker = new_worker();
-                let response_rules = Arc::clone(response_rules);
                 let conn_close = connection_close_tx.clone();
                 let event_flag = Arc::clone(&event_register_flag);
                 let prepared_statements = prepared_statements.clone();
@@ -976,13 +1039,19 @@ impl Doorkeeper {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn accept_connection(&mut self, connection_no: usize) -> Result<(), DoorkeeperError> {
         let (driver_stream, driver_addr) = self.make_driver_stream(connection_no).await?;
         let (cluster_stream, shard) = match self.node {
-            InternalNode::Real { real_addr, .. } => {
+            InternalNode::Real {
+                real_addr,
+                ref response_rules,
+                ..
+            } => {
+                let rules = Arc::clone(response_rules);
                 let (cluster_stream, shard) =
                     self.make_cluster_stream(driver_addr, real_addr).await?;
-                (Some(cluster_stream), shard)
+                (Some((cluster_stream, rules)), shard)
             }
             InternalNode::Simulated { .. } => (None, None),
         };
@@ -1010,29 +1079,45 @@ impl Doorkeeper {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn make_driver_stream(
         &mut self,
         connection_no: usize,
     ) -> Result<(Either<TcpStream, DuplexStream>, SocketAddr), DoorkeeperError> {
-        let (driver_stream, driver_addr) = tokio::select! {
-            v = self.listener.accept() => {
-                let driver_connection_error = |err| DoorkeeperError::DriverConnectionAttempt(self.node.proxy_addr(), err);
+        // Alternate polling priority so that neither source can starve the other.
+        let tcp = std::pin::pin!(self.listener.accept());
+        let duplex = std::pin::pin!(self.duplex_receiver.recv());
+        let incoming = if connection_no & 1 == 0 {
+            match futures::future::select(tcp, duplex).await {
+                futures::future::Either::Left((v, _)) => Either::Left(v),
+                futures::future::Either::Right((v, _)) => Either::Right(v),
+            }
+        } else {
+            match futures::future::select(duplex, tcp).await {
+                futures::future::Either::Left((v, _)) => Either::Right(v),
+                futures::future::Either::Right((v, _)) => Either::Left(v),
+            }
+        };
+        let driver_connection_error =
+            |err| DoorkeeperError::DriverConnectionAttempt(self.node.proxy_addr(), err);
+        let (driver_stream, driver_addr) = match incoming {
+            Either::Left(v) => {
                 let (mut stream, mut addr) = v.map_err(driver_connection_error)?;
-                // See the comment in `make_cluster_stream`.
                 stream.set_nodelay(true).map_err(driver_connection_error)?;
                 if self.node.proxy_protocol() {
-                    addr = proxy_protocol::read_header(&mut stream).await.map_err(driver_connection_error)?;
+                    addr = proxy_protocol::read_header(&mut stream)
+                        .await
+                        .map_err(driver_connection_error)?;
                 }
                 (Either::Left(stream), addr)
-            },
-            v = self.duplex_receiver.recv(), if !self.duplex_receiver.is_closed() => {
-                // Doorkeeper (which is passed by reference in `self`) keeps
-                // the send half of the `duplex_receiver` alive as one of its
-                // fields, just so that we can avoid dealing with the doorkeeper
-                // becoming closed here
-                let (duplex, addr) = v.expect("receiver should be open because Doorkeeper keeps the sender alive");
-                (Either::Right(duplex), addr)
-            },
+            }
+            Either::Right(Some((duplex, addr))) => (Either::Right(duplex), addr),
+            Either::Right(None) => {
+                return Err(driver_connection_error(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "duplex connection channel closed",
+                )));
+            }
         };
         info!(
             "Connected driver from {} to {}, connection no={}.",
@@ -1043,6 +1128,7 @@ impl Doorkeeper {
         Ok((driver_stream, driver_addr))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn make_cluster_stream(
         &mut self,
         driver_addr: SocketAddr,
@@ -1053,25 +1139,21 @@ impl Doorkeeper {
                 open_shard_aware_socket_to_real_node(real_addr, driver_addr.port())
                     .map_err(DoorkeeperError::SocketCreate)?;
 
-            let shard_preserving_addr = {
-                while socket.bind(desired_addr).is_err() {
-                    // in search for a port that translates to the desired shard
-                    let next_port = self.next_port_to_same_shard(desired_addr.port());
-                    if next_port == driver_addr.port() {
-                        return Err(DoorkeeperError::NoMorePorts);
-                    }
-                    desired_addr.set_port(next_port);
-                }
-                desired_addr
-            };
-
+            let shards = std::num::NonZeroU16::new(shards)
+                .ok_or(DoorkeeperError::ObtainingShardNumberGotZero)?;
+            let port = shard_ports(driver_addr.port(), shards)
+                .find(|&port| {
+                    desired_addr.set_port(port);
+                    socket.bind(desired_addr).is_ok()
+                })
+                .ok_or(DoorkeeperError::NoMorePorts)?;
             let stream = socket.connect(real_addr).await;
             if let Ok(ok) = &stream {
                 info!(
-                    "Connected to the cluster from {} at {}, intended shard {}.",
-                    ok.local_addr().unwrap(),
+                    "Connected to the cluster from {:?} at {}, intended shard {}.",
+                    ok.local_addr(),
                     real_addr,
-                    shard_preserving_addr.port() % shards
+                    port % shards
                 );
             }
             stream
@@ -1105,10 +1187,7 @@ impl Doorkeeper {
         Ok((cluster_stream, shard))
     }
 
-    fn next_port_to_same_shard(&self, port: u16) -> u16 {
-        port.wrapping_add(self.shards_count.unwrap())
-    }
-
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn get_supported_options(
         connection: &mut TcpStream,
     ) -> Result<HashMap<String, Vec<String>>, DoorkeeperError> {
@@ -1132,6 +1211,7 @@ impl Doorkeeper {
         Ok(options)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn obtain_shards_count(&self, real_addr: SocketAddr) -> Result<u16, DoorkeeperError> {
         let mut connection = TcpStream::connect(real_addr)
             .await
@@ -1151,6 +1231,7 @@ impl Doorkeeper {
         Ok(shards)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn obtain_shard_number(
         &self,
         real_addr: SocketAddr,
@@ -1171,7 +1252,6 @@ impl Doorkeeper {
 }
 
 mod compression {
-    use std::error::Error;
     use std::sync::{Arc, OnceLock};
 
     use bytes::Bytes;
@@ -1184,11 +1264,12 @@ mod compression {
     use scylla_cql::frame::{Compression, compress_append, decompress, flag};
     use tracing::{error, warn};
 
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, thiserror::Error)]
     pub(crate) enum CompressionError {
-        /// Body Snap compression failed.
-        #[error("Snap compression error: {0}")]
-        SnapCompressError(Arc<dyn Error + Sync + Send>),
+        /// The compressor rejected the request body.
+        #[error("Frame compression failed: {0}")]
+        Compression(#[from] CqlRequestSerializationError),
 
         /// Frame is to be compressed, but no compression was negotiated for the connection.
         #[error("Frame is to be compressed, but no compression negotiated for connection.")]
@@ -1201,9 +1282,11 @@ mod compression {
     ///
     /// Used by the request processor upon STARTUP frame captured
     /// and compression setting retrieved from it.
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, Clone)]
     pub(crate) struct CompressionWriter(CompressionInfo);
     impl CompressionWriter {
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn set(
             &self,
             compression: Option<Compression>,
@@ -1211,6 +1294,7 @@ mod compression {
             self.0.set(compression)
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn set_from_startup(
             &self,
             mut body: &[u8],
@@ -1234,6 +1318,7 @@ mod compression {
     /// The read end of compression config for a connection.
     ///
     /// Used by frame (de)serializers.
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     #[derive(Debug, Clone)]
     pub(crate) struct CompressionReader(CompressionInfo);
     impl CompressionReader {
@@ -1241,10 +1326,12 @@ mod compression {
         ///
         /// Outer Option signifies whether the negotiation took place,
         /// inner Option is the compression (or lack of it) negotiated.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn get(&self) -> Option<Option<Compression>> {
             self.0.get().copied()
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn maybe_compress_body(
             &self,
             flags: u8,
@@ -1253,12 +1340,7 @@ mod compression {
             match (flags & flag::COMPRESSION != 0, self.get().flatten()) {
                 (true, Some(compression)) => {
                     let mut buf = Vec::new();
-                    compress_append(body, compression, &mut buf).map_err(|err| {
-                        let CqlRequestSerializationError::SnapCompressError(err) = err else {
-                            unreachable!("BUG: compress_append returned variant different than SnapCompressError")
-                        };
-                        CompressionError::SnapCompressError(err)
-                    })?;
+                    compress_append(body, compression, &mut buf)?;
                     Ok(Some(Bytes::from(buf)))
                 }
                 (true, None) => Err(CompressionError::NoCompressionNegotiated),
@@ -1266,6 +1348,7 @@ mod compression {
             }
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn maybe_decompress_body(
             &self,
             flags: u8,
@@ -1279,6 +1362,7 @@ mod compression {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn make_compression_infra() -> (
         CompressionWriter,
         CompressionReader,
@@ -1296,15 +1380,13 @@ mod compression {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mock_compression_reader(compression: Option<Compression>) -> CompressionReader {
-        CompressionReader(Arc::new({
-            let once = OnceLock::new();
-            once.set(compression).unwrap();
-            once
-        }))
+        CompressionReader(Arc::new(OnceLock::from(compression)))
     }
 
     // Compression explicitly turned off.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn no_compression() -> CompressionReader {
         mock_compression_reader(None)
     }
@@ -1319,7 +1401,6 @@ pub(crate) use compression::{CompressionReader, CompressionWriter};
 
 struct ProxyWorker {
     terminate_notifier: TerminateNotifier,
-    finish_guard: FinishGuard,
     connection_close_notifier: ConnectionCloseNotifier,
     error_propagator: ErrorPropagator,
     driver_addr: SocketAddr,
@@ -1329,6 +1410,7 @@ struct ProxyWorker {
 }
 
 impl ProxyWorker {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn exit(self, duty: &'static str) {
         debug!(
             "Worker exits: [driver: {}, proxy: {}, node: {}, {}]::{}.",
@@ -1338,9 +1420,9 @@ impl ProxyWorker {
             DisplayableShard(self.shard),
             duty
         );
-        std::mem::drop(self.finish_guard);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn run_until_interrupted(
         mut self,
         worker_name: &'static str,
@@ -1348,28 +1430,19 @@ impl ProxyWorker {
     ) {
         let fut = f(self.driver_addr, self.proxy_addr, self.real_addr);
 
-        // Biased is necessary here. We have many workers. It is possible
-        // for one worker to stop, drop sender half of the connection, Scylla
-        // then send a possible remaining response to the reader half, and closes
-        // the reader half. Reader worker then notices that the server disconnected.
-        // If before each poll of the worker future we check the notifiers, this should
-        // not be possible at all - at least with the current thread runtime that the tests
-        // use. With the multi-threaded runtime it is possible in theory, but so improbable
-        // that I don't think we need to worry about that.
-        tokio::select! {
-            biased;
-            _ = self.terminate_notifier.recv() => (),
-            _ = self.connection_close_notifier.recv() => (),
-            result = fut => {
-                if let Err(err) = result {
-                    // error_propagator could be a field
-                    let _ = self.error_propagator.send(err);
-                }
-            }
+        // Shutdown and connection closure take priority over late socket errors.
+        if let Some(Some(Err(err))) = until_stopped(
+            self.terminate_notifier.changed(),
+            until_stopped(self.connection_close_notifier.recv(), fut),
+        )
+        .await
+        {
+            let _ = self.error_propagator.send(err);
         }
         self.exit(worker_name);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn receiver_from_driver(
         self,
         mut read_half: impl AsyncRead + Unpin,
@@ -1408,6 +1481,7 @@ impl ProxyWorker {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn receiver_from_cluster(
         self,
         mut read_half: impl AsyncRead + Unpin,
@@ -1419,7 +1493,7 @@ impl ProxyWorker {
         self.run_until_interrupted(
             "receiver_from_cluster",
             async move |driver_addr, _proxy_addr, real_addr| {
-                let real_addr = real_addr.expect("BUG: no real_addr in cluster worker");
+                let real_addr = real_addr.ok_or(ProxyError::SimulatedNode)?;
                 loop {
                     let frame = frame::read_response_frame(&mut read_half, &compression)
                         .await
@@ -1448,12 +1522,13 @@ impl ProxyWorker {
         .await;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn sender_to_driver(
         self,
         mut write_half: impl AsyncWrite + Unpin,
         mut responses_rx: mpsc::UnboundedReceiver<ResponseFrame>,
         mut connection_close_notifier: ConnectionCloseNotifier,
-        mut terminate_notifier: TerminateNotifier,
+        terminate_notifier: TerminateNotifier,
         compression: CompressionReader,
     ) {
         let shard = self.shard;
@@ -1462,7 +1537,7 @@ impl ProxyWorker {
             async move |driver_addr, proxy_addr, _real_addr| {
                 loop {
                     let Some(response) = responses_rx.recv().await else {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Response processor had exited");
@@ -1478,7 +1553,7 @@ impl ProxyWorker {
                         &response.opcode
                     );
                     if response.write(&mut write_half, &compression).await.is_err() {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Driver dropped connection");
@@ -1492,22 +1567,23 @@ impl ProxyWorker {
         .await;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn sender_to_cluster(
         self,
         mut write_half: impl AsyncWrite + Unpin,
         mut requests_rx: mpsc::UnboundedReceiver<RequestFrame>,
         mut connection_close_notifier: ConnectionCloseNotifier,
-        mut terminate_notifier: TerminateNotifier,
+        terminate_notifier: TerminateNotifier,
         compression: CompressionReader,
     ) {
         let shard = self.shard;
         self.run_until_interrupted(
             "sender_to_cluster",
             async move |_driver_addr, proxy_addr, real_addr| {
-                let real_addr = real_addr.expect("BUG: no real_addr in cluster worker");
+                let real_addr = real_addr.ok_or(ProxyError::SimulatedNode)?;
                 loop {
                     let Some(request) = requests_rx.recv().await else {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Request processor had exited");
@@ -1524,7 +1600,7 @@ impl ProxyWorker {
                     );
 
                     if request.write(&mut write_half, &compression).await.is_err() {
-                        if terminate_notifier.try_recv().is_err()
+                        if matches!(terminate_notifier.has_changed(), Ok(false))
                             && connection_close_notifier.try_recv().is_err()
                         {
                             warn!("Node {} dropped connection", real_addr);
@@ -1539,6 +1615,7 @@ impl ProxyWorker {
     }
 
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn request_processor(
         self,
         mut requests_rx: mpsc::UnboundedReceiver<RequestFrame>,
@@ -1556,6 +1633,9 @@ impl ProxyWorker {
         let (driver_addr, real_addr) = (self.driver_addr, self.real_addr);
         let registered = Arc::clone(&event_registered_flag);
         let cc_senders = Arc::clone(&cc_event_sender);
+        let _completion = self.error_propagator.clone();
+        let errors = self.error_propagator.clone();
+        let stop = self.terminate_notifier.clone();
         self.run_until_interrupted("request_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match requests_rx.recv().await {
@@ -1565,7 +1645,7 @@ impl ProxyWorker {
                             // Expose this connection's driver-facing sender so
                             // that RunningNode::inject_event_to_cc() can push
                             // unsolicited EVENT frames to this control connection.
-                            cc_event_sender.lock().unwrap().insert(connection_no, driver_tx.clone());
+                            lock_state(&cc_event_sender).insert(connection_no, driver_tx.clone());
                             info!(
                                 "REGISTER seen on connection {} ({} →  {} ({})); registered cc_event_sender",
                                 connection_no,
@@ -1604,80 +1684,95 @@ impl ProxyWorker {
                             connection_has_events: event_registered_flag.load(Ordering::Relaxed),
                             executed_query,
                         };
-                        let mut guard = request_rules.lock().unwrap();
-                        '_ruleloop: for (i, request_rule) in guard.iter_mut().enumerate() {
-                            if request_rule.0.eval(&ctx) {
-                                debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
-                                debug!("-> Applied rule: {:?}", request_rule);
-                                debug!("-> To request: {:?}", ctx.opcode);
-                                trace!("{:?}", request);
+                        let mut guard = lock_state(&request_rules);
+                        let mut i = 0usize;
+                        while let Some(request_rule) = guard.get_mut(i) {
+                            if !request_rule.0.eval(&ctx) {
+                                // A successful lookup puts i below the slice length.
+                                i = i.saturating_add(1);
+                                continue;
+                            }
+                            debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
+                            debug!("-> Applied rule: {:?}", request_rule);
+                            debug!("-> To request: {:?}", ctx.opcode);
+                            trace!("{:?}", request);
 
-                                if let Some(ref tx) = request_rule.1.feedback_channel {
-                                    tx.send((request.clone(), shard)).unwrap_or_else(|err|
-                                        warn!("Could not send received request as feedback: {}", err)
-                                    );
-                                }
+                            if let Some(ref tx) = request_rule.1.feedback_channel {
+                                tx.send((request.clone(), shard)).unwrap_or_else(|err|
+                                    warn!("Could not send received request as feedback: {}", err)
+                                );
+                            }
 
-                                let request_rule = request_rule.clone();
-                                let to_addressee_action = request_rule.1.to_addressee;
-                                let to_sender_action = request_rule.1.to_sender;
-                                let drop_connection_action = request_rule.1.drop_connection;
+                            let request_rule = request_rule.clone();
+                            let to_addressee_action = request_rule.1.to_addressee;
+                            let to_sender_action = request_rule.1.to_sender;
+                            let drop_connection_action = request_rule.1.drop_connection;
 
-                                let cluster_tx_clone = cluster_tx.clone();
-                                let request_clone = request.clone();
-                                let pass_action = async move {
-                                    if let Some(ref pass_action) = to_addressee_action {
-                                        if let Some(time) = pass_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let passed_frame = match pass_action.msg_processor {
-                                            Some(ref processor) => processor(request_clone),
-                                            None => request_clone,
-                                        };
-                                        let _ = cluster_tx_clone.send(passed_frame);
+                            let cluster_tx_clone = cluster_tx.clone();
+                            let request_clone = request.clone();
+                            let pass_action = async move {
+                                if let Some(ref pass_action) = to_addressee_action {
+                                    if let Some(time) = pass_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let passed_frame = match pass_action.msg_processor {
+                                        Some(ref processor) => processor(request_clone),
+                                        None => request_clone,
                                     };
+                                    let _ = cluster_tx_clone.send(passed_frame);
                                 };
+                            };
 
-                                let driver_tx_clone = driver_tx.clone();
-                                let request_clone = request.clone();
-                                let forge_action = async move {
-                                    if let Some(ref forge_action) = to_sender_action {
-                                        if let Some(time) = forge_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let forged_frame = {
-                                            let processor = forge_action.msg_processor.as_ref()
-                                                .expect("Frame processor is required to forge a frame.");
-                                            processor(request_clone)
-                                        };
-                                        let _ = driver_tx_clone.send(forged_frame);
+                            let driver_tx_clone = driver_tx.clone();
+                            let request_clone = request.clone();
+                            let forge_errors = errors.clone();
+                            let close_on_error = connection_close_signaler.clone();
+                            let forge_action = async move {
+                                if let Some(ref forge_action) = to_sender_action {
+                                    if let Some(time) = forge_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let result = match &forge_action.msg_processor {
+                                        Some(processor) => processor(request_clone).map_err(WorkerError::ErrorResponse),
+                                        None => Err(WorkerError::MissingProcessor),
                                     };
-                                };
-
-                                let connection_close_signaler_clone =
-                                    connection_close_signaler.clone();
-                                let drop_action = async move {
-                                    if let Some(ref delay) = drop_connection_action {
-                                        if let Some(time) = delay {
-                                            tokio::time::sleep(*time).await;
+                                    match result {
+                                        Ok(frame) => { let _ = driver_tx_clone.send(frame); }
+                                        Err(err) => {
+                                            let _ = forge_errors.send(err.into());
+                                            let _ = close_on_error.send(());
                                         }
-                                        // close connection.
-                                        info!(
-                                            "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
-                                            driver_addr,
-                                            DisplayableRealAddrOption(real_addr),
-                                            DisplayableShard(shard),
-                                        );
-                                        let _ = connection_close_signaler_clone.send(());
                                     }
                                 };
+                            };
 
-                                crate::spawn(async {
-                                    futures::join!(pass_action, forge_action, drop_action);
-                                });
+                            let connection_close_signaler_clone =
+                                connection_close_signaler.clone();
+                            let drop_action = async move {
+                                if let Some(ref delay) = drop_connection_action {
+                                    if let Some(time) = delay {
+                                        tokio::time::sleep(*time).await;
+                                    }
+                                    // close connection.
+                                    info!(
+                                        "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
+                                        driver_addr,
+                                        DisplayableRealAddrOption(real_addr),
+                                        DisplayableShard(shard),
+                                    );
+                                    let _ = connection_close_signaler_clone.send(());
+                                }
+                            };
 
-                                continue 'mainloop; // only one rule can be applied to one frame
-                            }
+                            let mut stop = stop.clone();
+                            let completion = errors.clone();
+                            crate::spawn(async move {
+                                let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                let _ = until_stopped(stop.changed(), work).await;
+                                drop(completion);
+                            });
+
+                            continue 'mainloop; // only one rule can be applied to one frame
                         }
                         let _ = cluster_tx.send(request); // default action
                     }
@@ -1692,7 +1787,7 @@ impl ProxyWorker {
         // as the worker's future is dropped if the close signal (sent also on a
         // disconnect) or the terminate signal stops it.
         if registered.load(Ordering::Relaxed) {
-            cc_senders.lock().unwrap().remove(&connection_no);
+            lock_state(&cc_senders).remove(&connection_no);
             info!(
                 "Control connection {} ({} →  {} ({})) closed; removed cc_event_sender",
                 connection_no,
@@ -1704,6 +1799,7 @@ impl ProxyWorker {
     }
 
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn response_processor(
         self,
         mut responses_rx: mpsc::UnboundedReceiver<ResponseFrame>,
@@ -1716,6 +1812,8 @@ impl ProxyWorker {
         prepared_statements: ConnectionPreparedStatements,
     ) {
         let shard = self.shard;
+        let errors = self.error_propagator.clone();
+        let stop = self.terminate_notifier.clone();
         self.run_until_interrupted("response_processor", async move |driver_addr, _, real_addr| {
             'mainloop: loop {
                 match responses_rx.recv().await {
@@ -1732,80 +1830,95 @@ impl ProxyWorker {
                             connection_has_events: event_registered_flag.load(Ordering::Relaxed),
                             executed_query: None,
                         };
-                        let mut guard = response_rules.lock().unwrap();
-                        '_ruleloop: for (i, response_rule) in guard.iter_mut().enumerate() {
-                            if response_rule.0.eval(&ctx) {
-                                debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
-                                debug!("-> Applied rule: {:?}", response_rule);
-                                debug!("-> To response: {:?}", ctx.opcode);
-                                trace!("{:?}", response);
+                        let mut guard = lock_state(&response_rules);
+                        let mut i = 0usize;
+                        while let Some(response_rule) = guard.get_mut(i) {
+                            if !response_rule.0.eval(&ctx) {
+                                // A successful lookup puts i below the slice length.
+                                i = i.saturating_add(1);
+                                continue;
+                            }
+                            debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
+                            debug!("-> Applied rule: {:?}", response_rule);
+                            debug!("-> To response: {:?}", ctx.opcode);
+                            trace!("{:?}", response);
 
-                                if let Some(ref tx) = response_rule.1.feedback_channel {
-                                    tx.send((response.clone(), shard)).unwrap_or_else(|err| warn!(
-                                        "Could not send received response as feedback: {}", err
-                                    ));
-                                }
+                            if let Some(ref tx) = response_rule.1.feedback_channel {
+                                tx.send((response.clone(), shard)).unwrap_or_else(|err| warn!(
+                                    "Could not send received response as feedback: {}", err
+                                ));
+                            }
 
-                                let response_rule = response_rule.clone();
-                                let to_addressee_action = response_rule.1.to_addressee;
-                                let to_sender_action = response_rule.1.to_sender;
-                                let drop_connection_action = response_rule.1.drop_connection;
+                            let response_rule = response_rule.clone();
+                            let to_addressee_action = response_rule.1.to_addressee;
+                            let to_sender_action = response_rule.1.to_sender;
+                            let drop_connection_action = response_rule.1.drop_connection;
 
-                                let response_clone = response.clone();
-                                let driver_tx_clone = driver_tx.clone();
-                                let pass_action = async move {
-                                    if let Some(ref pass_action) = to_addressee_action {
-                                        if let Some(time) = pass_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let passed_frame = match pass_action.msg_processor {
-                                            Some(ref processor) => processor(response_clone),
-                                            None => response_clone,
-                                        };
-                                        let _ = driver_tx_clone.send(passed_frame);
+                            let response_clone = response.clone();
+                            let driver_tx_clone = driver_tx.clone();
+                            let pass_action = async move {
+                                if let Some(ref pass_action) = to_addressee_action {
+                                    if let Some(time) = pass_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let passed_frame = match pass_action.msg_processor {
+                                        Some(ref processor) => processor(response_clone),
+                                        None => response_clone,
                                     };
+                                    let _ = driver_tx_clone.send(passed_frame);
                                 };
+                            };
 
-                                let response_clone = response.clone();
-                                let cluster_tx_clone = cluster_tx.clone();
-                                let forge_action = async move {
-                                    if let Some(ref forge_action) = to_sender_action {
-                                        if let Some(time) = forge_action.delay {
-                                            tokio::time::sleep(time).await;
-                                        }
-                                        let forged_frame = {
-                                            let processor = forge_action.msg_processor.as_ref()
-                                                .expect("Frame processor is required to forge a frame.");
-                                            processor(response_clone)
-                                        };
-                                        let _ = cluster_tx_clone.send(forged_frame);
+                            let response_clone = response.clone();
+                            let cluster_tx_clone = cluster_tx.clone();
+                            let forge_errors = errors.clone();
+                            let close_on_error = connection_close_signaler.clone();
+                            let forge_action = async move {
+                                if let Some(ref forge_action) = to_sender_action {
+                                    if let Some(time) = forge_action.delay {
+                                        tokio::time::sleep(time).await;
+                                    }
+                                    let result = match &forge_action.msg_processor {
+                                        Some(processor) => Ok(processor(response_clone)),
+                                        None => Err(WorkerError::MissingProcessor),
                                     };
-                                };
-
-                                let connection_close_signaler_clone =
-                                    connection_close_signaler.clone();
-                                let drop_action = async move {
-                                    if let Some(ref delay) = drop_connection_action {
-                                        if let Some(time) = delay {
-                                            tokio::time::sleep(*time).await;
+                                    match result {
+                                        Ok(frame) => { let _ = cluster_tx_clone.send(frame); }
+                                        Err(err) => {
+                                            let _ = forge_errors.send(err.into());
+                                            let _ = close_on_error.send(());
                                         }
-                                        // close connection.
-                                        info!(
-                                            "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
-                                            driver_addr,
-                                            real_addr.expect("BUG: response rules are unavailable for dry-mode proxy!"),
-                                            DisplayableShard(shard)
-                                        );
-                                        let _ = connection_close_signaler_clone.send(());
                                     }
                                 };
+                            };
 
-                                crate::spawn(async {
-                                    futures::join!(pass_action, forge_action, drop_action);
-                                });
+                            let connection_close_signaler_clone =
+                                connection_close_signaler.clone();
+                            let drop_action = async move {
+                                if let Some(ref delay) = drop_connection_action {
+                                    if let Some(time) = delay {
+                                        tokio::time::sleep(*time).await;
+                                    }
+                                    // close connection.
+                                    info!(
+                                        "Dropping connection between {} and {} ({}) (as requested by a proxy rule)!",
+                                        driver_addr,
+                                        DisplayableRealAddrOption(real_addr),
+                                        DisplayableShard(shard)
+                                    );
+                                    let _ = connection_close_signaler_clone.send(());
+                                }
+                            };
 
-                                continue 'mainloop;
-                            }
+                            let mut stop = stop.clone();
+                            let completion = errors.clone();
+                            crate::spawn(async move {
+                                let work = futures::future::join3(pass_action, forge_action, drop_action);
+                                let _ = until_stopped(stop.changed(), work).await;
+                                drop(completion);
+                            });
+
+                            continue 'mainloop;
                         }
                         let _ = driver_tx.send(response); // default action
                     }
@@ -1817,6 +1930,18 @@ impl ProxyWorker {
     }
 }
 
+// Try the original port first, then each larger and smaller port for
+// the same shard. Wrapping u16 addition would change the residue for
+// shard counts that do not divide 65536. Port zero asks the OS to choose.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn shard_ports(port: u16, count: std::num::NonZeroU16) -> impl Iterator<Item = u16> {
+    let step = count.get();
+    let higher = std::iter::successors(Some(port), move |n| n.checked_add(step));
+    let lower = std::iter::successors(port.checked_sub(step), move |n| n.checked_sub(step));
+    higher.chain(lower).filter(|&n| n != 0)
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
 fn open_shard_aware_socket_to_real_node(
     real_addr: SocketAddr,
     source_port: u16,
@@ -1835,58 +1960,59 @@ fn open_shard_aware_socket_to_real_node(
     Ok((socket, SocketAddr::new(unspecified_ip, source_port)))
 }
 
-// Returns next free IP address for another proxy instance.
-// Useful for concurrent testing.
-pub fn get_exclusive_local_address() -> IpAddr {
+/// Allocates a loopback address for concurrent tests. Invalid nextest slots
+/// and exhausted address pools are reported without wrapping the counter.
+#[cpp_contracts_macros::contract(ensures(true))]
+pub fn get_exclusive_local_address() -> std::io::Result<IpAddr> {
+    use std::io::{Error, ErrorKind};
     match std::env::var("NEXTEST_TEST_GLOBAL_SLOT") {
         Ok(slot) => {
-            let slot: u16 = slot
-                .parse()
-                .unwrap_or_else(|e| panic!("Invalid slot {e:?}"));
-            get_exclusive_local_address_nextest(slot)
+            static LAST_OCTET: AtomicU8 = AtomicU8::new(255);
+            let slot = slot
+                .parse::<u16>()
+                .map_err(|e| Error::new(ErrorKind::InvalidInput, e))?;
+            nextest_address(slot, &LAST_OCTET)
         }
-        Err(VarError::NotPresent) => get_exclusive_local_address_libtest(),
-        Err(VarError::NotUnicode(e)) => panic!("Invalid slot {e:?}"),
+        Err(VarError::NotPresent) => {
+            static NEXT: AtomicU32 = AtomicU32::new(4242);
+            let next = NEXT
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    if n > 0x00ff_ffff {
+                        None
+                    } else {
+                        n.checked_add(1)
+                    }
+                })
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::AddrNotAvailable,
+                        "loopback address pool exhausted",
+                    )
+                })?;
+            let [_, a, b, c] = next.to_be_bytes();
+            Ok(IpAddr::V4(Ipv4Addr::new(127, a, b, c)))
+        }
+        Err(err) => Err(Error::new(ErrorKind::InvalidInput, err)),
     }
 }
 
-fn get_exclusive_local_address_libtest() -> IpAddr {
-    // A big enough number reduces possibility of clashes with user-taken addresses:
-    static ADDRESS_LOWER_THREE_OCTETS: AtomicU32 = AtomicU32::new(4242);
-    let next_addr = ADDRESS_LOWER_THREE_OCTETS.fetch_add(1, Ordering::Relaxed);
-    if next_addr > (u32::MAX >> 8) {
-        panic!("Loopback address pool for tests depleted");
-    }
-    let next_addr_bytes = next_addr.to_le_bytes();
-    IpAddr::V4(Ipv4Addr::new(
-        127,
-        next_addr_bytes[2],
-        next_addr_bytes[1],
-        next_addr_bytes[0],
-    ))
-}
-
-fn get_exclusive_local_address_nextest(slot: u16) -> IpAddr {
-    static ADDRESS_LOWER_OCTET: AtomicU8 = AtomicU8::new(255);
-    // This is a heuristic to avoid using low addresses, which I think have
-    // a higher chance of being taken.
-    const FREE_RANGES: u16 = 16;
-    let next_address_lower = ADDRESS_LOWER_OCTET.fetch_sub(1, Ordering::Relaxed);
-    if next_address_lower == 0 {
-        panic!("Loopback address pool for this test depleted");
-    }
-
-    let next_range_bytes: [u8; 2] = slot
-        .checked_add(FREE_RANGES)
-        .unwrap_or_else(|| panic!("Loopback address pool for tests depleted"))
-        .to_le_bytes();
-
-    IpAddr::V4(Ipv4Addr::new(
-        127,
-        next_range_bytes[1],
-        next_range_bytes[0],
-        next_address_lower,
-    ))
+#[cpp_contracts_macros::contract(ensures(true))]
+fn nextest_address(slot: u16, last: &AtomicU8) -> std::io::Result<IpAddr> {
+    use std::io::{Error, ErrorKind};
+    // Leave the first 16 ranges free to reduce clashes with other processes.
+    let [a, b] = slot
+        .checked_add(16)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "nextest slot out of range"))?
+        .to_be_bytes();
+    let c = last
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::AddrNotAvailable,
+                "nextest address pool exhausted",
+            )
+        })?;
+    Ok(IpAddr::V4(Ipv4Addr::new(127, a, b, c)))
 }
 
 #[cfg(test)]
@@ -1894,7 +2020,7 @@ mod tests {
     use super::compression::no_compression;
     use super::*;
     use crate::errors::ReadFrameError;
-    use crate::frame::{FrameType, read_frame, read_request_frame, read_response_frame};
+    use crate::frame::{read_request_frame, read_response_frame};
     use crate::nlb::NlbFrontend;
     use crate::proxy::compression::with_compression;
     use crate::{
@@ -1944,6 +2070,111 @@ mod tests {
             };
             assert_eq!(socket.local_addr().unwrap(), bind_addr);
             assert_eq!(socket.local_addr().unwrap().is_ipv4(), real_addr.is_ipv4());
+        }
+    }
+
+    #[test]
+    fn shard_ports_stay_on_the_requested_shard() {
+        for port in [0u16, 1, 30000, u16::MAX] {
+            for count in [1u16, 3, 7, 128, u16::MAX] {
+                let mut ports: Vec<_> =
+                    shard_ports(port, std::num::NonZeroU16::new(count).unwrap()).collect();
+                if port != 0 {
+                    assert_eq!(ports.first(), Some(&port));
+                }
+                ports.sort_unstable();
+                let expected: Vec<_> = (1..=u16::MAX)
+                    .filter(|n| n % count == port % count)
+                    .collect();
+                assert_eq!(ports, expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_zero_shards_at_startup() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        let node = Node::new(addr, addr, ShardAwareness::FixedNum(0), None, None);
+        assert!(matches!(
+            Proxy::new([node]).run().await,
+            Err(DoorkeeperError::ObtainingShardNumberGotZero)
+        ));
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_stalled_shard_discovery() {
+        let localhost = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = TcpListener::bind(localhost).await.unwrap();
+        let node = Node::new(
+            listener.local_addr().unwrap(),
+            localhost,
+            ShardAwareness::QueryNode,
+            None,
+            None,
+        );
+        let proxy = Proxy::new([node]).run().await.unwrap();
+        let (_stalled, _) = listener.accept().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), proxy.finish())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_before_first_worker_poll() {
+        let node = Node::new_dry_mode(SocketAddr::from(([127, 0, 0, 1], 0)), None);
+        let proxy = Proxy::new([node]).run().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), proxy.finish())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn nextest_addresses_do_not_wrap() {
+        let last = AtomicU8::new(1);
+        assert!(nextest_address(u16::MAX, &last).is_err());
+        assert_eq!(
+            nextest_address(1, &last).unwrap(),
+            IpAddr::V4(Ipv4Addr::new(127, 0, 17, 1))
+        );
+        assert!(nextest_address(1, &last).is_err());
+        assert!(nextest_address(1, &last).is_err());
+    }
+
+    #[test]
+    fn missing_node_fields_return_errors() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        assert!(matches!(
+            Node::builder().build_dry_mode(),
+            Err(NodeBuildError::MissingProxyAddress)
+        ));
+        assert!(matches!(
+            Node::builder().proxy_address(addr).build(),
+            Err(NodeBuildError::MissingRealAddress)
+        ));
+        assert!(matches!(
+            Node::builder()
+                .proxy_address(addr)
+                .real_address(addr)
+                .build(),
+            Err(NodeBuildError::MissingShardPolicy)
+        ));
+    }
+
+    #[test]
+    fn simulated_nodes_reject_response_rules() {
+        let mut node = RunningNode {
+            request_rules: Arc::default(),
+            response_rules: None,
+            cc_event_sender: Arc::default(),
+        };
+        for result in [
+            node.change_response_rules(None),
+            node.prepend_response_rules(Vec::new()),
+            node.append_response_rules(Vec::new()),
+        ] {
+            assert!(matches!(result, Err(ProxyError::SimulatedNode)));
         }
     }
 
@@ -2051,7 +2282,10 @@ mod tests {
     }
 
     fn next_local_address_with_port(port: u16) -> SocketAddr {
-        SocketAddr::new(get_exclusive_local_address(), port)
+        SocketAddr::new(
+            get_exclusive_local_address().expect("test loopback address"),
+            port,
+        )
     }
 
     async fn identity_proxy_does_not_mutate_frames(shard_awareness: ShardAwareness) {
@@ -2193,7 +2427,8 @@ mod tests {
             .proxy_address(node_proxy_addr)
             .shard_awareness(ShardAwareness::FixedNum(shards_num))
             .proxy_protocol(true)
-            .build()])
+            .build()
+            .expect("valid test node")])
         .run()
         .await
         .unwrap();
@@ -2202,6 +2437,7 @@ mod tests {
             .backend(node_proxy_addr)
             .proxy_protocol(true)
             .build()
+            .unwrap()
             .run()
             .await
             .unwrap();
@@ -2853,6 +3089,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_forged_errors_reach_the_worker_error_channel() {
+        use scylla_cql::frame::response::error::{DbError, OperationType};
+        let params = FrameParams {
+            flags: 0,
+            version: 4,
+            stream: 23,
+        };
+        let limit = usize::from(u16::MAX);
+        let valid = ResponseFrame::forged_error(params, DbError::Invalid, Some(&"x".repeat(limit)))
+            .unwrap();
+        assert_eq!(valid.body.len(), 6 + limit);
+        assert_eq!(valid.params, params.for_response());
+        assert_matches!(
+            ResponseFrame::forged_error(params, DbError::Invalid, Some(&"x".repeat(limit + 1))),
+            Err(crate::ForgeError::FieldTooLong(_))
+        );
+
+        let addr = next_local_address_with_port(9876);
+        let reaction =
+            RequestReaction::forge_with_error_lazy(Box::new(|| DbError::RateLimitReached {
+                op_type: OperationType::Read,
+                rejected_by_coordinator: true,
+            }));
+        let proxy = Proxy::new([Node::new_dry_mode(
+            addr,
+            Some(vec![RequestRule(Condition::True, reaction)]),
+        )]);
+        let mut running = proxy.run().await.unwrap();
+        let mut conn = TcpStream::connect(addr).await.unwrap();
+        write_frame(
+            params,
+            FrameOpcode::Request(RequestOpcode::Options),
+            &[],
+            &mut conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        assert_matches!(
+            tokio::time::timeout(Duration::from_secs(5), running.wait_for_error())
+                .await
+                .unwrap(),
+            Some(ProxyError::Worker(WorkerError::ErrorResponse(
+                crate::ForgeError::UnnegotiatedCode
+            )))
+        );
+        running.finish().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn dry_mode_forger_proxy_forges_response() {
         setup_tracing();
         let node1_proxy_addr = next_local_address_with_port(9876);
@@ -3183,11 +3469,10 @@ mod tests {
             .await
             .unwrap();
 
-            let received_request =
-                read_frame(server_socket_ref, FrameType::Request, &no_compression())
-                    .await
-                    .unwrap();
-            assert_eq!(received_request.1, FrameOpcode::Request(req_opcode));
+            let received_request = read_request_frame(server_socket_ref, &no_compression())
+                .await
+                .unwrap();
+            assert_eq!(received_request.opcode, req_opcode);
 
             write_frame(
                 params.for_response(),
@@ -3199,11 +3484,10 @@ mod tests {
             .await
             .unwrap();
 
-            let received_response =
-                read_frame(client_socket_ref, FrameType::Response, &no_compression())
-                    .await
-                    .unwrap();
-            assert_eq!(received_response.1, FrameOpcode::Response(resp_opcode));
+            let received_response = read_response_frame(client_socket_ref, &no_compression())
+                .await
+                .unwrap();
+            assert_eq!(received_response.opcode, resp_opcode);
         }
 
         // Messages before REGISTER should be fed back to channels
@@ -3275,7 +3559,8 @@ mod tests {
                         Condition::True,
                         ResponseReaction::noop().with_feedback_when_performed(response_feedback_tx),
                     )])
-                    .build(),
+                    .build()
+                    .expect("valid test node"),
             )
             .build();
         let running_proxy = proxy.run().await.unwrap();
@@ -3766,7 +4051,7 @@ mod tests {
         let cc_event_sender = Arc::clone(&running_proxy.running_nodes[0].cc_event_sender);
         let wait_until_unregistered = || async {
             tokio::time::timeout(Duration::from_secs(5), async {
-                while !cc_event_sender.lock().unwrap().is_empty() {
+                while !lock_state(&cc_event_sender).is_empty() {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             })
@@ -3781,7 +4066,7 @@ mod tests {
         )
         .await;
         send_register(&mut driver_conn, &mut node_conn).await;
-        assert_eq!(cc_event_sender.lock().unwrap().len(), 1);
+        assert_eq!(lock_state(&cc_event_sender).len(), 1);
         let params = FrameParams {
             flags: 0,
             version: 0x04,
@@ -3805,7 +4090,7 @@ mod tests {
         )
         .await;
         send_register(&mut driver_conn, &mut node_conn).await;
-        assert_eq!(cc_event_sender.lock().unwrap().len(), 1);
+        assert_eq!(lock_state(&cc_event_sender).len(), 1);
         mem::drop(driver_conn);
         wait_until_unregistered().await;
 

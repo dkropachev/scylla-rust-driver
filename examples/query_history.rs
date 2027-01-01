@@ -10,8 +10,13 @@ use scylla::value::Row;
 use std::env;
 use std::sync::Arc;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -56,7 +61,7 @@ async fn main() -> Result<()> {
     }
 
     let mut iter_query: Statement = Statement::new("SELECT * FROM examples_ks.query_history");
-    iter_query.set_page_size(8);
+    iter_query.set_page_size(8.try_into()?);
     let iter_history_listener = Arc::new(HistoryCollector::new());
     iter_query.set_history_listener(iter_history_listener.clone());
 

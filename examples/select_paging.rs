@@ -9,8 +9,13 @@ use scylla::statement::unprepared::Statement;
 use std::env;
 use std::ops::ControlFlow;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -30,7 +35,7 @@ async fn main() -> Result<()> {
         session
             .query_unpaged(
                 "INSERT INTO examples_ks.select_paging (a, b, c) VALUES (?, ?, 'abc')",
-                (i, 2 * i),
+                (i, i.saturating_mul(2)),
             )
             .await?;
     }
@@ -46,8 +51,8 @@ async fn main() -> Result<()> {
         println!("a, b, c: {a}, {b}, {c}");
     }
 
-    let paged_query =
-        Statement::new("SELECT a, b, c FROM examples_ks.select_paging").with_page_size(6);
+    let paged_query = Statement::new("SELECT a, b, c FROM examples_ks.select_paging")
+        .with_page_size(6.try_into()?);
 
     // Manual paging in a loop, unprepared statement.
     let mut paging_state = PagingState::start();
@@ -78,7 +83,10 @@ async fn main() -> Result<()> {
     }
 
     let paged_prepared = session
-        .prepare(Statement::new("SELECT a, b, c FROM examples_ks.select_paging").with_page_size(7))
+        .prepare(
+            Statement::new("SELECT a, b, c FROM examples_ks.select_paging")
+                .with_page_size(7.try_into()?),
+        )
         .await?;
 
     // Manual paging in a loop, prepared statement.

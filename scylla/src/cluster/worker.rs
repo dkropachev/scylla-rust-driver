@@ -48,6 +48,10 @@ pub(crate) struct Cluster {
     refresh_channel: tokio::sync::mpsc::Sender<RefreshRequest>,
     use_keyspace_channel: tokio::sync::mpsc::Sender<UseKeyspaceRequest>,
 
+    // Shared by every prepared cache wrapping this session. The worker
+    // rotates it on completion even when the original waiter is gone.
+    pub(crate) keyspace_epoch: Arc<ArcSwap<()>>,
+
     _worker_handle: TaskHandle,
     _metadata_worker_handle: TaskHandle,
 }
@@ -56,6 +60,7 @@ pub(crate) struct Cluster {
 /// print of channels state and printing [ClusterState] neatly.
 pub(crate) struct ClusterNeatDebug<'a>(pub(crate) &'a Cluster);
 impl std::fmt::Debug for ClusterNeatDebug<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let cluster = self.0;
         f.debug_struct("Cluster")
@@ -66,6 +71,17 @@ impl std::fmt::Debug for ClusterNeatDebug<'_> {
 
 impl Cluster {
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn new(
         known_nodes: Vec<KnownNode>,
         mut connection_config: ConnectionConfig,
@@ -157,7 +173,8 @@ impl Cluster {
             metrics,
         };
 
-        let cluster_state = ClusterState::new(metadata, &node_config, host_filter.as_deref()).await;
+        let cluster_state =
+            ClusterState::new(metadata, &node_config, host_filter.as_deref()).await?;
         ClusterWorker::handle_topology_changes(
             &HashMap::new(),
             &cluster_state.topology.known_nodes,
@@ -198,6 +215,7 @@ impl Cluster {
             state: cluster_state,
             refresh_channel: refresh_sender,
             use_keyspace_channel: use_keyspace_sender,
+            keyspace_epoch: Arc::new(ArcSwap::from_pointee(())),
             _worker_handle: worker_handle,
             _metadata_worker_handle: metadata_worker_handle,
         };
@@ -205,10 +223,22 @@ impl Cluster {
         Ok(result)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_state(&self) -> Arc<ClusterState> {
         self.state.load_full()
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn refresh_metadata(&self) -> Result<(), MetadataError> {
         let (response_sender, response_receiver) = tokio::sync::oneshot::channel();
 
@@ -224,6 +254,17 @@ impl Cluster {
         response_receiver.await.map_err(|_| SessionShutDownError)?
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -234,6 +275,7 @@ impl Cluster {
         // gone only when the session or the runtime is shutting down.
         self.use_keyspace_channel
             .send(UseKeyspaceRequest {
+                epoch: self.keyspace_epoch.clone(),
                 keyspace_name,
                 response_chan: response_sender,
             })
@@ -249,6 +291,7 @@ impl Cluster {
 /// Mainly used to deduplicate [ConnectivityChangeEvent]s received from `PoolRefiller`
 /// before notifying [HostListener] about node status changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum NodeConnectivityStatus {
     Connected,
     Unreachable,
@@ -306,17 +349,31 @@ struct ClusterWorker {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UseKeyspaceRequest {
+    epoch: Arc<ArcSwap<()>>,
     keyspace_name: VerifiedKeyspaceName,
     response_chan: tokio::sync::oneshot::Sender<Result<(), UseKeyspaceError>>,
 }
 
 impl ClusterWorker {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn work(mut self) {
         loop {
             let mut tablets = Vec::new();
 
-            tokio::select! {
+            let accept_keyspace = self.pending_use_keyspace.is_none();
+            crate::utils::race::race! {
                 tablets_count = self.tablets_channel.recv_many(&mut tablets, TABLET_CHANNEL_SIZE) => {
                     tracing::trace!("Performing tablets update - received {} tablets", tablets_count);
                     if tablets_count == 0 {
@@ -376,13 +433,13 @@ impl ClusterWorker {
                 }
 
                 // A `None` yielded by the `OptionFuture` means there is no fanout in progress.
-                // The pattern then does not match, which disables this branch for this iteration
+                // The branch then stays pending for this iteration
                 // of the loop instead of completing it immediately.
-                Some(()) = OptionFuture::from(self.pending_use_keyspace.as_mut()) => {
+                _completed = crate::utils::race::some(OptionFuture::from(self.pending_use_keyspace.as_mut())) => {
                     self.pending_use_keyspace = None;
                 }
 
-                maybe_use_keyspace_request = self.use_keyspace_channel.recv(), if self.pending_use_keyspace.is_none() => {
+                maybe_use_keyspace_request = crate::utils::race::when(accept_keyspace, self.use_keyspace_channel.recv()) => {
                     match maybe_use_keyspace_request {
                         Some(request) => {
                             self.node_config.used_keyspace = Some(request.keyspace_name.clone());
@@ -398,16 +455,41 @@ impl ClusterWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn handle_use_keyspace_request(
         cluster_state: Arc<ClusterState>,
         request: UseKeyspaceRequest,
     ) {
         let result = Self::send_use_keyspace(cluster_state, &request.keyspace_name).await;
+        // A failed switch may have affected some connections too. Invalidate
+        // preparations begun before or during the fanout before waking callers.
+        request.epoch.store(Arc::new(()));
 
         // Don't care if nobody wants request result
         let _ = request.response_chan.send(result);
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn send_use_keyspace(
         cluster_state: Arc<ClusterState>,
         keyspace_name: &VerifiedKeyspaceName,
@@ -427,6 +509,17 @@ impl ClusterWorker {
     ///
     /// See [`MetadataUpdate`] for what an update can contain and why several
     /// discoveries can arrive merged into one.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn apply_metadata_update(&mut self, mut update: MetadataUpdate) {
         // Apply the client routes BEFORE constructing the new `ClusterState` below,
         // because `ClusterState::new` creates connection pools, which translate addresses
@@ -465,12 +558,19 @@ impl ClusterWorker {
                 metadata,
                 refresh_responses,
             }) => {
-                let new_cluster_state = Arc::new(
-                    cluster_state
-                        .new_updated(metadata, &self.node_config, self.host_filter.as_deref())
-                        .await,
-                );
-                Some((new_cluster_state, refresh_responses))
+                match cluster_state
+                    .new_updated(metadata, &self.node_config, self.host_filter.as_deref())
+                    .await
+                {
+                    Ok(state) => Some((Arc::new(state), refresh_responses)),
+                    Err(error) => {
+                        warn!(%error, "Keeping current cluster state after a failed refresh");
+                        for response in refresh_responses {
+                            let _ = response.send(Err(error.clone()));
+                        }
+                        None
+                    }
+                }
             }
             // Partial fetches replace only the aspects they re-read; everything
             // else (schema or topology, tablets, connection pools) is reused.
@@ -489,12 +589,17 @@ impl ClusterWorker {
                         self.host_filter.as_deref(),
                     )
                     .await;
-                if new_cluster_state.is_none() {
-                    debug!(
-                        "Partial metadata fetches changed neither topology nor schema, not publishing a new ClusterState"
-                    );
+                match new_cluster_state {
+                    Ok(Some(state)) => Some((Arc::new(state), Vec::new())),
+                    Ok(None) => {
+                        debug!("Partial metadata fetch changed neither topology nor schema");
+                        None
+                    }
+                    Err(error) => {
+                        warn!(%error, "Keeping current cluster state after a failed partial refresh");
+                        None
+                    }
                 }
-                new_cluster_state.map(|state| (Arc::new(state), Vec::new()))
             }
             None => None,
         };
@@ -547,6 +652,7 @@ impl ClusterWorker {
     /// Applies the provided `update` to client route subscriber, if any.
     ///
     /// Returns a set of hosts to which UP hint should be applied.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_client_route_update(&self, update: &mut MetadataUpdate) -> HashSet<Uuid> {
         let (Some(subscriber), Some(metadata_changes)) = (
             self.client_routes_subscriber.as_ref(),
@@ -579,12 +685,14 @@ impl ClusterWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_cluster_state(&mut self, new_cluster_state: Arc<ClusterState>) {
         self.cluster_state.store(new_cluster_state);
     }
 
     /// Warns if the session-level node location preference can't be honoured
     /// in the given cluster state.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn check_node_location_preference(
         cluster_state: &ClusterState,
         preference: &NodeLocationPreference,
@@ -600,6 +708,7 @@ impl ClusterWorker {
     /// Handle node addition/removal/address changes.
     ///
     /// Emit respective events to the [HostListener], if configured.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_topology_changes(
         known_nodes: &HashMap<Uuid, Arc<Node>>,
         new_known_nodes: &HashMap<Uuid, Arc<Node>>,
@@ -792,6 +901,7 @@ impl ClusterWorker {
     /// When a node becomes unreachable or reachable again, notifies the [HostListener]
     /// about the change, if a host listener is configured. Otherwise, if the node status
     /// has not changed, does nothing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_connectivity_change_event(&mut self, event: &ConnectivityChangeEvent) {
         let host_id = event.host_id();
         let cluster_state = self.cluster_state.load();
@@ -842,6 +952,7 @@ impl ClusterWorker {
 /// way out anyway, and the connection that replaces it is set up with the keyspace that is
 /// current by then. Any other failure leaves a live connection whose keyspace is not the
 /// requested one, which is why the pool then closes it.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn use_keyspace_broke_connection(err: &UseKeyspaceError) -> bool {
     matches!(
         err,
@@ -852,7 +963,8 @@ pub(crate) fn use_keyspace_broke_connection(err: &UseKeyspaceError) -> bool {
 /// Returns a result of use_keyspace operation, based on the query results
 /// returned from given node/connection.
 ///
-/// This function assumes that `use_keyspace_results` iterator is NON-EMPTY!
+/// An empty iterator means no connection attempted the switch.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn use_keyspace_result(
     use_keyspace_results: impl Iterator<Item = Result<(), UseKeyspaceError>>,
 ) -> Result<(), UseKeyspaceError> {
@@ -877,8 +989,7 @@ pub(crate) fn use_keyspace_result(
         return Ok(());
     }
 
-    // We can unwrap conn_broken_error because use_keyspace_results must be nonempty
-    Err(broken_conn_error.unwrap())
+    Err(broken_conn_error.unwrap_or(UseKeyspaceError::NoWorkingConnections))
 }
 
 #[cfg(test)]
@@ -890,6 +1001,14 @@ mod tests {
     use crate::cluster::NodeAddr;
     use crate::cluster::metadata::PeerEndpoint;
     use crate::network::ConnectionConfig;
+
+    #[test]
+    fn empty_keyspace_switch_returns_an_error() {
+        assert!(matches!(
+            use_keyspace_result(std::iter::empty()),
+            Err(UseKeyspaceError::NoWorkingConnections)
+        ));
+    }
 
     #[derive(Default)]
     struct RecordingListener(Mutex<Vec<String>>);
@@ -920,7 +1039,7 @@ mod tests {
             &PoolConfig::default(),
             sender,
             None,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
         ))
     }
 

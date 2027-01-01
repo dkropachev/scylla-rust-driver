@@ -36,6 +36,7 @@ use tracing::{debug, error, trace, warn};
 
 /// The target size of a per-node connection pool.
 #[derive(Debug, Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PoolSize {
     /// Indicates that the pool should establish given number of connections to the node.
     ///
@@ -53,8 +54,9 @@ pub enum PoolSize {
 }
 
 impl Default for PoolSize {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
-        PoolSize::PerShard(NonZeroUsize::new(1).unwrap())
+        PoolSize::PerShard(const { NonZeroUsize::new(1).unwrap() })
     }
 }
 
@@ -62,6 +64,7 @@ impl Default for PoolSize {
 /// it shares with the control connection. These come from a separate
 /// [`ConnectionConfig`].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct PoolConfig {
     /// Passed to every connection of the pool, so that they can feed the
     /// tablet updater. Only pool connections get it.
@@ -87,6 +90,7 @@ impl Default for PoolConfig {
 }
 
 impl PoolConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_host_pool_config(
         &self,
         connection_config: &ConnectionConfig,
@@ -104,6 +108,7 @@ impl PoolConfig {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct HostPoolConfig {
     pub(crate) connection_config: HostConnectionConfig,
     pub(crate) pool_size: PoolSize,
@@ -121,14 +126,27 @@ impl Default for HostPoolConfig {
     }
 }
 
+// Remove a single pool member or shard candidate without preserving order.
+// An invalid index leaves the vector unchanged.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn take_unordered<T>(items: &mut Vec<T>, index: usize) -> Option<T> {
+    if index >= items.len() {
+        return None;
+    }
+    let last = items.pop()?;
+    Some(match items.get_mut(index) {
+        Some(slot) => std::mem::replace(slot, last),
+        None => last,
+    })
+}
+
 enum MaybePoolConnections {
     // The pool is being filled for the first time
     Initializing,
 
     // The pool is empty because either initial filling failed or all connections
-    // became broken; will be asynchronously refilled. Contains an error
-    // from the last connection attempt.
-    Broken(ConnectionError),
+    // became broken. Keep the last attempt error when available.
+    Broken(ConnectionPoolError),
 
     // The pool has some connections which are usable (or will be removed soon)
     Ready(PoolConnections),
@@ -139,6 +157,7 @@ enum MaybePoolConnections {
 }
 
 impl std::fmt::Debug for MaybePoolConnections {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MaybePoolConnections::Initializing => write!(f, "Initializing"),
@@ -150,6 +169,7 @@ impl std::fmt::Debug for MaybePoolConnections {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum PoolConnections {
     NotSharded(Vec<Arc<Connection>>),
     Sharded {
@@ -158,8 +178,20 @@ enum PoolConnections {
     },
 }
 
+impl PoolConnections {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn members(&self) -> impl Iterator<Item = &Arc<Connection>> {
+        let buckets = match self {
+            Self::NotSharded(conns) => std::slice::from_ref(conns),
+            Self::Sharded { connections, .. } => connections.as_slice(),
+        };
+        buckets.iter().flatten()
+    }
+}
+
 struct ConnectionVectorWrapper<'a>(&'a Vec<Arc<Connection>>);
 impl std::fmt::Debug for ConnectionVectorWrapper<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list()
             .entries(self.0.iter().map(|conn| conn.get_connect_address()))
@@ -169,6 +201,7 @@ impl std::fmt::Debug for ConnectionVectorWrapper<'_> {
 
 struct ShardedConnectionVectorWrapper<'a>(&'a Vec<Vec<Arc<Connection>>>);
 impl std::fmt::Debug for ShardedConnectionVectorWrapper<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list()
             .entries(
@@ -182,6 +215,7 @@ impl std::fmt::Debug for ShardedConnectionVectorWrapper<'_> {
 }
 
 impl std::fmt::Debug for PoolConnections {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PoolConnections::NotSharded(conns) => {
@@ -194,7 +228,7 @@ impl std::fmt::Debug for PoolConnections {
                 f,
                 "sharded(nr_shards:{}, msb_ignore_bits:{}): {:?}",
                 sharder.nr_shards,
-                sharder.msb_ignore,
+                sharder.msb_ignore(),
                 ShardedConnectionVectorWrapper(connections)
             ),
         }
@@ -202,6 +236,7 @@ impl std::fmt::Debug for PoolConnections {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct NodeConnectionPool {
     conns: Arc<ArcSwap<MaybePoolConnections>>,
     use_keyspace_request_sender: mpsc::Sender<UseKeyspaceRequest>,
@@ -215,6 +250,7 @@ pub(crate) struct NodeConnectionPool {
 }
 
 impl std::fmt::Debug for NodeConnectionPool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeConnectionPool")
             .field("conns", &self.conns)
@@ -234,6 +270,7 @@ impl UnwindSafe for NodeConnectionPool {}
 impl RefUnwindSafe for NodeConnectionPool {}
 
 impl NodeConnectionPool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         endpoint: UntranslatedEndpoint,
         connection_config: &ConnectionConfig,
@@ -279,19 +316,21 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_connected(&self) -> bool {
         let maybe_conns = self.conns.load();
         match maybe_conns.as_ref() {
             MaybePoolConnections::Initializing => false,
             MaybePoolConnections::Broken(_) => false,
             MaybePoolConnections::Closed(_) => false,
-            // Here we use the assumption that _pool_connections is always non-empty.
-            MaybePoolConnections::Ready(_pool_connections) => true,
+            MaybePoolConnections::Ready(pool) => pool.members().any(|c| c.closed_error().is_none()),
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn update_endpoint(&self, new_endpoint: PeerEndpoint) {
-        *self.endpoint.write().unwrap() = UntranslatedEndpoint::Peer(new_endpoint);
+        *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) =
+            UntranslatedEndpoint::Peer(new_endpoint);
     }
 
     /// Signals the pool refiller to retry immediately, resetting its backoff.
@@ -299,6 +338,7 @@ impl NodeConnectionPool {
     /// Used when client routes are updated: previously untranslatable addresses
     /// may now be translatable, so the pool should retry without waiting for
     /// the exponential backoff timer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_immediate_refill(&self) {
         self.refill_now_notify.notify_one();
     }
@@ -315,6 +355,7 @@ impl NodeConnectionPool {
     /// The `Result` is deliberately discarded: if the pool is `Initializing` or `Broken`,
     /// there are no connections to probe, which is exactly the case where the driver does
     /// not see the node as connected and the hint is pointless anyway.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_immediate_keepalive(&self) {
         let _ = self.with_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(conns) => {
@@ -330,6 +371,7 @@ impl NodeConnectionPool {
         });
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn sharder(&self) -> Option<Sharder> {
         self.with_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(_) => None,
@@ -338,6 +380,7 @@ impl NodeConnectionPool {
         .unwrap_or(None)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_to_scylladb(&self) -> Option<bool> {
         self.with_connections(|pool_conns| {
             let conn = match pool_conns {
@@ -350,14 +393,15 @@ impl NodeConnectionPool {
         .flatten()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn connection_for_shard(
         &self,
         shard: Shard,
     ) -> Result<Arc<Connection>, ConnectionPoolError> {
         trace!(shard = shard, "Selecting connection for shard");
-        self.with_connections(|pool_conns| match pool_conns {
+        self.with_live_connections(|pool_conns| match pool_conns {
             PoolConnections::NotSharded(conns) => {
-                Self::choose_random_connection_from_slice(conns).unwrap()
+                Self::choose_random_connection_from_slice(conns)
             }
             PoolConnections::Sharded {
                 connections,
@@ -376,12 +420,11 @@ impl NodeConnectionPool {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn random_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         trace!("Selecting random connection");
-        self.with_connections(|pool_conns| match pool_conns {
-            PoolConnections::NotSharded(conns) => {
-                Self::choose_random_connection_from_slice(conns).unwrap()
-            }
+        self.with_live_connections(|pool_conns| match pool_conns {
+            PoolConnections::NotSharded(conns) => Self::choose_random_connection_from_slice(conns),
             PoolConnections::Sharded {
                 sharder,
                 connections,
@@ -393,11 +436,12 @@ impl NodeConnectionPool {
     }
 
     // Tries to get a connection to given shard, if it's broken returns any working connection
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn connection_for_shard_helper(
         shard: u16,
         nr_shards: ShardCount,
         shard_conns: &[Vec<Arc<Connection>>],
-    ) -> Arc<Connection> {
+    ) -> Option<Arc<Connection>> {
         // Try getting the desired connection
         if let Some(conn) = shard_conns
             .get(shard as usize)
@@ -413,7 +457,7 @@ impl NodeConnectionPool {
             .and_then(|shard_conns| Self::choose_random_connection_from_slice(shard_conns))
         {
             trace!(shard = shard, "Found connection for the target shard");
-            return conn;
+            return Some(conn);
         }
 
         // If this fails try getting any other in random order
@@ -425,23 +469,35 @@ impl NodeConnectionPool {
         let orig_shard = shard;
         while !shards_to_try.is_empty() {
             let idx = rand::rng().random_range(0..shards_to_try.len());
-            let shard = shards_to_try.swap_remove(idx);
+            let shard = take_unordered(&mut shards_to_try, idx)?;
 
-            if let Some(conn) =
-                Self::choose_random_connection_from_slice(&shard_conns[shard as usize])
+            if let Some(conn) = shard_conns
+                .get(shard as usize)
+                .and_then(|s| Self::choose_random_connection_from_slice(s))
             {
                 trace!(
                     orig_shard = orig_shard,
                     shard = shard,
                     "Choosing connection for a different shard"
                 );
-                return conn;
+                return Some(conn);
             }
         }
 
-        unreachable!("could not find any connection in supposedly non-empty pool")
+        None
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(crate) async fn use_keyspace(
         &self,
         keyspace_name: VerifiedKeyspaceName,
@@ -464,6 +520,17 @@ impl NodeConnectionPool {
     // Waits until the pool becomes initialized.
     // The pool is considered initialized either if the first connection has been
     // established or after first filling ends, whichever comes first.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(InitializedOrClosed)
+        )
+    )]
     pub(crate) async fn wait_until_initialized(&self) {
         // First, register for the notification
         // so that we don't miss it
@@ -475,17 +542,41 @@ impl NodeConnectionPool {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_working_connections(
         &self,
     ) -> Result<Vec<Arc<Connection>>, ConnectionPoolError> {
-        self.with_connections(|pool_conns| match pool_conns {
-            PoolConnections::NotSharded(conns) => conns.clone(),
-            PoolConnections::Sharded { connections, .. } => {
-                connections.iter().flatten().cloned().collect()
-            }
+        self.with_live_connections(|pool| {
+            let connections: Vec<_> = pool
+                .members()
+                .filter(|conn| conn.closed_error().is_none())
+                .cloned()
+                .collect();
+            (!connections.is_empty()).then_some(connections)
         })
     }
 
+    // The router publishes its error before the refiller processes the disconnect.
+    // Keep the snapshot alive across selection. A selected member was open at the
+    // snapshot load, since a closed stream table never reopens. It may fail later.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn with_live_connections<T>(
+        &self,
+        select: impl FnOnce(&PoolConnections) -> Option<T>,
+    ) -> Result<T, ConnectionPoolError> {
+        self.with_connections(|pool| {
+            select(pool).ok_or_else(
+                || match pool.members().find_map(|conn| conn.closed_error()) {
+                    Some(last_connection_error) => ConnectionPoolError::Broken {
+                        last_connection_error,
+                    },
+                    None => ConnectionPoolError::NoWorkingConnections,
+                },
+            )
+        })?
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn choose_random_connection_from_slice(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
         trace!(
             connections = tracing::field::display(
@@ -495,16 +586,25 @@ impl NodeConnectionPool {
             ),
             "Available"
         );
-        if v.is_empty() {
-            None
-        } else if v.len() == 1 {
-            Some(v[0].clone())
-        } else {
-            let idx = rand::rng().random_range(0..v.len());
-            Some(v[idx].clone())
-        }
+        Self::choose_live(v)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn choose_live(v: &[Arc<Connection>]) -> Option<Arc<Connection>> {
+        let start = match v.len() {
+            0 => return None,
+            1 => 0,
+            n => rand::rng().random_range(0..n),
+        };
+        let (before, after) = v.split_at_checked(start).unwrap_or((&[], v));
+        after
+            .iter()
+            .chain(before)
+            .find(|conn| conn.closed_error().is_none())
+            .cloned()
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn with_connections<T>(
         &self,
         f: impl FnOnce(&PoolConnections) -> T,
@@ -512,9 +612,7 @@ impl NodeConnectionPool {
         let conns = self.conns.load_full();
         match &*conns {
             MaybePoolConnections::Ready(pool_connections) => Ok(f(pool_connections)),
-            MaybePoolConnections::Broken(err) => Err(ConnectionPoolError::Broken {
-                last_connection_error: err.clone(),
-            }),
+            MaybePoolConnections::Broken(err) => Err(err.clone()),
             MaybePoolConnections::Initializing => Err(ConnectionPoolError::Initializing),
             MaybePoolConnections::Closed(err) => Err(ConnectionPoolError::Closed(err.clone())),
         }
@@ -543,6 +641,9 @@ struct PoolRefiller {
     // Following fields are updated with information from OPTIONS
     shard_aware_port: Option<u16>,
     sharder: Option<Sharder>,
+    // Only openings started under this layout can replace it. Each change
+    // gets a fresh identity even if the node returns to a previous layout.
+    sharding_generation: Arc<()>,
 
     // If set, advanced shard awareness (choosing the connection's source port so that ScyllaDB
     // assigns the desired shard to it) is not attempted until this instant.
@@ -607,6 +708,7 @@ struct PoolRefiller {
 /// Closes the pool when the refiller task stops. The task stops when it is
 /// aborted, or when the pool is dropped. An abort runs only `Drop`.
 impl Drop for PoolRefiller {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // The refiller is gone, so it can not publish connections again.
         // Release the connections now: user code can hold this pool
@@ -617,12 +719,14 @@ impl Drop for PoolRefiller {
         // The connections are dropped with the refiller, so remove them from
         // the metrics.
         self.decrement_total_connections(
-            self.active_connection_count() + self.excess_connections.len(),
+            self.active_connection_count()
+                .saturating_add(self.excess_connections.len()),
         );
     }
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UseKeyspaceRequest {
     keyspace_name: VerifiedKeyspaceName,
     response_sender: tokio::sync::oneshot::Sender<Result<(), UseKeyspaceError>>,
@@ -649,6 +753,7 @@ struct KeyspaceSwitchEvent {
 
 impl PoolRefiller {
     #[expect(clippy::too_many_arguments)]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         endpoint: Arc<RwLock<UntranslatedEndpoint>>,
         pool_config: HostPoolConfig,
@@ -672,6 +777,7 @@ impl PoolRefiller {
 
             shard_aware_port: None,
             sharder: None,
+            sharding_generation: Arc::new(()),
             advanced_shard_awareness_blocked_until: None,
 
             shared_conns,
@@ -696,15 +802,33 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn endpoint_description(&self) -> NodeAddr {
-        self.endpoint.read().unwrap().address()
+        self.endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .address()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_shared_connections(&self) -> Arc<ArcSwap<MaybePoolConnections>> {
         self.shared_conns.clone()
     }
 
     // The main loop of the pool refiller
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Closed)
+        )
+    )]
     pub(crate) async fn run(
         mut self,
         mut use_keyspace_request_receiver: mpsc::Receiver<UseKeyspaceRequest>,
@@ -730,14 +854,16 @@ impl PoolRefiller {
                 .as_ref()
                 .map(|switch| switch.deadline);
 
-            tokio::select! {
-                Some(_) = OptionFuture::from(scheduled_refill.as_ref().map(|r| tokio::time::sleep_until(r.when))) => {
+            let accept_keyspace = self.pending_keyspace_switch.is_none();
+            crate::utils::race::race! {
+                _refill = crate::utils::race::some(OptionFuture::from(scheduled_refill.as_ref().map(|r| tokio::time::sleep_until(r.when)))) => {
                     self.had_error_since_last_refill = false;
                     self.start_filling();
                     scheduled_refill = None;
                 }
 
-                evt = self.ready_connections.select_next_some(), if !self.ready_connections.is_empty() => {
+                opened = crate::utils::race::some(self.ready_connections.next()) => {
+                    let evt = opened;
                     self.handle_ready_connection(evt);
 
                     if self.is_full() {
@@ -753,28 +879,29 @@ impl PoolRefiller {
                     }
                 }
 
-                evt = self.connection_errors.select_next_some(), if !self.connection_errors.is_empty() => {
+                disconnected = crate::utils::race::some(self.connection_errors.next()) => {
+                    let evt = disconnected;
                     if let Some(conn) = evt.connection.upgrade() {
                         debug!("[{}] Got error for connection {:p}: {:?}", self.endpoint_description(), Arc::as_ptr(&conn), evt.error);
                         self.remove_connection(&conn, evt.error);
                     }
                 }
 
-                Some(evt) = OptionFuture::from(
+                evt = crate::utils::race::some(OptionFuture::from(
                     self.pending_keyspace_switch
                         .as_mut()
                         .map(|switch| switch.switches.select_next_some()),
-                ) => {
+                )) => {
                     self.handle_keyspace_switch_event(evt);
                 }
 
-                Some(()) = OptionFuture::from(
+                _timeout = crate::utils::race::some(OptionFuture::from(
                     keyspace_switch_deadline.map(tokio::time::sleep_until),
-                ) => {
+                )) => {
                     self.time_out_keyspace_switch();
                 }
 
-                req = use_keyspace_request_receiver.recv(), if self.pending_keyspace_switch.is_none() => {
+                req = crate::utils::race::when(accept_keyspace, use_keyspace_request_receiver.recv()) => {
                     if let Some(req) = req {
                         debug!("[{}] Requested keyspace change: {}", self.endpoint_description(), req.keyspace_name.as_str());
                         self.use_keyspace(req.keyspace_name, req.response_sender);
@@ -787,7 +914,7 @@ impl PoolRefiller {
                     }
                 }
 
-                _ = self.refill_now_notify.notified() => {
+                _immediate = self.refill_now_notify.notified() => {
                     debug!(
                         "[{}] Immediate refill requested, resetting backoff",
                         self.endpoint_description()
@@ -829,10 +956,12 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_filling(&self) -> bool {
         !self.ready_connections.is_empty()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_full(&self) -> bool {
         match self.pool_config.pool_size {
             PoolSize::PerHost(target) => self.active_connection_count() >= target.get(),
@@ -842,14 +971,17 @@ impl PoolRefiller {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty(&self) -> bool {
         self.conns.iter().all(|conns| conns.is_empty())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn need_filling(&self) -> bool {
         !self.is_filling() && !self.is_full()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn can_use_shard_aware_port(&self) -> bool {
         self.sharder.is_some()
             && self.shard_aware_port.is_some()
@@ -857,6 +989,7 @@ impl PoolRefiller {
             && !self.is_advanced_shard_awareness_blocked()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_advanced_shard_awareness_blocked(&self) -> bool {
         self.advanced_shard_awareness_blocked_until
             .is_some_and(|until| tokio::time::Instant::now() < until)
@@ -864,6 +997,7 @@ impl PoolRefiller {
 
     /// Stops using advanced shard awareness towards this node for
     /// [`ADVANCED_SHARD_AWARENESS_BLOCK_DURATION`], after it turned out not to work.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn block_advanced_shard_awareness(&mut self) {
         // Nothing to log or update if a block is already in effect - the duration is constant,
         // so re-arming it could only postpone the retry indefinitely under a stream of mismatches.
@@ -889,6 +1023,7 @@ impl PoolRefiller {
     // Begins opening a number of connections in order to fill the connection pool.
     // Futures which open the connections are pushed to the `ready_connections`
     // FuturesUnordered structure, and their results are processed in the main loop.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn start_filling(&mut self) {
         let endpoint = self.endpoint_description();
 
@@ -905,7 +1040,7 @@ impl PoolRefiller {
             // Only use the shard-aware port if we have a PerShard strategy
             if let PoolSize::PerShard(target) = self.pool_config.pool_size {
                 // Try to fill up each shard up to `target` connections
-                for (shard_id, shard_conns) in self.conns.iter().enumerate() {
+                for (shard_id, shard_conns) in (0..self.conns.len()).zip(self.conns.iter()) {
                     let to_open_count = target.get().saturating_sub(shard_conns.len());
                     if to_open_count == 0 {
                         continue;
@@ -947,12 +1082,71 @@ impl PoolRefiller {
         }
     }
 
-    // Handles a newly opened connection and decides what to do with it.
-    fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
+    // Discard obsolete attempts before inspecting their result. A
+    // successful setup may still need another round trip for USE.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn prepare_connection(
+        &mut self,
+        evt: OpenedConnectionEvent,
+    ) -> Option<(Connection, ErrorReceiver, Option<RequestedShard>)> {
+        if !Arc::ptr_eq(&evt.sharding_generation, &self.sharding_generation) {
+            // Every successfully opened connection was counted, including
+            // those that subsequently failed to set their keyspace.
+            if !matches!(evt.result, Err(ConnectionSetupError::Connection(_))) {
+                self.metrics.dec_total_connections();
+            }
+            return None;
+        }
+        let (connection, error_receiver) = match evt.result {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.handle_setup_error(err, evt.requested_shard);
+                return None;
+            }
+        };
+        // A successful handshake or USE can race a router failure.
+        // A failed attempt must not replace the pool's sharder.
+        if let Some(err) = connection.closed_error() {
+            self.metrics.dec_total_connections();
+            self.had_error_since_last_refill = true;
+            if !self.is_filling() && self.is_empty() {
+                self.update_shared_conns(Some(err));
+            }
+            return None;
+        }
+
+        // Before the connection can be put to the pool, we need
+        // to make sure that it uses appropriate keyspace
+        if let Some(keyspace) = &self.current_keyspace
+            && evt.keyspace_name.as_ref() != Some(keyspace)
+        {
+            // Asynchronously start setting keyspace for this
+            // connection. It will be received on the ready
+            // connections channel and will travel through
+            // this logic again, to be finally put into
+            // the conns.
+            self.start_setting_keyspace_for_connection(
+                keyspace.clone(),
+                connection,
+                error_receiver,
+                evt.requested_shard,
+            );
+            return None;
+        }
+
+        Some((connection, error_receiver, evt.requested_shard))
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn handle_setup_error(
+        &mut self,
+        err: ConnectionSetupError,
+        requested_shard: Option<RequestedShard>,
+    ) {
         let endpoint = self.endpoint_description();
-        match evt.result {
-            Err(ConnectionSetupError::Connection(err)) => {
-                if evt.requested_shard.is_some() {
+        match err {
+            ConnectionSetupError::Connection(err) => {
+                if requested_shard.is_some() {
                     // If we failed to connect to a shard-aware port,
                     // fall back to the non-shard-aware port.
                     // Don't set `had_error_since_last_refill` here;
@@ -986,7 +1180,7 @@ impl PoolRefiller {
                     }
                 }
             }
-            Err(ConnectionSetupError::Keyspace(err)) => {
+            ConnectionSetupError::Keyspace(err) => {
                 self.metrics.dec_total_connections();
                 self.had_error_since_last_refill = true;
                 debug!(
@@ -998,133 +1192,156 @@ impl PoolRefiller {
                     self.update_shared_conns(Some(err.into()));
                 }
             }
-            Ok((connection, error_receiver)) => {
-                // Before the connection can be put to the pool, we need
-                // to make sure that it uses appropriate keyspace
-                if let Some(keyspace) = &self.current_keyspace
-                    && evt.keyspace_name.as_ref() != Some(keyspace)
-                {
-                    // Asynchronously start setting keyspace for this
-                    // connection. It will be received on the ready
-                    // connections channel and will travel through
-                    // this logic again, to be finally put into
-                    // the conns.
-                    self.start_setting_keyspace_for_connection(
-                        connection,
-                        error_receiver,
-                        evt.requested_shard,
-                    );
-                    return;
-                }
+        }
+    }
 
-                // Do this after keyspace is set to avoid warning twice
-                // for the same connection.
-                self.verify_host_id(&connection);
+    // The refiller is the only writer. Check the capacity for this
+    // completion after resharding, register its own disconnect callback
+    // and publish the new snapshot before accepting another event.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn handle_ready_connection(&mut self, evt: OpenedConnectionEvent) {
+        let Some((connection, error_receiver, requested_shard)) = self.prepare_connection(evt)
+        else {
+            return;
+        };
+        let shard_id = self.adopt_layout(&connection, requested_shard.as_ref());
+        let active_connection_count = self.active_connection_count();
+        // `ShardInfo::new` rejects out-of-range shard IDs; without shard info
+        // we use shard 0. `maybe_reshard` has sized `self.conns` accordingly.
+        let Some(shard_conns) = self.conns.get_mut(shard_id) else {
+            return;
+        };
 
-                // Update sharding and optionally reshard
-                let shard_info = connection.get_shard_info().as_ref();
-                let sharder = shard_info.map(|s| s.get_sharder());
-                let shard_id = shard_info.map_or(0, |s| s.shard as usize);
+        // Decide if the connection can be accepted, according to
+        // the pool filling strategy
+        let can_be_accepted = match self.pool_config.pool_size {
+            PoolSize::PerHost(target) => active_connection_count < target.get(),
+            PoolSize::PerShard(target) => shard_conns.len() < target.get(),
+        };
 
-                // If the connection was opened with advanced shard awareness - i.e. from a source
-                // port picked so that ScyllaDB assigns `requested_shard` to the connection - but
-                // ScyllaDB assigned another shard, then advanced shard awareness does not work
-                // towards this node, so stop attempting it for a while.
-                // The port is only meaningful for the shard count it was computed with, so a
-                // mismatch counts only if the node still uses that very sharder; otherwise the
-                // node resharded while the attempt was in flight and that alone explains it.
-                if let Some(requested) = evt.requested_shard.as_ref()
-                    && Some(&requested.sharder) == sharder.as_ref()
-                    && requested.shard != shard_id as Shard
-                {
-                    self.block_advanced_shard_awareness();
-                }
+        if !can_be_accepted {
+            self.handle_excess(
+                shard_id,
+                connection,
+                error_receiver,
+                requested_shard.is_some(),
+            );
+            return;
+        }
 
-                self.maybe_reshard(sharder);
+        let conn = track_connection(connection, error_receiver, &self.connection_errors);
+        shard_conns.push(conn);
+        self.update_shared_conns(None);
+        self.trace_addition(shard_id, active_connection_count.saturating_add(1));
+    }
 
-                // Update the shard-aware port
-                if self.shard_aware_port != connection.get_shard_aware_port() {
-                    debug!(
-                        "[{}] Updating shard aware port: {:?}",
-                        endpoint,
-                        connection.get_shard_aware_port(),
-                    );
-                    self.shard_aware_port = connection.get_shard_aware_port();
-                }
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn trace_addition(&self, shard_id: usize, total: usize) {
+        if let Some(shard_conns) = self.conns.get(shard_id)
+            && let Some(last) = shard_conns.last()
+        {
+            trace!(
+                "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
+                self.endpoint_description(),
+                Arc::as_ptr(last),
+                shard_id,
+                shard_conns.len(),
+                total,
+            );
+        }
+    }
 
-                let active_connection_count = self.active_connection_count();
-                // `ShardInfo::new` rejects out-of-range shard IDs; without shard info
-                // we use shard 0. `maybe_reshard` has sized `self.conns` accordingly.
-                let shard_conns = &mut self.conns[shard_id];
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn adopt_layout(
+        &mut self,
+        connection: &Connection,
+        requested_shard: Option<&RequestedShard>,
+    ) -> usize {
+        // Do this after keyspace is set to avoid warning twice
+        // for the same connection.
+        self.verify_host_id(connection);
 
-                // Decide if the connection can be accepted, according to
-                // the pool filling strategy
-                let can_be_accepted = match self.pool_config.pool_size {
-                    PoolSize::PerHost(target) => active_connection_count < target.get(),
-                    PoolSize::PerShard(target) => shard_conns.len() < target.get(),
-                };
+        // Update sharding and optionally reshard
+        let shard_info = connection.get_shard_info().as_ref();
+        let sharder = shard_info.map(crate::routing::ShardInfo::get_sharder);
+        let shard_id = shard_info.map_or(0, |s| s.shard as usize);
 
-                if can_be_accepted {
-                    // Don't complain and just put the connection to the pool.
-                    // If this was a shard-aware port connection which missed
-                    // the right shard, we still want to accept it
-                    // because it fills our pool.
-                    let conn = Arc::new(connection);
-                    trace!(
-                        "[{}] Adding connection {:p} to shard {} pool, now there are {} for the shard, total {}",
-                        endpoint,
-                        Arc::as_ptr(&conn),
-                        shard_id,
-                        shard_conns.len() + 1,
-                        active_connection_count + 1,
-                    );
+        // If the connection was opened with advanced shard awareness - i.e. from a source
+        // port picked so that ScyllaDB assigns `requested_shard` to the connection - but
+        // ScyllaDB assigned another shard, then advanced shard awareness does not work
+        // towards this node, so stop attempting it for a while.
+        // The port is only meaningful for the shard count it was computed with, so a
+        // mismatch counts only if the node still uses that very sharder; otherwise the
+        // node resharded while the attempt was in flight and that alone explains it.
+        if let Some(requested) = requested_shard
+            && Some(&requested.sharder) == sharder.as_ref()
+            && requested.shard != shard_id as Shard
+        {
+            self.block_advanced_shard_awareness();
+        }
 
-                    self.connection_errors
-                        .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
-                    shard_conns.push(conn);
+        self.maybe_reshard(sharder);
 
-                    self.update_shared_conns(None);
-                } else if evt.requested_shard.is_some() {
-                    // This indicates that some shard-aware connections
-                    // missed the target shard (probably due to NAT).
-                    // Because we don't know how address translation
-                    // works here, it's better to leave the task
-                    // of choosing the shard to Scylla. We will retry
-                    // immediately with a non-shard-aware port here.
-                    debug!(
-                        "[{}] Excess shard-aware port connection for shard {}; will retry with non-shard-aware port",
-                        endpoint, shard_id,
-                    );
+        // Update the shard-aware port
+        if self.shard_aware_port != connection.get_shard_aware_port() {
+            debug!(
+                "[{}] Updating shard aware port: {:?}",
+                self.endpoint_description(),
+                connection.get_shard_aware_port(),
+            );
+            self.shard_aware_port = connection.get_shard_aware_port();
+        }
 
-                    self.start_opening_connection(None);
-                } else {
-                    // We got unlucky and ScyllaDB didn't distribute
-                    // shards across connections evenly.
-                    // We will retry in the next iteration,
-                    // for now put it into the excess connection
-                    // pool.
-                    let conn = Arc::new(connection);
-                    trace!(
-                        "[{}] Storing excess connection {:p} for shard {}",
-                        endpoint,
-                        Arc::as_ptr(&conn),
-                        shard_id,
-                    );
+        shard_id
+    }
 
-                    self.connection_errors
-                        .push(wait_for_error(Arc::downgrade(&conn), error_receiver).boxed());
-                    self.excess_connections.push(conn);
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn handle_excess(
+        &mut self,
+        shard_id: usize,
+        connection: Connection,
+        error_receiver: ErrorReceiver,
+        shard_aware: bool,
+    ) {
+        let endpoint = self.endpoint_description();
+        if shard_aware {
+            // This indicates that some shard-aware connections
+            // missed the target shard (probably due to NAT).
+            // Because we don't know how address translation
+            // works here, it's better to leave the task
+            // of choosing the shard to Scylla. We will retry
+            // immediately with a non-shard-aware port here.
+            debug!(
+                "[{}] Excess shard-aware port connection for shard {}; will retry with non-shard-aware port",
+                endpoint, shard_id,
+            );
 
-                    let excess_connection_limit = self.excess_connection_limit();
-                    if self.excess_connections.len() > excess_connection_limit {
-                        debug!(
-                            "[{}] Excess connection pool exceeded limit of {} connections - clearing",
-                            endpoint, excess_connection_limit,
-                        );
-                        self.decrement_total_connections(self.excess_connections.len());
-                        self.excess_connections.clear();
-                    }
-                }
+            self.metrics.dec_total_connections();
+            self.start_opening_connection(None);
+        } else {
+            // We got unlucky and ScyllaDB didn't distribute
+            // shards across connections evenly.
+            // We will retry in the next iteration,
+            // for now put it into the excess connection
+            // pool.
+            let conn = track_connection(connection, error_receiver, &self.connection_errors);
+            trace!(
+                "[{}] Storing excess connection {:p} for shard {}",
+                endpoint,
+                Arc::as_ptr(&conn),
+                shard_id,
+            );
+
+            self.excess_connections.push(conn);
+
+            let excess_connection_limit = self.excess_connection_limit();
+            if self.excess_connections.len() > excess_connection_limit {
+                debug!(
+                    "[{}] Excess connection pool exceeded limit of {} connections - clearing",
+                    endpoint, excess_connection_limit,
+                );
+                self.decrement_total_connections(self.excess_connections.len());
+                self.excess_connections.clear();
             }
         }
     }
@@ -1137,11 +1354,12 @@ impl PoolRefiller {
     /// (the node was replaced by another one reusing its address) or misconfigured address
     /// translation. Only ScyllaDB new enough to support host ID discovery reports its host ID
     /// in `SUPPORTED`, so a node that reports none is accepted without complaint.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn verify_host_id(&self, connection: &Connection) {
         let Some(reported_host_id) = connection.get_host_id() else {
             return;
         };
-        let expected_host_id = match &*self.endpoint.read().unwrap() {
+        let expected_host_id = match &*self.endpoint.read().unwrap_or_else(|e| e.into_inner()) {
             UntranslatedEndpoint::Peer(PeerEndpoint { host_id, .. }) => *host_id,
             // Pools are always created for a known peer (`Node::new`); a contact point endpoint
             // only occurs in unit tests, and then there is no host ID to expect.
@@ -1165,9 +1383,14 @@ impl PoolRefiller {
     // will be available on `ready_connections`. If the shard is specified and
     // the shard aware port is available, it will attempt to connect directly
     // to the shard using the port.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_opening_connection(&self, shard: Option<Shard>) {
         let cfg = self.pool_config.connection_config.clone();
-        let mut endpoint = self.endpoint.read().unwrap().clone();
+        let mut endpoint = self
+            .endpoint
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
 
         let count_in_metrics = {
             let metrics = self.metrics.clone();
@@ -1180,6 +1403,7 @@ impl PoolRefiller {
             }
         };
 
+        let sharding_generation = Arc::clone(&self.sharding_generation);
         let fut = match (self.sharder.clone(), self.shard_aware_port, shard) {
             (Some(sharder), Some(port), Some(shard)) => async move {
                 let shard_aware_endpoint = {
@@ -1197,6 +1421,7 @@ impl PoolRefiller {
                 count_in_metrics(&result);
 
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result: result.map_err(ConnectionSetupError::Connection),
                     requested_shard: Some(RequestedShard { shard, sharder }),
                     keyspace_name: None,
@@ -1210,6 +1435,7 @@ impl PoolRefiller {
                 count_in_metrics(&result);
 
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result: result.map_err(ConnectionSetupError::Connection),
                     requested_shard: None,
                     keyspace_name: None,
@@ -1220,6 +1446,7 @@ impl PoolRefiller {
         self.ready_connections.push(fut);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_reshard(&mut self, new_sharder: Option<Sharder>) {
         if self.sharder == new_sharder {
             return;
@@ -1231,41 +1458,52 @@ impl PoolRefiller {
             new_sharder,
         );
 
+        self.sharding_generation = Arc::new(());
         self.sharder.clone_from(&new_sharder);
 
         // If the sharder has changed, we can throw away all previous connections.
         // All connections to the same live node will have the same sharder,
         // so the old ones will become dead very soon anyway.
         self.decrement_total_connections(
-            self.active_connection_count() + self.excess_connections.len(),
+            self.active_connection_count()
+                .saturating_add(self.excess_connections.len()),
         );
         self.conns.clear();
 
         let shard_count = new_sharder.map_or(1, |s| s.nr_shards.get() as usize);
-        self.conns.resize_with(shard_count, Vec::new);
+        self.conns.extend((0..shard_count).map(|_| Vec::new()));
 
         self.excess_connections.clear();
     }
 
     // Updates `shared_conns` based on `conns`.
-    // `last_error` must not be `None` if there is a possibility of the pool
-    // being empty.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update_shared_conns(&mut self, last_error: Option<ConnectionError>) {
-        let new_conns = if self.is_empty() {
-            Arc::new(MaybePoolConnections::Broken(last_error.unwrap()))
+        let snapshot = if self.is_empty() {
+            MaybePoolConnections::Broken(match last_error {
+                Some(last_connection_error) => ConnectionPoolError::Broken {
+                    last_connection_error,
+                },
+                None => ConnectionPoolError::NoWorkingConnections,
+            })
         } else {
-            let new_conns = if let Some(sharder) = self.sharder.as_ref() {
-                debug_assert_eq!(self.conns.len(), sharder.nr_shards.get() as usize);
-                PoolConnections::Sharded {
-                    sharder: sharder.clone(),
-                    connections: self.conns.clone(),
+            match (&self.sharder, self.conns.as_slice()) {
+                (Some(sharder), buckets)
+                    if buckets.len() == usize::from(sharder.nr_shards.get()) =>
+                {
+                    MaybePoolConnections::Ready(PoolConnections::Sharded {
+                        sharder: sharder.clone(),
+                        connections: self.conns.clone(),
+                    })
                 }
-            } else {
-                debug_assert_eq!(self.conns.len(), 1);
-                PoolConnections::NotSharded(self.conns[0].clone())
-            };
-            Arc::new(MaybePoolConnections::Ready(new_conns))
+                (None, [bucket]) => {
+                    MaybePoolConnections::Ready(PoolConnections::NotSharded(bucket.clone()))
+                }
+                _ => MaybePoolConnections::Broken(ConnectionPoolError::NoWorkingConnections),
+            }
         };
+        let ready = matches!(snapshot, MaybePoolConnections::Ready(_));
+        let new_conns = Arc::new(snapshot);
 
         // Make the connection list available.
         let old_conns = self.shared_conns.swap(new_conns);
@@ -1274,13 +1512,14 @@ impl PoolRefiller {
         self.pool_updated_notify.notify_waiters();
 
         // Emit transition events.
-        self.emit_events(old_conns.as_ref());
+        self.emit_events(old_conns.as_ref(), ready);
     }
 
     /// Emits connectivity change events if the pool transitioned
     /// between empty and non-empty states,
     /// provided that connectivity notifier is configured.
-    fn emit_events(&self, old_conns: &MaybePoolConnections) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn emit_events(&self, old_conns: &MaybePoolConnections, ready: bool) {
         let Some((host_id, ref connectivity_notifier)) = self.connectivity_events_sender else {
             // No notifier configured, nothing to do.
             return;
@@ -1289,7 +1528,7 @@ impl PoolRefiller {
         // This is used to notify the ClusterWorker about host reachability
         // in case of non-control connection pool.
 
-        let maybe_event = match (old_conns, !self.is_empty()) {
+        let maybe_event = match (old_conns, ready) {
             (MaybePoolConnections::Initializing, true)
             | (MaybePoolConnections::Broken(_), true) => {
                 // There was no connectivity before, now there are some connections.
@@ -1312,11 +1551,7 @@ impl PoolRefiller {
                 // now we have a hint that it is not.
                 Some(ConnectivityChangeEvent::Lost { host_id })
             }
-            (MaybePoolConnections::Closed(_), _) => {
-                unreachable!(
-                    "The pool is closed only after its refiller stops, so the refiller must not see it"
-                )
-            }
+            (MaybePoolConnections::Closed(_), _) => None,
         };
 
         let Some(event) = maybe_event else {
@@ -1343,28 +1578,34 @@ impl PoolRefiller {
         let _ = connectivity_notifier.send(event);
     }
 
+    // An old checkout can outlive its membership. Only the allocation
+    // named by the callback may be removed, even in the same shard.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn remove_member(
+        bucket: &mut Vec<Arc<Connection>>,
+        connection: &Arc<Connection>,
+        metrics: &Metrics,
+    ) -> bool {
+        let Some(index) = (0..bucket.len())
+            .zip(bucket.iter())
+            .find_map(|(i, member)| Arc::ptr_eq(connection, member).then_some(i))
+        else {
+            return false;
+        };
+        if take_unordered(bucket, index).is_none() {
+            return false;
+        }
+        metrics.dec_total_connections();
+        true
+    }
+
     // Removes given connection from the pool. It looks both into active
     // connections and excess connections.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn remove_connection(&mut self, connection: &Arc<Connection>, last_error: ConnectionError) {
         let ptr = Arc::as_ptr(connection);
 
         let endpoint = self.endpoint_description();
-
-        let maybe_remove_in_vec = |v: &mut Vec<Arc<Connection>>| -> bool {
-            let maybe_idx = v
-                .iter()
-                .enumerate()
-                .find(|(_, other_conn)| Arc::ptr_eq(connection, other_conn))
-                .map(|(idx, _)| idx);
-            match maybe_idx {
-                Some(idx) => {
-                    v.swap_remove(idx);
-                    self.metrics.dec_total_connections();
-                    true
-                }
-                None => false,
-            }
-        };
 
         // First, look it up in the shard bucket
         // We might have resharded, so the bucket might not exist anymore
@@ -1372,13 +1613,16 @@ impl PoolRefiller {
             .get_shard_info()
             .as_ref()
             .map_or(0, |s| s.shard as usize);
-        if shard_id < self.conns.len() && maybe_remove_in_vec(&mut self.conns[shard_id]) {
+        if let Some(shard_conns) = self.conns.get_mut(shard_id)
+            && Self::remove_member(shard_conns, connection, &self.metrics)
+        {
+            let shard_len = shard_conns.len();
             trace!(
                 "[{}] Connection {:p} removed from shard {} pool, now there is {} for the shard, total {}",
                 endpoint,
                 ptr,
                 shard_id,
-                self.conns[shard_id].len(),
+                shard_len,
                 self.active_connection_count(),
             );
 
@@ -1393,7 +1637,7 @@ impl PoolRefiller {
         }
 
         // If we didn't find it, it might sit in the excess_connections bucket
-        if maybe_remove_in_vec(&mut self.excess_connections) {
+        if Self::remove_member(&mut self.excess_connections, connection, &self.metrics) {
             trace!(
                 "[{}] Connection {:p} removed from excess connection pool",
                 endpoint, ptr,
@@ -1409,6 +1653,7 @@ impl PoolRefiller {
     // will have this keyspace set when they appear on `ready_connections`.
     // Sends response to the `response_sender` when all current connections
     // have their keyspace set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn use_keyspace(
         &mut self,
         keyspace_name: VerifiedKeyspaceName,
@@ -1455,6 +1700,7 @@ impl PoolRefiller {
 
     // Records the result of a `USE KEYSPACE` request on a single pooled connection,
     // and answers the pending request once all of them are in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_keyspace_switch_event(&mut self, evt: KeyspaceSwitchEvent) {
         // A connection that did not switch must not stay in the pool: it would keep
         // silently serving requests against the keyspace used before.
@@ -1477,9 +1723,12 @@ impl PoolRefiller {
             return;
         };
 
-        switch
-            .outstanding
-            .retain(|conn| !Arc::ptr_eq(conn, &evt.connection));
+        if let Some(index) = (0..switch.outstanding.len())
+            .zip(switch.outstanding.iter())
+            .find_map(|(i, conn)| Arc::ptr_eq(conn, &evt.connection).then_some(i))
+        {
+            take_unordered(&mut switch.outstanding, index);
+        }
         switch.results.push(evt.result);
 
         if !switch.outstanding.is_empty() {
@@ -1498,6 +1747,7 @@ impl PoolRefiller {
 
     // Gives up on the pending keyspace switch, dropping the requests that did not finish
     // and the connections they were sent on.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn time_out_keyspace_switch(&mut self) {
         let Some(switch) = self.pending_keyspace_switch.take() else {
             return;
@@ -1520,8 +1770,10 @@ impl PoolRefiller {
 
     // Requires the keyspace to be set
     // Requires that the event is for a successful connection
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_setting_keyspace_for_connection(
         &mut self,
+        keyspace_name: VerifiedKeyspaceName,
         connection: Connection,
         error_receiver: ErrorReceiver,
         requested_shard: Option<RequestedShard>,
@@ -1529,7 +1781,7 @@ impl PoolRefiller {
         // TODO: We could probably make USE KEYSPACE request timeout configurable in the future.
         // For now it isn't just like in `use_keyspace`.
 
-        let keyspace_name = self.current_keyspace.as_ref().cloned().unwrap();
+        let sharding_generation = Arc::clone(&self.sharding_generation);
         let timeout = self.pool_config.connection_config.connect_timeout;
         self.ready_connections.push(
             async move {
@@ -1540,6 +1792,7 @@ impl PoolRefiller {
                     .map(|()| (connection, error_receiver))
                     .map_err(ConnectionSetupError::Keyspace);
                 OpenedConnectionEvent {
+                    sharding_generation,
                     result,
                     requested_shard,
                     keyspace_name: Some(keyspace_name),
@@ -1549,25 +1802,26 @@ impl PoolRefiller {
         );
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn active_connection_count(&self) -> usize {
         self.conns.iter().map(Vec::len).sum::<usize>()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn decrement_total_connections(&self, count: usize) {
         for _ in 0..count {
             self.metrics.dec_total_connections();
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn excess_connection_limit(&self) -> usize {
         match self.pool_config.pool_size {
-            PoolSize::PerShard(_) => {
-                EXCESS_CONNECTION_BOUND_PER_SHARD_MULTIPLIER
-                    * self
-                        .sharder
-                        .as_ref()
-                        .map_or(1, |s| s.nr_shards.get() as usize)
-            }
+            PoolSize::PerShard(_) => EXCESS_CONNECTION_BOUND_PER_SHARD_MULTIPLIER.saturating_mul(
+                self.sharder
+                    .as_ref()
+                    .map_or(1, |s| s.nr_shards.get() as usize),
+            ),
 
             // In PerHost mode we do not need to keep excess connections
             PoolSize::PerHost(_) => 0,
@@ -1575,11 +1829,37 @@ impl PoolRefiller {
     }
 }
 
+// Register exactly one weak observer before publishing a new connection.
+// The observer cannot keep a retired connection alive. The pool polls it
+// only after construction, so it never sees a partially initialized Arc.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn track_connection(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+    errors: &FuturesUnordered<futures::future::BoxFuture<'static, BrokenConnectionEvent>>,
+) -> Arc<Connection> {
+    Arc::new_cyclic(|observer| {
+        errors.push(wait_for_error(observer.clone(), error_receiver).boxed());
+        connection
+    })
+}
+
 struct BrokenConnectionEvent {
     connection: Weak<Connection>,
     error: ConnectionError,
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_signals_or_drops
+        ),
+        eventually(CompletedOrClosed)
+    )
+)]
 async fn wait_for_error(
     connection: Weak<Connection>,
     error_receiver: ErrorReceiver,
@@ -1606,6 +1886,7 @@ struct RequestedShard {
 }
 
 struct OpenedConnectionEvent {
+    sharding_generation: Arc<()>,
     result: Result<(Connection, ErrorReceiver), ConnectionSetupError>,
     requested_shard: Option<RequestedShard>,
     keyspace_name: Option<VerifiedKeyspaceName>,
@@ -1618,6 +1899,7 @@ enum ConnectionSetupError {
 
 /// Signals that connectivity to a node has changed.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum ConnectivityChangeEvent {
     /// A new connection to the node was established, while there were no working connections.
     Established { host_id: Uuid },
@@ -1627,6 +1909,7 @@ pub(crate) enum ConnectivityChangeEvent {
 }
 impl ConnectivityChangeEvent {
     /// Returns the host ID associated with this event.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn host_id(&self) -> Uuid {
         match *self {
             ConnectivityChangeEvent::Established { host_id }
@@ -1637,6 +1920,19 @@ impl ConnectivityChangeEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unordered_removal_checks_bounds_and_preserves_other_members() {
+        let mut items = vec![1, 2, 3];
+        assert_eq!(super::take_unordered(&mut items, 3), None);
+        assert_eq!(items, [1, 2, 3]);
+        assert_eq!(super::take_unordered(&mut items, 0), Some(1));
+        assert_eq!(items, [3, 2]);
+        assert_eq!(super::take_unordered(&mut items, 1), Some(2));
+        assert_eq!(super::take_unordered(&mut items, 0), Some(3));
+        assert_eq!(super::take_unordered(&mut items, 0), None);
+    }
+
+    mod generations;
     use super::super::connection::{
         ConnectionConfig, HostConnectionConfig, VerifiedKeyspaceName, open_connection,
         open_connection_to_shard_aware_port,
@@ -1689,7 +1985,10 @@ mod tests {
     #[tokio::test]
     async fn keyspace_switch_failure_removes_connection() {
         setup_tracing();
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         // Connections always open successfully; only the `USE KEYSPACE` query is manipulated.
         let rules_with_query_reaction = |query_reaction| {
@@ -1710,7 +2009,8 @@ mod tests {
                     .request_rules(rules_with_query_reaction(
                         RequestReaction::forge().server_error(),
                     ))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -1721,7 +2021,7 @@ mod tests {
             address: proxy_addr,
         });
         let connection_config = HostConnectionConfig::default();
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let mut refiller = PoolRefiller::new(
             Arc::new(RwLock::new(endpoint.clone())),
@@ -1741,6 +2041,7 @@ mod tests {
             let keyspace_name = refiller.current_keyspace.clone();
             metrics.inc_total_connections();
             refiller.handle_ready_connection(OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name,
@@ -1810,7 +2111,10 @@ mod tests {
     #[tokio::test]
     async fn unanswered_use_keyspace_times_out() {
         setup_tracing();
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let proxy = Proxy::builder()
             .with_node(
@@ -1826,7 +2130,8 @@ mod tests {
                         ]
                         .concat(),
                     )
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -1851,7 +2156,7 @@ mod tests {
                 None,
                 keyspace,
                 pool_empty_notifier.clone(),
-                Metrics::new(),
+                Metrics::new().expect("valid histogram configuration"),
             )
         };
         let keyspace = VerifiedKeyspaceName::new("keyspace".to_owned(), false).unwrap();
@@ -1861,9 +2166,11 @@ mod tests {
         pool.wait_until_initialized().await;
         assert_matches!(
             &**pool.conns.load(),
-            MaybePoolConnections::Broken(ConnectionError::UseKeyspaceError(
-                UseKeyspaceError::RequestTimeout(_)
-            ))
+            MaybePoolConnections::Broken(crate::errors::ConnectionPoolError::Broken {
+                last_connection_error: ConnectionError::UseKeyspaceError(
+                    UseKeyspaceError::RequestTimeout(_)
+                )
+            })
         );
 
         // Sub-case 2: switching the keyspace of the pooled connections.
@@ -1888,7 +2195,7 @@ mod tests {
                 address: "127.0.0.1:9042".parse().unwrap(),
             },
         )));
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let pool_updated_notify = Arc::new(Notify::new());
         let mut pool_updated = Box::pin(pool_updated_notify.notified());
@@ -1907,12 +2214,13 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Err(ConnectionSetupError::Keyspace(
                 UseKeyspaceError::RequestTimeout(Duration::from_secs(1)),
             )),
             requested_shard: Some(RequestedShard {
                 shard: 0,
-                sharder: Sharder::new(ShardCount::new(1).unwrap(), 12),
+                sharder: Sharder::new(ShardCount::new(1).unwrap(), 12).unwrap(),
             }),
             keyspace_name: None,
         });
@@ -1924,9 +2232,11 @@ mod tests {
         let shared = refiller.shared_conns.load_full();
         assert!(matches!(
             shared.as_ref(),
-            MaybePoolConnections::Broken(ConnectionError::UseKeyspaceError(
-                UseKeyspaceError::RequestTimeout(duration)
-            )) if *duration == Duration::from_secs(1)
+            MaybePoolConnections::Broken(crate::errors::ConnectionPoolError::Broken {
+                last_connection_error: ConnectionError::UseKeyspaceError(
+                    UseKeyspaceError::RequestTimeout(duration)
+                )
+            }) if *duration == Duration::from_secs(1)
         ));
         assert!(pool_updated.now_or_never().is_some());
         #[cfg(feature = "metrics")]
@@ -1935,7 +2245,10 @@ mod tests {
 
     #[tokio::test]
     async fn keyspace_setup_failure_preserves_pool_state() {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let make_rules = |shard_info: Option<ShardInfo>, keyspace_succeeds: bool| {
             let query_reaction = if keyspace_succeeds {
                 RequestReaction::forge_response(Arc::new(move |frame: RequestFrame| {
@@ -1979,7 +2292,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(None, false))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -1993,7 +2307,7 @@ mod tests {
             open_connection(&endpoint, None, &connection_config)
                 .await
                 .unwrap();
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         let (pool_empty_notifier, _pool_empty_receiver) = mpsc::channel(1);
         let mut refiller = PoolRefiller::new(
             Arc::new(RwLock::new(endpoint.clone())),
@@ -2009,6 +2323,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((initial_connection, initial_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2035,6 +2350,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((new_connection, new_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2068,6 +2384,7 @@ mod tests {
 
         metrics.inc_total_connections();
         refiller.handle_ready_connection(OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok((successful_connection, successful_error_receiver)),
             requested_shard: None,
             keyspace_name: None,
@@ -2109,13 +2426,17 @@ mod tests {
 
         // The node only has to accept the connections. They go over real sockets,
         // because port collisions are reported by the OS.
-        let connect_address = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let connect_address = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let proxy = Proxy::builder()
             .with_node(
                 Node::builder()
                     .proxy_address(connect_address)
                     .request_rules(dry_mode_handshake_rules())
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2125,7 +2446,7 @@ mod tests {
         // This does not have to be the real sharder,
         // the test is only about port collisions, not connecting
         // to the right shard
-        let sharder = Sharder::new(ShardCount::new(3).unwrap(), 12);
+        let sharder = Sharder::new(ShardCount::new(3).unwrap(), 12).unwrap();
 
         let endpoint = UntranslatedEndpoint::ContactPoint(ResolvedContactPoint {
             address: connect_address,
@@ -2195,7 +2516,7 @@ mod tests {
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
             pool_empty_notifier,
-            Metrics::new(),
+            Metrics::new().expect("valid histogram configuration"),
             ExponentialReconnectPolicy::default().new_session(),
         )
     }
@@ -2209,7 +2530,7 @@ mod tests {
 
         let mut refiller = mock_pool_refiller();
         // Pretend that OPTIONS revealed a sharded node with a shard-aware port.
-        refiller.sharder = Some(Sharder::new(ShardCount::new(4).unwrap(), 12));
+        refiller.sharder = Some(Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap());
         refiller.shard_aware_port = Some(19042);
         assert!(refiller.can_use_shard_aware_port());
 
@@ -2234,7 +2555,10 @@ mod tests {
     /// node is what makes shard mismatches reproducible without a real cluster - and independent
     /// of the cluster's shard count.
     async fn start_simulated_node(shard_info: ShardInfo) -> (RunningProxy, UntranslatedEndpoint) {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let rules = vec![
             // OPTIONS -> SUPPORTED, advertising the sharding info of the simulated node.
             RequestRule(
@@ -2265,7 +2589,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2280,10 +2605,12 @@ mod tests {
 
     #[cfg(feature = "metrics")]
     async fn unrequested_connection_event(
+        refiller: &PoolRefiller,
         endpoint: &UntranslatedEndpoint,
     ) -> OpenedConnectionEvent {
         let result = open_connection(endpoint, None, &HostConnectionConfig::default()).await;
         OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok(result.unwrap()),
             requested_shard: None,
             keyspace_name: None,
@@ -2295,25 +2622,17 @@ mod tests {
     async fn resharding_discards_old_connections_and_balances_metrics() {
         setup_tracing();
 
-        let initial_shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let initial_shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (mut proxy, endpoint) = start_simulated_node(initial_shard_info).await;
         proxy.running_nodes[0].change_request_rules(Some(dry_mode_handshake_rules()));
         let mut refiller = mock_pool_refiller();
         let metrics = refiller.metrics.clone();
 
         metrics.inc_total_connections();
-        refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+        refiller.handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         assert!(refiller.sharder.is_none());
 
-        let new_shard_info = ShardInfo {
-            shard: 1,
-            nr_shards: ShardCount::new(2).unwrap(),
-            msb_ignore: 12,
-        };
+        let new_shard_info = ShardInfo::new(1, ShardCount::new(2).unwrap(), 12).unwrap();
         let new_sharder = new_shard_info.get_sharder();
         proxy.running_nodes[0].change_request_rules(Some(vec![
             RequestRule(
@@ -2340,7 +2659,7 @@ mod tests {
         ]));
 
         metrics.inc_total_connections();
-        refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+        refiller.handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
 
         assert_eq!(refiller.sharder.as_ref(), Some(&new_sharder));
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2358,11 +2677,7 @@ mod tests {
     async fn excess_connection_limit_clears_connections_and_balances_metrics() {
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
         let mut refiller = mock_pool_refiller();
         let metrics = refiller.metrics.clone();
@@ -2370,7 +2685,8 @@ mod tests {
 
         for _ in 0..connection_count {
             metrics.inc_total_connections();
-            refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+            refiller
+                .handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         }
 
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2386,18 +2702,15 @@ mod tests {
     async fn full_pool_clears_excess_connections_and_balances_metrics() {
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(1).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(1).unwrap(), 12).unwrap();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
         let mut refiller = mock_pool_refiller();
         let metrics = refiller.metrics.clone();
 
         for _ in 0..2 {
             metrics.inc_total_connections();
-            refiller.handle_ready_connection(unrequested_connection_event(&endpoint).await);
+            refiller
+                .handle_ready_connection(unrequested_connection_event(&refiller, &endpoint).await);
         }
 
         assert_eq!(refiller.active_connection_count(), 1);
@@ -2405,7 +2718,7 @@ mod tests {
         assert_eq!(metrics.get_total_connections(), 2);
 
         metrics.inc_total_connections();
-        let event = unrequested_connection_event(&endpoint).await;
+        let event = unrequested_connection_event(&refiller, &endpoint).await;
         refiller
             .ready_connections
             .push(futures::future::ready(event).boxed());
@@ -2430,12 +2743,15 @@ mod tests {
     /// receive had the connection been opened by an advanced shard awareness attempt targeting
     /// `shard` with a source port computed using `sharder`.
     async fn shard_aware_attempt_result(
+        refiller: &PoolRefiller,
         endpoint: &UntranslatedEndpoint,
         shard: Shard,
         sharder: &Sharder,
     ) -> OpenedConnectionEvent {
         let result = open_connection(endpoint, None, &HostConnectionConfig::default()).await;
+        refiller.metrics.inc_total_connections();
         OpenedConnectionEvent {
+            sharding_generation: Arc::clone(&refiller.sharding_generation),
             result: Ok(result.unwrap()),
             requested_shard: Some(RequestedShard {
                 shard,
@@ -2461,23 +2777,23 @@ mod tests {
         setup_tracing();
 
         // The simulated node always reports shard 0.
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(4).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(4).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
 
         let mut refiller = refiller_aware_of(&sharder);
 
         // A connection that landed on the requested shard proves nothing about the network setup.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 0, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 0, &sharder).await,
+        );
         assert!(refiller.can_use_shard_aware_port());
 
         // A connection that landed elsewhere means that our source port did not reach the node
         // intact, so advanced shard awareness must be put on hold.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 1, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 1, &sharder).await,
+        );
         assert!(!refiller.can_use_shard_aware_port());
 
         // The refiller holds the connections, so drop it before the proxy stops serving them.
@@ -2496,37 +2812,34 @@ mod tests {
         setup_tracing();
 
         // The node used to have 4 shards; it now reports 2 shards and always shard 0.
-        let stale_sharder = Sharder::new(ShardCount::new(4).unwrap(), 12);
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(2).unwrap(),
-            msb_ignore: 12,
-        };
+        let stale_sharder = Sharder::new(ShardCount::new(4).unwrap(), 12).unwrap();
+        let shard_info = ShardInfo::new(0, ShardCount::new(2).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         let (proxy, endpoint) = start_simulated_node(shard_info).await;
 
         // The pool still believes in the old topology, as do the attempts it started.
         let mut refiller = refiller_aware_of(&stale_sharder);
 
+        let first = shard_aware_attempt_result(&refiller, &endpoint, 1, &stale_sharder).await;
+        let second = shard_aware_attempt_result(&refiller, &endpoint, 1, &stale_sharder).await;
+
         // First attempt of the obsolete generation: the mismatch is explained by the reshard,
         // which the pool learns about from this very connection.
-        refiller.handle_ready_connection(
-            shard_aware_attempt_result(&endpoint, 1, &stale_sharder).await,
-        );
+        refiller.handle_ready_connection(first);
         assert_eq!(refiller.sharder.as_ref(), Some(&sharder));
         assert!(refiller.can_use_shard_aware_port());
 
         // Second attempt of the same generation: the pool has already adopted the new sharder,
         // but this attempt's source port still comes from the old one, so the mismatch is still
         // no evidence against advanced shard awareness.
-        refiller.handle_ready_connection(
-            shard_aware_attempt_result(&endpoint, 1, &stale_sharder).await,
-        );
+        refiller.handle_ready_connection(second);
         assert!(refiller.can_use_shard_aware_port());
 
         // An attempt whose source port was computed with the sharder the node actually uses is
         // evidence, though - and must block.
-        refiller.handle_ready_connection(shard_aware_attempt_result(&endpoint, 1, &sharder).await);
+        refiller.handle_ready_connection(
+            shard_aware_attempt_result(&refiller, &endpoint, 1, &sharder).await,
+        );
         assert!(!refiller.can_use_shard_aware_port());
 
         drop(refiller);
@@ -2547,11 +2860,7 @@ mod tests {
 
         setup_tracing();
 
-        let shard_info = ShardInfo {
-            shard: 0,
-            nr_shards: ShardCount::new(4).unwrap(),
-            msb_ignore: 12,
-        };
+        let shard_info = ShardInfo::new(0, ShardCount::new(4).unwrap(), 12).unwrap();
         let sharder = shard_info.get_sharder();
         // Listens only at the route, not at the shard-aware port it advertises.
         let (proxy, route_endpoint) = start_simulated_node(shard_info).await;
@@ -2583,7 +2892,7 @@ mod tests {
         *refiller.endpoint.write().unwrap() = UntranslatedEndpoint::Peer(PeerEndpoint {
             host_id,
             address: NodeAddr::Translatable(SocketAddr::new(
-                scylla_proxy::get_exclusive_local_address(),
+                scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
                 9042,
             )),
             datacenter: None,
@@ -2607,7 +2916,10 @@ mod tests {
     async fn unexpected_host_id_is_reported() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let make_rules = |host_id: Option<Uuid>| {
             vec![
                 RequestRule(
@@ -2643,7 +2955,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(Some(expected_host_id)))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -2666,6 +2979,7 @@ mod tests {
                 .await
                 .unwrap();
             let evt = OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name: None,
@@ -2732,6 +3046,7 @@ mod tests {
         let capture = CapturedLogs::default();
         capturing_errors(&capture, || {
             refiller.handle_ready_connection(OpenedConnectionEvent {
+                sharding_generation: Arc::clone(&refiller.sharding_generation),
                 result: Ok((connection, error_receiver)),
                 requested_shard: None,
                 keyspace_name: None,

@@ -37,6 +37,7 @@ pub use scylla_cql_core::frame::request::CqlRequestKind;
 /// Opcode of a request, used to identify the request type in a CQL frame.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RequestOpcode {
     /// See [CqlRequestKind::Startup].
     Startup = 0x01,
@@ -59,6 +60,7 @@ pub enum RequestOpcode {
 impl TryFrom<u8> for RequestOpcode {
     type Error = TryFromPrimitiveError<u8>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0x01 => Ok(Self::Startup),
@@ -79,24 +81,32 @@ pub trait SerializableRequest {
     /// Opcode of the request, used to identify the request type in the CQL frame.
     const OPCODE: RequestOpcode;
 
-    /// Serializes the request into the provided buffer.
+    /// Appends the request without changing bytes already present in the buffer.
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError>;
 
     /// Returns the bounds on the number of bytes [`serialize`](Self::serialize)
     /// writes, like [`Iterator::size_hint`]: a lower bound, and an upper bound if
     /// one is known. A request that knows its exact size returns `(n, Some(n))`.
-    /// The bounds need to be correct, otherwise `debug_assert!` will be triggered.
+    /// An uncompressed frame with an incorrect hint is rejected with
+    /// [`CqlRequestSerializationError::InvalidSizeHint`].
     ///
     /// The serialization buffer is allocated with the lower bound as capacity,
     /// so that it does not need to grow when the exact size is known.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         (0, None)
     }
 
     /// Serializes the request into a heap-allocated `Bytes` object.
+    /// The default implementation rejects a lower bound or an actual body
+    /// above the local 256 MiB uncompressed limit.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_bytes(&self) -> Result<Bytes, CqlRequestSerializationError> {
-        let mut v = Vec::with_capacity(self.serialized_size_hint().0);
+        let min_size = self.serialized_size_hint().0;
+        super::request_size(min_size)?;
+        let mut v = Vec::with_capacity(min_size);
         self.serialize(&mut v)?;
+        super::request_size(v.len())?;
         Ok(v.into())
     }
 }
@@ -122,6 +132,7 @@ pub trait DeserializableRequest: SerializableRequest + Sized {
 #[doc(hidden)]
 #[derive(Debug, Error)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RequestDeserializationError {
     #[error("Low level deser error: {0}")]
     LowLevelDeserialization(#[from] LowLevelDeserializationError),
@@ -155,6 +166,7 @@ pub enum Request<'r> {
 
 impl Request<'_> {
     /// Deserializes the request from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         buf: &mut &[u8],
         opcode: RequestOpcode,
@@ -169,6 +181,7 @@ impl Request<'_> {
     }
 
     /// Retrieves consistency from request frame, if present.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_consistency(&self) -> Option<Consistency> {
         match self {
             Self::Query(q) => Some(q.parameters.consistency),
@@ -180,6 +193,7 @@ impl Request<'_> {
     }
 
     /// Retrieves serial consistency from request frame.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_serial_consistency(&self) -> Option<Option<SerialConsistency>> {
         match self {
             Self::Query(q) => Some(q.parameters.serial_consistency),
@@ -467,7 +481,7 @@ mod tests {
             serial_consistency: Some(SerialConsistency::Serial),
             timestamp: Some(1),
             values: vec![values.clone(), values],
-            routing_hint: Some(BatchRoutingHint::with_routing_statement(1, 0x5C)),
+            routing_hint: BatchRoutingHint::with_routing_statement(1, 0x5C),
         };
         let mut buf = Vec::new();
         batch.serialize(&mut buf).unwrap();

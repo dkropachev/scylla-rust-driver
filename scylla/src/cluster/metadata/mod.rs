@@ -37,12 +37,14 @@ use uuid::Uuid;
 pub use crate::frame::response::result::{CollectionType, ColumnType, NativeType, UserDefinedType};
 
 #[derive(Clone, Copy, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum SchemaMetadataFetchMode {
     Disabled,
     Enabled(SchemaMetadataFetchLevel),
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum SchemaMetadataFetchLevel {
     Minimal,
     Full,
@@ -56,6 +58,7 @@ pub(crate) enum SchemaMetadataFetchLevel {
 /// [`SessionBuilder::cluster_metadata_refresh_interval`](crate::client::session_builder::SessionBuilder::cluster_metadata_refresh_interval).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum PeriodicFetchMode {
     /// The schema of the keyspaces that `SCHEMA_CHANGE` events named since the
     /// previous refresh, and nothing else. The default.
@@ -81,6 +84,7 @@ pub enum PeriodicFetchMode {
 /// granularity seems like a good choice given how independent keyspaces
 /// are from each other.
 #[derive(Clone, Debug, Error)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum SingleKeyspaceMetadataError {
     #[error(transparent)]
     MissingUDT(MissingUserDefinedType),
@@ -111,6 +115,10 @@ pub(crate) struct Metadata {
 
 /// Represents a node in the cluster, as fetched from the `system.{peers,local}` tables.
 #[cfg_attr(all(scylla_unstable, feature = "unstable-python-rs"), derive(Clone))] // <- for python-rs HostFilter wrapper to store Peer and reconstruct it from &Peer in accept()
+#[cfg_attr(
+    all(scylla_unstable, feature = "unstable-python-rs"),
+    cpp_contracts_macros::contract_derives(ensures(true))
+)]
 #[non_exhaustive] // <- so that we can add more fields in a backwards-compatible way
 pub struct Peer {
     /// Unique identifier of the node.
@@ -129,6 +137,7 @@ pub struct Peer {
 /// An endpoint for a node that the driver is to issue connections to,
 /// possibly after prior address translation.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum UntranslatedEndpoint {
     /// Provided by user in SessionConfig (initial contact points).
     ContactPoint(ResolvedContactPoint),
@@ -137,6 +146,7 @@ pub(crate) enum UntranslatedEndpoint {
 }
 
 impl UntranslatedEndpoint {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn address(&self) -> NodeAddr {
         match *self {
             UntranslatedEndpoint::ContactPoint(ResolvedContactPoint { address, .. }) => {
@@ -145,6 +155,7 @@ impl UntranslatedEndpoint {
             UntranslatedEndpoint::Peer(PeerEndpoint { address, .. }) => address,
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn set_port(&mut self, port: u16) {
         let inner_addr = match self {
             UntranslatedEndpoint::ContactPoint(ResolvedContactPoint { address, .. }) => address,
@@ -158,6 +169,7 @@ impl UntranslatedEndpoint {
 ///
 /// Fetched from the cluster in Metadata.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct PeerEndpoint {
     pub(crate) host_id: Uuid,
     pub(crate) address: NodeAddr,
@@ -166,6 +178,7 @@ pub(crate) struct PeerEndpoint {
 }
 
 impl Peer {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn to_peer_endpoint(&self) -> PeerEndpoint {
         PeerEndpoint {
             host_id: self.host_id,
@@ -175,6 +188,7 @@ impl Peer {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_peer_endpoint_and_tokens(self) -> (PeerEndpoint, Vec<Token>) {
         (
             PeerEndpoint {
@@ -195,6 +209,7 @@ impl Peer {
 /// That's why it's gated behind an unstable feature.
 //
 // Note: Local strong consistency isn't implemented yet.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg(all(scylla_unstable, feature = "unstable-strong-consistency"))]
@@ -216,6 +231,7 @@ pub enum ConsistencyMode {
 // Note: Local strong consistency isn't implemented yet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg(not(all(scylla_unstable, feature = "unstable-strong-consistency")))]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum ConsistencyMode {
     /// Eventual consistency. Covers every non-tablet keyspace and every keyspace
     /// on a server that does not report a consistency mode.
@@ -228,6 +244,7 @@ pub(crate) enum ConsistencyMode {
 /// Describes a keyspace in the cluster.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Keyspace {
     /// Replication strategy used by the keyspace.
     pub strategy: Strategy,
@@ -267,6 +284,7 @@ pub struct Keyspace {
 /// Describes a table in the cluster.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Table {
     /// Columns that constitute the table.
     pub columns: HashMap<String, Column>,
@@ -285,6 +303,7 @@ pub struct Table {
 /// Describes a materialized view in the cluster.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct MaterializedView {
     /// As materialized views are a special kind of table,
     /// they have the same metadata as a table.
@@ -296,6 +315,7 @@ pub struct MaterializedView {
 /// Describes a column of the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Column {
     /// CQL type that the value stored in this column has.
     pub typ: ColumnType<'static>,
@@ -306,6 +326,7 @@ pub struct Column {
 /// Represents a user defined type whose definition is missing from the metadata.
 #[derive(Clone, Debug, Error)]
 #[error("Missing UDT: {keyspace}, {name}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct MissingUserDefinedType {
     pub(crate) name: String,
     pub(crate) keyspace: String,
@@ -315,6 +336,7 @@ pub(crate) struct MissingUserDefinedType {
 /// and this meaning is represented by the [ColumnKind] enum.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum ColumnKind {
     /// Just a regular column.
     Regular,
@@ -328,11 +350,13 @@ pub enum ColumnKind {
 
 /// [ColumnKind] parse error
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnKindFromStrError;
 
 impl std::str::FromStr for ColumnKind {
     type Err = ColumnKindFromStrError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "regular" => Ok(Self::Regular),
@@ -352,6 +376,7 @@ impl std::str::FromStr for ColumnKind {
 // Check triggers because all variants end with "Strategy".
 // TODO(2.0): Remove the "Strategy" postfix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum Strategy {
     /// _Deprecated in ScyllaDB._
     /// **Use only for a single datacenter and one rack.**
@@ -388,6 +413,7 @@ pub enum Strategy {
 
 /// Represents an entry of `system.client_routes` table, in a more refined form (port as u16).
 #[derive(Debug, Clone, PartialEq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ClientRoute {
     pub(crate) connection_id: String,
     pub(crate) host_id: Uuid,
@@ -404,6 +430,7 @@ pub(crate) struct ClientRoute {
 /// This is always filtered by specified connection ids, and may be filtered by
 /// host ids, too.
 #[derive(Debug, Default)] // Default is needed for `try_collect()`.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ClientRoutes {
     // Routes are grouped by host id first, because this is how AddressTranslator
     // looks them up. Then, routes for given host id are grouped by connection id,
@@ -413,6 +440,7 @@ pub(crate) struct ClientRoutes {
 
 // Needed for `Stream::try_collect()` to work.
 impl Extend<ClientRoute> for ClientRoutes {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn extend<T: IntoIterator<Item = ClientRoute>>(&mut self, into_iter: T) {
         for route in into_iter {
             self.routes
@@ -427,6 +455,7 @@ impl ClientRoutes {
     /// Applies a partial update to this full snapshot: `Some(route)` inserts or overwrites
     /// the route, `None` removes it. A host entry whose inner map becomes empty is removed
     /// entirely, to uphold the invariant that inner maps are never empty.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn merge(&mut self, update: ClientRoutesUpdate) {
         for (host_id, connection_id, route) in update.into_entries() {
             match route {
@@ -456,14 +485,16 @@ impl Metadata {
     ///
     /// It can be used as a replacement for real metadata when initial
     /// metadata read fails.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_dummy(initial_peers: &[UntranslatedEndpoint]) -> Self {
+        let len = initial_peers.len() as u128;
         let peers = initial_peers
             .iter()
             .enumerate()
             .map(|(id, endpoint)| {
                 // Given N nodes, divide the ring into N roughly equal parts
                 // and assign them to each node.
-                let token = ((id as u128) << 64) / initial_peers.len() as u128;
+                let token = ((id as u128) << 64).checked_div(len).unwrap_or(0);
 
                 Peer {
                     address: endpoint.address(),
@@ -485,6 +516,7 @@ impl Metadata {
     }
 
     /// The peer this metadata was fetched from, if known.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn fetched_from_peer(&self) -> Option<&Peer> {
         let host_id = self.fetched_from?;
         self.peers.iter().find(|peer| peer.host_id == host_id)

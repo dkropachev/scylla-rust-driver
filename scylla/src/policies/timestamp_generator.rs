@@ -12,35 +12,54 @@ use std::sync::atomic::Ordering;
 use tokio::time::{Duration, Instant};
 use tracing::warn;
 
-/// Trait used to represent a timestamp generator
+/// The requested timestamp cannot be expressed in signed microseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+#[error("No representable timestamp is available")]
+pub struct TimestampOutOfRange;
+
+/// Trait used to represent a timestamp generator.
 pub trait TimestampGenerator: Send + Sync {
-    /// This generates a new timestamp
-    fn next_timestamp(&self) -> i64;
+    /// Returns a timestamp in microseconds or fails before the request is sent.
+    fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange>;
 }
 
-/// Basic timestamp generator. Provides no guarantees, if system clock returns
-/// time before UNIX epoch it panics.
+/// Basic wall-clock timestamp generator. Times before the Unix epoch
+/// are negative. The clock can move backwards between calls.
 #[derive(Default, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SimpleTimestampGenerator {}
 
 impl SimpleTimestampGenerator {
     /// Creates a new simple timestamp generator.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         SimpleTimestampGenerator {}
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
+fn clock_micros(now: SystemTime) -> Result<i64, TimestampOutOfRange> {
+    match now.duration_since(UNIX_EPOCH) {
+        Ok(delta) => i64::try_from(delta.as_micros()).map_err(|_| TimestampOutOfRange),
+        Err(error) => {
+            let delta =
+                u64::try_from(error.duration().as_micros()).map_err(|_| TimestampOutOfRange)?;
+            0i64.checked_sub_unsigned(delta).ok_or(TimestampOutOfRange)
+        }
+    }
+}
+
 impl TimestampGenerator for SimpleTimestampGenerator {
-    fn next_timestamp(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_micros() as i64
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange> {
+        clock_micros(SystemTime::now())
     }
 }
 
 /// Warning configuration for MonotonicTimestampGenerator
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct MonotonicTimestampGeneratorWarningsCfg {
     warning_threshold: Duration,
     warning_interval: Duration,
@@ -54,6 +73,7 @@ struct MonotonicTimestampGeneratorWarningsCfg {
 /// Remember that this generator only guarantees monotonicity within one instance of this struct!
 /// If you create multiple instances the monotonicity guarantee becomes void.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct MonotonicTimestampGenerator {
     last: AtomicI64,
     /// `None` until the first warning is issued.
@@ -63,6 +83,7 @@ pub struct MonotonicTimestampGenerator {
 
 impl MonotonicTimestampGenerator {
     /// Creates a new monotonic timestamp generator with default settings.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         MonotonicTimestampGenerator {
             last: AtomicI64::new(0),
@@ -77,6 +98,7 @@ impl MonotonicTimestampGenerator {
     /// Configures the generator to warn the user if clock skew is detected.
     /// Warnings will be issued if the clock skew is bigger than `warning_threshold`
     /// and will be repeated no more than once per `warning_interval`.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn with_warning_times(
         mut self,
         warning_threshold: Duration,
@@ -90,82 +112,64 @@ impl MonotonicTimestampGenerator {
     }
 
     /// Configures the generator to not warn the user if clock skew is detected.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn without_warnings(mut self) -> Self {
         self.config = None;
         self
     }
 
-    // This is guaranteed to return a monotonic timestamp. If clock skew is detected
-    // then this method will increment the last timestamp.
-    fn compute_next(&self, last: i64) -> i64 {
-        let current = SystemTime::now().duration_since(UNIX_EPOCH);
-        if let Ok(cur_time) = current {
-            // We have generated a valid timestamp
-            // Microseconds since epoch overflow i64 only after ~292,000 years,
-            // so this can't realistically panic.
-            let u_cur: i64 = cur_time.as_micros().try_into().unwrap();
-            if u_cur > last {
-                // We have generated a valid, monotonic timestamp
-                return u_cur;
-            } else if let Some(cfg) = self.config.as_ref() {
-                // We have detected clock skew, we will increment the last timestamp, and check if we should warn the user
-                // Saturate: a huge threshold must not wrap around to a negative i64.
-                let threshold =
-                    i64::try_from(cfg.warning_threshold.as_micros()).unwrap_or(i64::MAX);
-                if last - u_cur > threshold {
-                    // We have detected a clock skew bigger than the threshold, we check if we warned the user recently
-                    let mut last_warn = self.last_warning.lock().unwrap();
-                    let now = Instant::now();
-                    // If the next allowed warning time is not representable as an `Instant`
-                    // (e.g. `warning_interval` is `Duration::MAX`), never warn again.
-                    let should_warn = match *last_warn {
-                        None => true,
-                        Some(prev) => prev
-                            .checked_add(cfg.warning_interval)
-                            .is_some_and(|next_allowed| now >= next_allowed),
-                    };
-                    if should_warn {
-                        // We have not warned the user recently, we will warn the user
-                        *last_warn = Some(now);
-                        drop(last_warn);
-                        warn!(
-                            "Clock skew detected. The current time ({}) was {} \
-                    microseconds behind the last generated timestamp ({}). \
-                    The next generated timestamp will be artificially incremented \
-                    to guarantee monotonicity.",
-                            u_cur,
-                            last - u_cur,
-                            last
-                        )
-                    }
-                }
-            }
-        } else {
-            // We have generated a timestamp before UNIX epoch, we will warn the user and increment the last timestamp
-            warn!("Clock skew detected. The current time was behind UNIX epoch.");
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn compute_next(&self, last: i64, now: SystemTime) -> Result<i64, TimestampOutOfRange> {
+        let current = clock_micros(now)?;
+        if current > last {
+            return Ok(current);
         }
 
-        last + 1
+        let next = last.checked_add(1).ok_or(TimestampOutOfRange)?;
+        let skew = last.abs_diff(current);
+        if let Some(cfg) = &self.config
+            && u128::from(skew) > cfg.warning_threshold.as_micros()
+        {
+            let mut last_warn = self
+                .last_warning
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = Instant::now();
+            // If the next warning time is unrepresentable, never warn again.
+            if last_warn.is_none_or(|prev| {
+                prev.checked_add(cfg.warning_interval)
+                    .is_some_and(|next_allowed| now >= next_allowed)
+            }) {
+                *last_warn = Some(now);
+                drop(last_warn);
+                warn!(
+                    "Clock skew detected. The current time ({current}) was {skew} microseconds behind the last generated timestamp ({last}). Advancing to {next}."
+                );
+            }
+        }
+        Ok(next)
     }
 }
 
 impl Default for MonotonicTimestampGenerator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl TimestampGenerator for MonotonicTimestampGenerator {
-    fn next_timestamp(&self) -> i64 {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange> {
         loop {
             let last = self.last.load(Ordering::SeqCst);
-            let cur = self.compute_next(last);
+            let cur = self.compute_next(last, SystemTime::now())?;
             if self
                 .last
                 .compare_exchange(last, cur, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                return cur;
+                return Ok(cur);
             }
         }
     }
@@ -179,7 +183,7 @@ fn monotonic_timestamp_generator_is_monotonic() {
     let mut cur;
     let generator = MonotonicTimestampGenerator::new();
     for _ in 0..NUMBER_OF_ITERATIONS {
-        cur = generator.next_timestamp();
+        cur = generator.next_timestamp().unwrap();
         if let Some(prev_val) = prev {
             assert!(cur > prev_val);
         }
@@ -200,7 +204,7 @@ fn monotonic_timestamp_generator_is_monotonic_with_concurrency() {
             .map(|_| {
                 s.spawn(|| {
                     let timestamps: Vec<i64> = (0..NUMBER_OF_ITERATIONS)
-                        .map(|_| generator.next_timestamp())
+                        .map(|_| generator.next_timestamp().unwrap())
                         .collect();
                     assert!(timestamps.windows(2).all(|w| w[0] < w[1]));
                     let timestamps_set: HashSet<i64> = HashSet::from_iter(timestamps);
@@ -236,6 +240,18 @@ fn monotonic_timestamp_generator_huge_warning_interval_does_not_panic() {
         + 10_000_000;
     generator.last.store(far_future, Ordering::SeqCst);
     for _ in 0..3 {
-        generator.next_timestamp();
+        generator.next_timestamp().unwrap();
     }
+}
+
+#[test]
+fn clocks_before_epoch_and_exhausted_sequences() {
+    let before = UNIX_EPOCH - Duration::from_micros(17);
+    assert_eq!(clock_micros(before), Ok(-17));
+    let generator = MonotonicTimestampGenerator::new().without_warnings();
+    assert_eq!(generator.compute_next(0, before), Ok(1));
+    assert_eq!(generator.compute_next(i64::MAX - 1, before), Ok(i64::MAX));
+    generator.last.store(i64::MAX, Ordering::SeqCst);
+    assert_eq!(generator.next_timestamp(), Err(TimestampOutOfRange));
+    assert_eq!(generator.last.load(Ordering::SeqCst), i64::MAX);
 }

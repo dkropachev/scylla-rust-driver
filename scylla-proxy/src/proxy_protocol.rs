@@ -6,7 +6,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use bytes::{Buf, BufMut};
+use bytes::BufMut;
 use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const SIGNATURE: [u8; 12] = *b"\r\n\r\n\0\r\nQUIT\n";
@@ -17,6 +17,7 @@ const TCP_OVER_IPV6: u8 = 0x21;
 
 /// Writes the header for a connection from `source` to `destination`, which must be addresses
 /// of the same family.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn write_header(
     stream: &mut (impl AsyncWrite + Unpin),
     source: SocketAddr,
@@ -52,6 +53,7 @@ pub(crate) async fn write_header(
 }
 
 /// Reads the header from the start of a connection and returns the client address it carries.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_header(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<SocketAddr> {
     let not_a_header = || {
         io::Error::new(
@@ -62,33 +64,36 @@ pub(crate) async fn read_header(stream: &mut (impl AsyncRead + Unpin)) -> io::Re
     let mut fixed_part = [0u8; 16];
     // The first byte is checked alone, so that a client that sends a CQL frame instead
     // (likely shorter than the header) is rejected rather than awaited forever.
-    stream.read_exact(&mut fixed_part[..1]).await?;
-    if fixed_part[0] != SIGNATURE[0] {
+    let (first, rest) = fixed_part.split_first_mut().ok_or_else(not_a_header)?;
+    *first = stream.read_u8().await?;
+    if *first != SIGNATURE[0] {
         return Err(not_a_header());
     }
-    stream.read_exact(&mut fixed_part[1..]).await?;
-    if fixed_part[..12] != SIGNATURE || fixed_part[12] != VERSION_2_PROXY {
+    stream.read_exact(rest).await?;
+    let [signature @ .., command, family, hi, lo] = fixed_part;
+    if signature != SIGNATURE || command != VERSION_2_PROXY {
         return Err(not_a_header());
     }
-    let family = fixed_part[13];
-    let length = u16::from_be_bytes([fixed_part[14], fixed_part[15]]);
+    let length = u16::from_be_bytes([hi, lo]);
 
     let mut addresses = vec![0u8; length.into()];
     stream.read_exact(&mut addresses).await?;
-    let mut addresses = addresses.as_slice();
+    let addresses = addresses.as_slice();
 
     // The source address and the destination address come first, then their ports.
     // Any TLVs that follow are irrelevant here.
-    let source_ip: IpAddr = match (family, length) {
+    let (source_ip, port): (IpAddr, _) = match (family, length) {
         (TCP_OVER_IPV4, 12..) => {
-            let source = Ipv4Addr::from(addresses.get_u32());
-            addresses.advance(4);
-            source.into()
+            let (source, rest) = addresses
+                .split_first_chunk::<4>()
+                .ok_or_else(not_a_header)?;
+            (Ipv4Addr::from(*source).into(), rest.get(4..))
         }
         (TCP_OVER_IPV6, 36..) => {
-            let source = Ipv6Addr::from(addresses.get_u128());
-            addresses.advance(16);
-            source.into()
+            let (source, rest) = addresses
+                .split_first_chunk::<16>()
+                .ok_or_else(not_a_header)?;
+            (Ipv6Addr::from(*source).into(), rest.get(16..))
         }
         _ => {
             return Err(io::Error::new(
@@ -99,7 +104,10 @@ pub(crate) async fn read_header(stream: &mut (impl AsyncRead + Unpin)) -> io::Re
             ));
         }
     };
-    Ok(SocketAddr::new(source_ip, addresses.get_u16()))
+    let port = port
+        .and_then(|bytes| bytes.first_chunk())
+        .ok_or_else(not_a_header)?;
+    Ok(SocketAddr::new(source_ip, u16::from_be_bytes(*port)))
 }
 
 #[cfg(test)]
@@ -151,6 +159,30 @@ mod tests {
             read_header(&mut ipv6_header.as_slice()).await.unwrap(),
             source
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_short_addresses_and_truncated_headers() {
+        let mut ipv6 = Vec::new();
+        write_header(
+            &mut ipv6,
+            "[2001:db8::1]:56324".parse().unwrap(),
+            "[2001:db8::2]:9042".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        for header in [IPV4_HEADER.as_slice(), ipv6.as_slice()] {
+            for end in 0..header.len() {
+                let error = read_header(&mut &header[..end]).await.unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            }
+            for len in 0..header.len() - 16 {
+                let mut short = header[..16 + len].to_vec();
+                short[14..16].copy_from_slice(&(len as u16).to_be_bytes());
+                let error = read_header(&mut short.as_slice()).await.unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            }
+        }
     }
 
     #[tokio::test]

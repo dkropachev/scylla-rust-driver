@@ -25,29 +25,30 @@ pub struct SerializedValue {
 
 impl SerializedValue {
     /// Serializes `value` into its wire form.
-    pub fn new<V: SerializeValue>(value: TypedValue<V>) -> Self {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn new<V: SerializeValue>(value: TypedValue<V>) -> anyhow::Result<Self> {
         // `new_without_size` because `deserialize` is given the cell contents,
         // without the length prefix that precedes them in a frame.
         let mut bytes = Vec::new();
         value
             .value
-            .serialize(&value.typ, CellWriter::new_without_size(&mut bytes))
-            .unwrap();
-        Self {
+            .serialize(&value.typ, CellWriter::new_without_size(&mut bytes))?;
+        Ok(Self {
             typ: value.typ,
             bytes,
-        }
+        })
     }
 
     /// Deserializes the value into `T` `n` times.
-    pub fn deserialize_n<T>(&self, n: usize)
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn deserialize_n<T>(&self, n: usize) -> anyhow::Result<()>
     where
         T: for<'a> DeserializeValue<'a, 'a>,
     {
         for _ in 0..n {
-            let value = T::deserialize(&self.typ, Some(FrameSlice::new_borrowed(&self.bytes)))
-                .expect("deserialization failed");
+            let value = T::deserialize(&self.typ, Some(FrameSlice::new_borrowed(&self.bytes)))?;
             black_box(value);
         }
+        Ok(())
     }
 }

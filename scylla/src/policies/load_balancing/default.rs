@@ -14,17 +14,17 @@ use crate::{
     routing::locator::ReplicaSet,
     routing::{Shard, Token},
 };
-use itertools::{Either, Itertools};
+use itertools::Either;
 use rand::{Rng, prelude::SliceRandom, rng};
 use rand_pcg::Pcg32;
-use std::hash::{Hash, Hasher};
+use std::collections::HashSet;
 use std::{fmt, sync::Arc, time::Duration};
 use tracing::debug;
-use uuid::Uuid;
 
 const WARNING_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum NodeLocationCriteria<'a> {
     Any,
     Datacenter(&'a str),
@@ -32,6 +32,7 @@ enum NodeLocationCriteria<'a> {
 }
 
 impl<'a> NodeLocationCriteria<'a> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn datacenter(&self) -> Option<&'a str> {
         match self {
             Self::Any => None,
@@ -42,6 +43,7 @@ impl<'a> NodeLocationCriteria<'a> {
 
 /// An ordering requirement for replicas.
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReplicaOrder {
     /// No requirement. Replicas can be returned in arbitrary order.
     Arbitrary,
@@ -57,6 +59,7 @@ enum ReplicaOrder {
 /// to replicas in a deterministic order to avoid Paxos conflicts. Other statements
 /// are routed to random replicas to balance the load.
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum StatementType {
     /// The statement is a confirmed LWT. It's to be routed specifically.
     Lwt,
@@ -144,6 +147,7 @@ pub struct DefaultPolicy {
 }
 
 impl fmt::Debug for DefaultPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DefaultPolicy")
             .field("preferences", &self.preferences)
@@ -156,11 +160,15 @@ impl fmt::Debug for DefaultPolicy {
 }
 
 impl LoadBalancingPolicy for DefaultPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick<'a>(
         &'a self,
         query: &'a RoutingInfo,
         cluster: &'a ClusterState,
     ) -> Option<(NodeRef<'a>, Option<Shard>)> {
+        if let Some(awareness) = &self.latency_awareness {
+            awareness.refresh_if_due();
+        }
         /* For prepared statements, token-aware logic is available, we know what are the replicas
          * for the statement, so that we can pick one of them. */
         let routing_info = self.routing_info(query, cluster);
@@ -354,11 +362,15 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
         None
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         query: &'a RoutingInfo,
         cluster: &'a ClusterState,
     ) -> FallbackPlan<'a> {
+        if let Some(awareness) = &self.latency_awareness {
+            awareness.refresh_if_due();
+        }
         /* For prepared statements, token-aware logic is available, we know what are the replicas
          * for the statement, so that we can pick one of them. */
         let routing_info = self.routing_info(query, cluster);
@@ -520,50 +532,10 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
             Either::Right(std::iter::empty())
         };
 
-        /// *Plan* should return unique elements. It is not however obvious what it means,
-        /// because some nodes in the plan may have shards and some may not.
-        ///
-        /// This helper structure defines equality of plan elements.
-        /// How the comparison works:
-        /// - If at least one of elements is shard-less, then compare just nodes.
-        /// - If both elements have shards, then compare both nodes and shards.
-        ///
-        /// Why is it implemented this way?
-        /// Driver should not attempt to send a request to the same destination twice.
-        /// If a plan element doesn't have shard specified, then a random shard will be
-        /// chosen by the driver. If the plan also contains the same node but with
-        /// a shard present, and we randomly choose the same shard for the shard-less element,
-        /// then we have duplication.
-        ///
-        /// Example: plan is `[(Node1, Some(1)), (Node1, None)]` - if the driver uses
-        /// the second element and randomly chooses shard 1, then we have duplication.
-        ///
-        /// On the other hand, if a plan has a duplicate node, but with different shards,
-        /// then we want to use both elements - so we can't just make the list unique by node,
-        /// and so this struct was created.
-        struct DefaultPolicyTargetComparator {
-            host_id: Uuid,
-            shard: Option<Shard>,
-        }
-
-        impl PartialEq for DefaultPolicyTargetComparator {
-            fn eq(&self, other: &Self) -> bool {
-                match (self.shard, other.shard) {
-                    (_, None) | (None, _) => self.host_id.eq(&other.host_id),
-                    (Some(shard_left), Some(shard_right)) => {
-                        self.host_id.eq(&other.host_id) && shard_left.eq(&shard_right)
-                    }
-                }
-            }
-        }
-
-        impl Eq for DefaultPolicyTargetComparator {}
-
-        impl Hash for DefaultPolicyTargetComparator {
-            fn hash<H: Hasher>(&self, state: &mut H) {
-                self.host_id.hash(state);
-            }
-        }
+        // Only the first group contains explicit shards. Keep each
+        // distinct replica and reserve its host against a later random
+        // shard. Treating None as a wildcard in Eq is not transitive.
+        let mut seen = HashSet::new();
 
         // Construct a fallback plan as a composition of:
         // - local rack alive replicas,
@@ -580,9 +552,11 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
             .chain(maybe_remote_nodes)
             .chain(maybe_down_local_nodes)
             .chain(maybe_down_nodes)
-            .unique_by(|(node, shard)| DefaultPolicyTargetComparator {
-                host_id: node.host_id,
-                shard: *shard,
+            .filter(move |(node, shard)| {
+                if shard.is_some() {
+                    seen.insert((node.host_id, None));
+                }
+                seen.insert((node.host_id, *shard))
             });
 
         // If latency awareness is enabled, wrap the plan by applying latency penalisation:
@@ -594,14 +568,17 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "DefaultPolicy".to_string()
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_some()))]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_request_success(
         &self,
         _routing_info: &RoutingInfo,
@@ -613,6 +590,7 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_request_failure(
         &self,
         _routing_info: &RoutingInfo,
@@ -630,11 +608,13 @@ or refrain from preferring datacenters (which may ban all other datacenters, if 
 
 impl DefaultPolicy {
     /// Creates a builder used to customise configuration of a new DefaultPolicy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> DefaultPolicyBuilder {
         DefaultPolicyBuilder::new()
     }
 
     /// Returns the given routing info processed based on given cluster state.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn routing_info<'a>(
         &'a self,
         query: &'a RoutingInfo,
@@ -653,6 +633,7 @@ impl DefaultPolicy {
     ///
     /// Meant to be called only after no target was found in the preferred location,
     /// so that the hot path doesn't pay for the check.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn warn_if_preferred_location_unusable(
         &self,
         cluster: &ClusterState,
@@ -673,6 +654,7 @@ impl DefaultPolicy {
 
     /// Returns all nodes in the local datacenter if one is given,
     /// or else all nodes in the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn preferred_node_set<'a>(
         &'a self,
         cluster: &'a ClusterState,
@@ -692,6 +674,7 @@ impl DefaultPolicy {
 
     /// Returns a full replica set for given datacenter (if given, else for all DCs),
     /// cluster state and table spec.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn nonfiltered_replica_set<'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -710,6 +693,7 @@ impl DefaultPolicy {
     }
 
     /// Wraps the provided predicate, adding the requirement for rack to match.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn make_rack_predicate<'a>(
         predicate: impl Fn(NodeRef<'a>) -> bool + 'a,
         replica_location: NodeLocationCriteria<'a>,
@@ -723,6 +707,7 @@ impl DefaultPolicy {
     }
 
     /// Wraps the provided predicate, adding the requirement for rack to match.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn make_sharded_rack_predicate<'a>(
         predicate: impl Fn(NodeRef<'a>, Shard) -> bool + 'a,
         replica_location: NodeLocationCriteria<'a>,
@@ -742,6 +727,7 @@ impl DefaultPolicy {
     /// Respects requested replica order, i.e. if requested, returns replicas ordered
     /// deterministically (i.e. by token ring order or by tablet definition order),
     /// else returns replicas in arbitrary order.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn filtered_replicas<'a, PredicateT: Fn(NodeRef<'a>, Shard) -> bool + 'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -772,6 +758,7 @@ impl DefaultPolicy {
     /// The replica is chosen randomly over all candidates that meet the criteria
     /// unless the query is LWT; if so, the first replica meeting the criteria is chosen
     /// to avoid Paxos contention.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick_replica<'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -810,6 +797,7 @@ impl DefaultPolicy {
     // (due to expensive computation of the others, and we avoid expensive computation in `pick()`)
     // is the primary replica. If it exists, Some is returned, with either Computed(primary_replica)
     // **iff** it satisfies the predicate or ToBeComputedInFallback otherwise.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick_first_replica<'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -864,6 +852,7 @@ impl DefaultPolicy {
 
     /// Picks a random replica for given token and table spec which meets the provided
     /// location criteria and the predicate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick_random_replica<'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -888,6 +877,7 @@ impl DefaultPolicy {
     /// by provided location criteria and predicate.
     /// By default, the replicas are shuffled.
     /// For LWTs, though, the replicas are instead returned in a deterministic order.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_shuffled_replicas<'a, PredicateT: Fn(NodeRef<'a>, Shard) -> bool + 'a>(
         &'a self,
         ts: &TokenWithKeyspace<'a>,
@@ -914,23 +904,21 @@ impl DefaultPolicy {
     }
 
     /// Returns an iterator over the given slice of nodes, rotated by a random shift.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn randomly_rotated_nodes(nodes: &[Arc<Node>]) -> impl Iterator<Item = NodeRef<'_>> {
         // Create a randomly rotated slice view
         let nodes_len = nodes.len();
         if nodes_len > 0 {
             let index = rng().random_range(0..nodes_len); // gen_range() panics when range is empty!
-            Either::Left(
-                nodes[index..]
-                    .iter()
-                    .chain(nodes[..index].iter())
-                    .take(nodes.len()),
-            )
+            let (before, after) = nodes.split_at_checked(index).unwrap_or((&[], nodes));
+            Either::Left(after.iter().chain(before.iter()).take(nodes_len))
         } else {
             Either::Right(std::iter::empty())
         }
     }
 
     /// Picks a random node from the slice of nodes. The node must satisfy the given predicate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick_node<'a>(
         &'a self,
         nodes: &'a [Arc<Node>],
@@ -942,6 +930,7 @@ impl DefaultPolicy {
 
     /// Returns an iterator over the given slice of nodes, rotated by a random shift
     /// and filtered by given predicate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn round_robin_nodes<'a>(
         &'a self,
         nodes: &'a [Arc<Node>],
@@ -951,6 +940,7 @@ impl DefaultPolicy {
     }
 
     /// Wraps a given iterator by shuffling its contents.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn shuffle<'a, IterT: Iterator<Item = (NodeRef<'a>, Shard)>>(
         &self,
         iter: IterT,
@@ -968,6 +958,7 @@ impl DefaultPolicy {
     }
 
     /// Returns true iff the node should be considered to be alive.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_alive(node: NodeRef, _shard: Option<Shard>) -> bool {
         // For now we ignore the shard.
         // We could theoretically only return true if we have a connection open to given shard, but:
@@ -980,6 +971,7 @@ impl DefaultPolicy {
     ///
     /// Whether the tablet's leader is *known* is a separate question, answered by
     /// [`Self::leader_to_prefer`], which is this predicate's only caller.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn should_route_to_leader(query: &RoutingInfo, keyspace: &Keyspace) -> bool {
         // Note: For the time being, only global consistency is implemented in Scylla.
         let strongly_consistent = keyspace.consistency_mode == ConsistencyMode::Global;
@@ -1009,6 +1001,7 @@ impl DefaultPolicy {
     /// failover disabled, a leader elsewhere is a host this policy would never contact, so `None`
     /// is returned, the request keeps normal routing, and the server forwards it to the leader --
     /// exactly as it would without the extension.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn leader_to_prefer<'a>(
         &'a self,
         query: &RoutingInfo,
@@ -1040,12 +1033,14 @@ impl DefaultPolicy {
     }
 
     /// Returns true iff the datacenter failover is permitted for the statement being executed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_datacenter_failover_possible(&self, routing_info: &ProcessedRoutingInfo<'_>) -> bool {
         routing_info.preference.datacenter().is_some() && self.permit_dc_failover
     }
 }
 
 impl Default for DefaultPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             preferences: None,
@@ -1075,6 +1070,7 @@ impl Default for DefaultPolicy {
 /// # Ok(())
 /// # }
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct DefaultPolicyBuilder {
     preferences: Option<NodeLocationPreference>,
     is_token_aware: bool,
@@ -1085,6 +1081,7 @@ pub struct DefaultPolicyBuilder {
 
 impl DefaultPolicyBuilder {
     /// Creates a builder used to customise configuration of a new DefaultPolicy.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         Self {
             preferences: None,
@@ -1096,6 +1093,7 @@ impl DefaultPolicyBuilder {
     }
 
     /// Builds a new DefaultPolicy with the previously set configuration.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn build(self) -> Arc<dyn LoadBalancingPolicy> {
         let latency_awareness = self.latency_awareness.map(|builder| builder.build());
         let pick_predicate = if let Some(ref latency_awareness) = latency_awareness {
@@ -1139,6 +1137,7 @@ impl DefaultPolicyBuilder {
     /// the default policy will only include local nodes in load balancing plans.
     /// Remote nodes will be excluded, even if they are alive and available
     /// to serve requests.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_datacenter(mut self, datacenter_name: String) -> Self {
         self.preferences = Some(NodeLocationPreference::Datacenter(datacenter_name));
         self
@@ -1163,6 +1162,7 @@ impl DefaultPolicyBuilder {
     ///
     /// When a preferred rack is set, the policy will first return replicas in the local rack
     /// in the preferred datacenter, and then the other replicas in the datacenter.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_datacenter_and_rack(
         mut self,
         datacenter_name: String,
@@ -1180,6 +1180,7 @@ impl DefaultPolicyBuilder {
     ///
     /// This overrides the session-level node location preference (if any),
     /// ensuring that this policy always treats all nodes as local.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn prefer_no_datacenter(mut self) -> Self {
         self.preferences = Some(NodeLocationPreference::Any);
         self
@@ -1193,6 +1194,7 @@ impl DefaultPolicyBuilder {
     /// to undo a previous call to [`prefer_datacenter`](Self::prefer_datacenter),
     /// [`prefer_datacenter_and_rack`](Self::prefer_datacenter_and_rack),
     /// or [`prefer_no_datacenter`](Self::prefer_no_datacenter).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inherit_location_preference(mut self) -> Self {
         self.preferences = None;
         self
@@ -1220,6 +1222,7 @@ impl DefaultPolicyBuilder {
     /// of applications built on Scylla. By using token awareness, users can ensure
     /// that data is accessed locally as much as possible, reducing network overhead
     /// and improving throughput.
+    #[cpp_contracts_macros::contract(ensures(result.is_token_aware == is_token_aware))]
     pub fn token_aware(mut self, is_token_aware: bool) -> Self {
         self.is_token_aware = is_token_aware;
         self
@@ -1237,6 +1240,7 @@ impl DefaultPolicyBuilder {
     /// Datacenter failover can be enabled in `DefaultPolicy` setting this flag.
     /// When it is set, the policy will prefer to return alive remote replicas
     /// if datacenter failover is permitted.
+    #[cpp_contracts_macros::contract(ensures(result.permit_dc_failover == permit))]
     pub fn permit_dc_failover(mut self, permit: bool) -> Self {
         self.permit_dc_failover = permit;
         self
@@ -1245,8 +1249,9 @@ impl DefaultPolicyBuilder {
     /// Latency awareness is a mechanism that penalises nodes whose measured
     /// recent average latency classifies it as falling behind the others.
     ///
-    /// Every `update_rate` the global minimum average latency is computed,
-    /// and all nodes whose average latency is worse than `exclusion_threshold`
+    /// The first query plan after each `update_rate` refreshes the global minimum
+    /// average latency. No background task or Tokio runtime is needed to build
+    /// the policy. All nodes whose average latency is worse than `exclusion_threshold`
     /// times the global minimum average latency become penalised for
     /// `retry_period`. Penalisation involves putting those nodes at the very end
     /// of the query plan. As it is often not truly beneficial to prefer
@@ -1256,6 +1261,7 @@ impl DefaultPolicyBuilder {
     /// ATTENTION: using latency awareness is NOT recommended, unless prior
     /// benchmarks prove its beneficial impact on the specific workload's
     /// performance. Use with caution.
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn latency_awareness(mut self, latency_awareness_builder: LatencyAwarenessBuilder) -> Self {
         self.latency_awareness = Some(latency_awareness_builder);
         self
@@ -1269,6 +1275,7 @@ impl DefaultPolicyBuilder {
     /// This option is enabled by default. If disabled, replicas will be chosen
     /// in some random order that is chosen when the load balancing policy
     /// is created and will not change over its lifetime.
+    #[cpp_contracts_macros::contract(ensures(result.enable_replica_shuffle == enable))]
     pub fn enable_shuffling_replicas(mut self, enable: bool) -> Self {
         self.enable_replica_shuffle = enable;
         self
@@ -1276,6 +1283,7 @@ impl DefaultPolicyBuilder {
 }
 
 impl Default for DefaultPolicyBuilder {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
@@ -1287,6 +1295,7 @@ struct ProcessedRoutingInfo<'a> {
 }
 
 impl<'a> ProcessedRoutingInfo<'a> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         query: &'a RoutingInfo,
         cluster: &'a ClusterState,
@@ -1305,6 +1314,7 @@ struct TokenWithKeyspace<'a> {
 }
 
 impl<'a> TokenWithKeyspace<'a> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(query: &'a RoutingInfo, cluster: &'a ClusterState) -> Option<TokenWithKeyspace<'a>> {
         let token = query.token?;
         let keyspace_name = query.table?.ks_name();
@@ -1570,7 +1580,9 @@ mod tests {
                 connectivity_events_sender,
                 metrics: Default::default(),
             };
-            let state = ClusterState::new(metadata, &node_config, None).await;
+            let state = ClusterState::new(metadata, &node_config, None)
+                .await
+                .unwrap();
 
             for node in state.get_nodes_info() {
                 node.use_enabled_as_connected();
@@ -1609,7 +1621,7 @@ mod tests {
                 connectivity_events_sender,
                 metrics: Default::default(),
             };
-            let state = ClusterState::new(info, &node_config, None).await;
+            let state = ClusterState::new(info, &node_config, None).await.unwrap();
 
             for node in state.get_nodes_info() {
                 node.use_enabled_as_connected();
@@ -2755,7 +2767,8 @@ mod tests {
 
                 Some(&FHostFilter)
             })
-            .await;
+            .await
+            .unwrap();
 
         for node in cluster_with_disabled_node_f.get_nodes_info() {
             node.use_enabled_as_connected();
@@ -3235,7 +3248,9 @@ mod tests {
             connectivity_events_sender,
             metrics: Default::default(),
         };
-        let state = ClusterState::new(metadata, &node_config, None).await;
+        let state = ClusterState::new(metadata, &node_config, None)
+            .await
+            .unwrap();
 
         let down_addrs: Vec<_> = down.iter().map(|&id| id_to_invalid_addr(id)).collect();
         for node in state.get_nodes_info() {
@@ -3387,7 +3402,6 @@ mod tests {
 mod latency_awareness {
     use itertools::Either;
     use tokio::time::{Duration, Instant};
-    use tokio_util::task::AbortOnDropHandle;
     use tracing::{trace, warn};
     use uuid::Uuid;
 
@@ -3399,23 +3413,27 @@ mod latency_awareness {
         collections::HashMap,
         ops::Deref,
         sync::{
-            Arc, RwLock,
+            Arc, Mutex, RwLock,
             atomic::{AtomicU64, Ordering},
         },
     };
 
     #[derive(Debug)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     struct AtomicDuration(AtomicU64);
 
     impl AtomicDuration {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn new() -> Self {
             Self(AtomicU64::new(u64::MAX))
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn store(&self, duration: Duration) {
             self.0.store(duration.as_micros() as u64, Ordering::Relaxed)
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn load(&self) -> Option<Duration> {
             let micros = self.0.load(Ordering::Relaxed);
             if micros == u64::MAX {
@@ -3427,6 +3445,7 @@ mod latency_awareness {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub(super) struct TimestampedAverage {
         pub(super) timestamp: Instant,
         pub(super) average: Duration,
@@ -3434,6 +3453,7 @@ mod latency_awareness {
     }
 
     impl TimestampedAverage {
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn compute_next(
             previous: Option<Self>,
             last_latency: Duration,
@@ -3484,7 +3504,7 @@ mod latency_awareness {
                         }
                     };
                     Self {
-                        num_measures: prev_avg.num_measures + 1,
+                        num_measures: prev_avg.num_measures.saturating_add(1),
                         timestamp: now,
                         average,
                     }
@@ -3495,64 +3515,29 @@ mod latency_awareness {
 
     /// A latency-aware load balancing policy module, which enables penalising nodes that are too slow.
     #[derive(Debug)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub(crate) struct LatencyAwareness {
         pub(super) exclusion_threshold: f64,
         pub(super) retry_period: Duration,
-        pub(super) _update_rate: Duration,
+        update_rate: Duration,
+        last_refresh: Mutex<Instant>,
         pub(super) minimum_measurements: usize,
         pub(super) scale_secs: f64,
 
         /// Last minimum average latency that was noted among the nodes. It is updated every
-        /// [update_rate](Self::_update_rate).
+        /// [update_rate](Self::update_rate) while serving queries.
         last_min_latency: Arc<AtomicDuration>,
 
         node_avgs: Arc<RwLock<HashMap<Uuid, RwLock<Option<TimestampedAverage>>>>>,
-
-        // This is Some iff there is an associated updater running on a separate Tokio task
-        // For some tests, not to rely on timing, this is None. The updater is then tick'ed
-        // explicitly from outside this struct.
-        _updater_handle: Option<AbortOnDropHandle<()>>,
     }
 
     impl LatencyAwareness {
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn builder() -> LatencyAwarenessBuilder {
             LatencyAwarenessBuilder::new()
         }
 
-        fn new_for_test(
-            exclusion_threshold: f64,
-            retry_period: Duration,
-            update_rate: Duration,
-            minimum_measurements: usize,
-            scale: Duration,
-        ) -> (Self, MinAvgUpdater) {
-            let min_latency = Arc::new(AtomicDuration::new());
-
-            let min_latency_clone = min_latency.clone();
-            let node_avgs = Arc::new(RwLock::new(HashMap::new()));
-            let node_avgs_clone = node_avgs.clone();
-
-            let updater = MinAvgUpdater {
-                node_avgs,
-                min_latency,
-                minimum_measurements,
-            };
-
-            (
-                Self {
-                    exclusion_threshold,
-                    retry_period,
-                    _update_rate: update_rate,
-                    minimum_measurements,
-                    scale_secs: scale.as_secs_f64(),
-                    last_min_latency: min_latency_clone,
-                    node_avgs: node_avgs_clone,
-                    _updater_handle: None,
-                },
-                updater,
-            )
-        }
-
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn new(
             exclusion_threshold: f64,
             retry_period: Duration,
@@ -3560,32 +3545,34 @@ mod latency_awareness {
             minimum_measurements: usize,
             scale: Duration,
         ) -> Self {
-            let (self_, updater) = Self::new_for_test(
+            Self {
                 exclusion_threshold,
                 retry_period,
                 update_rate,
+                last_refresh: Mutex::new(Instant::now()),
                 minimum_measurements,
-                scale,
-            );
-
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "The policy is not part of a session. A policy that a user writes can not use BackgroundTasks either"
-            )]
-            let updater_handle = AbortOnDropHandle::new(tokio::task::spawn(async move {
-                let mut update_scheduler = tokio::time::interval(update_rate);
-                loop {
-                    update_scheduler.tick().await;
-                    updater.tick().await;
-                }
-            }));
-
-            Self {
-                _updater_handle: Some(updater_handle),
-                ..self_
+                scale_secs: scale.as_secs_f64(),
+                last_min_latency: Arc::new(AtomicDuration::new()),
+                node_avgs: Arc::new(RwLock::new(HashMap::new())),
             }
         }
 
+        // Contending requests keep using the previous minimum during a refresh.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub(super) fn refresh_if_due(&self) {
+            let mut last = match self.last_refresh.try_lock() {
+                Ok(last) => last,
+                Err(std::sync::TryLockError::WouldBlock) => return,
+                Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+            };
+            let now = Instant::now();
+            if now.saturating_duration_since(*last) >= self.update_rate {
+                self.refresh();
+                *last = now;
+            }
+        }
+
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn generate_predicate(&self) -> impl Fn(&Node) -> bool + use<> {
             let last_min_latency = self.last_min_latency.clone();
             let node_avgs = self.node_avgs.clone();
@@ -3594,7 +3581,7 @@ mod latency_awareness {
             let retry_period = self.retry_period;
 
             move |node| {
-                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap(), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
+                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap_or_else(|e| e.into_inner()), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
                     FastEnough::Yes => true,
                     FastEnough::No { average } => {
                         trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
@@ -3605,6 +3592,7 @@ mod latency_awareness {
             }
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn wrap<'a, FallbackPlanT: Iterator<Item = (NodeRef<'a>, Option<Shard>)>>(
             &self,
             fallback: FallbackPlanT,
@@ -3613,7 +3601,7 @@ mod latency_awareness {
                 return Either::Left(fallback); // noop, as no latency data has been collected yet
             };
 
-            let average_latencies = self.node_avgs.read().unwrap();
+            let average_latencies = self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             let targets = fallback;
 
             let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) = targets.partition(|(node, _shard)|{
@@ -3640,23 +3628,25 @@ mod latency_awareness {
             Either::Right(skipping_penalised_targets_iterator)
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn report_request(&self, node: &Node, latency: Duration) {
-            let node_avgs_guard = self.node_avgs.read().unwrap();
+            let node_avgs_guard = self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             if let Some(previous_node_avg) = node_avgs_guard.get(&node.host_id) {
                 // The usual path, the node has been already noticed.
-                let mut node_avg_guard = previous_node_avg.write().unwrap();
+                let mut node_avg_guard =
+                    previous_node_avg.write().unwrap_or_else(|e| e.into_inner());
                 let previous_node_avg = *node_avg_guard;
                 *node_avg_guard =
                     TimestampedAverage::compute_next(previous_node_avg, latency, self.scale_secs);
             } else {
                 // We drop the read lock not to deadlock while taking write lock.
                 std::mem::drop(node_avgs_guard);
-                let mut node_avgs_guard = self.node_avgs.write().unwrap();
+                let mut node_avgs_guard = self.node_avgs.write().unwrap_or_else(|e| e.into_inner());
 
                 // We have to read this again, as other threads may race with us.
                 let previous_node_avg = node_avgs_guard
                     .get(&node.host_id)
-                    .and_then(|rwlock| *rwlock.read().unwrap());
+                    .and_then(|rwlock| *rwlock.read().unwrap_or_else(|e| e.into_inner()));
 
                 // We most probably need to add the node to the map.
                 // (this will be Some only in an unlikely case that another thread raced with us and won)
@@ -3671,6 +3661,7 @@ mod latency_awareness {
             }
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(crate) fn reliable_latency_measure(error: &RequestAttemptError) -> bool {
             // Do not remove this lint!
             // It's there for a reason - we don't want new variants
@@ -3681,6 +3672,7 @@ mod latency_awareness {
                 RequestAttemptError::CqlRequestSerialization(_)
                 | RequestAttemptError::BrokenConnectionError(_)
                 | RequestAttemptError::UnableToAllocStreamId
+                | RequestAttemptError::Timestamp(_)
                 | RequestAttemptError::SerializationError(_) => false,
 
                 // "slow" errors, i.e. ones that are returned after considerable time of query being run
@@ -3688,6 +3680,7 @@ mod latency_awareness {
                 | RequestAttemptError::CqlErrorParseError(_)
                 | RequestAttemptError::BodyExtensionsParseError(_)
                 | RequestAttemptError::RepreparedIdChanged { .. }
+                | RequestAttemptError::RepreparedMetadataChanged
                 | RequestAttemptError::RepreparedIdMissingInBatch
                 | RequestAttemptError::UnexpectedResponse(_)
                 | RequestAttemptError::NonfinishedPagingState => true,
@@ -3736,23 +3729,17 @@ mod latency_awareness {
     }
 
     impl Default for LatencyAwareness {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn default() -> Self {
             Self::builder().build()
         }
     }
 
-    /// Updates minimum average latency upon request each request to `tick()`.
-    /// The said average is a crucial criterium for penalising "too slow" nodes.
-    struct MinAvgUpdater {
-        node_avgs: Arc<RwLock<HashMap<Uuid, RwLock<Option<TimestampedAverage>>>>>,
-        min_latency: Arc<AtomicDuration>,
-        minimum_measurements: usize,
-    }
-
-    impl MinAvgUpdater {
-        async fn tick(&self) {
+    impl LatencyAwareness {
+        #[cpp_contracts_macros::contract(ensures(true))]
+        fn refresh(&self) {
             let averages: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>> =
-                &self.node_avgs.read().unwrap();
+                &self.node_avgs.read().unwrap_or_else(|e| e.into_inner());
             if averages.is_empty() {
                 return; // No nodes queries registered to LAP performed yet.
             }
@@ -3760,14 +3747,16 @@ mod latency_awareness {
             let min_avg = averages
                 .values()
                 .filter_map(|avg| {
-                    avg.read().unwrap().and_then(|timestamped_average| {
-                        (timestamped_average.num_measures >= self.minimum_measurements)
-                            .then_some(timestamped_average.average)
-                    })
+                    avg.read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .and_then(|timestamped_average| {
+                            (timestamped_average.num_measures >= self.minimum_measurements)
+                                .then_some(timestamped_average.average)
+                        })
                 })
                 .min();
             if let Some(min_avg) = min_avg {
-                self.min_latency.store(min_avg);
+                self.last_min_latency.store(min_avg);
                 trace!(
                     "Latency awareness: updated min average latency to {} ms",
                     min_avg.as_secs_f64() * 1000.
@@ -3790,7 +3779,7 @@ mod latency_awareness {
     /// };
     ///
     /// let latency_awareness_builder = LatencyAwarenessBuilder::new()
-    ///     .exclusion_threshold(3.)
+    ///     .exclusion_threshold(3.).unwrap()
     ///     .minimum_measurements(200);
     ///
     /// let policy = DefaultPolicy::builder()
@@ -3798,6 +3787,10 @@ mod latency_awareness {
     ///     .build();
     /// # }
     #[derive(Debug, Clone)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
+    #[cpp_contracts_macros::contract_invariant(
+        self.exclusion_threshold.is_finite() && self.exclusion_threshold > 0.0 && self.update_rate.as_nanos() > 0 && self.scale.as_nanos() > 0
+    )]
     pub struct LatencyAwarenessBuilder {
         exclusion_threshold: f64,
         retry_period: Duration,
@@ -3808,6 +3801,7 @@ mod latency_awareness {
 
     impl LatencyAwarenessBuilder {
         /// Creates a builder of LatencyAwareness module of DefaultPolicy.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub fn new() -> Self {
             Self {
                 exclusion_threshold: 2_f64,
@@ -3828,6 +3822,7 @@ mod latency_awareness {
         /// Note that the number of collected measurements for a given host is reset if the node
         /// is restarted.
         /// The default for this option is **50**.
+        #[cpp_contracts_macros::contract(ensures(result.minimum_measurements == minimum_measurements))]
         pub fn minimum_measurements(self, minimum_measurements: usize) -> Self {
             Self {
                 minimum_measurements,
@@ -3844,6 +3839,7 @@ mod latency_awareness {
         /// calculated average latency has been updated since less than [retry_period](Self::retry_period).
         /// Since penalised nodes will likely not see their latency updated, this is basically how long
         /// the policy will exclude a node.
+        #[cpp_contracts_macros::contract(ensures(result.retry_period == retry_period))]
         pub fn retry_period(self, retry_period: Duration) -> Self {
             Self {
                 retry_period,
@@ -3857,7 +3853,20 @@ mod latency_awareness {
         /// compared to the fastest performing node for it to be penalised by the policy.
         /// For example, if set to 2, the resulting policy excludes nodes that are more than twice
         /// slower than the fastest node.
-        pub fn exclusion_threshold(self, exclusion_threshold: f64) -> Self {
+        /// Returns `None` if the threshold is non-finite or not positive.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn exclusion_threshold(self, exclusion_threshold: f64) -> Option<Self> {
+            if !exclusion_threshold.is_finite() || exclusion_threshold <= 0.0 {
+                return None;
+            }
+            Some(self.with_valid_exclusion_threshold(exclusion_threshold))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(exclusion_threshold.is_finite() && exclusion_threshold > 0.0),
+            ensures(result.exclusion_threshold == exclusion_threshold)
+        )]
+        fn with_valid_exclusion_threshold(self, exclusion_threshold: f64) -> Self {
             Self {
                 exclusion_threshold,
                 ..self
@@ -3871,11 +3880,24 @@ mod latency_awareness {
         /// is collected), the minimum score needs to be recomputed from scratch every time, which is
         /// slightly more costly. For this reason, the minimum is only re-calculated at the given fixed
         /// rate and cached between re-calculation.
-        /// The default update rate if **100 milliseconds**, which should be appropriate for most
+        /// The default update rate is **100 milliseconds**, which should be appropriate for most
         /// applications. In particular, note that while we want to avoid to recompute the minimum for
         /// every query, that computation is not particularly intensive either and there is no reason to
         /// use a very slow rate (more than second is probably unnecessarily slow for instance).
-        pub fn update_rate(self, update_rate: Duration) -> Self {
+        /// Returns `None` if the update rate is zero.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn update_rate(self, update_rate: Duration) -> Option<Self> {
+            if update_rate.is_zero() {
+                return None;
+            }
+            Some(self.with_valid_update_rate(update_rate))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(update_rate.as_nanos() > 0),
+            ensures(result.update_rate == update_rate)
+        )]
+        fn with_valid_update_rate(self, update_rate: Duration) -> Self {
             Self {
                 update_rate,
                 ..self
@@ -3906,17 +3928,24 @@ mod latency_awareness {
         /// (hosts are excluded too quickly or not fast enough and tuning the exclusion threshold doesn't
         /// help).
         ///
-        /// # Panics
-        ///
-        /// Panics if `scale` is [`Duration::ZERO`].
-        pub fn scale(self, scale: Duration) -> Self {
-            assert!(
-                scale > Duration::ZERO,
-                "Latency awareness scale must be non-zero"
-            );
+        /// Returns `None` if the scale is zero.
+        #[cpp_contracts_macros::contract(ensures(true))]
+        pub fn scale(self, scale: Duration) -> Option<Self> {
+            if scale.is_zero() {
+                return None;
+            }
+            Some(self.with_valid_scale(scale))
+        }
+
+        #[cpp_contracts_macros::contract(
+            requires(scale.as_nanos() > 0),
+            ensures(result.scale == scale)
+        )]
+        fn with_valid_scale(self, scale: Duration) -> Self {
             Self { scale, ..self }
         }
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn build(self) -> LatencyAwareness {
             let Self {
                 exclusion_threshold,
@@ -3933,27 +3962,10 @@ mod latency_awareness {
                 scale,
             )
         }
-
-        #[cfg(test)]
-        fn build_for_test(self) -> (LatencyAwareness, MinAvgUpdater) {
-            let Self {
-                exclusion_threshold,
-                retry_period,
-                update_rate,
-                minimum_measurements,
-                scale,
-            } = self;
-            LatencyAwareness::new_for_test(
-                exclusion_threshold,
-                retry_period,
-                update_rate,
-                minimum_measurements,
-                scale,
-            )
-        }
     }
 
     impl Default for LatencyAwarenessBuilder {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn default() -> Self {
             Self::new()
         }
@@ -3964,6 +3976,7 @@ mod latency_awareness {
         No { average: Duration },
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn fast_enough(
         average_latencies: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>>,
         node: Uuid,
@@ -3974,7 +3987,7 @@ mod latency_awareness {
     ) -> FastEnough {
         let Some(avg) = average_latencies
             .get(&node)
-            .and_then(|avgs| *avgs.read().unwrap())
+            .and_then(|avgs| *avgs.read().unwrap_or_else(|e| e.into_inner()))
         else {
             return FastEnough::Yes;
         };
@@ -4087,19 +4100,8 @@ mod latency_awareness {
             latency_aware_default_policy_customised(|b| b)
         }
 
-        fn latency_aware_policy_with_explicit_updater_customised(
-            configurer: impl FnOnce(LatencyAwarenessBuilder) -> LatencyAwarenessBuilder,
-        ) -> (DefaultPolicy, MinAvgUpdater) {
-            let (latency_awareness, updater) =
-                configurer(LatencyAwareness::builder()).build_for_test();
-            (
-                default_policy_with_given_latency_awareness(latency_awareness),
-                updater,
-            )
-        }
-
-        fn latency_aware_default_policy_with_explicit_updater() -> (DefaultPolicy, MinAvgUpdater) {
-            latency_aware_policy_with_explicit_updater_customised(|b| b)
+        fn manually_refreshed_policy() -> DefaultPolicy {
+            latency_aware_default_policy_customised(|b| b.update_rate(Duration::MAX).unwrap())
         }
 
         #[tokio::test]
@@ -4308,7 +4310,7 @@ mod latency_awareness {
         #[tokio::test]
         async fn latency_aware_default_policy_penalises_if_conditions_met() {
             setup_tracing();
-            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let policy = manually_refreshed_policy();
             let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
 
             let min_avg = Duration::from_millis(10);
@@ -4372,8 +4374,8 @@ mod latency_awareness {
                 ],
             );
 
-            // Await last min average updater.
-            updater.tick().await;
+            // Refresh minimum average.
+            policy.latency_awareness.as_ref().unwrap().refresh();
 
             let expected_groups = ExpectedGroupsBuilder::new()
                 .group([2, 3]) // pick + fallback local nodes
@@ -4395,7 +4397,7 @@ mod latency_awareness {
          {
             setup_tracing();
 
-            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let policy = manually_refreshed_policy();
 
             let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
 
@@ -4439,8 +4441,8 @@ mod latency_awareness {
                 ],
             );
 
-            // Await last min average updater.
-            updater.tick().await;
+            // Refresh minimum average.
+            policy.latency_awareness.as_ref().unwrap().refresh();
             {
                 // min_avg is low enough to penalise node 1
                 let expected_groups = ExpectedGroupsBuilder::new()
@@ -4496,7 +4498,7 @@ mod latency_awareness {
                 );
             }
 
-            updater.tick().await;
+            policy.latency_awareness.as_ref().unwrap().refresh();
             {
                 // min_avg has been updated and is already high enough to stop penalising node 1
                 let expected_groups = ExpectedGroupsBuilder::new()
@@ -4676,7 +4678,7 @@ mod latency_awareness {
             ];
 
             for test in &tests {
-                let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+                let policy = manually_refreshed_policy();
 
                 if let Some(preset_min_avg) = test.preset_min_avg {
                     policy.set_nodes_latency_stats(
@@ -4690,15 +4692,15 @@ mod latency_awareness {
                             }),
                         )],
                     );
-                    // Await last min average updater for update with a forged min_avg.
-                    updater.tick().await;
+                    // Refresh minimum average for update with a forged min_avg.
+                    policy.latency_awareness.as_ref().unwrap().refresh();
                     policy.set_nodes_latency_stats(&cluster, &[(1, None)]);
                 }
                 policy.set_nodes_latency_stats(&cluster, test.latency_stats);
 
                 if test.preset_min_avg.is_none() {
-                    // Await last min average updater for update with None min_avg.
-                    updater.tick().await;
+                    // Refresh minimum average for update with None min_avg.
+                    policy.latency_awareness.as_ref().unwrap().refresh();
                 }
 
                 test_default_policy_with_given_cluster_and_routing_info(
@@ -4711,9 +4713,53 @@ mod latency_awareness {
         }
 
         #[test]
-        #[should_panic(expected = "Latency awareness scale must be non-zero")]
-        fn zero_scale_panics_on_construction() {
-            LatencyAwarenessBuilder::new().scale(Duration::ZERO);
+        fn validates_latency_settings_without_a_runtime() {
+            for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert!(
+                    LatencyAwarenessBuilder::new()
+                        .exclusion_threshold(invalid)
+                        .is_none()
+                );
+            }
+            assert!(
+                LatencyAwarenessBuilder::new()
+                    .scale(Duration::ZERO)
+                    .is_none()
+            );
+            assert!(
+                LatencyAwarenessBuilder::new()
+                    .update_rate(Duration::ZERO)
+                    .is_none()
+            );
+            let settings = LatencyAwarenessBuilder::new()
+                .exclusion_threshold(3.0)
+                .unwrap()
+                .scale(Duration::from_secs(1))
+                .unwrap()
+                .update_rate(Duration::MAX)
+                .unwrap();
+            let _policy = DefaultPolicy::builder().latency_awareness(settings).build();
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn refreshes_on_demand_after_the_configured_interval() {
+            let awareness = LatencyAwarenessBuilder::new()
+                .minimum_measurements(1)
+                .build();
+            let latency = Duration::from_millis(7);
+            awareness.node_avgs.write().unwrap().insert(
+                Uuid::nil(),
+                RwLock::new(Some(TimestampedAverage {
+                    timestamp: Instant::now(),
+                    average: latency,
+                    num_measures: 1,
+                })),
+            );
+            awareness.refresh_if_due();
+            assert_eq!(awareness.last_min_latency.load(), None);
+            tokio::time::advance(awareness.update_rate).await;
+            awareness.refresh_if_due();
+            assert_eq!(awareness.last_min_latency.load(), Some(latency));
         }
 
         #[tokio::test(start_paused = true)]

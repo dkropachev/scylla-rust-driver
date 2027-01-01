@@ -7,7 +7,7 @@ use super::cli_wrapper::cluster::Ccm;
 use super::ip_allocator::NetPrefix;
 use super::logged_cmd::LoggedCmd;
 use super::node::{Node, NodeId, NodeStatus};
-use super::{IP_ALLOCATOR, ROOT_CCM_DIR, TEST_KEEP_CLUSTER_ON_FAILURE};
+use super::{TEST_KEEP_CLUSTER_ON_FAILURE, root_ccm_dir, with_allocator};
 
 #[cfg(feature = "driver")]
 use scylla::client::session_builder::SessionBuilder;
@@ -26,6 +26,7 @@ pub const DEFAULT_MEMORY: u32 = 1024;
 pub const DEFAULT_SMP: u16 = 2;
 
 /// Configuration options for creating a CCM cluster.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone)]
 pub struct ClusterOptions {
     /// Cluster Name
@@ -49,6 +50,7 @@ pub struct ClusterOptions {
 }
 
 impl Default for ClusterOptions {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         ClusterOptions {
             name: "".to_string(),
@@ -67,6 +69,7 @@ impl Default for ClusterOptions {
 pub struct NodeList(Vec<Node>);
 
 impl NodeList {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn get_free_node_id(&self) -> Option<NodeId> {
         for node_id in 1..=255 {
             match self.iter().find(|node| node.id() == node_id) {
@@ -77,45 +80,54 @@ impl NodeList {
         None
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn push(&mut self, node: Node) {
         self.0.push(node);
     }
 
     /// Iterate over nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter(&self) -> impl Iterator<Item = &Node> {
         self.0.iter()
     }
 
     /// Iterate mutably over nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Node> {
         self.0.iter_mut()
     }
 
     /// Get a node by ID.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_by_id(&self, id: NodeId) -> Option<&Node> {
         self.iter().find(|node| node.id() == id)
     }
 
     /// Get a mutable reference to a node by ID.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_mut_by_id(&mut self, id: NodeId) -> Option<&mut Node> {
         self.iter_mut().find(|node| node.id() == id)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         NodeList(Vec::new())
     }
 
     /// Get contact endpoints for all nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_contact_endpoints(&self) -> Vec<String> {
         self.iter().map(|node| node.contact_endpoint()).collect()
     }
 
     /// Get the number of nodes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
     /// Check if the node list is empty.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -133,41 +145,38 @@ pub struct Cluster {
 }
 
 impl Drop for Cluster {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
-        if !self.opts.keep_on_drop {
-            self.destroy_sync()
-                .expect("Automatic cluster descruction failed");
+        if std::thread::panicking() {
+            self.mark_as_failed();
         }
-
-        if self.allocated_prefix {
-            // Return the IP prefix to the pool.
-            IP_ALLOCATOR
-                .lock()
-                .expect("Failed to acquire IP_ALLOCATOR lock")
-                .free_ip_prefix(&self.opts.ip_prefix)
-                .expect("Failed to return ip prefix");
+        if !self.destroyed {
+            if self.opts.keep_on_drop {
+                return;
+            }
+            if let Err(error) = self.destroy_sync() {
+                // Do not recycle the subnet while its nodes may still be running.
+                tracing::error!("Automatic cluster destruction failed: {error:#}");
+                return;
+            }
+        }
+        if self.allocated_prefix
+            && let Err(error) = with_allocator(|a| a.free_ip_prefix(&self.opts.ip_prefix))
+        {
+            tracing::error!("Failed to release the cluster subnet: {error:#}");
         }
     }
 }
 
 impl Cluster {
     /// Creates a new cluster instance with the given options.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn new(opts: ClusterOptions) -> Result<Self, Error> {
         // Before creating anything that dropping the `Cluster` would try to tear down.
         opts.topology.validate_initial()?;
 
         let mut opts = opts.clone();
-        let allocated_prefix = if opts.ip_prefix.is_empty() {
-            opts.ip_prefix = IP_ALLOCATOR
-                .lock()
-                .expect("Failed to acquire IP_ALLOCATOR lock")
-                .alloc_ip_prefix()?;
-            true
-        } else {
-            false
-        };
-
-        let config_dir = TempDir::with_prefix_in(&opts.name, &*ROOT_CCM_DIR)
+        let mut config_dir = TempDir::with_prefix_in(&opts.name, root_ccm_dir()?)
             .context("Failed to create temp dir for the cluster")?;
         let config_dir_path = config_dir.path();
 
@@ -198,10 +207,14 @@ impl Cluster {
             },
         }
 
-        let lcmd = Arc::new(LoggedCmd::new());
-
+        let ccm_cmd = Ccm::new(config_dir.path(), Arc::new(LoggedCmd::new()))?;
+        let allocated_prefix = opts.ip_prefix.is_empty();
+        if allocated_prefix {
+            opts.ip_prefix = with_allocator(super::IpAllocator::alloc_ip_prefix)?;
+        }
+        config_dir.disable_cleanup(opts.keep_on_drop);
         let mut cluster = Cluster {
-            ccm_cmd: Ccm::new(config_dir.path(), Arc::clone(&lcmd)),
+            ccm_cmd,
             tmp_dir_guard: config_dir,
             nodes: NodeList::new(),
             opts: opts.clone(),
@@ -217,11 +230,11 @@ impl Cluster {
                         cluster
                             .nodes
                             .get_free_node_id()
-                            .expect("No available node id"),
+                            .context("No available node id")?,
                         datacenter.name().to_owned(),
                         rack.name().to_owned(),
                     );
-                    cluster.append_node(node_options);
+                    cluster.append_node(node_options)?;
                 }
             }
         }
@@ -233,6 +246,7 @@ impl Cluster {
     ///
     /// ScyllaDB clusters get `rf_rack_valid_keyspaces` and `enforce_rack_list` turned on. To turn
     /// them off, set them to `false` with [`Cluster::updateconf`] before starting the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn init(&mut self) -> Result<(), Error> {
         // `ccm create --nodes` would populate the cluster too, but it only takes node counts, so
         // create an empty cluster and add the nodes one by one, each with its own placement.
@@ -308,6 +322,7 @@ impl Cluster {
     ///   certificate: db.cert
     ///   keyfile: db.key
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn updateconf<K, V>(
         &mut self,
         key_values: impl IntoIterator<Item = (K, V)>,
@@ -327,6 +342,7 @@ impl Cluster {
     /// Enables the `PasswordAuthenticator` for the cluster.
     // Consider making it accept an enum in the future. Supported authenticators:
     // https://github.com/scylladb/scylladb/blob/529ff3efa57553eef6b0239b03b81581b70fb9ed/db/config.cc#L1045-L1051.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn enable_password_authentication(&mut self) -> Result<(), Error> {
         let args = [
             ("authenticator", "PasswordAuthenticator"),
@@ -342,6 +358,7 @@ impl Cluster {
 
     /// This method starts the cluster. User can provide optional [`NodeStartOptions`] to control the behavior of the nodes start.
     /// If `None` is provided, the default options are used (see the implementation of Default for [`NodeStartOptions`]).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn start(&mut self, opts: Option<NodeStartOptions>) -> Result<(), Error> {
         self.ccm_cmd
             .cluster_start()
@@ -358,7 +375,8 @@ impl Cluster {
         Ok(())
     }
 
-    fn append_node(&mut self, node_options: NodeOptions) -> &mut Node {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn append_node(&mut self, node_options: NodeOptions) -> Result<&mut Node, Error> {
         let node_name = node_options.name();
         let node = Node::new(
             node_options,
@@ -367,17 +385,24 @@ impl Cluster {
         );
 
         self.nodes.push(node);
-        self.nodes.0.last_mut().unwrap()
+        self.nodes
+            .0
+            .last_mut()
+            .context("Node list empty after insertion")
     }
 
     /// Add a new node to the cluster in the given datacenter and rack.
     ///
     /// Either may be new to the cluster, in which case adding the node creates it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn add_node(&mut self, datacenter: &str, rack: &str) -> Result<&mut Node, Error> {
         anyhow::ensure!(!datacenter.is_empty(), "the datacenter name is empty");
         anyhow::ensure!(!rack.is_empty(), "the rack name is empty");
 
-        let id = self.nodes.get_free_node_id().expect("No available node id");
+        let id = self
+            .nodes
+            .get_free_node_id()
+            .context("No available node id")?;
         let node_options =
             NodeOptions::from_cluster_opts(&self.opts, id, datacenter.to_owned(), rack.to_owned());
         // Pass the node's IP explicitly via `-i`. Without it, CCM
@@ -395,24 +420,27 @@ impl Cluster {
             )
             .run()
             .await?;
-        Ok(self.append_node(node_options))
+        self.append_node(node_options)
     }
 
     /// Stops the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn stop(&mut self) -> Result<(), Error> {
         self.ccm_cmd.cluster_stop().run().await.map(|_| ())
     }
 
     /// Sets whether to keep the cluster on drop.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_keep_on_drop(&mut self, value: bool) {
         self.opts.keep_on_drop = value;
         self.tmp_dir_guard.disable_cleanup(value);
     }
 
     /// Marks the cluster as failed and preserves it if `TEST_KEEP_CLUSTER_ON_FAILURE` is set.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn mark_as_failed(&mut self) {
         if *TEST_KEEP_CLUSTER_ON_FAILURE {
-            println!("Test failed, keep cluster alive, TEST_KEEP_CLUSTER_ON_FAILURE=true");
+            info!("Keeping cluster after test failure");
             self.set_keep_on_drop(true);
         }
     }
@@ -422,6 +450,7 @@ impl Cluster {
     // its logic is coupled with `destroy`. Putting those methods
     // close decreases the chances of forgetting to change one of them
     // in the future.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn destroy_sync(&mut self) -> Result<(), Error> {
         if !self.destroyed {
             self.ccm_cmd.cluster_remove().run_sync().map(|_| ())?;
@@ -429,7 +458,17 @@ impl Cluster {
         Ok(())
     }
 
+    /// Propagate cleanup failures to the test runner on normal completion.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) async fn finish_test(self) -> Result<(), Error> {
+        if self.opts.keep_on_drop {
+            return Ok(());
+        }
+        self.destroy().await
+    }
+
     /// Destroys the cluster by removing it via CCM.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn destroy(mut self) -> Result<(), Error> {
         self.ccm_cmd.cluster_remove().run().await.map(|_| ())?;
         self.destroyed = true;
@@ -438,22 +477,26 @@ impl Cluster {
 
     /// Creates a new session builder with the cluster's contact endpoints.
     #[cfg(feature = "driver")]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn make_session_builder(&self) -> SessionBuilder {
         let endpoints = self.nodes.get_contact_endpoints();
         SessionBuilder::new().known_nodes(endpoints)
     }
 
     /// Returns a reference to the list of nodes in the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn nodes(&self) -> &NodeList {
         &self.nodes
     }
 
     /// Returns a mutable reference to the list of nodes in the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn nodes_mut(&mut self) -> &mut NodeList {
         &mut self.nodes
     }
 
     /// Returns the cluster's configuration directory path.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn cluster_dir(&self) -> PathBuf {
         self.tmp_dir_guard.path().join(&self.opts.name)
     }

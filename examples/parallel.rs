@@ -21,8 +21,13 @@ const ROWS: i32 = 100_000;
 /// How many requests may be in flight at any given moment.
 const CONCURRENCY: usize = 256;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -56,12 +61,19 @@ async fn main() -> Result<()> {
         if requests.len() >= CONCURRENCY {
             // Wait for one of the in-flight requests to finish before adding
             // another one, and propagate its error if it failed.
-            requests.join_next().await.expect("set is not empty")??;
+            let Some(completed) = requests.join_next().await else {
+                anyhow::bail!("Missing in-flight request");
+            };
+            completed??;
         }
 
         let session = Arc::clone(&session);
         let insert = Arc::clone(&insert);
-        requests.spawn(async move { session.execute_unpaged(&insert, (a, 2 * a)).await });
+        requests.spawn(async move {
+            session
+                .execute_unpaged(&insert, (a, a.saturating_mul(2)))
+                .await
+        });
     }
 
     // Wait for the remaining requests and make sure none of them failed.

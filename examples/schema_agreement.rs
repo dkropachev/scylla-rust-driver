@@ -15,8 +15,13 @@ use scylla::errors::SchemaAgreementError;
 use std::env;
 use std::time::Duration;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");

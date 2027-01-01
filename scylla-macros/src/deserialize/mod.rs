@@ -1,5 +1,4 @@
 use darling::{FromAttributes, FromField};
-use proc_macro2::Span;
 use syn::parse_quote;
 
 pub(crate) mod row;
@@ -8,10 +7,12 @@ pub(crate) mod value;
 /// Common attributes that all deserialize impls should understand.
 trait DeserializeCommonStructAttrs {
     /// The path to either `scylla` or `scylla_cql` crate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn crate_path(&self) -> Option<&syn::Path>;
 
     /// The path to `macro_internal` module,
     /// which contains exports used by macros.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn macro_internal_path(&self) -> syn::Path {
         match self.crate_path() {
             Some(path) => parse_quote!(#path::_macro_internal),
@@ -25,15 +26,19 @@ trait DeserializeCommonStructAttrs {
 trait DeserializeCommonFieldAttrs {
     /// Does this field need to implement relevant deserialization trait?
     /// Generally only false for skipped fields.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn needs_deserialization_impl(&self) -> bool;
 
     /// Does the type of this field need Default to be implemented?
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn needs_default(&self) -> bool;
 
     /// The type of the field, i.e. what this field deserializes to.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize_target(&self) -> &syn::Type;
 
     /// Generates `Default::default()` for the field's type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default_value(&self) -> syn::Expr {
         // The type is named, because the new trait solver can choose between
         // bounds like `W<'a, T>: Default` and `W<'b, T>: Default` only then.
@@ -62,6 +67,7 @@ where
     Attrs: FromAttributes + DeserializeCommonStructAttrs,
     Field: FromField + DeserializeCommonFieldAttrs,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         input: &syn::DeriveInput,
         trait_name: &str,
@@ -96,18 +102,22 @@ where
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn struct_attrs(&self) -> &Attrs {
         &self.attrs
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn constraint_lifetimes(&self) -> &(syn::Lifetime, syn::Lifetime) {
         &self.constraint_lifetimes
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fields(&self) -> &[Field] {
         &self.fields
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate_impl(
         &self,
         trait_: syn::Path,
@@ -147,6 +157,7 @@ where
 }
 
 /// Generates T: Default constraints for those fields that need it.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn generate_default_constraints<'a, Field: DeserializeCommonFieldAttrs>(
     generics: &'a syn::Generics,
     fields: &'a [Field],
@@ -173,6 +184,7 @@ fn generate_default_constraints<'a, Field: DeserializeCommonFieldAttrs>(
 ///
 /// The other use case is generics: if struct has type parameter T, then without any
 /// additional constraints Rust won't be able to verify the impl.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
     generics: &'a syn::Generics,
     fields: &'a [Field],
@@ -182,14 +194,10 @@ fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
 ) -> impl Iterator<Item = syn::WherePredicate> + use<'a, Field> {
     // Constrain the new lifetime with the existing lifetime parameters
     //     'frame_lifetime: 'a + 'b + 'c ...
-    let mut lifetimes = generics.lifetimes().map(|l| &l.lifetime).peekable();
-    let lifetime_constraints = std::iter::from_fn(move || {
-        let lifetimes = lifetimes.by_ref();
-        lifetimes
-            .peek()
-            .is_some()
-            .then::<syn::WherePredicate, _>(|| parse_quote!(#frame_lifetime: #(#lifetimes)+*))
-    });
+    let lifetimes = generics.lifetimes().map(|l| &l.lifetime);
+    let lifetime_constraints = (generics.lifetimes().next().is_some())
+        .then(|| parse_quote!(#frame_lifetime: #(#lifetimes)+*))
+        .into_iter();
 
     // Constrain the fields that need it like this:
     //     FieldType: DeserializeValue<'frame_lifetime, 'metadata_lifetime>,
@@ -218,29 +226,12 @@ fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
 
 /// Generates a pair of new lifetime parameters, with a different name to any of the
 /// existing generic lifetimes.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn generate_pair_of_unique_lifetimes_for_impl(
     generics: &syn::Generics,
 ) -> (syn::Lifetime, syn::Lifetime) {
-    let mut constraint_lifetime_name = "'lifetime".to_string();
-    fn lifetime_occupied(generics: &syn::Generics, lifetime_name: &str) -> bool {
-        generics
-            .lifetimes()
-            .any(|l| l.lifetime.to_string() == lifetime_name)
-    }
-
-    while lifetime_occupied(generics, &constraint_lifetime_name) {
-        // Extend the lifetime name with another underscore.
-        constraint_lifetime_name += "_";
-    }
-
-    let lifetime1 = syn::Lifetime::new(&constraint_lifetime_name, Span::call_site());
-    constraint_lifetime_name += "_";
-
-    while lifetime_occupied(generics, &constraint_lifetime_name) {
-        // Extend the lifetime name with another underscore.
-        constraint_lifetime_name += "_";
-    }
-    let lifetime2 = syn::Lifetime::new(&constraint_lifetime_name, Span::call_site());
-
-    (lifetime1, lifetime2)
+    (
+        crate::generics::fresh_lifetime(generics, parse_quote!('lifetime)),
+        crate::generics::fresh_lifetime(generics, parse_quote!('metadata)),
+    )
 }

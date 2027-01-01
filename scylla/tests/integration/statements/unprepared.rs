@@ -88,7 +88,8 @@ async fn test_unprepared_statement() {
         assert_eq!(spec.table_spec().ks_name(), ks);
     }
     let mut results_from_manual_paging = vec![];
-    let query = Statement::new(format!("SELECT a, b, c FROM {ks}.t")).with_page_size(1);
+    let query =
+        Statement::new(format!("SELECT a, b, c FROM {ks}.t")).with_page_size(1.try_into().unwrap());
     let mut paging_state = PagingState::start();
     let mut watchdog = 0;
     loop {

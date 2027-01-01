@@ -15,12 +15,12 @@ use scylla_proxy::{
 use crate::utils::{RowsMetadataFlags, setup_tracing};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 fn cluster_1_node() -> ClusterOptions {
     ClusterOptions {
         name: "result_metadata_extension".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         ..ClusterOptions::default()
     }
@@ -31,23 +31,29 @@ fn cluster_1_node() -> ClusterOptions {
 async fn setup_proxy_and_session(cluster: &Cluster) -> (Session, RunningProxy, ProtocolFeatures) {
     let node = cluster.nodes().iter().next().expect("No nodes in cluster");
     let real_addr = SocketAddr::new(node.broadcast_rpc_address(), node.native_transport_port());
-    let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+    let proxy_addr = SocketAddr::new(
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+        9042,
+    );
 
     let proxy = Proxy::new([Node::builder()
         .real_address(real_addr)
         .proxy_address(proxy_addr)
         .shard_awareness(ShardAwareness::QueryNode)
-        .build()]);
+        .build()
+        .expect("valid test node")]);
 
     let translation_map = proxy.translation_map();
     let mut running_proxy = proxy.run().await.unwrap();
 
     // Capture SUPPORTED response to determine ProtocolFeatures.
     let (tx_supported, mut rx_supported) = tokio::sync::mpsc::unbounded_channel();
-    running_proxy.running_nodes[0].prepend_response_rules(vec![ResponseRule(
-        Condition::ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
-        ResponseReaction::noop().with_feedback_when_performed(tx_supported),
-    )]);
+    running_proxy.running_nodes[0]
+        .prepend_response_rules(vec![ResponseRule(
+            Condition::ResponseOpcode(scylla_proxy::ResponseOpcode::Supported),
+            ResponseReaction::noop().with_feedback_when_performed(tx_supported),
+        )])
+        .expect("real proxy node");
 
     let session = SessionBuilder::new()
         .known_node(format!("{}", proxy_addr))
@@ -64,7 +70,9 @@ async fn setup_proxy_and_session(cluster: &Cluster) -> (Session, RunningProxy, P
     let features = ProtocolFeatures::parse_from_supported(&supported);
 
     // Clear the SUPPORTED capture rule, no longer needed.
-    running_proxy.running_nodes[0].change_response_rules(Some(vec![]));
+    running_proxy.running_nodes[0]
+        .change_response_rules(Some(vec![]))
+        .expect("real proxy node");
 
     (session, running_proxy, features)
 }
@@ -131,12 +139,14 @@ async fn test_special_query_behavior(
 
     // Set up response feedback channel.
     let (tx_result, mut rx_result) = tokio::sync::mpsc::unbounded_channel();
-    running_proxy.running_nodes[0].prepend_response_rules(vec![ResponseRule(
-        Condition::not(Condition::ConnectionRegisteredAnyEvent).and(Condition::ResponseOpcode(
-            scylla_proxy::ResponseOpcode::Result,
-        )),
-        ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
-    )]);
+    running_proxy.running_nodes[0]
+        .prepend_response_rules(vec![ResponseRule(
+            Condition::not(Condition::ConnectionRegisteredAnyEvent).and(Condition::ResponseOpcode(
+                scylla_proxy::ResponseOpcode::Result,
+            )),
+            ResponseReaction::noop().with_feedback_when_performed(tx_result.clone()),
+        )])
+        .expect("real proxy node");
 
     // Execute #1: First execution after PREPARE.
     // If PREPARED had NO_METADATA, driver should send skip_metadata=false,
@@ -185,7 +195,9 @@ async fn test_special_query_behavior(
                 scylla_proxy::RequestOpcode::Execute,
             ))
             .and(Condition::TrueForLimitedTimes(1)),
-        RequestReaction::forge().unprepared(),
+        RequestReaction::forge_with_error(scylla::errors::DbError::Unprepared {
+            statement_id: prepared.get_id().clone(),
+        }),
     )]);
 
     // Execute #4: triggers Unprepared → auto-reprepare → retry EXECUTE.
@@ -258,5 +270,6 @@ async fn test_result_metadata_extension() {
         },
         test,
     )
-    .await;
+    .await
+    .expect("CCM test failed");
 }

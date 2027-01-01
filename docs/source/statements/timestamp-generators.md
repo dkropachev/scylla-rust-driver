@@ -4,7 +4,7 @@ If you want to generate timestamps on the client side you can provide
 a TimestampGenerator to a SessionBuilder when creating a Session. Then
 every executed statement will have attached a new timestamp generated
 by the provided TimestampGenerator.
-Timestamps are set according to precendence:
+Timestamps are set according to precedence:
 
 1. ```USING TIMESTAMP``` in the statement string itself
 2. Manually using ```set_timestamp``` on the statement
@@ -12,9 +12,13 @@ Timestamps are set according to precendence:
 
 ## Simple Timestamp Generator
 
-Most basic client-side timestamp generator. Generates timestamp
-based on system clock. Provides no guarantees and panics when the system clock
-provides timestamp before the unix epoch.
+The simple generator returns signed microseconds since the Unix epoch.
+A time before the epoch produces a negative timestamp. This generator follows
+the system clock, including any adjustments.
+
+Both generators return `TimestampOutOfRange` when the timestamp cannot fit
+in an `i64`. The monotonic generator also returns this error if advancing the
+previous timestamp would overflow. The driver fails the request before sending it.
 
 ## Monotonic Timestamp Generator
 

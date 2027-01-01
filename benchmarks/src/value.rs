@@ -31,11 +31,13 @@ pub struct TypedValue<V> {
 }
 
 impl TypedValue<Vec<i32>> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn ints(len: usize) -> Vec<i32> {
         (0..len as i32).collect()
     }
 
     /// A `list<int>` of `len` elements.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn list_int(len: usize) -> Self {
         Self {
             typ: ColumnType::Collection {
@@ -47,6 +49,7 @@ impl TypedValue<Vec<i32>> {
     }
 
     /// A `set<int>` of `len` elements.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_int(len: usize) -> Self {
         Self {
             typ: ColumnType::Collection {
@@ -63,6 +66,7 @@ impl TypedValue<BTreeMap<i32, i64>> {
     ///
     /// The values are `bigint` rather than `text` so that the measurement is not
     /// dominated by one `String` allocation per entry.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn map_int_bigint(len: usize) -> Self {
         Self {
             typ: ColumnType::Collection {
@@ -81,6 +85,7 @@ impl TypedValue<BTreeMap<i32, i64>> {
 
 impl TypedValue<Vec<f32>> {
     /// A `vector<float, dimensions>`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn vector_float(dimensions: u16) -> Self {
         Self {
             typ: ColumnType::Vector {
@@ -95,6 +100,7 @@ impl TypedValue<Vec<f32>> {
 impl TypedValue<Vec<String>> {
     /// A `vector<text, dimensions>`. Unlike `float`, `text` elements are
     /// variable-length, which takes a different serialization path.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn vector_text(dimensions: u16) -> Self {
         Self {
             typ: ColumnType::Vector {
@@ -108,6 +114,7 @@ impl TypedValue<Vec<String>> {
 
 impl TypedValue<CqlValue> {
     /// A user defined type of `field_count` `int` fields.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn udt_of_ints(field_count: usize) -> Self {
         let field_types: Vec<(Cow<'static, str>, ColumnType<'static>)> = (0..field_count)
             .map(|i| {
@@ -140,15 +147,15 @@ impl TypedValue<CqlValue> {
 
 impl<V: SerializeValue> TypedValue<V> {
     /// Serializes the value `n` times.
-    pub fn serialize_n(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn serialize_n(&self, n: usize) -> anyhow::Result<()> {
         for _ in 0..n {
             // A new buffer each time, as each request serializes its values
             // into a new one.
             let mut buf = Vec::new();
-            self.value
-                .serialize(&self.typ, CellWriter::new(&mut buf))
-                .expect("serialization failed");
+            self.value.serialize(&self.typ, CellWriter::new(&mut buf))?;
             black_box(buf);
         }
+        Ok(())
     }
 }

@@ -46,13 +46,14 @@ pub trait BatchValuesIterator<'bv> {
 
     /// Return the number of sets of values, consuming the iterator in the process.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(mut self) -> usize
     where
         Self: Sized,
     {
-        let mut count = 0;
+        let mut count = 0usize;
         while self.skip_next().is_some() {
-            count += 1;
+            count = count.saturating_add(1);
         }
         count
     }
@@ -72,6 +73,7 @@ where
     SR: SerializeRow + 'sr,
 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_next(
         &mut self,
         ctx: &RowSerializationContext<'_>,
@@ -81,16 +83,19 @@ where
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty_next(&mut self) -> Option<bool> {
         self.it.next().map(|sr| sr.is_empty())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_next(&mut self) -> Option<()> {
         self.it.next().map(|_| ())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(self) -> usize
     where
         Self: Sized,
@@ -105,6 +110,7 @@ where
     IT::Item: SerializeRow,
 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.it == it))]
     fn from(it: IT) -> Self {
         BatchValuesIteratorFromIterator { it }
     }
@@ -140,6 +146,7 @@ where
 {
     /// Creates a new `BatchValuesFromIter`` object.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(into_iter: impl IntoIterator<IntoIter = IT>) -> Self {
         Self {
             it: into_iter.into_iter(),
@@ -154,6 +161,7 @@ where
     SR: SerializeRow + 'sr,
 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(it: IT) -> Self {
         Self::new(it)
     }
@@ -170,6 +178,7 @@ where
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
         self.it.clone().into()
     }
@@ -183,6 +192,7 @@ impl<T: SerializeRow> BatchValues for [T] {
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
         self.iter().into()
     }
@@ -196,6 +206,7 @@ impl<T: SerializeRow> BatchValues for Vec<T> {
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
         BatchValues::batch_values_iter(self.as_slice())
     }
@@ -210,6 +221,7 @@ impl<T0: SerializeRow> BatchValues for (T0,) {
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
         std::iter::once(&self.0).into()
     }
@@ -230,6 +242,7 @@ macro_rules! impl_batch_values_for_tuple {
             type BatchValuesIter<'r> = TupleValuesIter<'r, ($($Ti,)+)> where Self: 'r;
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
                 TupleValuesIter {
                     tuple: self,
@@ -243,6 +256,7 @@ macro_rules! impl_batch_values_for_tuple {
             $($Ti: SerializeRow),+
         {
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn serialize_next(
                 &mut self,
                 ctx: &RowSerializationContext<'_>,
@@ -259,6 +273,7 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn is_empty_next(&mut self) -> Option<bool> {
                 let ret = match self.idx {
                     $(
@@ -271,9 +286,10 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn skip_next(&mut self) -> Option<()> {
                 if self.idx < $TupleSize {
-                    self.idx += 1;
+                    self.idx = self.idx.saturating_add(1);
                     Some(())
                 } else {
                     None
@@ -281,8 +297,9 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn count(self) -> usize {
-                $TupleSize - self.idx
+                ($TupleSize as usize).saturating_sub(self.idx)
             }
         }
     }
@@ -319,6 +336,7 @@ impl<T: BatchValues + ?Sized> BatchValues for &T {
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
         <T as BatchValues>::batch_values_iter(*self)
     }

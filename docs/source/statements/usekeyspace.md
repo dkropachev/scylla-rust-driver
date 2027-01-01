@@ -67,6 +67,24 @@ Therefore, `Session::use_keyspace` is the preferred method for setting keyspaces
 
 ## Caveats
 
+Wait for `Session::use_keyspace` to succeed before preparing statements
+that rely on the new keyspace. On each connection the driver waits for
+outstanding PREPARE responses before sending USE. It also waits for the
+USE response before sending another PREPARE. This includes reprepare
+after a server restart. Cancelling a request does not cancel it on the
+server, so a slow response can delay a switch.
+
+The switch takes effect separately on each connection. A concurrent
+operation can see either keyspace and preparation can fail if nodes
+disagree. Existing prepared handles retain their original IDs. The
+driver cannot detect every inconsistent statement ID returned by a
+server. A raw USE sent with `Session::query_*` bypasses the ordering
+on its first round trip. Avoid it while other operations are in flight.
+
+For applications that work in several keyspaces concurrently, prefer
+fully qualified table names with a fixed session keyspace or use a
+separate session per keyspace.
+
 When preparing statements, the driver receives an ID for the prepared statement.
 Rust Driver (and every other driver for that matter) assumes that this ID is immutable: if
 it changed during a reprepare, an error will be returned.

@@ -283,7 +283,10 @@ async fn test_coordinator_shard_fallback() {
     setup_tracing();
 
     let real_uri = std::env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
-    let proxy_uri = format!("{}:9042", scylla_proxy::get_exclusive_local_address());
+    let proxy_uri = format!(
+        "{}:9042",
+        scylla_proxy::get_exclusive_local_address().expect("test loopback address")
+    );
 
     let real_addr: SocketAddr = real_uri.parse().unwrap();
     let proxy_addr: SocketAddr = proxy_uri.parse().unwrap();
@@ -292,7 +295,8 @@ async fn test_coordinator_shard_fallback() {
         .real_address(real_addr)
         .proxy_address(proxy_addr)
         .shard_awareness(ShardAwareness::QueryNode)
-        .build()]);
+        .build()
+        .expect("valid test node")]);
 
     let translation_map = proxy.translation_map();
     let mut running_proxy = proxy.run().await.unwrap();
@@ -300,33 +304,35 @@ async fn test_coordinator_shard_fallback() {
     // Intercept SUPPORTED responses and remap other shards to shard 0,
     // so that the driver never populates other shards' connection slots.
     // We do this by changing SCYLLA_SHARD to "0".
-    running_proxy.running_nodes[0].change_response_rules(Some(vec![ResponseRule(
-        Condition::ResponseOpcode(ResponseOpcode::Supported),
-        ResponseReaction::transform_frame(Arc::new(|mut frame: ResponseFrame| {
-            let mut msg = Supported::deserialize(&mut &*frame.body).unwrap();
+    running_proxy.running_nodes[0]
+        .change_response_rules(Some(vec![ResponseRule(
+            Condition::ResponseOpcode(ResponseOpcode::Supported),
+            ResponseReaction::transform_frame(Arc::new(|mut frame: ResponseFrame| {
+                let mut msg = Supported::deserialize(&mut &*frame.body).unwrap();
 
-            // If the server advertises SCYLLA_SHARD, we set it to 0, so that the driver
-            // never learns about a connection to shards different than 0.
-            // This will cause the connection pool to fall back to shard 0 when we request
-            // any different shard.
-            if msg
-                .options
-                .get("SCYLLA_SHARD")
-                .and_then(|v| v.first())
-                .map(|s| s.as_str())
-                .is_some()
-            {
-                msg.options
-                    .insert("SCYLLA_SHARD".to_owned(), vec!["0".to_owned()]);
+                // If the server advertises SCYLLA_SHARD, we set it to 0, so that the driver
+                // never learns about a connection to shards different than 0.
+                // This will cause the connection pool to fall back to shard 0 when we request
+                // any different shard.
+                if msg
+                    .options
+                    .get("SCYLLA_SHARD")
+                    .and_then(|v| v.first())
+                    .map(|s| s.as_str())
+                    .is_some()
+                {
+                    msg.options
+                        .insert("SCYLLA_SHARD".to_owned(), vec!["0".to_owned()]);
 
-                let mut new_body = Vec::new();
-                types::write_string_multimap(&msg.options, &mut new_body).unwrap();
-                frame.body = new_body.into();
-            }
+                    let mut new_body = Vec::new();
+                    types::write_string_multimap(&msg.options, &mut new_body).unwrap();
+                    frame.body = new_body.into();
+                }
 
-            frame
-        })),
-    )]));
+                frame
+            })),
+        )]))
+        .expect("real proxy node");
 
     let session = SessionBuilder::new()
         .known_node(&proxy_uri)

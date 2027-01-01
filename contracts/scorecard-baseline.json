@@ -1,0 +1,128 @@
+{
+  "adequacy": {
+    "accepted": 0,
+    "approvals": 0,
+    "candidates": 0,
+    "conflicts": 0,
+    "detected_mutations": 0,
+    "executable_proved": 0,
+    "implication_proved": 0,
+    "independent_evidence": 0,
+    "non_vacuous": 0,
+    "required_mutations": 0,
+    "satisfiable": 0,
+    "source_proved": 0,
+    "stale_approvals": 0,
+    "unsupported": 0
+  },
+  "breadth": {
+    "checked_targets": 4268,
+    "declared_profiles": 2,
+    "definition_coverage_pct": 100.0,
+    "examined_profiles": 2,
+    "implemented_definitions": 4268,
+    "inventory_coverage_pct": 100.0,
+    "missing_targets": 0,
+    "total_targets": 4268,
+    "unexamined_profiles": 0
+  },
+  "depth": {
+    "independent_spec_ratio": 0.0,
+    "l0_declaration_only": 0,
+    "l1_exits": 3506,
+    "l1_ownership": 296,
+    "l1_source_safety": 70,
+    "l2_concrete_implementable_pct": 21.6,
+    "l2_provenance": {
+      "bug_regression": 0,
+      "independent": 0,
+      "inferred": 0,
+      "rfc": 0,
+      "unspecified": 2740
+    },
+    "l2_spec_richness": {
+      "concrete_functional": 591,
+      "deleted_compile_time": 0,
+      "opaque_placeholder": 2149,
+      "pending": 0,
+      "provenance": {
+        "bug_regression": 0,
+        "independent": 0,
+        "inferred": 0,
+        "rfc": 0,
+        "unspecified": 2740
+      },
+      "throws_or_decl_only": 0,
+      "total_targets": 2740
+    },
+    "l3_finite_decisions": 0,
+    "l3_member_equations": 0,
+    "l3_semantic_vc_proved": 0,
+    "l3_source_contracts": 396,
+    "l3_structural_ast_audits": 0,
+    "l4_matrix_extra_checks": {
+      "rust_m2_acyclic_unwind_leaves": 3,
+      "rust_m2_bounded_loops": 250,
+      "rust_m2_candidate_ceiling_per_profile_min": 3253,
+      "rust_m2_crates": 5,
+      "rust_m2_llvm_ir_files": 111,
+      "rust_m2_lsda_tables": 5119,
+      "rust_m2_rlib_members": 111,
+      "rust_m2_total_candidate_ceiling": 6908,
+      "rust_m2_unproved_341": 7798,
+      "rust_m2_x86_decoded_functions": 31929
+    },
+    "l4_matrix_pilots": 0,
+    "l4_matrix_replayed_receipts": 5,
+    "l4_preservation_only": 0,
+    "l4_production_projections": 0,
+    "l4_source_and_preservation": 0,
+    "unlowered_clause_count": 0
+  },
+  "expectation_coverage": {
+    "gaps": [],
+    "missing_campaigns": 0,
+    "outcomes": {},
+    "profile_pairs": 0,
+    "skipped": 0
+  },
+  "fingerprint": "889b2e15670301d9be02a6ca8e62a92abf4c86fc23c5647241e6ce6b33c29a24",
+  "integrity": {
+    "all_timing_and_memory_budgets_passed": false,
+    "cold_elapsed_ms": 0.0,
+    "warm_cache_hit_rate": 0.96,
+    "warm_elapsed_ms": 68201.127,
+    "warm_peak_memory_kib": 2216628
+  },
+  "kind": "verification-coverage-scorecard",
+  "language": "rust",
+  "progress": {
+    "discharged_by_safety": false,
+    "tier0_and_tier1_progress_facts": 1249,
+    "tier0_per_profile_min": 1079,
+    "tier1_per_profile_min": 170,
+    "tier2_antt_theorems": 254,
+    "tier2_omission_lassos": 127,
+    "tier2_protocols": 127
+  },
+  "project_name": "scylla-rust-driver",
+  "schema_version": 1,
+  "trust": {
+    "allow_axioms_used": false,
+    "allow_holes_used": false,
+    "anti_masking_warning_count": 0,
+    "boundary_entry_count": 16,
+    "boundary_violation_count": 0,
+    "conditional_tcb_targets": 3296,
+    "imported_verified_dependencies": 14,
+    "missing_error_source_count": 0,
+    "overall_verdict": "conditional",
+    "proved_pure_targets": 972,
+    "public_api_unwind_targets": 0,
+    "specification_premises": 5,
+    "unconditional_proved": false,
+    "unverified_tcb_boundaries": 11,
+    "unwind_allowed_targets": 0,
+    "whole_project_complete": true
+  }
+}

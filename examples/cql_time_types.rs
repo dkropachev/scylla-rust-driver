@@ -10,8 +10,13 @@ use scylla::value::CqlValue;
 use scylla::value::{CqlDate, CqlTime, CqlTimestamp};
 use std::env;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");
@@ -32,7 +37,8 @@ async fn main() -> Result<()> {
 
     // If 'chrono' feature is enabled, dates in the range -262145-1-1 to 262143-12-31 can be represented using
     // chrono::NaiveDate
-    let chrono_date = NaiveDate::from_ymd_opt(2020, 2, 20).unwrap();
+    let chrono_date =
+        NaiveDate::from_ymd_opt(2020, 2, 20).ok_or_else(|| anyhow::anyhow!("Invalid date"))?;
 
     session
         .query_unpaged(
@@ -57,7 +63,7 @@ async fn main() -> Result<()> {
     // Alternatively, you can enable 'time' feature and use `time::Date` to represent date. `time::Date` only allows
     // dates in range -9999-1-1 to 9999-12-31. Or, if you have 'time/large-dates' feature enabled, this range changes
     // to -999999-1-1 to 999999-12-31
-    let time_date = time::Date::from_calendar_date(2020, time::Month::March, 21).unwrap();
+    let time_date = time::Date::from_calendar_date(2020, time::Month::March, 21)?;
 
     session
         .query_unpaged("INSERT INTO examples_ks.dates (d) VALUES (?)", (time_date,))
@@ -90,9 +96,9 @@ async fn main() -> Result<()> {
         .await?
         .rows_stream::<(CqlValue,)>()?;
     while let Some(row_result) = iter.next().await {
-        let read_days: u32 = match row_result {
-            Ok((CqlValue::Date(CqlDate(days)),)) => days,
-            _ => panic!("oh no"),
+        let read_days: u32 = match row_result? {
+            (CqlValue::Date(CqlDate(days)),) => days,
+            _ => anyhow::bail!("Expected a CQL date"),
         };
 
         println!("Read a date as raw days: {read_days}");
@@ -112,7 +118,8 @@ async fn main() -> Result<()> {
     // full value range
 
     // chrono::NaiveTime
-    let chrono_time = NaiveTime::from_hms_nano_opt(1, 2, 3, 456_789_012).unwrap();
+    let chrono_time = NaiveTime::from_hms_nano_opt(1, 2, 3, 456_789_012)
+        .ok_or_else(|| anyhow::anyhow!("Invalid time"))?;
 
     session
         .query_unpaged(
@@ -130,7 +137,7 @@ async fn main() -> Result<()> {
     }
 
     // time::Time
-    let time_time = time::Time::from_hms_nano(2, 3, 4, 567_890_123).unwrap();
+    let time_time = time::Time::from_hms_nano(2, 3, 4, 567_890_123)?;
 
     session
         .query_unpaged("INSERT INTO examples_ks.times (t) VALUES (?)", (time_time,))

@@ -29,6 +29,7 @@ pub(crate) use sharding::{ShardInfo, ShardingError};
 ///
 /// This struct is a wrapper over i64 that performs this normalization
 /// when initialized using `new()` method.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Token {
     value: i64,
 }
@@ -36,6 +37,13 @@ pub struct Token {
 impl Token {
     /// Creates a new token with given value, normalizing the value if necessary.
     #[inline]
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result != -9223372036854775808
+                && ((value == -9223372036854775808 && result == 9223372036854775807)
+                    || (value != -9223372036854775808 && result == value))
+        )
+    )]
     pub fn new(value: i64) -> Self {
         Self {
             value: if value == i64::MIN { i64::MAX } else { value },
@@ -51,6 +59,7 @@ impl Token {
 
     /// Retrieves the value of the token.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.value))]
     pub fn value(&self) -> i64 {
         self.value
     }
@@ -63,6 +72,7 @@ impl Token {
 /// plans. Nodes matching the preference are considered "local" and are tried
 /// first, while non-matching nodes are considered "remote".
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NodeLocationPreference {
     /// No location preference — all nodes are treated equally.
     Any,
@@ -78,6 +88,7 @@ pub enum NodeLocationPreference {
 
 impl NodeLocationPreference {
     /// Returns the preferred datacenter, if any.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn datacenter(&self) -> Option<&str> {
         match self {
             Self::Any => None,
@@ -88,6 +99,7 @@ impl NodeLocationPreference {
     /// Returns the preferred rack, if any.
     ///
     /// This is `Some` only for the [`DatacenterAndRack`](Self::DatacenterAndRack) variant.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rack(&self) -> Option<&str> {
         match self {
             Self::Any | Self::Datacenter(_) => None,

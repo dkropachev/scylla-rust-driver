@@ -16,8 +16,8 @@ use scylla::cluster::ClusterState;
 use scylla::cluster::NodeRef;
 use scylla::policies::load_balancing::{LoadBalancingPolicy, RoutingInfo};
 use scylla::routing::Shard;
-use scylla_ccm_bridge::CLUSTER_VERSION;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::Topology;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,11 +25,13 @@ use std::sync::Arc;
 /// Example load balancing policy that prefers nodes from favorite datacenter
 /// This is, of course, very naive, as it is completely non token-aware.
 /// For more realistic implementation, see [`DefaultPolicy`](scylla::policies::load_balancing::DefaultPolicy).
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug)]
 struct CustomLoadBalancingPolicy {
     fav_datacenter_name: String,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn with_random_shard(node: NodeRef) -> (NodeRef, Option<Shard>) {
     let nr_shards = node
         .sharder()
@@ -39,6 +41,7 @@ fn with_random_shard(node: NodeRef) -> (NodeRef, Option<Shard>) {
 }
 
 impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn pick<'a>(
         &'a self,
         _info: &'a RoutingInfo,
@@ -47,6 +50,7 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
         self.fallback(_info, cluster).next()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         _info: &'a RoutingInfo,
@@ -63,6 +67,7 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "CustomPolicy".to_string()
     }
@@ -74,8 +79,13 @@ impl LoadBalancingPolicy for CustomLoadBalancingPolicy {
 /// the policy's whole plan, below.
 const REQUESTS: i32 = 8;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example
     // can run unattended in CI, against a cluster nobody had to configure by
@@ -84,7 +94,7 @@ async fn main() -> Result<()> {
     // this is the block you replace with your own contact points.
     let mut cluster = Cluster::new(ClusterOptions {
         name: "examples_custom_lbp".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version()?,
         // Two datacenters, so that preferring one of them means something.
         topology: Topology::simple([2, 2]),
         ..Default::default()
@@ -188,7 +198,9 @@ async fn main() -> Result<()> {
         .await?;
 
     for a in 0..REQUESTS {
-        let result = session.execute_unpaged(&insert, (a, 2 * a)).await?;
+        let result = session
+            .execute_unpaged(&insert, (a, a.saturating_mul(2)))
+            .await?;
 
         // The coordinator is the node that executed the request, so it tells us
         // where the load balancing policy actually sent it.

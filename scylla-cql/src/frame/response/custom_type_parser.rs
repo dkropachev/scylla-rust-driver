@@ -36,6 +36,7 @@ pub(crate) struct CustomTypeParser<'result> {
 }
 
 impl<'result> CustomTypeParser<'result> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(input: &'result str) -> CustomTypeParser<'result> {
         Self {
             parser: ParserState::new(input),
@@ -43,15 +44,18 @@ impl<'result> CustomTypeParser<'result> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_first_char(&self) -> char {
         self.parser.s.chars().next().unwrap_or('\0')
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn accept_in_place(&mut self, s: &'static str) -> ParseResult<()> {
         self.parser = self.parser.accept(s)?;
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn parse(input: &'result str) -> Result<ColumnType<'result>, CustomTypeParseError> {
         let mut parser = CustomTypeParser::new(input);
         let typ = parser.do_parse()?;
@@ -64,16 +68,19 @@ impl<'result> CustomTypeParser<'result> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_identifier_char(c: char) -> bool {
         c.is_alphanumeric() || c == '+' || c == '-' || c == '_' || c == '.' || c == '&'
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn read_next_identifier(&mut self) -> &'result str {
         let (res, parser) = self.parser.take_while(CustomTypeParser::is_identifier_char);
         self.parser = parser;
         res
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_blank(&mut self) {
         self.parser = self.parser.skip_white()
     }
@@ -81,6 +88,7 @@ impl<'result> CustomTypeParser<'result> {
     // This functions skips blank spaces and, optionally, one comma.
     // This behavior is consistent with the ScyllaDB implementation.
     // See: https://github.com/scylladb/scylladb/blob/f5125ffa18871ae74c08a4337c599009d5dd48a9/db/marshal/type_parser.cc#L290
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_blank_and_comma(&mut self) {
         self.skip_blank();
 
@@ -90,6 +98,7 @@ impl<'result> CustomTypeParser<'result> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_simple_abstract_type(
         mut name: &'result str,
     ) -> Result<ColumnType<'result>, CustomTypeParseError> {
@@ -136,6 +145,7 @@ impl<'result> CustomTypeParser<'result> {
         Ok(ColumnType::Native(native))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_type_parameters(
         &mut self,
     ) -> Result<
@@ -175,6 +185,7 @@ impl<'result> CustomTypeParser<'result> {
         })))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_vector_parameters(
         &mut self,
     ) -> Result<(ColumnType<'result>, u16), CustomTypeParseError> {
@@ -204,6 +215,7 @@ impl<'result> CustomTypeParser<'result> {
     }
 
     /// Parse a string of hexadecimal representation of bytes into a byte vector.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn from_hex(s: &'result str) -> Result<Vec<u8>, CustomTypeParseError> {
         for c in s.chars() {
             if !c.is_ascii_hexdigit() {
@@ -217,15 +229,16 @@ impl<'result> CustomTypeParser<'result> {
         let bytes: Vec<_> = chunks
             .iter()
             .map(|chunk| {
-                // Safety: All characters were checked to be valid ASCII hexdigits,
-                // so two-byte chunks are valid ASCII strings, too.
-                u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16)
+                std::str::from_utf8(chunk)
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                    .ok_or_else(|| CustomTypeParseError::BadHexString(s.to_owned()))
             })
-            .collect::<Result<_, _>>()
-            .map_err(|_| CustomTypeParseError::BadHexString(s.to_owned()))?;
+            .collect::<Result<_, _>>()?;
         Ok(bytes)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_udt_parameters(&mut self) -> Result<UDTParameters<'result>, CustomTypeParseError> {
         self.accept_in_place("(")
             .map_err(|_| CustomTypeParseError::UnexpectedCharacter(self.get_first_char(), '('))?;
@@ -271,6 +284,7 @@ impl<'result> CustomTypeParser<'result> {
     /// If any fails to parse, this error is returned.
     /// `InvalidParameterCount` is returned if all parameters parsed successfully,
     /// but there is a wrong number of them.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_n_type_parameters<const N: usize>(
         &mut self,
     ) -> Result<[ColumnType<'result>; N], CustomTypeParseError> {
@@ -287,19 +301,20 @@ impl<'result> CustomTypeParser<'result> {
 
         collected.ok_or_else(|| {
             // Wrong count. Re-parse to count (error path only).
-            // unwrap(): get_type_parameters() already worked above, so it will work here as well.
-            let actual_result =
-                itertools::process_results(backup.get_type_parameters().unwrap(), |p| p.count());
-            match actual_result {
+            match backup.get_type_parameters() {
                 Err(e) => e,
-                Ok(actual) => CustomTypeParseError::InvalidParameterCount {
-                    actual,
-                    expected: N,
+                Ok(params) => match itertools::process_results(params, |p| p.count()) {
+                    Err(e) => e,
+                    Ok(actual) => CustomTypeParseError::InvalidParameterCount {
+                        actual,
+                        expected: N,
+                    },
                 },
             }
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_complex_abstract_type(
         &mut self,
         mut name: &'result str,
@@ -387,6 +402,7 @@ impl<'result> CustomTypeParser<'result> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn do_parse(&mut self) -> Result<ColumnType<'result>, CustomTypeParseError> {
         self.skip_blank();
 

@@ -29,7 +29,7 @@ use tracing::info;
 use crate::utils::setup_tracing;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 /// Custom server-side metadata timeout we force the driver to use, so that the
 /// `USING TIMEOUT` clause is deterministic and easy to assert on.
@@ -38,7 +38,7 @@ const CUSTOM_TIMEOUT: Duration = Duration::from_millis(2137);
 fn cluster_1_node() -> ClusterOptions {
     ClusterOptions {
         name: "using_timeout_no_shard_aware".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([1]),
         ..ClusterOptions::default()
     }
@@ -61,7 +61,10 @@ async fn test_control_connection_using_timeout_without_shard_awareness() {
         // wire-level frames sent on the control connection.
         let node = cluster.nodes().iter().next().expect("No nodes in cluster");
         let real_addr = SocketAddr::new(node.broadcast_rpc_address(), node.native_transport_port());
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let proxy = Proxy::new([Node::builder()
             .real_address(real_addr)
@@ -71,7 +74,8 @@ async fn test_control_connection_using_timeout_without_shard_awareness() {
             // advertises nothing, so QueryNode transparently falls back to
             // shard-unaware behavior.
             .shard_awareness(ShardAwareness::QueryNode)
-            .build()]);
+            .build()
+            .expect("valid test node")]);
 
         let translation_map = proxy.translation_map();
         let mut running_proxy = proxy.run().await.unwrap();
@@ -168,5 +172,6 @@ async fn test_control_connection_using_timeout_without_shard_awareness() {
         },
         test,
     )
-    .await;
+    .await
+    .expect("CCM test failed");
 }

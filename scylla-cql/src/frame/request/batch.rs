@@ -65,6 +65,7 @@ where
 /// of the corresponding tablet. A batch that wasn't routed by any statement carries
 /// a hint that doesn't name any statement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BatchRoutingHint {
     /// The 0-based index of the routing statement, or [`Self::NO_ROUTING_STATEMENT`].
     routing_statement_index: u16,
@@ -86,16 +87,16 @@ impl BatchRoutingHint {
     /// The routing statement must be a prepared statement with partition key
     /// bind indices; otherwise the server rejects the request.
     ///
-    /// A batch holds at most `0xFFFF` statements, so `index` must be lower than `0xFFFF`.
-    pub fn with_routing_statement(index: u16, tablet_version_block: u8) -> Self {
-        debug_assert_ne!(
-            index,
-            Self::NO_ROUTING_STATEMENT,
-            "{index:#06x} can't name a statement of a batch"
-        );
-        Self {
-            routing_statement_index: index,
-            tablet_version_block,
+    /// Returns None for the reserved index 0xFFFF, which cannot name a statement.
+    #[cpp_contracts_macros::contract(ensures(result.is_some() == (index < 65535)))]
+    pub fn with_routing_statement(index: u16, tablet_version_block: u8) -> Option<Self> {
+        if index < Self::NO_ROUTING_STATEMENT {
+            Some(Self {
+                routing_statement_index: index,
+                tablet_version_block,
+            })
+        } else {
+            None
         }
     }
 
@@ -103,6 +104,9 @@ impl BatchRoutingHint {
     ///
     /// The server ignores its tablet-version block and never returns
     /// routing information for such a batch.
+    #[cpp_contracts_macros::contract(
+        ensures(result.routing_statement_index == 65535u16 && result.tablet_version_block == 0u8)
+    )]
     pub fn without_routing_statement() -> Self {
         Self {
             routing_statement_index: Self::NO_ROUTING_STATEMENT,
@@ -112,6 +116,15 @@ impl BatchRoutingHint {
 
     /// Returns the 0-based index of the statement the batch was routed by,
     /// or `None` if it wasn't routed by any statement.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            if self.routing_statement_index != 65535 {
+                result.tag == 1 && result.Some == self.routing_statement_index
+            } else {
+                result.tag == 0
+            }
+        )
+    )]
     pub fn get_routing_statement_index(&self) -> Option<u16> {
         (self.routing_statement_index != Self::NO_ROUTING_STATEMENT)
             .then_some(self.routing_statement_index)
@@ -120,6 +133,7 @@ impl BatchRoutingHint {
     /// Returns the tablet-version block for the tablet of the routing statement.
     ///
     /// It's meaningless if the batch wasn't routed by any statement.
+    #[cpp_contracts_macros::contract(ensures(result == self.tablet_version_block))]
     pub fn get_tablet_version_block(&self) -> u8 {
         self.tablet_version_block
     }
@@ -131,6 +145,7 @@ where
     Statement: Clone,
     Values: RawBatchValues,
 {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn do_serialize(&self, buf: &mut Vec<u8>) -> Result<(), BatchSerializationError> {
         // Serializing type of batch
         buf.put_u8(self.batch_type as u8);
@@ -152,7 +167,7 @@ where
         };
         let mut n_serialized_statements = 0usize;
         let mut value_lists = self.values.batch_values_iter();
-        for (idx, statement) in self.statements.iter().enumerate() {
+        for (idx, statement) in (0..self.statements.len()).zip(self.statements.iter()) {
             serialize_batch_statement(&BatchStatement::from(statement), buf).map_err(|err| {
                 BatchSerializationError::StatementSerialization {
                     statement_idx: idx,
@@ -185,14 +200,23 @@ where
                     });
                 }
             };
-            buf[length_pos..length_pos + 2].copy_from_slice(&count.to_be_bytes());
+            let slot = buf
+                .get_mut(length_pos..)
+                .and_then(<[u8]>::first_chunk_mut::<2>)
+                .ok_or(BatchSerializationError::StatementSerialization {
+                    statement_idx: idx,
+                    error: BatchStatementSerializationError::MissingValueCount,
+                })?;
+            *slot = count.to_be_bytes();
 
-            n_serialized_statements += 1;
+            n_serialized_statements = n_serialized_statements.saturating_add(1);
         }
         // At this point, we have all statements serialized. If any values are still left, we have a mismatch.
         if value_lists.skip_next().is_some() {
             return Err(counts_mismatch_err(
-                n_serialized_statements + 1 /*skipped above*/ + value_lists.count(),
+                n_serialized_statements
+                    .saturating_add(1) /*skipped above*/
+                    .saturating_add(value_lists.count()),
                 n_serialized_statements,
             ));
         }
@@ -245,6 +269,7 @@ where
 {
     const OPCODE: RequestOpcode = RequestOpcode::Batch;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         self.do_serialize(buf)?;
         Ok(())
@@ -252,6 +277,7 @@ where
 
     // The values are serialized straight into the request, so their size is
     // not known up front: everything else is the lower bound.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialized_size_hint(&self) -> (usize, Option<usize>) {
         let statements_size: usize = self
             .statements
@@ -259,28 +285,31 @@ where
             .map(|statement| {
                 let statement_size = match BatchStatement::from(statement) {
                     // [long string]
-                    BatchStatement::Query { text } => size_of::<i32>() + text.len(),
+                    BatchStatement::Query { text } => size_of::<i32>().saturating_add(text.len()),
                     // [short bytes]
-                    BatchStatement::Prepared { id } => size_of::<u16>() + id.len(),
+                    BatchStatement::Prepared { id } => size_of::<u16>().saturating_add(id.len()),
                 };
                 // Kind, statement and the number of values.
-                size_of::<u8>() + statement_size + size_of::<u16>()
+                size_of::<u8>()
+                    .saturating_add(statement_size)
+                    .saturating_add(size_of::<u16>())
             })
-            .sum();
+            .fold(0usize, usize::saturating_add);
         let serial_consistency_size = self.serial_consistency.map_or(0, |_| size_of::<u16>());
         let timestamp_size = self.timestamp.map_or(0, |_| size_of::<i64>());
         // Type, number of statements, statements, consistency and flags.
         let min_size = size_of::<u8>()
-            + size_of::<u16>()
-            + statements_size
-            + size_of::<u16>()
-            + size_of::<u8>()
-            + serial_consistency_size
-            + timestamp_size;
+            .saturating_add(size_of::<u16>())
+            .saturating_add(statements_size)
+            .saturating_add(size_of::<u16>())
+            .saturating_add(size_of::<u8>())
+            .saturating_add(serial_consistency_size)
+            .saturating_add(timestamp_size);
         (min_size, None)
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deserialize_batch_statement(
     buf: &mut &[u8],
 ) -> Result<BatchStatement<'static>, RequestDeserializationError> {
@@ -300,6 +329,7 @@ fn deserialize_batch_statement(
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_batch_statement(
     statement: &BatchStatement<'_>,
     buf: &mut impl BufMut,
@@ -321,6 +351,7 @@ fn serialize_batch_statement(
 }
 
 impl<'b> DeserializableRequest for Batch<'b, BatchStatement<'b>, Vec<SerializedValues>> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         buf: &mut &[u8],
         features: &ProtocolFeatures,
@@ -444,7 +475,7 @@ mod tests {
     /// the routing hint: a [short] statement index followed by a tablet-version block byte.
     #[test]
     fn batch_appends_routing_hint() {
-        let with_hint = sample_batch(Some(BatchRoutingHint::with_routing_statement(0x0102, 0xAB)));
+        let with_hint = sample_batch(BatchRoutingHint::with_routing_statement(0x0102, 0xAB));
         let without_hint = sample_batch(None);
 
         let mut buf_with = Vec::new();
@@ -461,8 +492,8 @@ mod tests {
     #[test]
     fn batch_routing_hint_roundtrip() {
         for routing_hint in [
-            BatchRoutingHint::with_routing_statement(0, 0x5C),
-            BatchRoutingHint::with_routing_statement(1, 0x5C),
+            BatchRoutingHint::with_routing_statement(0, 0x5C).unwrap(),
+            BatchRoutingHint::with_routing_statement(1, 0x5C).unwrap(),
             BatchRoutingHint::without_routing_statement(),
         ] {
             let batch = sample_batch(Some(routing_hint));
@@ -480,7 +511,9 @@ mod tests {
     /// A hint names a routing statement exactly when it was created with one.
     #[test]
     fn batch_routing_hint_getters() {
-        let routed = BatchRoutingHint::with_routing_statement(7, 0x5C);
+        assert!(BatchRoutingHint::with_routing_statement(u16::MAX, 0).is_none());
+        assert!(BatchRoutingHint::with_routing_statement(u16::MAX - 1, 0).is_some());
+        let routed = BatchRoutingHint::with_routing_statement(7, 0x5C).unwrap();
         assert_eq!(routed.get_routing_statement_index(), Some(7));
         assert_eq!(routed.get_tablet_version_block(), 0x5C);
 

@@ -5,7 +5,9 @@
 use super::execution::RequestPaging;
 use super::execution_profile::{ExecutionProfile, ExecutionProfileHandle};
 use super::in_flight::{InFlightGuard, InFlightRequests};
-use super::pager::QueryPager;
+use super::limits::AttemptBudget;
+pub use super::limits::ExecutionLimits;
+use super::pager::{NextPageError, QueryPager};
 use super::{Compression, PoolSize, SelfIdentity, WriteCoalescingDelay};
 use crate::authentication::AuthenticatorProvider;
 use crate::client::client_routes::ClientRoutesConfig;
@@ -57,6 +59,7 @@ use crate::statement::prepared::{PartitionKeyError, PreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::statement::{Consistency, PageSize};
 use crate::utils::background_tasks::BackgroundTasks;
+use crate::utils::poll_budget::PollBudget;
 use arc_swap::ArcSwapOption;
 use futures::future::join_all;
 use futures::future::try_join_all;
@@ -86,6 +89,7 @@ const SCHEMA_VERSION_QUERY_STR: &str = "SELECT schema_version FROM system.local 
 /// We would like those to be prepared, but there are issues related to
 /// changing connection keyspace: https://github.com/scylladb/scylla-rust-driver/issues/1561
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct InternalStatements {
     /// Statement for querying tracing session info from system_traces.sessions
     tracing_session: OnceLock<Statement>,
@@ -95,8 +99,16 @@ struct InternalStatements {
     schema_version: OnceLock<Statement>,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
+fn pager_timeout(duration: Duration) -> PagerExecutionError {
+    PagerExecutionError::NextPageError(NextPageError::RequestFailure(RequestError::RequestTimeout(
+        duration,
+    )))
+}
+
 /// `Session` manages connections to the cluster and allows to execute CQL requests.
 pub struct Session {
+    pub(crate) execution_limits: ExecutionLimits,
     cluster: Cluster,
     default_execution_profile_handle: ExecutionProfileHandle,
     schema_agreement_interval: Duration,
@@ -121,6 +133,7 @@ pub struct Session {
 /// This implementation deliberately omits some details from Cluster in order
 /// to avoid cluttering the print with much information of little usability.
 impl std::fmt::Debug for Session {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("Session");
         d.field("cluster", &ClusterNeatDebug(&self.cluster))
@@ -166,8 +179,10 @@ impl std::fmt::Debug for Session {
 }
 
 /// Dropping the session forces a shutdown, as [`Session::shutdown_forced`] does.
-/// `drop` can not wait, so the connections close a short time after it returns.
+/// `drop` requests cancellation without waiting. The runtime must keep
+/// servicing the tasks for their sockets to close.
 impl Drop for Session {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // Without this, a pool that user code still holds (through a Node)
         // would continue to refill, and a pager would continue to fetch pages.
@@ -180,6 +195,7 @@ impl Drop for Session {
 /// Abstracts over various TLS implementations, such as OpenSSL and Rustls.
 #[derive(Clone)] // Cheaply clonable - reference counted.
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TlsContext {
     /// TLS context backed by OpenSSL 0.10.
     ///
@@ -210,6 +226,7 @@ pub use crate::network::tls::openssl::OpenSsl010Config;
 // method inside one, so this conversion cannot warn at the call site.
 #[cfg(feature = "openssl-010")]
 impl From<openssl::ssl::SslContext> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: openssl::ssl::SslContext) -> Self {
         #[expect(deprecated)] // This is the deprecated variant we still have to support.
         TlsContext::OpenSsl010(value)
@@ -218,6 +235,7 @@ impl From<openssl::ssl::SslContext> for TlsContext {
 
 #[cfg(feature = "rustls-023")]
 impl From<Arc<rustls::ClientConfig>> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: Arc<rustls::ClientConfig>) -> Self {
         TlsContext::Rustls023(value)
     }
@@ -228,7 +246,12 @@ impl From<Arc<rustls::ClientConfig>> for TlsContext {
 /// [SessionBuilder](super::session_builder::SessionBuilder)
 #[derive(Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_invariant(self.cluster_metadata_refresh_interval.as_nanos() > 0)]
 pub struct SessionConfig {
+    /// Optional ceilings on execution and cleanup. All are disabled by default.
+    pub execution_limits: ExecutionLimits,
+
     /// The preferred location of nodes to contact.
     ///
     /// When set to a specific datacenter (or datacenter and rack), the driver
@@ -422,10 +445,11 @@ pub struct SessionConfig {
     /// Optional listener for host events (ADD, REMOVE, UP, DOWN).
     pub host_listener: Option<Arc<dyn crate::policies::host_listener::HostListener>>,
 
-    /// If true, the driver will inject a delay controlled by [`SessionConfig::write_coalescing_delay`]
-    /// before flushing data to the socket.
-    /// This gives the driver an opportunity to collect more write requests
-    /// and write them in a single syscall, increasing the efficiency.
+    /// If enabled, the writer waits for [`SessionConfig::write_coalescing_delay`]
+    /// when a batch has fewer than 64 requests and no next request is
+    /// immediately available. It checks the queue once more after the delay
+    /// and flushes if the queue is still empty. A full batch of 64 requests
+    /// flushes without this delay.
     ///
     /// However, this optimization may worsen latency if the rate of requests
     /// issued by the application is low, but otherwise the application is
@@ -457,11 +481,7 @@ pub struct SessionConfig {
     /// in [`Session::get_tracing_info`].
     pub tracing_info_fetch_consistency: Consistency,
 
-    /// Interval between refreshing cluster metadata. This
-    /// can be configured according to the traffic pattern
-    /// for e.g: if they do not want unexpected traffic
-    /// or they expect the topology to change frequently.
-    pub cluster_metadata_refresh_interval: Duration,
+    cluster_metadata_refresh_interval: Duration,
 
     /// What the periodic metadata refresh re-reads. By default only the
     /// keyspaces whose schema `SCHEMA_CHANGE` events reported as changed.
@@ -490,8 +510,10 @@ impl SessionConfig {
     /// # use scylla::client::session::SessionConfig;
     /// let config = SessionConfig::new();
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> Self {
         SessionConfig {
+            execution_limits: ExecutionLimits::default(),
             node_location_preference: NodeLocationPreference::Any,
             known_nodes: Vec::new(),
             local_ip_address: None,
@@ -533,7 +555,7 @@ impl SessionConfig {
             refresh_metadata_on_auto_schema_agreement: true,
             enable_write_coalescing: true,
             write_coalescing_delay: WriteCoalescingDelay::SmallNondeterministic,
-            tracing_info_fetch_attempts: NonZeroU32::new(10).unwrap(),
+            tracing_info_fetch_attempts: const { NonZeroU32::new(10).unwrap() },
             tracing_info_fetch_interval: Duration::from_millis(3),
             tracing_info_fetch_consistency: Consistency::One,
             cluster_metadata_refresh_interval: Duration::from_secs(60),
@@ -554,6 +576,7 @@ impl SessionConfig {
     /// config.add_known_node("127.0.0.1");
     /// config.add_known_node("db1.example.com:9042");
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn add_known_node(&mut self, hostname: impl AsRef<str>) {
         self.known_nodes
             .push(KnownNode::Hostname(hostname.as_ref().to_string()));
@@ -567,6 +590,7 @@ impl SessionConfig {
     /// let mut config = SessionConfig::new();
     /// config.add_known_node_addr(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 9042));
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn add_known_node_addr(&mut self, node_addr: SocketAddr) {
         self.known_nodes.push(KnownNode::Address(node_addr));
     }
@@ -580,9 +604,11 @@ impl SessionConfig {
     /// let mut config = SessionConfig::new();
     /// config.add_known_nodes(&["127.0.0.1:9042", "db1.example.com"]);
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn add_known_nodes(&mut self, hostnames: impl IntoIterator<Item = impl AsRef<str>>) {
         for hostname in hostnames {
-            self.add_known_node(hostname);
+            self.known_nodes
+                .push(KnownNode::Hostname(hostname.as_ref().to_string()));
         }
     }
 
@@ -597,26 +623,54 @@ impl SessionConfig {
     /// let mut config = SessionConfig::new();
     /// config.add_known_nodes_addr(&[addr1, addr2]);
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn add_known_nodes_addr(
         &mut self,
         node_addrs: impl IntoIterator<Item = impl Borrow<SocketAddr>>,
     ) {
         for address in node_addrs {
-            self.add_known_node_addr(*address.borrow());
+            self.known_nodes.push(KnownNode::Address(*address.borrow()));
         }
     }
 }
 
 /// Creates default [`SessionConfig`], same as [`SessionConfig::new`]
 impl Default for SessionConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl SessionConfig {
+    /// Returns the interval between periodic metadata refreshes.
+    #[cpp_contracts_macros::contract(ensures(result == self.cluster_metadata_refresh_interval))]
+    pub fn cluster_metadata_refresh_interval(&self) -> Duration {
+        self.cluster_metadata_refresh_interval
+    }
+
+    /// Sets the interval between periodic metadata refreshes.
+    /// A zero interval would schedule the next refresh immediately. It returns
+    /// [NewSessionError::IllegalConfig] and leaves the current interval unchanged.
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.cluster_metadata_refresh_interval == old(self.cluster_metadata_refresh_interval))
+    )]
+    pub fn set_cluster_metadata_refresh_interval(
+        &mut self,
+        interval: Duration,
+    ) -> Result<(), NewSessionError> {
+        if interval.is_zero() {
+            return Err(NewSessionError::IllegalConfig(
+                "Cluster metadata refresh interval must be non-zero".into(),
+            ));
+        }
+        self.cluster_metadata_refresh_interval = interval;
+        Ok(())
+    }
+
     /// The socket options connections are opened with, mapping the individual
     /// `tcp_*` fields in one place rather than at the use site.
+    #[cpp_contracts_macros::contract(ensures(result.keepalive_interval == self.tcp_keepalive_interval && result.linger == self.tcp_linger && result.nodelay == self.tcp_nodelay && result.recv_buffer_size == self.tcp_recv_buffer_size && result.reuse_address == self.tcp_reuse_address && result.send_buffer_size == self.tcp_send_buffer_size))]
     pub(crate) fn tcp_socket_options(&self) -> TcpSocketOptions {
         TcpSocketOptions {
             nodelay: self.tcp_nodelay,
@@ -630,6 +684,7 @@ impl SessionConfig {
 
     /// The timeouts applied to requests on the control connection. Single source
     /// of the mapping, so that the configuration report cannot drift from it.
+    #[cpp_contracts_macros::contract(ensures(result.clientside_override == self.metadata_request_clientside_timeout && result.serverside_override == self.metadata_request_serverside_timeout))]
     pub(crate) fn metadata_request_timeouts(&self) -> MetadataRequestTimeouts {
         MetadataRequestTimeouts {
             serverside_override: self.metadata_request_serverside_timeout,
@@ -639,6 +694,7 @@ impl SessionConfig {
 
     /// [SessionConfig] may unfortunately represent invalid configurations. We need to rule them out
     /// at runtime by running validation.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn validate(&self) -> Result<(), NewSessionError> {
         // Ensure there is at least one known node
         if self.known_nodes.is_empty() {
@@ -696,6 +752,7 @@ impl SessionConfig {
 
     /// Whether the configured client-side timeout of control connection requests is lower
     /// than the configured server-side one, which defeats the purpose of the latter.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn clientside_timeout_below_serverside(&self) -> bool {
         match (
             self.metadata_request_clientside_timeout,
@@ -767,13 +824,21 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn query_unpaged(
         &self,
         statement: impl Into<Statement>,
         values: impl SerializeRow,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_unpaged(&request_token, &statement.into(), values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_unpaged(&request_token, &statement.into(), values)
+                        .await
+                },
+                ExecutionError::RequestTimeout,
+            )
             .await
     }
 
@@ -828,14 +893,27 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn query_single_page(
         &self,
         statement: impl Into<Statement>,
         values: impl SerializeRow,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_single_page(&request_token, &statement.into(), values, paging_state)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_single_page(
+                        &request_token,
+                        &statement.into(),
+                        values,
+                        paging_state,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
             .await
     }
 
@@ -877,13 +955,21 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn query_iter(
         &self,
         statement: impl Into<Statement>,
         values: impl SerializeRow,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        self.do_query_iter(&request_token, statement.into(), values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_query_iter(&request_token, statement.into(), values)
+                        .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -932,29 +1018,37 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_unpaged(
         &self,
         prepared: &PreparedStatement,
         values: impl SerializeRow,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        // Moved into a block, so that the values are dropped once serialized:
-        // borrowing the argument would keep it in this future's state.
-        let serialized_values = {
-            let values = values;
-            prepared.serialize_values(&values)?
-        };
-        let response = self
-            .execute(
-                &request_token,
-                prepared,
-                &serialized_values,
-                None,
-                START_PAGING_STATE,
-                RequestPaging::Unpaged,
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Moved into a block, so that the values are dropped once serialized:
+                    // borrowing the argument would keep it in this future's state.
+                    let serialized_values = {
+                        let values = values;
+                        prepared.serialize_values(&values)?
+                    };
+                    let response = self
+                        .execute(
+                            &request_token,
+                            prepared,
+                            &serialized_values,
+                            None,
+                            START_PAGING_STATE,
+                            RequestPaging::Unpaged,
+                        )
+                        .await?;
+                    Self::unpaged_prepared_result(response)
+                },
+                ExecutionError::RequestTimeout,
             )
-            .await?;
-        Self::unpaged_prepared_result(response)
+            .await
     }
 
     /// Checks that an unpaged prepared request got its whole result in one page.
@@ -962,6 +1056,7 @@ impl Session {
     /// A separate function rather than a common async fn calling
     /// [`Session::execute`], as each async fn layer adds its arguments to the
     /// future and its own polling to every request.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn unpaged_prepared_result(
         (result, paging_state): (QueryResult, PagingStateResponse),
     ) -> Result<QueryResult, ExecutionError> {
@@ -1019,22 +1114,30 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_bound_unpaged(
         &self,
         bound: &BoundStatement,
     ) -> Result<QueryResult, ExecutionError> {
-        let request_token = self.enter_request()?;
-        let response = self
-            .execute(
-                &request_token,
-                &bound.prepared,
-                &bound.values,
-                None,
-                START_PAGING_STATE,
-                RequestPaging::Unpaged,
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let response = self
+                        .execute(
+                            &request_token,
+                            &bound.prepared,
+                            &bound.values,
+                            None,
+                            START_PAGING_STATE,
+                            RequestPaging::Unpaged,
+                        )
+                        .await?;
+                    Self::unpaged_prepared_result(response)
+                },
+                ExecutionError::RequestTimeout,
             )
-            .await?;
-        Self::unpaged_prepared_result(response)
+            .await
     }
 
     /// Executes a prepared statement, restricting results to single page.
@@ -1093,28 +1196,36 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_single_page(
         &self,
         prepared: &PreparedStatement,
         values: impl SerializeRow,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        // Moved into a block, so that the values are dropped once serialized:
-        // borrowing the argument would keep it in this future's state.
-        let serialized_values = {
-            let values = values;
-            prepared.serialize_values(&values)?
-        };
-        self.execute(
-            &request_token,
-            prepared,
-            &serialized_values,
-            Some(prepared.get_validated_page_size()),
-            &paging_state,
-            RequestPaging::Manual,
-        )
-        .await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Moved into a block, so that the values are dropped once serialized:
+                    // borrowing the argument would keep it in this future's state.
+                    let serialized_values = {
+                        let values = values;
+                        prepared.serialize_values(&values)?
+                    };
+                    self.execute(
+                        &request_token,
+                        prepared,
+                        &serialized_values,
+                        Some(prepared.get_validated_page_size()),
+                        &paging_state,
+                        RequestPaging::Manual,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Executes a bound statement, restricting results to single page.
@@ -1176,21 +1287,29 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_bound_single_page(
         &self,
         bound: &BoundStatement,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        self.execute(
-            &request_token,
-            &bound.prepared,
-            &bound.values,
-            Some(bound.prepared.get_validated_page_size()),
-            &paging_state,
-            RequestPaging::Manual,
-        )
-        .await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.execute(
+                        &request_token,
+                        &bound.prepared,
+                        &bound.values,
+                        Some(bound.prepared.get_validated_page_size()),
+                        &paging_state,
+                        RequestPaging::Manual,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Execute a prepared statement with paging.
@@ -1232,22 +1351,35 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_iter(
         &self,
         prepared: impl Into<PreparedStatement>,
         values: impl SerializeRow,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        // Scoped, so that the values are dropped once serialized: borrowed, the
-        // values and the statement would be kept in this future's state.
-        let (prepared, serialized_values) = {
-            let values = values;
-            let prepared = prepared.into();
-            let serialized_values = prepared.serialize_values(&values)?;
-            (prepared, serialized_values)
-        };
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    // Scoped, so that the values are dropped once serialized: borrowed, the
+                    // values and the statement would be kept in this future's state.
+                    let (prepared, serialized_values) = {
+                        let values = values;
+                        let prepared = prepared.into();
+                        let serialized_values = prepared.serialize_values(&values)?;
+                        (prepared, serialized_values)
+                    };
 
-        QueryPager::new_for_prepared_statement(&request_token, self, prepared, serialized_values)
+                    QueryPager::new_for_prepared_statement(
+                        &request_token,
+                        self,
+                        prepared,
+                        serialized_values,
+                    )
+                    .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -1296,12 +1428,25 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_bound_iter(
         &self,
         bound: BoundStatement,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        QueryPager::new_for_prepared_statement(&request_token, self, bound.prepared, bound.values)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    QueryPager::new_for_prepared_statement(
+                        &request_token,
+                        self,
+                        bound.prepared,
+                        bound.values,
+                    )
+                    .await
+                },
+                pager_timeout,
+            )
             .await
     }
 
@@ -1351,7 +1496,22 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn batch(
+        &self,
+        batch: &Batch,
+        values: impl BatchValues,
+    ) -> Result<QueryResult, ExecutionError> {
+        self.execution_limits
+            .run(
+                self.execute_batch(batch, values),
+                ExecutionError::RequestTimeout,
+            )
+            .await
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    async fn execute_batch(
         &self,
         batch: &Batch,
         values: impl BatchValues,
@@ -1418,12 +1578,15 @@ impl Session {
                 0,
                 choose_tablet_block_hint(&cluster_state, routing_info.table, routing_info.token),
             ),
-            None => BatchRoutingHint::without_routing_statement(),
-        };
+            None => None,
+        }
+        .unwrap_or_else(BatchRoutingHint::without_routing_statement);
 
         let span = RequestSpan::new_batch();
 
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| async move {
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| async move {
             connection
                 .batch_with_consistency(
                     batch,
@@ -1431,6 +1594,7 @@ impl Session {
                     consistency,
                     serial_consistency,
                     routing_hint,
+                    attempts,
                 )
                 .await
                 .and_then(QueryResponse::into_non_error_query_response)
@@ -1439,6 +1603,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -1483,6 +1648,7 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn connect(config: SessionConfig) -> Result<Self, NewSessionError> {
         config.validate()?;
 
@@ -1545,6 +1711,7 @@ impl Session {
                 .then_some(config.write_coalescing_delay),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: config.execution_limits.orphan_lifetime,
             identity: config.identity,
             session_id,
             background_tasks: background_tasks.clone(),
@@ -1557,7 +1724,7 @@ impl Session {
             reconnect_policy,
         };
 
-        let metrics = Arc::new(Metrics::new());
+        let metrics = Arc::new(Metrics::new()?);
 
         let host_listener = cfg_select! {
             all(scylla_unstable, feature = "unstable-host-listener") => config.host_listener,
@@ -1601,6 +1768,7 @@ impl Session {
         let default_execution_profile_handle = config.default_execution_profile_handle;
 
         let session = Self {
+            execution_limits: config.execution_limits,
             cluster,
             default_execution_profile_handle,
             schema_agreement_interval: config.schema_agreement_interval,
@@ -1636,10 +1804,11 @@ impl Session {
     }
 
     /// Creates and returns ref to a shared statement for querying tracing session info.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_tracing_session_statement(&self) -> &Statement {
         self.internal_statements.tracing_session.get_or_init(|| {
             let mut stmt = Statement::new(crate::observability::tracing::TRACES_SESSION_QUERY_STR);
-            stmt.set_page_size(crate::observability::tracing::TRACING_QUERY_PAGE_SIZE);
+            stmt.set_page_size(PageSize::TRACING_QUERY);
             stmt.set_consistency(self.tracing_info_fetch_consistency);
             stmt.set_is_idempotent(true);
             stmt
@@ -1647,10 +1816,11 @@ impl Session {
     }
 
     /// Creates and returns ref to a shared statement for querying tracing events.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_tracing_events_statement(&self) -> &Statement {
         self.internal_statements.tracing_events.get_or_init(|| {
             let mut stmt = Statement::new(crate::observability::tracing::TRACES_EVENTS_QUERY_STR);
-            stmt.set_page_size(crate::observability::tracing::TRACING_QUERY_PAGE_SIZE);
+            stmt.set_page_size(PageSize::TRACING_QUERY);
             stmt.set_consistency(self.tracing_info_fetch_consistency);
             stmt.set_is_idempotent(true);
             stmt
@@ -1658,6 +1828,7 @@ impl Session {
     }
 
     /// Creates and returns ref to a shared statement for querying schema version.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_schema_version_statement(&self) -> &Statement {
         self.internal_statements.schema_version.get_or_init(|| {
             let mut statement = Statement::new(SCHEMA_VERSION_QUERY_STR);
@@ -1669,6 +1840,7 @@ impl Session {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn do_query_unpaged(
         &self,
         request_token: &InFlightGuard,
@@ -1696,6 +1868,7 @@ impl Session {
         Ok(result)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn do_query_single_page(
         &self,
         request_token: &InFlightGuard,
@@ -1725,6 +1898,7 @@ impl Session {
     /// that we need to require users to make a conscious decision to use paging or not. For that, we expose
     /// the aforementioned 3 methods clearly differing in naming and API, so that no unconscious choices about paging
     /// should be made.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn query(
         &self,
         request_token: &InFlightGuard,
@@ -1760,7 +1934,9 @@ impl Session {
         };
 
         let span = RequestSpan::new_query(&statement.contents);
-        let run_request_once = async |connection: Arc<Connection>, consistency: Consistency| {
+        let run_request_once = async |connection: Arc<Connection>,
+                                      consistency: Consistency,
+                                      attempts: AttemptBudget| {
             if values.is_empty() {
                 span.record_request_size(0);
                 connection
@@ -1791,6 +1967,7 @@ impl Session {
                 span.record_request_size(serialized.buffer_size());
                 connection
                     .execute_raw_with_consistency(&ExecuteArgs {
+                        attempts,
                         prepared_statement: &prepared,
                         values: &serialized,
                         consistency,
@@ -1807,6 +1984,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -1833,6 +2011,7 @@ impl Session {
         Ok((result, paging_state_response))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn handle_set_keyspace_response(
         &self,
         request_token: &InFlightGuard,
@@ -1853,6 +2032,7 @@ impl Session {
 
 #[derive(Debug, Error)]
 /// Errors that can occur during automatic awaiting of schema agreement after a schema change.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum AutoSchemaAwaitingError {
     /// Schema agreement could not be reached.
     #[error("Schema agreement could not be reached: {0}")]
@@ -1863,6 +2043,7 @@ pub(crate) enum AutoSchemaAwaitingError {
 }
 
 impl From<AutoSchemaAwaitingError> for ExecutionError {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: AutoSchemaAwaitingError) -> Self {
         match err {
             AutoSchemaAwaitingError::SchemaAgreement(e) => e.into(),
@@ -1872,6 +2053,7 @@ impl From<AutoSchemaAwaitingError> for ExecutionError {
 }
 
 impl From<AutoSchemaAwaitingError> for PagerExecutionError {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: AutoSchemaAwaitingError) -> Self {
         match err {
             AutoSchemaAwaitingError::SchemaAgreement(e) => e.into(),
@@ -1881,6 +2063,7 @@ impl From<AutoSchemaAwaitingError> for PagerExecutionError {
 }
 
 impl Session {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn handle_auto_await_schema_agreement(
         &self,
         request_token: &InFlightGuard,
@@ -1901,6 +2084,7 @@ impl Session {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn do_query_iter(
         &self,
         request_token: &InFlightGuard,
@@ -1921,6 +2105,7 @@ impl Session {
     }
 
     /// `Session::query_iter` specialization for empty values.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn do_query_iter_without_values(
         &self,
         request_token: &InFlightGuard,
@@ -1988,16 +2173,25 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn prepare(
         &self,
         statement: impl Into<Statement>,
     ) -> Result<PreparedStatement, PrepareError> {
-        let request_token = self.enter_request()?;
-        let statement = statement.into();
-        self.prepare_nongeneric(&request_token, &statement).await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let statement = statement.into();
+                    self.prepare_nongeneric(&request_token, &statement).await
+                },
+                PrepareError::RequestTimeout,
+            )
+            .await
     }
 
     // Introduced to avoid monomorphisation of this large function.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn prepare_nongeneric(
         &self,
         _request_token: &InFlightGuard,
@@ -2010,11 +2204,13 @@ impl Session {
             let mut connections_to_nodes = cluster_state.iter_working_connections_to_nodes()?;
             let on_all_nodes_result =
                 Self::prepare_on_all(statement, &cluster_state, &mut connections_to_nodes).await;
-            if let Ok(prepared) = on_all_nodes_result {
-                // We succeeded in preparing the statement on at least one node. We're done.
-                // Other nodes could have failed to prepare the statement, but this will be handled
-                // as `DbError::Unprepared` upon execution, followed by a repreparation attempt.
-                return Ok(prepared);
+            // Fall back to every shard only if no preparation succeeded.
+            // Retrying a disagreement could hide incompatible metadata.
+            if !matches!(
+                on_all_nodes_result,
+                Err(PrepareError::AllAttemptsFailed { .. })
+            ) {
+                return on_all_nodes_result;
             }
         }
 
@@ -2036,12 +2232,13 @@ impl Session {
     /// Returns:
     /// - `Ok(PreparedStatement)`, if preparation succeeded on at least one connection;
     /// - `Err(PrepareError)`, if no connection is working or preparation failed on all attempted connections.
-    // TODO: There are no timeouts here. So, just one stuck node freezes the driver here, potentially indefinitely long.
+    // With no outer duration, one stuck node can keep the join pending indefinitely.
     // Also, what the driver requires to get from the cluster is the prepared statement metadata.
     // It suffices that it gets only one copy of it, just from one success response. Therefore, it's a possible
     // optimisation that the function only waits for one preparation to finish successfully, and then it returns.
     // For it to be done, other preparations must continue in the background, on a separate tokio task.
     // Describing issue: #1332.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn prepare_on_all(
         statement: &Statement,
         cluster_state: &ClusterState,
@@ -2054,17 +2251,16 @@ impl Session {
 
         let mut raw_prepared_statements_results_iter = raw_prepared_statements_results.into_iter();
 
-        // Safety: We pass a nonempty iterator, so there will be at least one result.
         let first_ok_or_error = raw_prepared_statements_results_iter
             .by_ref()
             .find_or_first(|res| res.is_ok())
-            .unwrap(); // Safety: there is at least one connection.
+            .ok_or(ConnectionPoolError::NoWorkingConnections)?;
 
         let mut prepared: PreparedStatement = first_ok_or_error
             .map_err(|first_attempt| PrepareError::AllAttemptsFailed { first_attempt })?
             .into_prepared_statement();
 
-        // Validate prepared ids equality.
+        // A single handle must work on every successful target.
         for another_raw_prepared in raw_prepared_statements_results_iter.flatten() {
             if prepared.get_id() != another_raw_prepared.get_id() {
                 tracing::error!(
@@ -2074,6 +2270,10 @@ impl Session {
                     another_raw_prepared.get_id()
                 );
                 return Err(PrepareError::PreparedStatementIdsMismatch);
+            }
+
+            if !another_raw_prepared.matches_bindings(&prepared) {
+                return Err(PrepareError::PreparedMetadataMismatch);
             }
 
             // Collect all tracing ids from prepare() queries in the final result
@@ -2093,6 +2293,7 @@ impl Session {
         Ok(prepared)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn extract_partitioner_name<'a>(
         prepared: &PreparedStatement,
         cluster_state: &'a ClusterState,
@@ -2115,6 +2316,7 @@ impl Session {
     /// If `paged` is `true`, paging is enabled using the prepared statement's
     /// validated page size.
     #[cfg(all(scylla_unstable, feature = "unstable-python-rs"))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_unstable(
         &self,
         prepared: &PreparedStatement,
@@ -2122,25 +2324,32 @@ impl Session {
         paged: bool,
         paging_state: PagingState,
     ) -> Result<(QueryResult, PagingStateResponse), ExecutionError> {
-        let request_token = self.enter_request()?;
-        let (page_size, request_paging) = if paged {
-            (
-                Some(prepared.get_validated_page_size()),
-                RequestPaging::Manual,
-            )
-        } else {
-            (None, RequestPaging::Unpaged)
-        };
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let (page_size, request_paging) = if paged {
+                        (
+                            Some(prepared.get_validated_page_size()),
+                            RequestPaging::Manual,
+                        )
+                    } else {
+                        (None, RequestPaging::Unpaged)
+                    };
 
-        self.execute(
-            &request_token,
-            prepared,
-            serialized_values,
-            page_size,
-            &paging_state,
-            request_paging,
-        )
-        .await
+                    self.execute(
+                        &request_token,
+                        prepared,
+                        serialized_values,
+                        page_size,
+                        &paging_state,
+                        request_paging,
+                    )
+                    .await
+                },
+                ExecutionError::RequestTimeout,
+            )
+            .await
     }
 
     /// Sends a prepared request to the database, optionally continuing from a saved point.
@@ -2153,6 +2362,7 @@ impl Session {
     /// that we need to require users to make a conscious decision to use paging or not. For that, we expose
     /// the aforementioned 3 methods clearly differing in naming and API, so that no unconscious choices about paging
     /// should be made.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn execute(
         &self,
         request_token: &InFlightGuard,
@@ -2216,10 +2426,13 @@ impl Session {
             span.record_replicas(replicas)
         }
 
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| {
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| {
             // Built outside of the attempt's future, which then keeps only the
             // arguments, not also the values they are built from.
             let args = ExecuteArgs {
+                attempts,
                 prepared_statement: prepared,
                 values: serialized_values,
                 consistency,
@@ -2239,6 +2452,7 @@ impl Session {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: &span,
         };
         let (run_request_result, coordinator): (
@@ -2276,13 +2490,22 @@ impl Session {
     /// Therefore, this function must not be exposed to end users of the Rust driver.
     #[cfg(all(scylla_unstable, feature = "unstable-csharp-rs"))]
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn execute_iter_preserialized(
         &self,
         prepared: PreparedStatement,
         values: SerializedValues,
     ) -> Result<QueryPager, PagerExecutionError> {
-        let request_token = self.enter_request()?;
-        QueryPager::new_for_prepared_statement(&request_token, self, prepared, values).await
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    QueryPager::new_for_prepared_statement(&request_token, self, prepared, values)
+                        .await
+                },
+                pager_timeout,
+            )
+            .await
     }
 
     /// Prepares all statements within the batch and returns a new batch where every
@@ -2313,26 +2536,32 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn prepare_batch(&self, batch: &Batch) -> Result<Batch, PrepareError> {
-        let request_token = self.enter_request()?;
-        let request_token = &request_token;
-        let mut prepared_batch = batch.clone();
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    let request_token = &request_token;
+                    let mut prepared_batch = batch.clone();
 
-        try_join_all(
-            prepared_batch
-                .statements
-                .iter_mut()
-                .map(|statement| async move {
-                    if let BatchStatement::Query(query) = statement {
-                        let prepared = self.prepare_nongeneric(request_token, query).await?;
-                        *statement = BatchStatement::PreparedStatement(prepared);
-                    }
-                    Ok::<(), PrepareError>(())
-                }),
-        )
-        .await?;
+                    try_join_all(prepared_batch.statements.iter_mut().map(
+                        |statement| async move {
+                            if let BatchStatement::Query(query) = statement {
+                                let prepared =
+                                    self.prepare_nongeneric(request_token, query).await?;
+                                *statement = BatchStatement::PreparedStatement(prepared);
+                            }
+                            Ok::<(), PrepareError>(())
+                        },
+                    ))
+                    .await?;
 
-        Ok(prepared_batch)
+                    Ok(prepared_batch)
+                },
+                PrepareError::RequestTimeout,
+            )
+            .await
     }
 
     /// Sends `USE <keyspace_name>` request on all connections.
@@ -2382,19 +2611,28 @@ impl Session {
     /// # Ok(())
     /// # }
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn use_keyspace(
         &self,
         keyspace_name: impl Into<String>,
         case_sensitive: bool,
     ) -> Result<(), UseKeyspaceError> {
-        let request_token = self.enter_request()?;
-        self.do_use_keyspace(&request_token, keyspace_name.into(), case_sensitive)
+        self.execution_limits
+            .run(
+                async move {
+                    let request_token = self.enter_request()?;
+                    self.do_use_keyspace(&request_token, keyspace_name.into(), case_sensitive)
+                        .await
+                },
+                UseKeyspaceError::RequestTimeout,
+            )
             .await
     }
 
     /// Implements [`Session::use_keyspace`].
     /// The driver calls this function directly, when a request that it
     /// executes needs to change the keyspace.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn do_use_keyspace(
         &self,
         _request_token: &InFlightGuard,
@@ -2418,6 +2656,18 @@ impl Session {
     ///
     /// Normally this is not needed, the driver should automatically detect
     /// all metadata changes in the cluster.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(RefreshedOrFailed)
+        )
+    )]
     pub async fn refresh_metadata(&self) -> Result<(), MetadataError> {
         let request_token = self.enter_request()?;
         self.do_refresh_metadata(&request_token).await
@@ -2426,6 +2676,7 @@ impl Session {
     /// Implements [`Session::refresh_metadata`].
     /// The driver calls this function directly, when a request that it
     /// executes needs fresh metadata.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn do_refresh_metadata(
         &self,
         _request_token: &InFlightGuard,
@@ -2442,7 +2693,7 @@ impl Session {
     /// 1. The session stops accepting new requests. Each method that sends
     ///    requests to the cluster then returns a `SessionShutDown` error,
     ///    for example [`ExecutionError::SessionShutDown`].
-    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`](crate::errors::NextPageError::SessionShutDown)
+    ///    A [`QueryPager`] returns [`NextPageError::SessionShutDown`]
     ///    when it must fetch a new page.
     /// 2. The session waits until the requests in flight complete.
     ///    A page that a [`QueryPager`] fetched before the shutdown stays available.
@@ -2456,6 +2707,8 @@ impl Session {
     /// # Timeouts
     ///
     /// This method waits for the requests in flight without a time limit.
+    /// Continue polling those futures or drop them. A parked caller can
+    /// hold an admission even after another task forces shutdown.
     /// To set a limit, use [`shutdown_timeout`](Self::shutdown_timeout).
     /// To close the connections at once, use
     /// [`shutdown_forced`](Self::shutdown_forced).
@@ -2467,6 +2720,17 @@ impl Session {
     /// To complete the shutdown, call a shutdown method again.
     ///
     /// You can call this method more than once, also concurrently.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown(&self) {
         debug!("Session: shutdown started, rejecting new requests");
         self.in_flight.close();
@@ -2482,13 +2746,14 @@ impl Session {
     ///
     /// First, this method does the steps of [`shutdown`](Self::shutdown).
     /// If they do not complete within `timeout`, it continues as
-    /// [`shutdown_forced`](Self::shutdown_forced): the requests that are still
-    /// in flight fail.
+    /// [`shutdown_forced`](Self::shutdown_forced). The timeout includes
+    /// graceful teardown. It does not bound the time to stop the workers.
     ///
     /// When this method returns, all connections of the session are closed.
     ///
-    /// Returns `true` if the requests in flight completed within `timeout`.
-    /// Returns `false` if the shutdown was forced.
+    /// Returns `true` if the graceful wait finished first. Another caller
+    /// may have forced shutdown concurrently. Returns `false` if this call
+    /// had to force shutdown.
     ///
     /// # Example
     /// ```rust
@@ -2496,7 +2761,7 @@ impl Session {
     /// # use std::time::Duration;
     /// # async fn example(session: &Session) {
     /// if !session.shutdown_timeout(Duration::from_secs(10)).await {
-    ///     eprintln!("Some requests did not complete in 10 seconds");
+    ///     eprintln!("Graceful shutdown timed out");
     /// }
     /// # }
     /// ```
@@ -2505,6 +2770,18 @@ impl Session {
     ///
     /// This method is cancel safe, as [`shutdown`](Self::shutdown) is.
     /// To complete the shutdown after a cancel, call a shutdown method again.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown_timeout(&self, timeout: Duration) -> bool {
         if tokio::time::timeout(timeout, self.shutdown()).await.is_ok() {
             return true;
@@ -2513,15 +2790,18 @@ impl Session {
         false
     }
 
-    /// Shuts down the session at once, and does not wait for the requests in flight.
+    /// Stops the session without waiting for requests in flight.
     ///
     /// The session stops accepting new requests, as in step 1 of
     /// [`shutdown`](Self::shutdown). Then it stops its background tasks, and
-    /// closes all its connections. The requests in flight fail, for example
-    /// with a broken connection error.
+    /// closes all its connections. A request can still succeed if its
+    /// response is available. Other requests can fail, for example with
+    /// a broken connection error. Server effects are not rolled back.
     ///
-    /// When this method returns, all connections of the session are closed.
-    /// The failed requests can return after this method returns.
+    /// This waits for the session's workers to stop, including any running
+    /// blocking metadata calculation. When this method returns, all session
+    /// connections are closed. Callers and public pagers can observe their
+    /// results later.
     ///
     /// # Cancel safety
     ///
@@ -2533,6 +2813,17 @@ impl Session {
     ///
     /// Dropping the session does the same, but does not wait until the
     /// connections are closed.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ShutdownComplete)
+        )
+    )]
     pub async fn shutdown_forced(&self) {
         debug!("Session: forced shutdown, rejecting new requests and stopping background tasks");
         self.in_flight.close();
@@ -2548,6 +2839,7 @@ impl Session {
     /// also while the shutdown is in progress, and after it was cancelled.
     ///
     /// Once this method returns `true`, it never returns `false` again.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_shutdown(&self) -> bool {
         self.in_flight.is_closed()
     }
@@ -2557,6 +2849,7 @@ impl Session {
     /// Driver collects various metrics like number of queries or query latencies.
     /// They can be read using this method.
     #[cfg(feature = "metrics")]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_metrics(&self) -> Arc<Metrics> {
         self.get_metrics_priv()
     }
@@ -2570,14 +2863,17 @@ impl Session {
     /// The internal functions that send requests take a reference to the
     /// guard as an argument. So a public method that does not call this can
     /// not call them, and does not compile.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn enter_request(&self) -> Result<InFlightGuard, SessionShutDownError> {
         self.in_flight.try_enter().ok_or(SessionShutDownError)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_in_flight_requests(&self) -> &Arc<InFlightRequests> {
         &self.in_flight
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_metrics_priv(&self) -> Arc<Metrics> {
         Arc::clone(&self.metrics)
     }
@@ -2586,6 +2882,7 @@ impl Session {
     ///
     /// Driver collects various information about network topology or schema.
     /// It can be read using this method.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_cluster_state(&self) -> Arc<ClusterState> {
         self.cluster.get_state()
     }
@@ -2594,6 +2891,7 @@ impl Session {
     ///
     /// See [the book](https://rust-driver.docs.scylladb.com/stable/tracing/tracing.html)
     /// for more information about query tracing
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn get_tracing_info(&self, tracing_id: &Uuid) -> Result<TracingInfo, TracingError> {
         let request_token = self.enter_request()?;
         // tracing_info_fetch_attempts is NonZeroU32 so at least one attempt will be made
@@ -2622,8 +2920,14 @@ impl Session {
     /// concurrently or it previously failed. It is also unspecified
     /// if `get_keyspace` is called concurrently with `use_keyspace`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_keyspace(&self) -> Option<Arc<String>> {
         self.keyspace_name.load_full()
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn keyspace_epoch(&self) -> Arc<()> {
+        self.cluster.keyspace_epoch.load_full()
     }
 
     /// Returns the identifier of this session.
@@ -2636,6 +2940,7 @@ impl Session {
     ///
     /// The identifier is assigned at session creation and never changes.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.session_id))]
     pub fn session_id(&self) -> Uuid {
         self.session_id
     }
@@ -2643,6 +2948,7 @@ impl Session {
     // Tries getting the tracing info
     // If the queries return 0 rows then returns None - the information didn't reach this node yet
     // If there is some other error returns this error
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn try_getting_tracing_info(
         &self,
         request_token: &InFlightGuard,
@@ -2654,10 +2960,11 @@ impl Session {
         let traces_events_stmt = self.get_tracing_events_statement();
 
         // Using non-public do_query_unpaged allows us to avoid cloning.
-        let (traces_session_res, traces_events_res) = tokio::try_join!(
+        let (traces_session_res, traces_events_res) = futures::future::try_join(
             self.do_query_unpaged(request_token, traces_session_stmt, (tracing_id,)),
-            self.do_query_unpaged(request_token, traces_events_stmt, (tracing_id,))
-        )?;
+            self.do_query_unpaged(request_token, traces_events_stmt, (tracing_id,)),
+        )
+        .await?;
 
         // Get tracing info
         let maybe_tracing_info: Option<TracingInfo> = traces_session_res
@@ -2714,6 +3021,18 @@ impl Session {
     // borrow the connection. An `AsyncFn` bound would allow it, but rustc then
     // can't prove that the request futures are `Send` ("implementation of
     // `Send` is not general enough"), even for closures that don't borrow.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn run_request<F, QueryFut>(
         &self,
         request_token: &InFlightGuard,
@@ -2723,7 +3042,7 @@ impl Session {
         request: &Request<'_, F>,
     ) -> Result<(RunRequestResult<NonErrorQueryResponse>, Coordinator), ExecutionError>
     where
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         let mut request_plan = load_balancing::Plan::new(
@@ -2762,6 +3081,7 @@ impl Session {
     // Awaiting both handlers through one future keeps `run_request`'s result
     // alive across a single await point, so the compiler can overlap it with
     // the request's future instead of reserving separate space for it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn handle_response_side_effects(
         &self,
         request_token: &InFlightGuard,
@@ -2782,6 +3102,18 @@ impl Session {
     /// Issues an agreement check each `Session::schema_agreement_interval`.
     /// If agreement is not reached in `Session::schema_agreement_timeout`,
     /// `SchemaAgreementError::Timeout` is returned.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(AgreedOrTimedOut)
+        )
+    )]
     pub async fn await_schema_agreement(&self) -> Result<Uuid, SchemaAgreementError> {
         let request_token = self.enter_request()?;
         self.await_schema_agreement_with_required_node(&request_token, None)
@@ -2792,6 +3124,7 @@ impl Session {
     /// or if it's fine to try again (after schema agreement interval).
     /// The errors that should stop immediately are non-transient ones, for which
     /// there is little or no hope that a retry will succeed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn classify_schema_check_error(error: &SchemaAgreementError) -> ControlFlow<()> {
         let classify_attempt_error = |request_attempt_error: &RequestAttemptError| {
             #[deny(clippy::wildcard_enum_match_arm)]
@@ -2805,10 +3138,12 @@ impl Session {
 
                 // Those errors should not happen, but if they did, something is
                 // really wrong. Let's return early.
-                RequestAttemptError::SerializationError(_)
+                RequestAttemptError::Timestamp(_)
+                | RequestAttemptError::SerializationError(_)
                 | RequestAttemptError::CqlRequestSerialization(_)
                 | RequestAttemptError::UnexpectedResponse(_)
                 | RequestAttemptError::RepreparedIdChanged { .. }
+                | RequestAttemptError::RepreparedMetadataChanged
                 | RequestAttemptError::RepreparedIdMissingInBatch
                 | RequestAttemptError::NonfinishedPagingState => ControlFlow::Break(()),
 
@@ -2878,9 +3213,10 @@ impl Session {
                 PrepareError::AllAttemptsFailed { first_attempt } => {
                     classify_attempt_error(first_attempt)
                 }
-                PrepareError::PreparedStatementIdsMismatch | PrepareError::SessionShutDown(_) => {
-                    ControlFlow::Break(())
-                }
+                PrepareError::RequestTimeout(_)
+                | PrepareError::PreparedStatementIdsMismatch
+                | PrepareError::PreparedMetadataMismatch
+                | PrepareError::SessionShutDown(_) => ControlFlow::Break(()),
             },
         }
     }
@@ -2893,6 +3229,7 @@ impl Session {
     ///
     /// If `required_node` is Some, only returns Ok if this node successfully
     /// returned its schema version during the agreement process.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn await_schema_agreement_with_required_node(
         &self,
         request_token: &InFlightGuard,
@@ -2905,28 +3242,14 @@ impl Session {
         // The future passed to timeout returns either Ok(Uuid) if agreement was
         // reached, or Err(SchemaAgreementError) if there was an error that should
         // stop the waiting before timeout.
-        let agreement_result = timeout(self.schema_agreement_timeout, async {
-            loop {
-                let result = self
-                    .check_schema_agreement_with_required_node(request_token, required_node)
-                    .await;
-                debug!("Schema agreement check result: {:?}", result);
-                match result {
-                    Ok(Some(agreed_version)) => return Ok(agreed_version),
-                    Ok(None) => last_agreement_failure = Some(Ok(())),
-                    Err(err) => {
-                        let decision = Self::classify_schema_check_error(&err);
-                        match decision {
-                            ControlFlow::Continue(_) => {
-                                last_agreement_failure = Some(Err(err));
-                            }
-                            ControlFlow::Break(_) => return Err(err),
-                        }
-                    }
-                }
-                tokio::time::sleep(self.schema_agreement_interval).await;
-            }
-        })
+        let agreement_result = timeout(
+            self.schema_agreement_timeout,
+            Self::retry_schema_agreement(
+                || self.check_schema_agreement_with_required_node(request_token, required_node),
+                || tokio::time::sleep(self.schema_agreement_interval),
+                &mut last_agreement_failure,
+            ),
+        )
         .await;
         match agreement_result {
             Err(_timeout) => {
@@ -2949,9 +3272,55 @@ impl Session {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(AgreedOrTimedOut)
+        )
+    )]
+    async fn retry_schema_agreement<Check, Delay>(
+        mut check: impl FnMut() -> Check,
+        mut delay: impl FnMut() -> Delay,
+        last_agreement_failure: &mut Option<Result<(), SchemaAgreementError>>,
+    ) -> Result<Uuid, SchemaAgreementError>
+    where
+        Check: Future<Output = Result<Option<Uuid>, SchemaAgreementError>>,
+        Delay: Future<Output = ()>,
+    {
+        // A failed check and an elapsed interval can both be ready. Give
+        // the enclosing timeout a chance to observe expiry in that case.
+        let mut budget = PollBudget::new();
+        loop {
+            budget.charge().await;
+            let result = check().await;
+            debug!("Schema agreement check result: {:?}", result);
+            match result {
+                Ok(Some(agreed_version)) => return Ok(agreed_version),
+                Ok(None) => *last_agreement_failure = Some(Ok(())),
+                Err(err) => {
+                    let decision = Self::classify_schema_check_error(&err);
+                    match decision {
+                        ControlFlow::Continue(_) => {
+                            *last_agreement_failure = Some(Err(err));
+                        }
+                        ControlFlow::Break(_) => return Err(err),
+                    }
+                }
+            }
+            delay().await;
+        }
+    }
+
     /// Checks if all reachable nodes have the same schema version.
     ///
     /// If so, returns that agreed upon version.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn check_schema_agreement(&self) -> Result<Option<Uuid>, SchemaAgreementError> {
         let request_token = self.enter_request()?;
         self.check_schema_agreement_with_required_node(&request_token, None)
@@ -2963,6 +3332,7 @@ impl Session {
     ///
     /// If `required_node` is Some, only returns Ok if this node successfully
     /// returned its schema version.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn check_schema_agreement_with_required_node(
         &self,
         _request_token: &InFlightGuard,
@@ -3005,11 +3375,10 @@ impl Session {
             .map(|(_, result)| result)
             .try_collect()?;
 
-        // unwrap is safe because iterator is still not empty.
         let local_version = match versions_results
             .iter()
             .find_or_first(|r| matches!(r, SchemaNodeResult::Success(_)))
-            .unwrap()
+            .ok_or(ConnectionPoolError::NoWorkingConnections)?
         {
             SchemaNodeResult::Success(v) => *v,
             SchemaNodeResult::BrokenConnection(err) => {
@@ -3039,7 +3408,8 @@ impl Session {
     ///   as Ok(SchemaNodeResult::BrokenConnection(...)).
     /// - Otherwise there is some other type of error on some connection. First such error will be returned as Err(...).
     ///
-    /// `connections_to_node` iterator must be non-empty!
+    /// An empty iterator returns [`ConnectionPoolError::NoWorkingConnections`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn read_node_schema_version(
         &self,
         connections_to_node: impl Iterator<Item = Arc<Connection>>,
@@ -3063,18 +3433,17 @@ impl Session {
                 }
             }
         }
-        // The iterator was guaranteed to be nonempty, so there must have been at least one error.
-        // It means at least one of `first_broken_connection_err` and `first_unrecoverable_err` is Some.
         if let Some(err) = first_unignorable_err {
             return Err(err);
         }
 
         Ok(SchemaNodeResult::BrokenConnection(
-            first_broken_connection_err.unwrap(),
+            first_broken_connection_err.ok_or(ConnectionPoolError::NoWorkingConnections)?,
         ))
     }
 
     /// Fetches the schema version from a single connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn fetch_connection_schema_version(
         &self,
         connection: &Connection,
@@ -3094,18 +3463,21 @@ impl Session {
 
     /// Retrieves the handle to execution profile that is used by this session
     /// by default, i.e. when an executed statement does not define its own handle.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_default_execution_profile_handle(&self) -> &ExecutionProfileHandle {
         &self.default_execution_profile_handle
     }
 
     /// Retrieves the node location preference that is used by this session
     /// by default, i.e. when the used LBP does not define its own preference.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_node_location_preference(&self) -> &Arc<NodeLocationPreference> {
         &self.node_location_preference
     }
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum SchemaNodeResult {
     Success(Uuid),
     BrokenConnection(BrokenConnectionError),
@@ -3116,6 +3488,7 @@ enum SchemaNodeResult {
 impl Session {
     /// Needed to bridge C#'s counterpart of `await_schema_agreement`
     /// which requires a specified host to participate in agreement checking.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn await_schema_agreement_with_required_node_external(
         &self,
         required_node: Option<Uuid>,
@@ -3129,3 +3502,11 @@ impl Session {
 #[cfg(test)]
 #[path = "session_shutdown_tests.rs"]
 mod shutdown_tests;
+
+#[cfg(test)]
+#[path = "session_agreement_tests.rs"]
+mod agreement_tests;
+
+#[cfg(test)]
+#[path = "session_paging_tests.rs"]
+mod paging_tests;

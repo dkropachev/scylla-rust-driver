@@ -8,24 +8,33 @@ use syn::parse_quote;
 
 use crate::Flavor;
 
-#[derive(FromAttributes)]
-#[darling(attributes(scylla))]
 struct Attributes {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` flavor is specified.
-    #[darling(default)]
     skip_name_checks: bool,
 }
 
+impl FromAttributes for Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+        };
+        options.finish(value)
+    }
+}
+
 impl Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -41,6 +50,7 @@ struct Field {
 }
 
 impl Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn column_name(&self) -> String {
         match &self.attrs.rename {
             Some(name) => name.clone(),
@@ -49,8 +59,6 @@ impl Field {
     }
 }
 
-#[derive(FromAttributes)]
-#[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the column with this particular name
     // instead of the Rust field name.
@@ -59,18 +67,28 @@ struct FieldAttributes {
     // If set, then the field is inlined into the struct, that is, it is
     // serialized using `SerializeRow`, with the serialized fields flattened
     // into (possibly multiple) columns as if they were in the parent struct.
-    #[darling(default)]
     flatten: bool,
 
     // If true, then the field is not serialized at all, but simply ignored.
     // All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // Used for deserialization only. Ignored in serialization.
-    #[darling(default)]
-    #[darling(rename = "default_when_null")]
     _default_when_null: bool,
+}
+
+impl FromAttributes for FieldAttributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            rename: options.read("rename"),
+            flatten: options.read("flatten"),
+            skip: options.read("skip"),
+            _default_when_null: options.read("default_when_null"),
+        };
+        options.finish(value)
+    }
 }
 
 struct Context {
@@ -80,6 +98,7 @@ struct Context {
     generics: syn::Generics,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
     let struct_name = input.ident.clone();
@@ -92,11 +111,11 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
     let fields: Vec<Field> = named_fields
         .named
         .iter()
-        .map(|f| {
-            FieldAttributes::from_attributes(&f.attrs).map(|attrs| Field {
-                ident: f.ident.clone().unwrap(),
+        .map(|f| -> darling::Result<Field> {
+            Ok(Field {
+                ident: crate::parser::require_ident(f.ident.clone())?,
                 typ: f.ty.clone(),
-                attrs,
+                attrs: FieldAttributes::from_attributes(&f.attrs)?,
             })
         })
         // Filter the fields now instead of at the places that use them later
@@ -150,6 +169,7 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
 }
 
 impl Context {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn validate(&self, struct_ident: &syn::Ident) -> Result<(), syn::Error> {
         let mut errors = darling::Error::accumulator();
 
@@ -210,7 +230,9 @@ impl Context {
 }
 
 trait Generator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_serialize(&self) -> syn::TraitItemFn;
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_is_empty(&self) -> syn::TraitItemFn;
 }
 
@@ -241,11 +263,14 @@ impl Generator for ColumnSortingGenerator<'_> {
         let struct_name = &self.ctx.struct_name;
         // 1. Defining a partial struct
         let partial_struct_name = syn::Ident::new(
-            &format!("_{struct_name}ScyllaSerPartial"),
+            &format!("_ScyllaSerPartial{}", struct_name.unraw()),
             struct_name.span(),
         );
         let mut partial_generics = self.ctx.generics.clone();
-        let partial_lt: syn::Lifetime = syn::parse_quote!('scylla_ser_partial);
+        let partial_lt = crate::generics::fresh_lifetime(
+            &partial_generics,
+            syn::Lifetime::new("'scylla_ser_partial", struct_name.span()),
+        );
 
         if !self.ctx.fields.is_empty() {
             // all fields have to outlive the partial struct lifetime
@@ -280,7 +305,7 @@ impl Generator for ColumnSortingGenerator<'_> {
         let flattened_types: Vec<_> = flattened.iter().map(|f| &f.typ).collect();
         let flattened_visited_flag_names: Vec<_> = flattened_fields
             .iter()
-            .map(|ident| format_ident!("__visited_flag_{}", ident))
+            .map(|ident| format_ident!("__visited_flag_{}", ident.unraw()))
             .collect();
 
         let nonflattened: Vec<_> = self
@@ -292,7 +317,7 @@ impl Generator for ColumnSortingGenerator<'_> {
         let nonflattened_fields: Vec<_> = nonflattened.iter().map(|f| &f.ident).collect();
         let nonflattened_visited_flag_names: Vec<_> = nonflattened_fields
             .iter()
-            .map(|ident| format_ident!("__visited_flag_{}", ident))
+            .map(|ident| format_ident!("__visited_flag_{}", ident.unraw()))
             .collect();
         let nonflattened_types: Vec<_> = nonflattened.iter().map(|f| &f.typ).collect();
 
@@ -326,7 +351,7 @@ impl Generator for ColumnSortingGenerator<'_> {
                         )?;
                         if !self.#nonflattened_visited_flag_names {
                             self.#nonflattened_visited_flag_names = true;
-                            self.__scylla_remaining_count -= 1;
+                            self.__scylla_remaining_count = self.__scylla_remaining_count.saturating_sub(1);
                         }
                     })*
                     // if not, then check if any flattened field has a column for it
@@ -337,7 +362,7 @@ impl Generator for ColumnSortingGenerator<'_> {
                                 #crate_path::ser::row::FieldStatus::Done => {
                                     if !self.#flattened_visited_flag_names {
                                         self.#flattened_visited_flag_names = true;
-                                        self.__scylla_remaining_count -= 1;
+                                        self.__scylla_remaining_count = self.__scylla_remaining_count.saturating_sub(1);
                                     }
                                     break 'flatten_try;
                                 }
@@ -370,6 +395,7 @@ impl Generator for ColumnSortingGenerator<'_> {
         let (partial_impl_generics, partial_ty_generics, _) = partial_generics.split_for_impl();
         let partial_serialize: syn::ItemImpl = parse_quote! {
             impl #partial_impl_generics #crate_path::PartialSerializeRowByName for #partial_struct_name #partial_ty_generics #partial_where_clause {
+                #[#crate_path::contract(ensures(true))]
                 fn serialize_field(
                     &mut self,
                     spec: &#crate_path::ColumnSpec,
@@ -378,6 +404,7 @@ impl Generator for ColumnSortingGenerator<'_> {
                     #serialize_field_block
                 }
 
+                #[#crate_path::contract(ensures(true))]
                 fn check_missing(self) -> ::std::result::Result<(), #crate_path::SerializationError> {
                     if self.__scylla_remaining_count == 0 {
                         return ::std::result::Result::Ok(());
@@ -394,18 +421,19 @@ impl Generator for ColumnSortingGenerator<'_> {
                         return <<#flattened_types as #crate_path::SerializeRowByName>::Partial<#partial_lt> as #crate_path::PartialSerializeRowByName>::check_missing(self.#flattened_fields)
                     })*
 
-                    ::std::unreachable!()
+                    ::std::result::Result::Ok(())
                 }
             }
         };
 
         // 3. Implement SerializeRowByName
-        let num_fields = flattened_visited_flag_names.len() + nonflattened_visited_flag_names.len();
+        let num_fields = self.ctx.fields.len();
         let partial_turbofish = partial_ty_generics.as_turbofish();
         let serialize_by_name: syn::ItemImpl = parse_quote! {
             impl #impl_generics #crate_path::SerializeRowByName for #struct_name #ty_generics #where_clause {
                 type Partial<#partial_lt> = #partial_struct_name #partial_ty_generics where Self: #partial_lt;
 
+                #[#crate_path::contract(ensures(true))]
                 fn partial<#partial_lt>(&#partial_lt self) -> Self::Partial<#partial_lt> {
                     use ::std::iter::FromIterator as _;
 
@@ -429,6 +457,7 @@ impl Generator for ColumnSortingGenerator<'_> {
 
         // 4. Implement SerializeRow
         parse_quote! {
+            #[#crate_path::contract(ensures(true))]
             fn serialize<'_scylla_ser_row_writer_buffer>(
                 &self,
                 ctx: &#crate_path::RowSerializationContext,
@@ -446,9 +475,11 @@ impl Generator for ColumnSortingGenerator<'_> {
     }
 
     fn generate_is_empty(&self) -> syn::TraitItemFn {
+        let crate_path = self.ctx.attributes.crate_path();
         let is_empty = self.ctx.fields.is_empty();
         parse_quote! {
             #[inline]
+            #[#crate_path::contract(ensures(result == #is_empty))]
             fn is_empty(&self) -> bool {
                 #is_empty
             }
@@ -457,6 +488,7 @@ impl Generator for ColumnSortingGenerator<'_> {
 }
 
 /// Replaces `Self` in `tokens` with `self_type`.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn replace_self(
     tokens: proc_macro2::TokenStream,
     self_type: &proc_macro2::TokenStream,
@@ -506,6 +538,7 @@ impl Generator for ColumnOrderedGenerator<'_> {
         });
 
         parse_quote! {
+            #[#crate_path::contract(ensures(true))]
             fn serialize<'_scylla_ser_row_writer_buffer>(
                 &self,
                 ctx: &#crate_path::RowSerializationContext,
@@ -513,6 +546,7 @@ impl Generator for ColumnOrderedGenerator<'_> {
             ) -> ::std::result::Result<(), #crate_path::SerializationError> {
                 #[expect(non_local_definitions)]
                 impl #impl_generics #crate_path::SerializeRowInOrder for #struct_name #ty_generics #where_clause {
+                    #[#crate_path::contract(ensures(true))]
                     fn serialize_in_order(
                         &self,
                         columns: &mut #crate_path::ser::row::NextColumnSerializer<'_, '_>,
@@ -529,9 +563,11 @@ impl Generator for ColumnOrderedGenerator<'_> {
     }
 
     fn generate_is_empty(&self) -> syn::TraitItemFn {
+        let crate_path = self.ctx.attributes.crate_path();
         let is_empty = self.ctx.fields.is_empty();
         parse_quote! {
             #[inline]
+            #[#crate_path::contract(ensures(result == #is_empty))]
             fn is_empty(&self) -> bool {
                 #is_empty
             }

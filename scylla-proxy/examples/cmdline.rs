@@ -14,35 +14,48 @@ use std::{
 
 use scylla_proxy::{Node, Proxy, ShardAwareness};
 
-fn init_logger() {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn init_logger() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .without_time()
-        .init();
+        .try_init()
 }
 
-async fn pause() {
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn pause() -> std::io::Result<()> {
     println!("Press Ctrl-C to stop the proxy...");
-    tokio::signal::ctrl_c().await.unwrap();
+    tokio::signal::ctrl_c().await
 }
 
-#[tokio::main]
-async fn main() {
-    init_logger();
-    let mut args = std::env::args();
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    init_logger()?;
+    let mut args = std::env::args_os();
     args.next(); // skip name
-    let real_addr = args.next();
-    let proxy_addr = args.next();
+    let real_addr = args
+        .next()
+        .map(|arg| arg.into_string().map_err(|_| "invalid node address"))
+        .transpose()?;
+    let proxy_addr = args
+        .next()
+        .map(|arg| arg.into_string().map_err(|_| "invalid proxy address"))
+        .transpose()?;
     let node_real_addr = SocketAddr::new(
-        std::net::IpAddr::V4(
-            Ipv4Addr::from_str(real_addr.as_deref().unwrap_or("127.0.0.2")).unwrap(),
-        ),
+        std::net::IpAddr::V4(Ipv4Addr::from_str(
+            real_addr.as_deref().unwrap_or("127.0.0.2"),
+        )?),
         9042,
     );
     let node_proxy_addr = SocketAddr::new(
-        std::net::IpAddr::V4(
-            Ipv4Addr::from_str(proxy_addr.as_deref().unwrap_or("127.0.0.66")).unwrap(),
-        ),
+        std::net::IpAddr::V4(Ipv4Addr::from_str(
+            proxy_addr.as_deref().unwrap_or("127.0.0.66"),
+        )?),
         9042,
     );
     let proxy = Proxy::new([Node::new(
@@ -52,8 +65,10 @@ async fn main() {
         None,
         None,
     )]);
-    let running_proxy = proxy.run().await.unwrap();
+    let running_proxy = proxy.run().await?;
 
-    pause().await;
-    running_proxy.finish().await.unwrap();
+    let stopped = pause().await;
+    running_proxy.finish().await?;
+    stopped?;
+    Ok(())
 }

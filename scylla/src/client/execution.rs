@@ -32,6 +32,7 @@ use tracing::trace;
 use tracing::trace_span;
 
 use crate::client::execution_profile::ExecutionProfileInner;
+use crate::client::limits::AttemptBudget;
 use crate::cluster::{ClusterState, NodeRef};
 use crate::errors::{ConnectionPoolError, RequestAttemptError, RequestError};
 use crate::frame::response::result::TableSpec;
@@ -48,6 +49,7 @@ use crate::routing::Shard;
 use crate::routing::Token;
 use crate::routing::locator::tablets::TabletVersion;
 use crate::statement::StatementConfig;
+use crate::utils::poll_budget::PollBudget;
 use crate::utils::set_boxed;
 
 /// Result of running a request, before side effects are handled.
@@ -69,6 +71,7 @@ pub(crate) enum RunRequestResult<ResT> {
 ///
 /// Whether a byte is appended at all is a separate, per-connection decision made by
 /// `Connection::execute_raw_with_consistency` and `Connection::batch_with_consistency`.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn choose_tablet_block_hint(
     cluster_state: &ClusterState,
     table_spec: Option<&TableSpec>,
@@ -89,6 +92,7 @@ pub(crate) fn choose_tablet_block_hint(
 ///
 /// Currently, only for the purpose of bumping the right metrics counters.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) enum RequestPaging {
     Unpaged,
     Manual,
@@ -107,8 +111,10 @@ where
 {
     type Item = Target;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
-        self.iter.lock().unwrap().next()
+        // Do not resume a user-supplied query plan that unwound mid-step.
+        self.iter.lock().ok()?.next()
     }
 }
 
@@ -146,6 +152,7 @@ pub(crate) struct RequestExecutionParams<'a> {
 
 /// Constructor(s) for [`RequestExecutionParams`].
 impl<'a> RequestExecutionParams<'a> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_for_session_apis(
         statement_config: &'a StatementConfig,
         execution_profile: &'a ExecutionProfileInner,
@@ -197,6 +204,7 @@ pub(crate) struct Request<'a, F> {
     /// Performs a single attempt, on the given connection and with the given
     /// consistency.
     pub(crate) run_once: F,
+    pub(crate) attempts: AttemptBudget,
     pub(crate) span: &'a RequestSpan,
 }
 
@@ -250,6 +258,7 @@ pub(crate) struct NodeAttemptTarget<'a> {
 }
 
 impl<'a> NodeAttemptTarget<'a> {
+    #[cpp_contracts_macros::contract(ensures(result.node == node && result.shard == shard))]
     pub(crate) fn new(node: NodeRef<'a>, shard: Shard) -> Self {
         Self { node, shard }
     }
@@ -258,14 +267,27 @@ impl<'a> NodeAttemptTarget<'a> {
 impl AttemptTarget for NodeAttemptTarget<'_> {
     type Coordinator = Coordinator;
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn get_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         self.node.connection_for_shard(self.shard).await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn coordinator(&self, connection: &Arc<Connection>) -> Coordinator {
         Coordinator::new(self.node, connection)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_attempt_success(
         &self,
         load_balancing_policy: &dyn LoadBalancingPolicy,
@@ -275,6 +297,7 @@ impl AttemptTarget for NodeAttemptTarget<'_> {
         load_balancing_policy.on_request_success(routing_info, elapsed, self.node);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_attempt_failure(
         &self,
         load_balancing_policy: &dyn LoadBalancingPolicy,
@@ -294,6 +317,7 @@ pub(crate) struct SingleConnectionTarget {
 }
 
 impl SingleConnectionTarget {
+    #[cpp_contracts_macros::contract(ensures(result.connection == connection))]
     pub(crate) fn new(connection: Arc<Connection>) -> Self {
         Self { connection }
     }
@@ -302,12 +326,25 @@ impl SingleConnectionTarget {
 impl AttemptTarget for SingleConnectionTarget {
     type Coordinator = ();
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn get_connection(&self) -> Result<Arc<Connection>, ConnectionPoolError> {
         Ok(Arc::clone(&self.connection))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn coordinator(&self, _connection: &Arc<Connection>) {}
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_attempt_success(
         &self,
         _load_balancing_policy: &dyn LoadBalancingPolicy,
@@ -316,6 +353,7 @@ impl AttemptTarget for SingleConnectionTarget {
     ) {
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn on_attempt_failure(
         &self,
         _load_balancing_policy: &dyn LoadBalancingPolicy,
@@ -351,12 +389,14 @@ struct ExecuteRequestContext<'a> {
 }
 
 impl ExecuteRequestContext<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn retry_session(&mut self, retry_policy: &dyn RetryPolicy) -> &mut dyn RetrySession {
         self.retry_session
             .get_or_insert_with(|| retry_policy.new_session())
             .as_mut()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_start(&self, node_addr: SocketAddr) -> Option<history::AttemptId> {
         self.history_data.as_ref().map(|hd| {
             hd.listener
@@ -364,6 +404,7 @@ impl ExecuteRequestContext<'_> {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_success(&self, attempt_id_opt: &Option<history::AttemptId>) {
         let (Some(history_data), Some(attempt_id)) = (&self.history_data, attempt_id_opt) else {
             return;
@@ -371,6 +412,7 @@ impl ExecuteRequestContext<'_> {
         history_data.listener.log_attempt_success(*attempt_id);
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_error(
         &self,
         attempt_id_opt: &Option<history::AttemptId>,
@@ -387,6 +429,7 @@ impl ExecuteRequestContext<'_> {
 }
 
 impl RequestExecutionParams<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn inc_total_queries(&self) {
         let Some((metrics, _)) = self.metrics_and_speculative_policy else {
             return;
@@ -398,6 +441,7 @@ impl RequestExecutionParams<'_> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn inc_failed_queries(&self) {
         let Some((metrics, _)) = self.metrics_and_speculative_policy else {
             return;
@@ -409,18 +453,21 @@ impl RequestExecutionParams<'_> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn inc_retries_num(&self) {
         if let Some((metrics, _)) = self.metrics_and_speculative_policy {
             metrics.inc_retries_num();
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn inc_request_timeouts(&self) {
         if let Some((metrics, _)) = self.metrics_and_speculative_policy {
             metrics.inc_request_timeouts();
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_query_latency(&self, latency_ms: u64) {
         if let Some((metrics, _)) = self.metrics_and_speculative_policy {
             let _ = metrics.log_query_latency(latency_ms);
@@ -437,6 +484,17 @@ impl<'a, F> Request<'a, F> {
     /// [`run_request_speculative_fiber`] fibers; otherwise runs a single fiber.
     ///
     /// `request_plan` is an iterator of targets.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     pub(crate) async fn run_request_no_side_effects<Target, QueryFut>(
         &self,
         // Taken by reference: an async fn keeps arguments taken by value twice in
@@ -445,7 +503,7 @@ impl<'a, F> Request<'a, F> {
     ) -> Result<RequestExecutionOutcome<Target::Coordinator>, RequestError>
     where
         Target: AttemptTarget,
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         let history_listener_and_id: Option<(&dyn HistoryListener, history::RequestId)> = self
@@ -547,7 +605,19 @@ impl<'a, F> Request<'a, F> {
     /// Iterates the execution plan, picking a connection for each target and attempt,
     /// running the attempt and consulting the retry policy on failure.
     ///
-    /// Returns `None` only if the plan was empty.
+    /// Returns `None` when the fiber cannot start its first attempt,
+    /// either because the plan is empty or the shared budget is exhausted.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrFailed)
+        )
+    )]
     async fn run_request_speculative_fiber<Target, QueryFut>(
         &self,
         request_plan: impl Iterator<Item = Target>,
@@ -557,7 +627,7 @@ impl<'a, F> Request<'a, F> {
     ) -> Option<Result<RequestExecutionOutcome<Target::Coordinator>, RequestError>>
     where
         Target: AttemptTarget,
-        F: Fn(Arc<Connection>, Consistency) -> QueryFut,
+        F: Fn(Arc<Connection>, Consistency, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<NonErrorQueryResponse, RequestAttemptError>>,
     {
         // Boxed, as it is set only after a failed attempt: inline, its size and
@@ -565,9 +635,17 @@ impl<'a, F> Request<'a, F> {
         let mut last_error: Option<Box<RequestError>> = None;
         let mut current_consistency: Consistency = self.params.consistency;
 
+        let mut budget = PollBudget::new();
         'targets_in_plan: for target in request_plan {
             let span = trace_span!("Executing request on chosen target");
             'same_target_retries: loop {
+                // Charge failed connection selection as well as both retry routes.
+                budget.charge().await;
+                if !self.attempts.admit() {
+                    // A speculative fiber without a first attempt reports
+                    // exhaustion. Already admitted fibers can still win.
+                    return last_error.map(|error| Err(*error));
+                }
                 trace!(parent: &span, "Execution attempt started");
                 let connection = match target.get_connection().await {
                     Ok(connection) => connection,
@@ -601,8 +679,10 @@ impl<'a, F> Request<'a, F> {
 
                 let coordinator = target.coordinator(&connection);
 
-                let request_result: Result<NonErrorQueryResponse, RequestAttemptError> =
-                    await_in_span!((self.run_once)(connection, current_consistency), &span);
+                let request_result: Result<NonErrorQueryResponse, RequestAttemptError> = await_in_span!(
+                    (self.run_once)(connection, current_consistency, self.attempts.clone()),
+                    &span
+                );
 
                 let elapsed = request_start.elapsed();
                 let request_error: RequestAttemptError = match request_result {

@@ -12,6 +12,7 @@ use super::frame_errors::CqlEventParseError;
 #[expect(clippy::enum_variant_names)]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum EventType {
     /// Represents a change in the cluster topology, such as node addition or removal.
     TopologyChange,
@@ -24,6 +25,7 @@ pub enum EventType {
 }
 
 impl fmt::Display for EventType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match &self {
             Self::TopologyChange => "TOPOLOGY_CHANGE",
@@ -39,6 +41,7 @@ impl fmt::Display for EventType {
 impl FromStr for EventType {
     type Err = CqlEventParseError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "TOPOLOGY_CHANGE" => Ok(Self::TopologyChange),

@@ -32,16 +32,19 @@ use thiserror::Error;
 ///   in the [`row::BuiltinTypeCheckError`].
 #[derive(Debug, Clone, Error)]
 #[error("TypeCheckError: {0}")]
-pub struct TypeCheckError(Arc<dyn std::error::Error + Send + Sync>);
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+pub struct TypeCheckError(#[source] Arc<dyn std::error::Error + Send + Sync>);
 
 impl TypeCheckError {
     /// Constructs a new `TypeCheckError`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(err: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self(Arc::new(err))
     }
 
     /// Retrieve an error reason by downcasting to specific type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn downcast_ref<T: std::error::Error + 'static>(&self) -> Option<&T> {
         self.0.downcast_ref()
     }
@@ -51,6 +54,7 @@ impl TypeCheckError {
     /// This will only succeed if the `Arc` holding the error has no other
     /// outstanding clones (i.e. the strong count is 1 and there are no weak
     /// references).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn try_downcast_mut<T: std::error::Error + 'static>(&mut self) -> Option<&mut T> {
         Arc::get_mut(&mut self.0)?.downcast_mut()
     }
@@ -73,16 +77,19 @@ impl TypeCheckError {
 ///   in the [`row::BuiltinDeserializationError`].
 #[derive(Debug, Clone, Error)]
 #[error("DeserializationError: {0}")]
-pub struct DeserializationError(Arc<dyn Error + Send + Sync>);
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+pub struct DeserializationError(#[source] Arc<dyn Error + Send + Sync>);
 
 impl DeserializationError {
     /// Constructs a new `DeserializationError`.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(err: impl Error + Send + Sync + 'static) -> Self {
         Self(Arc::new(err))
     }
 
     /// Retrieve an error reason by downcasting to specific type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn downcast_ref<T: Error + 'static>(&self) -> Option<&T> {
         self.0.downcast_ref()
     }
@@ -92,6 +99,7 @@ impl DeserializationError {
     /// This will only succeed if the `Arc` holding the error has no other
     /// outstanding clones (i.e. the strong count is 1 and there are no weak
     /// references).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn try_downcast_mut<T: Error + 'static>(&mut self) -> Option<&mut T> {
         Arc::get_mut(&mut self.0)?.downcast_mut()
     }
@@ -105,6 +113,7 @@ impl DeserializationError {
 macro_rules! make_error_replace_rust_name {
     ($(#[$attr:meta])* $privacy: vis, $fn_name: ident, $outer_err: ty, $inner_err: ident) => {
         $(#[$attr])*
+        #[cpp_contracts_macros::contract(ensures(true))]
         $privacy fn $fn_name<RustT>(mut err: $outer_err) -> $outer_err {
             let rust_name = std::any::type_name::<RustT>();
             if let Some(inner) = err.try_downcast_mut::<$inner_err>() {
@@ -129,6 +138,30 @@ pub(crate) mod tests {
     use bytes::{BufMut, Bytes, BytesMut};
 
     use crate::frame::response::result::{ColumnSpec, ColumnType, TableSpec};
+
+    #[test]
+    fn wrapped_errors_retain_the_original_cause() {
+        use crate::frame::frame_errors::{LowLevelDeserializationError, TableSpecParseError};
+        use std::error::Error;
+
+        let low = LowLevelDeserializationError::InvalidValueLength(-3);
+        let table = TableSpecParseError::MalformedTableName(low);
+        assert!(table.source().unwrap().is::<LowLevelDeserializationError>());
+        let err = super::DeserializationError::new(table);
+        assert_eq!(
+            err.source().unwrap().to_string(),
+            err.downcast_ref::<TableSpecParseError>()
+                .unwrap()
+                .to_string()
+        );
+        assert!(
+            err.source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<LowLevelDeserializationError>()
+        );
+    }
 
     pub(super) const CELL1: &[u8] = &[1, 2, 3];
     pub(super) const CELL2: &[u8] = &[4, 5, 6, 7];

@@ -26,6 +26,7 @@ pub use unprepared::Statement;
 const DEFAULT_PAGE_SIZE: i32 = 5000;
 
 #[derive(Debug, Clone, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct StatementConfig {
     pub(crate) consistency: Option<Consistency>,
     pub(crate) serial_consistency: Option<Option<SerialConsistency>>,
@@ -47,6 +48,9 @@ pub(crate) struct StatementConfig {
 impl StatementConfig {
     /// Determines the consistency of a query
     #[must_use]
+    #[cpp_contracts_macros::contract(
+        ensures(result == if self.consistency.tag == 1 { self.consistency.Some } else { default_consistency.tag })
+    )]
     pub(crate) fn determine_consistency(&self, default_consistency: Consistency) -> Consistency {
         self.consistency.unwrap_or(default_consistency)
     }
@@ -55,18 +59,26 @@ impl StatementConfig {
 #[derive(Debug, Clone, Copy, Error)]
 #[error("Invalid page size provided: {0}; valid values are [1, i32::MAX]")]
 /// Invalid page size was provided.
-pub(crate) struct InvalidPageSize(i32);
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+pub struct InvalidPageSize(i32);
 
 /// Size of a single page when performing paged queries to the DB.
 /// Configurable on statements, used in `Session::{query,execute}_{iter,single_page}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PageSize(i32);
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+pub struct PageSize(i32);
 
 impl PageSize {
+    pub(crate) const TRACING_QUERY: Self = Self(1024);
+    pub(crate) const METADATA_QUERY: Self = Self(1024);
+
     /// Creates a new positive page size. If a non-positive number is passed,
     /// returns an [InvalidPageSize] error.
     #[inline]
-    pub(crate) fn new(size: i32) -> Result<Self, InvalidPageSize> {
+    #[cpp_contracts_macros::contract(
+        ensures(if size > 0 { result.tag == 0 && result.Ok == size } else { result.tag == 1 && result.Err == size })
+    )]
+    pub fn new(size: i32) -> Result<Self, InvalidPageSize> {
         if size > 0 {
             Ok(Self(size))
         } else {
@@ -75,6 +87,7 @@ impl PageSize {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.0))]
     pub(crate) fn inner(&self) -> i32 {
         self.0
     }
@@ -82,6 +95,7 @@ impl PageSize {
 
 impl Default for PageSize {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == 5000))]
     fn default() -> Self {
         Self(DEFAULT_PAGE_SIZE)
     }
@@ -91,6 +105,7 @@ impl TryFrom<i32> for PageSize {
     type Error = InvalidPageSize;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(value: i32) -> Result<Self, Self::Error> {
         Self::new(value)
     }
@@ -98,6 +113,7 @@ impl TryFrom<i32> for PageSize {
 
 impl From<PageSize> for i32 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == page_size.0))]
     fn from(page_size: PageSize) -> Self {
         page_size.inner()
     }

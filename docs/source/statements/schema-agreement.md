@@ -1,6 +1,14 @@
 # Schema agreement
 
-Sometimes after executing CQL statements some nodes have not been updated, so we need a mechanism that checks if every node have agreed on schema version.
+A schema change can reach different nodes at different times.
+Each check takes a fresh cluster snapshot and asks each node with a working connection pool for its schema version.
+For each node the driver tries connections until one reports a version.
+A node whose connections all break can be skipped, but an automatic check requires a successful response from the coordinator.
+If a node reports no version and has another kind of error, the check fails.
+
+Agreement requires at least one reported version and the same UUID from every reporting node.
+A single dissenting node prevents agreement. An unreachable node may have a different version.
+A later check can have a different set of participants.
 
 ### Automated awaiting schema agreement
 
@@ -25,9 +33,10 @@ let session = SessionBuilder::new()
 
 ### Manually awaiting schema agreement
 
-`Session::await_schema_agreement` returns a `Future` that can be `await`ed as long as schema is not in an agreement.
-However, it won't wait forever; `SessionConfig` defines a timeout that limits the time of waiting. If the timeout elapses,
-the return value is `Err(SchemaAgreementError::Timeout)`, otherwise it is `Ok(schema_version)`.
+`Session::await_schema_agreement` returns `Ok(schema_version)` when a check reaches agreement.
+The driver retries disagreement and transient errors. Other errors end the wait immediately.
+When the configured timeout expires, the driver returns the last completed check's error if that check failed.
+If the last check reported disagreement or no check finished, the driver returns `SchemaAgreementError::Timeout`.
 
 ```rust
 # extern crate scylla;

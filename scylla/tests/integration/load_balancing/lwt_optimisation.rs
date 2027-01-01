@@ -35,7 +35,7 @@ async fn if_lwt_optimisation_mark_offered_then_negotiatied_and_lwt_routed_optima
         running_proxy.running_nodes[0].change_response_rules(Some(vec![ResponseRule(
             Condition::ResponseOpcode(ResponseOpcode::Supported),
             ResponseReaction::noop().with_feedback_when_performed(supported_tx)
-        )]));
+        )])).expect("real proxy node");
 
         let prepared_rule = |tx| RequestRule(
             Condition::and(

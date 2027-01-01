@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::env::VarError;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -9,18 +9,22 @@ use anyhow::{Context, Error};
 use tracing::debug;
 
 /// A subnet prefix for local network (127.x.x.x/24).
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone, Copy)]
 pub struct NetPrefix(IpAddr);
 
 impl NetPrefix {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn empty() -> Self {
         NetPrefix(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_unspecified()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn to_ipaddress(self, id: u16) -> IpAddr {
         match self.0 {
             IpAddr::V4(v4) => {
@@ -38,6 +42,7 @@ impl NetPrefix {
 }
 
 impl std::fmt::Display for NetPrefix {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.0 {
             IpAddr::V4(v4) => {
@@ -49,20 +54,18 @@ impl std::fmt::Display for NetPrefix {
                 segments[7] = 0; // Set last segment to 0
                 let new_ip = Ipv6Addr::from(segments);
                 let formatted = new_ip.to_string();
-                write!(
-                    f,
-                    "{}:",
-                    formatted
-                        .rsplit_once(':')
-                        .map(|(prefix, _suffix)| prefix)
-                        .unwrap()
-                )
+                let prefix = formatted
+                    .rsplit_once(':')
+                    .map(|(prefix, _suffix)| prefix)
+                    .unwrap_or(&formatted);
+                write!(f, "{prefix}:")
             }
         }
     }
 }
 
 impl From<IpAddr> for NetPrefix {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(ip: IpAddr) -> Self {
         NetPrefix(ip)
     }
@@ -71,12 +74,14 @@ impl From<IpAddr> for NetPrefix {
 impl FromStr for NetPrefix {
     type Err = AddrParseError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(IpAddr::from_str(s)?.into())
     }
 }
 
 impl Default for NetPrefix {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         NetPrefix::empty()
     }
@@ -84,22 +89,26 @@ impl Default for NetPrefix {
 
 /// A local subnet identifier (127.x.y.0/24).
 /// The local subnet is identified by two octets x and y.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub(super) struct LocalSubnetIdentifier(u8, u8);
 
 impl From<LocalSubnetIdentifier> for Ipv4Addr {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(subnet_id: LocalSubnetIdentifier) -> Self {
         Ipv4Addr::new(127, subnet_id.0, subnet_id.1, 0)
     }
 }
 
 impl From<LocalSubnetIdentifier> for NetPrefix {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(subnet_id: LocalSubnetIdentifier) -> Self {
         NetPrefix(Ipv4Addr::from(subnet_id).into())
     }
 }
 
 impl From<Ipv4Addr> for LocalSubnetIdentifier {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(ip: Ipv4Addr) -> Self {
         LocalSubnetIdentifier(ip.octets()[1], ip.octets()[2])
     }
@@ -113,7 +122,7 @@ impl From<Ipv4Addr> for LocalSubnetIdentifier {
 /// `None` after calling `alloc_ip_prefix` (and then `Some` again after `free_ip_prefix`).
 pub(super) enum IpAllocator {
     FileBased {
-        used_ips: BTreeSet<LocalSubnetIdentifier>,
+        used_ips: HashSet<LocalSubnetIdentifier>,
     },
     Nextest(Option<LocalSubnetIdentifier>),
 }
@@ -124,6 +133,7 @@ impl IpAllocator {
     /// Example fragment of the file:
     ///   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
     ///   0: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000   193        0 7487 1 000000007e427786 100 0 0 10 5
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn new() -> Result<Self, Error> {
         match std::env::var("NEXTEST_TEST_GLOBAL_SLOT") {
             Ok(slot_str) => {
@@ -141,13 +151,13 @@ impl IpAllocator {
                 Ok(Self::Nextest(Some(nextest_subnet)))
             }
             Err(VarError::NotPresent) => {
-                let mut used_ips: BTreeSet<LocalSubnetIdentifier> = BTreeSet::new();
+                let mut used_ips: HashSet<LocalSubnetIdentifier> = HashSet::new();
                 let file =
                     File::open("/proc/net/tcp").context("Failed to open /proc/net/tcp file")?;
                 let mut lines = BufReader::new(file).lines();
                 let _header_line = lines
                     .next()
-                    .context("Failed to read the header line from /proc/net/tcp")?;
+                    .context("Failed to read the header line from /proc/net/tcp")??;
                 for line_res in lines {
                     let line = line_res.context("Failed to read a line from /proc/net/tcp")?;
                     line.split_whitespace()
@@ -173,7 +183,8 @@ impl IpAllocator {
     }
 
     /// Removes a free IP prefix from the pool of local subnets (127.x.x.x/24) and returns it to the caller.
-    /// The IP prefix should be later returned via [`IpAllocator::return_ip_prefix`].
+    /// The IP prefix should be later returned via [`IpAllocator::free_ip_prefix`].
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(super) fn alloc_ip_prefix(&mut self) -> Result<NetPrefix, Error> {
         match self {
             Self::FileBased { used_ips } => {
@@ -183,8 +194,7 @@ impl IpAllocator {
                             continue;
                         }
                         let subnet_id = LocalSubnetIdentifier(a, b);
-                        if !used_ips.contains(&subnet_id) {
-                            used_ips.insert(subnet_id);
+                        if used_ips.insert(subnet_id) {
                             return Ok(subnet_id.into());
                         }
                     }
@@ -200,6 +210,7 @@ impl IpAllocator {
     }
 
     /// Returns the IP prefix back to the pool of local subnets (127.x.x.x/24).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn free_ip_prefix(&mut self, ip_prefix: &NetPrefix) -> Result<(), Error> {
         let IpAddr::V4(ipv4) = ip_prefix.0 else {
             return Err(anyhow::anyhow!("Ipv6 addresses are not yet supported!"));

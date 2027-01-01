@@ -28,11 +28,10 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
     assert!(refresh_is_served_with_interval(REFRESH_INTERVAL).await);
 }
 
-/// The same with the shortest possible interval: the next periodic fetch is
-/// due the moment the previous one completes.
+/// The shortest valid interval expires while the periodic fetch is in flight.
 #[tokio::test]
-async fn refresh_request_is_served_with_zero_refresh_interval() {
-    assert!(refresh_is_served_with_interval(Duration::ZERO).await);
+async fn refresh_request_is_served_with_minimum_refresh_interval() {
+    assert!(refresh_is_served_with_interval(Duration::from_nanos(1)).await);
 }
 
 /// Whether an explicit refresh request is served within [`REFRESH_TIMEOUT`],
@@ -52,6 +51,7 @@ async fn refresh_is_served_with_interval(interval: Duration) -> bool {
                 .fetch_schema_metadata(false)
                 .periodic_metadata_fetch_mode(PeriodicFetchMode::FullMetadata)
                 .cluster_metadata_refresh_interval(interval)
+                .unwrap()
                 .build()
                 .await
                 .unwrap();

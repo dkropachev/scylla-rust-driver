@@ -1,0 +1,26 @@
+{
+  "repository": "dkropachev/scylla-rust-driver",
+  "expectations": [
+    {
+      "id": "default-write-timeout-eligibility",
+      "behavior": "The default write-timeout predicate admits a retry candidate exactly for idempotent batch-log writes.",
+      "profiles": ["rust-dev", "rust-release"],
+      "evidence": ["contracts/limits/write-timeout-policy.md"],
+      "assumptions": [],
+      "trigger": "true",
+      "property": "result == (batch_log && idempotent)",
+      "exclusions": ["Retry budget, target selection and remote application are separate decisions."],
+      "binding": {
+        "kind": "rust-boolean",
+        "source": "scylla/src/policies/retry/default.rs",
+        "qualified_name": "scylla::policies::retry::default::retry_write",
+        "parameters": ["idempotent", "batch_log"],
+        "targets": {
+          "rust-dev": "rustc:744a1377209fd3145f78a3e099829003b80855ecd2ed919df9740fafe200aa09",
+          "rust-release": "rustc:eb2633e0bcca6c0227580d52198b0d8c943d6591498bdb9e877fd3a1a1c63782"
+        }
+      },
+      "require_executable": false
+    }
+  ]
+}

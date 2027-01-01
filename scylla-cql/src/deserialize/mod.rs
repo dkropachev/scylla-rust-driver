@@ -1,4 +1,4 @@
-#![doc = include_str!("README.md")]
+#![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/deserialize/README.md"))]
 
 pub use scylla_cql_core::deserialize::frame_slice;
 pub mod result;

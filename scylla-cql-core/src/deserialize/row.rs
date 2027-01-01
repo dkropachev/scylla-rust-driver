@@ -28,9 +28,10 @@ pub struct RawColumn<'frame, 'metadata> {
 
 /// Iterates over columns of a single row.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ColumnIterator<'frame, 'metadata> {
-    index: std::ops::RangeFrom<usize>,
-    specs: std::slice::Iter<'metadata, ColumnSpec<'metadata>>,
+    index: usize,
+    specs: &'metadata [ColumnSpec<'metadata>],
     slice: FrameSlice<'frame>,
 }
 
@@ -40,10 +41,11 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     /// - `specs` - information about columns of the serialized response,
     /// - `slice` - a [FrameSlice] which points to the serialized row.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(specs: &'metadata [ColumnSpec<'metadata>], slice: FrameSlice<'frame>) -> Self {
         Self {
-            index: 0usize..,
-            specs: specs.iter(),
+            index: 0,
+            specs,
             slice,
         }
     }
@@ -51,16 +53,18 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     /// Returns the remaining number of columns that this iterator is expected
     /// to return.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn columns_remaining(&self) -> usize {
         self.specs.len()
     }
 
     /// Performs a type check (see [DeserializeRow::type_check]) on remaining columns.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn type_check<RowT: DeserializeRow<'frame, 'metadata>>(
         &self,
     ) -> Result<(), TypeCheckError> {
-        <RowT as DeserializeRow<'frame, 'metadata>>::type_check(self.specs.as_slice())
+        <RowT as DeserializeRow<'frame, 'metadata>>::type_check(self.specs)
     }
 }
 
@@ -68,12 +72,12 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     type Item = Result<RawColumn<'frame, 'metadata>, DeserializationError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
-        let spec = self.specs.next()?;
-        let column_index = self
-            .index
-            .next()
-            .expect("RangeFrom<usize> iterator exhausted: this indicates usize overflow (more than usize::MAX columns), which should be impossible in practice");
+        let (spec, rest) = self.specs.split_first()?;
+        self.specs = rest;
+        let column_index = self.index;
+        self.index = column_index.saturating_add(1);
         Some(
             self.slice
                 .read_cql_bytes()
@@ -95,12 +99,14 @@ impl<'frame, 'metadata> Iterator for ColumnIterator<'frame, 'metadata> {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.specs.size_hint()
+        let len = self.specs.len();
+        (len, Some(len))
     }
 }
 
-// In `next` we call `next()` on `self.specs` (which is a slice) and propagate `None`.
+// Each call to `next` consumes one column specification if any remain.
 // After that we can only return `Some`. It may be `Some(Err(_))`,
 // but it is still a valid iterator item.
 impl<'frame, 'metadata> ExactSizeIterator for ColumnIterator<'frame, 'metadata> {}
@@ -146,11 +152,13 @@ where
 // instead of having a separate rows_raw function or something like this.
 impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for ColumnIterator<'frame, 'metadata> {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn type_check(_specs: &[ColumnSpec]) -> Result<(), TypeCheckError> {
         Ok(())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn deserialize(row: ColumnIterator<'frame, 'metadata>) -> Result<Self, DeserializationError> {
         Ok(row)
     }
@@ -202,12 +210,14 @@ make_error_replace_rust_name!(
 /// for some use cases, i.e. those involving dynamic parsing (ORMs?).
 impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for Row {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(_specs: &[ColumnSpec]) -> Result<(), TypeCheckError> {
         // CqlValues accept all types, no type checking needed.
         Ok(())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn deserialize(
         mut row: ColumnIterator<'frame, 'metadata>,
     ) -> Result<Self, DeserializationError> {
@@ -247,6 +257,7 @@ macro_rules! impl_tuple {
         where
             $($Ti: DeserializeValue<'frame, 'metadata>),*
         {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn type_check(specs: &[ColumnSpec]) -> Result<(), TypeCheckError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
 
@@ -256,7 +267,7 @@ macro_rules! impl_tuple {
                         <$Ti as DeserializeValue<'frame, 'metadata>>::type_check($idf.typ())
                             .map_err(|err| mk_typck_err::<Self>(column_types_iter(), BuiltinTypeCheckErrorKind::ColumnTypeCheckFailed {
                                 column_index: $idx,
-                                column_name: specs[$idx].name().to_owned(),
+                                column_name: $idf.name().to_owned(),
                                 err
                             }))?;
                     )*
@@ -268,16 +279,23 @@ macro_rules! impl_tuple {
                 }
             }
 
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn deserialize(mut row: ColumnIterator<'frame, 'metadata>) -> Result<Self, DeserializationError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
 
+                let cql_cols = row.columns_remaining();
+                let wrong_count = || mk_deser_err::<Self>(
+                    BuiltinDeserializationErrorKind::WrongColumnCount { rust_cols: TUPLE_LEN, cql_cols }
+                );
+                if cql_cols != TUPLE_LEN {
+                    return Err(wrong_count());
+                }
+                // The empty tuple checks the count but consumes no columns.
+                let _ = &mut row;
                 let ret = (
                     $({
-                        let column = row.next().unwrap_or_else(|| unreachable!(
-                            "Typecheck should have prevented this scenario! Column count mismatch: rust type {}, cql row {}",
-                            TUPLE_LEN,
-                            $idx
-                        )).map_err(deser_error_replace_rust_name::<Self>)?;
+                        let column = row.next().ok_or_else(wrong_count)?
+                            .map_err(deser_error_replace_rust_name::<Self>)?;
 
                         <$Ti as DeserializeValue<'frame, 'metadata>>::deserialize(column.spec.typ(), column.slice)
                             .map_err(|err| mk_deser_err::<Self>(BuiltinDeserializationErrorKind::ColumnDeserializationFailed {
@@ -286,11 +304,6 @@ macro_rules! impl_tuple {
                                 err,
                             }))?
                     },)*
-                );
-                assert!(
-                    row.next().is_none(),
-                    "Typecheck should have prevented this scenario! Column count mismatch: rust type {}, cql row is bigger",
-                    TUPLE_LEN,
                 );
                 Ok(ret)
             }
@@ -315,6 +328,7 @@ impl_tuple_multiple!(
 #[error(
     "Failed to type check the Rust type {rust_name} against CQL column types {cql_types:?} : {kind}"
 )]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinTypeCheckError {
     /// Name of the Rust type used to represent the values.
     pub rust_name: &'static str,
@@ -327,6 +341,7 @@ pub struct BuiltinTypeCheckError {
 }
 
 /// Creates a [`BuiltinTypeCheckError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_typck_err<T>(
     cql_types: impl IntoIterator<Item = ColumnType<'static>>,
     kind: impl Into<BuiltinTypeCheckErrorKind>,
@@ -334,6 +349,7 @@ pub fn mk_typck_err<T>(
     mk_typck_err_named(std::any::type_name::<T>(), cql_types, kind)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_typck_err_named(
     name: &'static str,
     cql_types: impl IntoIterator<Item = ColumnType<'static>>,
@@ -349,6 +365,7 @@ fn mk_typck_err_named(
 /// Describes why type checking incoming result column types again given Rust type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinTypeCheckErrorKind {
     /// The Rust type expects `rust_cols` columns, but the statement operates on `cql_cols`.
     WrongColumnCount {
@@ -414,6 +431,7 @@ pub enum BuiltinTypeCheckErrorKind {
 }
 
 impl Display for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinTypeCheckErrorKind::WrongColumnCount {
@@ -472,6 +490,7 @@ impl Display for BuiltinTypeCheckErrorKind {
 /// built into the driver.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to deserialize query result row {rust_name}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinDeserializationError {
     /// Name of the Rust type used to represent the row.
     pub rust_name: &'static str,
@@ -481,10 +500,12 @@ pub struct BuiltinDeserializationError {
 }
 
 /// Creates a [`BuiltinDeserializationError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_deser_err<T>(kind: impl Into<BuiltinDeserializationErrorKind>) -> DeserializationError {
     mk_deser_err_named(std::any::type_name::<T>(), kind)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_deser_err_named(
     name: &'static str,
     kind: impl Into<BuiltinDeserializationErrorKind>,
@@ -498,7 +519,12 @@ fn mk_deser_err_named(
 /// Describes why deserializing a result row failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinDeserializationErrorKind {
+    /// The row has a different number of columns than the tuple.
+    WrongColumnCount { rust_cols: usize, cql_cols: usize },
+    /// The column metadata differs from the layout expected by the decoder.
+    InvalidMetadata { name: String, reason: &'static str },
     /// One of the columns failed to deserialize.
     ColumnDeserializationFailed {
         /// Index of the column that failed to deserialize.
@@ -526,8 +552,16 @@ pub enum BuiltinDeserializationErrorKind {
 }
 
 impl Display for BuiltinDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WrongColumnCount {
+                rust_cols,
+                cql_cols,
+            } => {
+                write!(f, "expected {rust_cols} columns, got {cql_cols}")
+            }
+            Self::InvalidMetadata { name, reason } => write!(f, "column {name} {reason}"),
             BuiltinDeserializationErrorKind::ColumnDeserializationFailed {
                 column_index,
                 column_name,

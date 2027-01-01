@@ -20,6 +20,7 @@ pub use crate::frame::request::batch::BatchType;
 ///
 /// This represents a CQL batch that can be executed on a server.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Batch {
     pub(crate) config: StatementConfig,
 
@@ -34,6 +35,7 @@ pub struct Batch {
 
 impl Batch {
     /// Creates a new, empty `Batch` of `batch_type` type.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(batch_type: BatchType) -> Self {
         Self {
             batch_type,
@@ -42,6 +44,7 @@ impl Batch {
     }
 
     /// Creates an empty batch, with the configuration of existing batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new_from(batch: &Batch) -> Batch {
         let batch_type = batch.get_type();
         let config = batch.config.clone();
@@ -57,6 +60,7 @@ impl Batch {
     /// Any mix of prepared and unprepared statements is allowed.
     /// For maximum performance, it is recommended to use prepared statements
     /// whenever possible.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new_with_statements(batch_type: BatchType, statements: Vec<BatchStatement>) -> Self {
         Self {
             batch_type,
@@ -70,16 +74,26 @@ impl Batch {
     /// Both prepared and unprepared statements are allowed.
     /// For maximum performance, it is recommended to use prepared statements
     /// whenever possible.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn append_statement(&mut self, statement: impl Into<BatchStatement>) {
         self.statements.push(statement.into());
     }
 
     /// Gets type of batch.
+    #[cpp_contracts_macros::contract(ensures(result == self.batch_type))]
     pub fn get_type(&self) -> BatchType {
         self.batch_type
     }
 
     /// Sets the consistency to be used when executing this batch.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.consistency.tag == 1
+                && self.config.consistency.Some == c.tag
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn set_consistency(&mut self, c: Consistency) {
         self.config.consistency = Some(c);
     }
@@ -87,18 +101,32 @@ impl Batch {
     /// Unsets the consistency overridden on this batch.
     /// This means that consistency will be derived from the execution profile
     /// (per-batch or, if absent, the default one).
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.consistency.tag == 0
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn unset_consistency(&mut self) {
         self.config.consistency = None;
     }
 
     /// Gets the consistency to be used when executing this batch if it is filled.
     /// If this is empty, the default_consistency of the session will be used.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.config.consistency.tag
+                && (result.tag == 0 || result.Some == self.config.consistency.Some)
+        )
+    )]
     pub fn get_consistency(&self) -> Option<Consistency> {
         self.config.consistency
     }
 
     /// Sets the serial consistency to be used when executing this batch.
     /// (Ignored unless the batch is an LWT)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_serial_consistency(&mut self, sc: Option<SerialConsistency>) {
         self.config.serial_consistency = Some(sc);
     }
@@ -106,12 +134,14 @@ impl Batch {
     /// Unsets the serial consistency overridden on this batch.
     /// This means that serial consistency will be derived from the execution profile
     /// (per-batch or, if absent, the default one).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unset_serial_consistency(&mut self) {
         self.config.serial_consistency = None;
     }
 
     /// Gets the serial consistency to be used when executing this batch.
     /// (Ignored unless the batch is an LWT)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_serial_consistency(&self) -> Option<SerialConsistency> {
         self.config.serial_consistency.flatten()
     }
@@ -121,11 +151,20 @@ impl Batch {
     /// If set to `true` we can be sure that it is idempotent
     /// If set to `false` it is unknown whether it is idempotent
     /// This is used in [`RetryPolicy`] to decide if retrying a query is safe
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.is_idempotent == is_idempotent
+                && self.config.tracing == old(self.config.tracing)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+        )
+    )]
     pub fn set_is_idempotent(&mut self, is_idempotent: bool) {
         self.config.is_idempotent = is_idempotent;
     }
 
     /// Gets the idempotence of this batch
+    #[cpp_contracts_macros::contract(ensures(result == self.config.is_idempotent))]
     pub fn get_is_idempotent(&self) -> bool {
         self.config.is_idempotent
     }
@@ -135,11 +174,20 @@ impl Batch {
     /// If enabled, batch execution will return a [QueryResult](crate::response::query_result::QueryResult)
     /// containing tracing_id, which can be used to query tracing information about the execution
     /// of this batch.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.tracing == should_trace
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+                && self.config.skip_result_metadata == old(self.config.skip_result_metadata)
+        )
+    )]
     pub fn set_tracing(&mut self, should_trace: bool) {
         self.config.tracing = should_trace;
     }
 
     /// Gets whether tracing is enabled for this batch
+    #[cpp_contracts_macros::contract(ensures(result == self.config.tracing))]
     pub fn get_tracing(&self) -> bool {
         self.config.tracing
     }
@@ -147,11 +195,25 @@ impl Batch {
     /// Sets the default timestamp for this batch in microseconds.
     /// If not None, it will replace the server side assigned timestamp as default timestamp for
     /// all the statements contained in the batch.
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(
+            self.config.timestamp.tag == timestamp.tag
+                && (self.config.timestamp.tag == 0 || self.config.timestamp.Some == timestamp.Some)
+                && self.config.is_idempotent == old(self.config.is_idempotent)
+        )
+    )]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) {
         self.config.timestamp = timestamp
     }
 
     /// Gets the default timestamp for this batch in microseconds.
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.config.timestamp.tag
+                && (result.tag == 0 || result.Some == self.config.timestamp.Some)
+        )
+    )]
     pub fn get_timestamp(&self) -> Option<i64> {
         self.config.timestamp
     }
@@ -160,17 +222,20 @@ impl Batch {
     /// If not None, the driver will stop waiting for the request
     /// to finish after `timeout` passed.
     /// Otherwise, execution profile timeout will be applied.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_request_timeout(&mut self, timeout: Option<Duration>) {
         self.config.request_timeout = timeout
     }
 
     /// Gets client timeout associated with this batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_request_timeout(&self) -> Option<Duration> {
         self.config.request_timeout
     }
 
     /// Set the retry policy for this batch, overriding the one from execution profile if not None.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_retry_policy(&mut self, retry_policy: Option<Arc<dyn RetryPolicy>>) {
         self.config.retry_policy = retry_policy;
     }
@@ -181,12 +246,14 @@ impl Batch {
     /// In other words, it returns the retry policy set using [`Batch::set_retry_policy`].
     /// This does not take the retry policy from the set execution profile into account.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_retry_policy(&self) -> Option<&Arc<dyn RetryPolicy>> {
         self.config.retry_policy.as_ref()
     }
 
     /// Set the load balancing policy for this batch, overriding the one from execution profile if not None.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_load_balancing_policy(
         &mut self,
         load_balancing_policy: Option<Arc<dyn LoadBalancingPolicy>>,
@@ -200,33 +267,39 @@ impl Batch {
     /// In other words, it returns the load balancing policy set using [`Batch::set_load_balancing_policy`].
     /// This does not take the load balancing policy from the set execution profile into account.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_load_balancing_policy(&self) -> Option<&Arc<dyn LoadBalancingPolicy>> {
         self.config.load_balancing_policy.as_ref()
     }
 
     /// Sets the listener capable of listening what happens during query execution.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_history_listener(&mut self, history_listener: Arc<dyn HistoryListener>) {
         self.config.history_listener = Some(history_listener);
     }
 
     /// Removes the listener set by `set_history_listener`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn remove_history_listener(&mut self) -> Option<Arc<dyn HistoryListener>> {
         self.config.history_listener.take()
     }
 
     /// Associates the batch with execution profile referred by the provided handle.
     /// Handle may be later remapped to another profile, and batch will reflect those changes.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_execution_profile_handle(&mut self, profile_handle: Option<ExecutionProfileHandle>) {
         self.config.execution_profile_handle = profile_handle;
     }
 
     /// Borrows the execution profile handle associated with this batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_execution_profile_handle(&self) -> Option<&ExecutionProfileHandle> {
         self.config.execution_profile_handle.as_ref()
     }
 }
 
 impl Default for Batch {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             statements: Vec::new(),
@@ -239,6 +312,7 @@ impl Default for Batch {
 /// Represents a CQL statement that can be part of batch.
 #[derive(Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BatchStatement {
     /// Unprepared statement, which is a CQL query string.
     // TODO(2.0): rename this variant to `Unprepared`.
@@ -249,24 +323,28 @@ pub enum BatchStatement {
 }
 
 impl From<&str> for BatchStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(s: &str) -> Self {
         BatchStatement::Query(Statement::from(s))
     }
 }
 
 impl From<Statement> for BatchStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(q: Statement) -> Self {
         BatchStatement::Query(q)
     }
 }
 
 impl From<PreparedStatement> for BatchStatement {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(p: PreparedStatement) -> Self {
         BatchStatement::PreparedStatement(p)
     }
 }
 
 impl<'a: 'b, 'b> From<&'a BatchStatement> for crate::frame::request::batch::BatchStatement<'b> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(val: &'a BatchStatement) -> Self {
         match val {
             BatchStatement::Query(query) => crate::frame::request::batch::BatchStatement::Query {
@@ -304,6 +382,7 @@ pub(crate) mod batch_values {
     /// then the first row was already checked by the function. It is assumed
     /// that `first_prepared` is the first statement of the batch, and that
     /// it will be used later to serialize the values.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn peek_first_token<'bv, ValuesT: BatchValues + 'bv>(
         values: ValuesT,
         first_prepared: Option<&PreparedStatement>,
@@ -348,6 +427,7 @@ pub(crate) mod batch_values {
     }
 
     impl<BV> BatchValuesFirstSerialized<BV> {
+        #[cpp_contracts_macros::contract(ensures(result.first == first && result.rest == rest))]
         fn new(rest: BV, first: Option<SerializedValues>) -> Self {
             Self { first, rest }
         }
@@ -362,6 +442,7 @@ pub(crate) mod batch_values {
         where
             Self: 'r;
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn batch_values_iter(&self) -> Self::BatchValuesIter<'_> {
             BatchValuesFirstSerializedIterator {
                 first: self.first.as_ref(),
@@ -380,6 +461,7 @@ pub(crate) mod batch_values {
         BVI: BatchValuesIterator<'f>,
     {
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn serialize_next(
             &mut self,
             ctx: &RowSerializationContext<'_>,
@@ -396,6 +478,7 @@ pub(crate) mod batch_values {
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn is_empty_next(&mut self) -> Option<bool> {
             match self.first.take() {
                 Some(s) => {
@@ -407,12 +490,14 @@ pub(crate) mod batch_values {
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn skip_next(&mut self) -> Option<()> {
             self.first = None;
             self.rest.skip_next()
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn count(self) -> usize
         where
             Self: Sized,

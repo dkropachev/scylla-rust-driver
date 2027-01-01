@@ -90,6 +90,7 @@ async fn test_status_change_down_triggers_immediate_keepalive() {
                 .pool_size(POOL_SIZE)
                 .fetch_schema_metadata(false)
                 .cluster_metadata_refresh_interval(UNREACHABLE_KEEPALIVE_INTERVAL)
+                .unwrap()
                 .build()
                 .await
                 .unwrap();

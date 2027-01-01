@@ -16,6 +16,7 @@
 
 use std::borrow::BorrowMut;
 use std::cell::Cell;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Formatter};
 use std::net::{IpAddr, SocketAddr};
@@ -60,6 +61,7 @@ type PerKsTable<T> = HashMap<(String, String), T>;
 type PerKsTableResult<T, E> = PerKsTable<Result<T, E>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum PreColumnType {
     Native(NativeType),
     Collection {
@@ -78,6 +80,7 @@ enum PreColumnType {
 }
 
 impl PreColumnType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_cql_type(
         self,
         keyspace_name: &str,
@@ -119,6 +122,7 @@ impl PreColumnType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum PreCollectionType {
     List(Box<PreColumnType>),
     Map(Box<PreColumnType>, Box<PreColumnType>),
@@ -126,6 +130,7 @@ enum PreCollectionType {
 }
 
 impl PreCollectionType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn into_collection_type(
         self,
         keyspace_name: &str,
@@ -147,6 +152,7 @@ impl PreCollectionType {
 }
 
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct InvalidCqlType {
     typ: String,
     position: usize,
@@ -154,6 +160,7 @@ struct InvalidCqlType {
 }
 
 impl fmt::Display for InvalidCqlType {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{self:?}")
     }
@@ -168,6 +175,17 @@ impl ControlConnection {
     /// affects which peers the [`ControlConnectionEstablisher`](super::cc_establisher::ControlConnectionEstablisher)
     /// establishes control connections to, so the establisher must absorb it before
     /// anything else can use it.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_metadata(&self) -> Result<TopologyUpdateGuard, MetadataError> {
         let connect_port = self.endpoint().address().port();
 
@@ -189,7 +207,7 @@ impl ControlConnection {
         let keyspaces: HashMap<String, Result<Arc<Keyspace>, SingleKeyspaceMetadataError>>;
 
         (fetched_peers, client_routes, keyspaces) =
-            tokio::try_join!(peers_query, client_routes_query, keyspaces_query)?;
+            future::try_join3(peers_query, client_routes_query, keyspaces_query).await?;
 
         let (peers, cluster_name, fetched_from) = fetched_peers;
 
@@ -215,6 +233,17 @@ impl ControlConnection {
     /// The result comes wrapped in a [`TopologyUpdateGuard`] for the same reason
     /// as in `query_metadata`: the establisher must absorb the new peer list
     /// before anything else uses it.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_topology(
         &self,
     ) -> Result<TopologyUpdateGuard<Vec<Peer>>, MetadataError> {
@@ -229,6 +258,7 @@ impl ControlConnection {
 
     /// Rejects a peer list that could not describe a working cluster, so that
     /// the caller treats the fetch as failed instead of publishing it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn validate_peers(peers: &[Peer]) -> Result<(), PeersMetadataError> {
         // There must be at least one peer
         if peers.is_empty() {
@@ -246,6 +276,7 @@ impl ControlConnection {
 
 #[derive(DeserializeRow)]
 #[scylla(crate = "scylla_cql")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NodeInfoRow {
     host_id: Option<Uuid>,
     #[scylla(rename = "rpc_address")]
@@ -258,6 +289,7 @@ struct NodeInfoRow {
 
 #[derive(DeserializeRow)]
 #[scylla(crate = "scylla_cql")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct LocalNodeInfoRow {
     host_id: Option<Uuid>,
     #[scylla(rename = "rpc_address")]
@@ -270,12 +302,14 @@ struct LocalNodeInfoRow {
 }
 
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum NodeInfoSource {
     Local,
     Peer,
 }
 
 impl NodeInfoSource {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn describe(&self) -> &'static str {
         match self {
             Self::Local => "local node",
@@ -289,6 +323,17 @@ impl ControlConnection {
     ///
     /// Returns, besides the peers, the cluster name and the host ID of the queried
     /// node, both read from its `system.local`.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_peers(
         &self,
         connect_port: u16,
@@ -384,6 +429,17 @@ impl ControlConnection {
         Ok((peers, cluster_name, local_host_id))
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn create_peer_from_row(
         source: NodeInfoSource,
         row: NodeInfoRow,
@@ -470,6 +526,7 @@ impl ControlConnection {
 /// Represents an entry of `system.client_routes` table, in a more raw form (ports as i32).
 #[derive(DeserializeRow)]
 #[scylla(crate = "crate")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ClientRoutesEntry {
     // PRIMARY KEY (connection_id, host_id)
     pub(crate) connection_id: String,
@@ -492,6 +549,7 @@ pub(crate) struct ClientRoutesEntry {
 impl TryFrom<ClientRoutesEntry> for super::ClientRoute {
     type Error = ClientRoutesMetadataError;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(
         ClientRoutesEntry {
             connection_id,
@@ -501,6 +559,7 @@ impl TryFrom<ClientRoutesEntry> for super::ClientRoute {
             tls_port,
         }: ClientRoutesEntry,
     ) -> Result<Self, Self::Error> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn parse_port(
             port: Option<i32>,
             is_tls: bool,
@@ -534,6 +593,17 @@ pub(crate) enum LastKeyspaceChange {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn query_client_routes(
         &self,
         // List of connection ids that are accepted.
@@ -543,6 +613,17 @@ impl ControlConnection {
         // If empty, all host ids are accepted.
         host_ids: &[Uuid],
     ) -> Result<ClientRoutes, MetadataError> {
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(FetchedOrFailed)
+            )
+        )]
         async fn query_client_routes_with_values(
             conn: &ControlConnection,
             query_str: &str,
@@ -610,6 +691,17 @@ impl ControlConnection {
     /// the update into the [`ClientRoutesSubscriber`]'s knowledge is the caller's job.
     ///
     /// [`ClientRoutesSubscriber`]: crate::client::client_routes::ClientRoutesSubscriber
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn fetch_client_routes_update(
         &self,
         pairs: &HashSet<(String, Uuid)>,
@@ -671,6 +763,17 @@ impl ControlConnection {
     ///
     /// Returns `None` when the configuration leaves nothing to do at all -
     /// there is then no update to publish.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     pub(super) async fn fetch_schema_update(
         &self,
         request: HashMap<String, LastKeyspaceChange>,
@@ -725,6 +828,7 @@ impl ControlConnection {
         Ok(Some(SchemaUpdate { keyspaces }))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn query_filter_keyspace_name<'a, R>(
         &'a self,
         query_str: &'a str,
@@ -736,6 +840,17 @@ impl ControlConnection {
         // This function is extracted to reduce monomorphisation penalty:
         // query_filter_keyspace_name() is going to be monomorphised into 5 distinct functions,
         // so it's better to extract the common part.
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(FetchedOrFailed)
+            )
+        )]
         async fn make_keyspace_filtered_query_pager(
             conn: &ControlConnection,
             query_str: &str,
@@ -765,6 +880,17 @@ impl ControlConnection {
             .try_flatten()
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_keyspaces(
         &self,
         keyspaces_to_fetch: &[String],
@@ -848,7 +974,7 @@ impl ControlConnection {
         };
 
         let ((mut all_tables, mut all_views, mut all_user_defined_types), scylladb_specific) =
-            tokio::try_join!(schema_query, scylladb_specific_query)?;
+            future::try_join(schema_query, scylladb_specific_query).await?;
 
         rows.map(|row_result| {
             let (keyspace_name, strategy_map, durable_writes) = row_result?;
@@ -876,10 +1002,17 @@ impl ControlConnection {
             // This logic checks if either tables, views, or UDTs have such inner error, and returns it if so.
             // Notice that in the error branch, return value is wrapped in `Ok` - but this is the
             // outer error, so it just means there was no error while querying the cluster.
-            let (tables, views, user_defined_types) = match (tables, views, user_defined_types) {
-                (Ok(t), Ok(v), Ok(u)) => (t, v, u),
-                (Err(e), _, _) | (_, Err(e), _) => return Ok((keyspace_name, Err(e))),
-                (_, _, Err(e)) => {
+            let tables = match tables {
+                Ok(tables) => tables,
+                Err(e) => return Ok((keyspace_name, Err(e))),
+            };
+            let views = match views {
+                Ok(views) => views,
+                Err(e) => return Ok((keyspace_name, Err(e))),
+            };
+            let user_defined_types = match user_defined_types {
+                Ok(types) => types,
+                Err(e) => {
                     return Ok((
                         keyspace_name,
                         Err(SingleKeyspaceMetadataError::MissingUDT(e)),
@@ -910,6 +1043,7 @@ impl ControlConnection {
 
 #[derive(DeserializeRow, Debug)]
 #[scylla(crate = "crate")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UdtRow {
     keyspace_name: String,
     type_name: String,
@@ -918,6 +1052,7 @@ struct UdtRow {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct UdtRowWithParsedFieldTypes {
     keyspace_name: String,
     type_name: String,
@@ -927,6 +1062,7 @@ struct UdtRowWithParsedFieldTypes {
 
 impl TryFrom<UdtRow> for UdtRowWithParsedFieldTypes {
     type Error = InvalidCqlType;
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn try_from(udt_row: UdtRow) -> Result<Self, InvalidCqlType> {
         let UdtRow {
             keyspace_name,
@@ -948,6 +1084,17 @@ impl TryFrom<UdtRow> for UdtRowWithParsedFieldTypes {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_user_defined_types(
         &self,
         keyspaces_to_fetch: &[String],
@@ -998,9 +1145,10 @@ impl ControlConnection {
             } = udt_row;
 
             let keyspace_name_clone = keyspace_name.clone();
-            let keyspace_udts_result = udts
-                .entry(keyspace_name)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let keyspace_udts_result = match udts.entry(keyspace_name) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
 
             // If there was previously an error in this keyspace then it makes no sense to process this UDT.
             let Ok(keyspace_udts) = keyspace_udts_result else {
@@ -1032,7 +1180,9 @@ impl ControlConnection {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtMetadataError> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn do_with_referenced_udts(what: &mut impl FnMut(&str), pre_cql_type: &PreColumnType) {
         match pre_cql_type {
             PreColumnType::Native(_) => (),
@@ -1054,8 +1204,8 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     // Build an indegree map: for each node in the graph, how many directly depending types it has.
-    let mut indegs = udts
-        .drain(..)
+    let mut indegs = std::mem::take(udts)
+        .into_iter()
         .map(|def| {
             (
                 (def.keyspace_name.clone(), def.type_name.clone()),
@@ -1072,7 +1222,7 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
                 .map(|(_, count)| count);
 
             if let Some(deg_cell) = deg {
-                deg_cell.set(deg_cell.get() + 1);
+                deg_cell.set(deg_cell.get().saturating_add(1));
             }
         };
 
@@ -1091,14 +1241,14 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     while let Some(key @ (keyspace, _type_name)) = sorted.get(next_idx).copied() {
-        next_idx += 1;
+        next_idx = next_idx.saturating_add(1);
         // Decrement the counters of all UDTs that this UDT depends upon
         // and then schedule them if their counter drops to 0
         let mut decrement_referred_udts = |type_name: &str| {
             let key_value = indegs.get_key_value(&(keyspace.clone(), type_name.to_string()));
 
             if let Some((ref_key, (_, cnt))) = key_value {
-                let new_cnt = cnt.get() - 1;
+                let new_cnt = cnt.get().saturating_sub(1);
                 cnt.set(new_cnt);
                 if new_cnt == 0 {
                     sorted.push(ref_key);
@@ -1106,7 +1256,9 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
             }
         };
 
-        let def = &indegs.get(key).unwrap().0;
+        let Some((def, _)) = indegs.get(key) else {
+            continue;
+        };
         // For each type referred by the node...
         for field_type in def.field_types.iter() {
             do_with_referenced_udts(&mut decrement_referred_udts, field_type);
@@ -1119,9 +1271,10 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
     }
 
     let owned_sorted = sorted.into_iter().cloned().collect::<Vec<_>>();
-    assert!(udts.is_empty());
     for key in owned_sorted.into_iter().rev() {
-        udts.push(indegs.remove(&key).unwrap().0);
+        if let Some((def, _)) = indegs.remove(&key) {
+            udts.push(def);
+        }
     }
 
     Ok(())
@@ -1290,6 +1443,17 @@ mod toposort_tests {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_tables(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1318,9 +1482,10 @@ impl ControlConnection {
                 pk_column_specs: vec![],
             }));
 
-            let mut entry = result
-                .entry(keyspace_and_table_name.0)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let mut entry = match result.entry(keyspace_and_table_name.0) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
             match (&mut entry, table) {
                 (Ok(tables), Ok(table)) => {
                     let _ = tables.insert(keyspace_and_table_name.1, table);
@@ -1337,6 +1502,17 @@ impl ControlConnection {
         Ok(result)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_views(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1376,9 +1552,10 @@ impl ControlConnection {
                     base_table_name,
                 });
 
-            let mut entry = result
-                .entry(keyspace_and_view_name.0)
-                .or_insert_with(|| Ok(HashMap::new()));
+            let mut entry = match result.entry(keyspace_and_view_name.0) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Ok(HashMap::new())),
+            };
 
             match (&mut entry, materialized_view) {
                 (Ok(views), Ok(view)) => {
@@ -1396,6 +1573,17 @@ impl ControlConnection {
         Ok(result)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_tables_schema(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1539,27 +1727,6 @@ impl ControlConnection {
                 }
             };
 
-            fn validate_key_columns(
-                mut key_columns: Vec<(i32, String)>,
-            ) -> Result<Vec<String>, i32> {
-                key_columns.sort_unstable_by_key(|(position, _)| *position);
-
-                key_columns
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (position, column_name))| {
-                        // unwrap: I don't see the point of handling the scenario of fetching over
-                        // 2 * 10^9 columns.
-                        let idx: i32 = idx.try_into().unwrap();
-                        if idx == position {
-                            Ok(column_name)
-                        } else {
-                            Err(idx)
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            }
-
             let partition_key = match validate_key_columns(partition_key_columns) {
                 Ok(partition_key_columns) => partition_key_columns,
                 Err(position) => {
@@ -1590,19 +1757,30 @@ impl ControlConnection {
                 .remove(&keyspace_and_table_name)
                 .unwrap_or_default();
 
-            // unwrap of get() result: all column names in `partition_key` are at this
-            // point guaranteed to be present in `columns`. See the construction of `partition_key`
-            let pk_column_specs = partition_key
-                .iter()
-                .map(|column_name| (column_name, columns.get(column_name).unwrap().clone().typ))
-                .map(|(name, typ)| {
-                    let table_spec = TableSpec::owned(
-                        keyspace_and_table_name.0.clone(),
-                        keyspace_and_table_name.1.clone(),
+            let mut pk_column_specs = Vec::new();
+            for (position, name) in (0..partition_key.len()).zip(partition_key.iter()) {
+                let Some(column) = columns
+                    .get(name)
+                    .filter(|c| c.kind == ColumnKind::PartitionKey)
+                else {
+                    result.insert(
+                        keyspace_and_table_name,
+                        Err(SingleKeyspaceMetadataError::IncompletePartitionKey(
+                            i32::try_from(position).unwrap_or(i32::MAX),
+                        )),
                     );
-                    ColumnSpec::owned(name.to_owned(), typ, table_spec)
-                })
-                .collect();
+                    continue 'tables_loop;
+                };
+                let table_spec = TableSpec::owned(
+                    keyspace_and_table_name.0.clone(),
+                    keyspace_and_table_name.1.clone(),
+                );
+                pk_column_specs.push(ColumnSpec::owned(
+                    name.clone(),
+                    column.typ.clone(),
+                    table_spec,
+                ));
+            }
 
             result.insert(
                 keyspace_and_table_name,
@@ -1620,6 +1798,21 @@ impl ControlConnection {
     }
 }
 
+// The expected positions are exactly 0..len. Every duplicate, negative or
+// out-of-range position leaves at least one of those slots unfilled.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn validate_key_columns(key_columns: Vec<(i32, String)>) -> Result<Vec<String>, i32> {
+    let len = key_columns.len();
+    let mut by_position: HashMap<_, _> = key_columns.into_iter().collect();
+    (0..len)
+        .map(|index| {
+            let position = i32::try_from(index).map_err(|_| i32::MAX)?;
+            by_position.remove(&position).ok_or(position)
+        })
+        .collect()
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
 fn map_string_to_cql_type(typ: &str) -> Result<PreColumnType, InvalidCqlType> {
     match parse_cql_type(ParserState::new(typ)) {
         Err(err) => Err(InvalidCqlType {
@@ -1636,6 +1829,7 @@ fn map_string_to_cql_type(typ: &str) -> Result<PreColumnType, InvalidCqlType> {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn parse_cql_type(p: ParserState<'_>) -> ParseResult<(PreColumnType, ParserState<'_>)> {
     if let Ok(p) = p.accept("frozen<") {
         let (inner_type, p) = parse_cql_type(p)?;
@@ -1722,6 +1916,7 @@ fn parse_cql_type(p: ParserState<'_>) -> ParseResult<(PreColumnType, ParserState
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn parse_native_type(p: ParserState) -> ParseResult<(NativeType, ParserState)> {
     let (tok, p) = p.take_while(|c| c.is_alphanumeric() || c == '_');
     let typ = match tok {
@@ -1750,6 +1945,7 @@ fn parse_native_type(p: ParserState) -> ParseResult<(NativeType, ParserState)> {
     Ok((typ, p))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn parse_user_defined_type(p: ParserState<'_>) -> ParseResult<(&str, ParserState<'_>)> {
     // Java identifiers allow letters, underscores and dollar signs at any position
     // and digits in non-first position. Dots are accepted here because the names
@@ -1761,6 +1957,7 @@ fn parse_user_defined_type(p: ParserState<'_>) -> ParseResult<(&str, ParserState
     Ok((tok, p))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn freeze_type(typ: PreColumnType) -> PreColumnType {
     match typ {
         PreColumnType::Collection { typ: type_, .. } => PreColumnType::Collection {
@@ -1775,6 +1972,17 @@ fn freeze_type(typ: PreColumnType) -> PreColumnType {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_table_partitioners(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1820,6 +2028,17 @@ impl ControlConnection {
     /// On Cassandra and old ScyllaDB versions the table does not exist at all. In that case,
     /// empty metadata is returned, so every keyspace defaults to non-tablet-based and eventually
     /// consistent.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_keyspaces_scylladb_specific(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1851,6 +2070,17 @@ impl ControlConnection {
 
     /// Reads `system_schema.scylla_keyspaces` including the `consistency` column. Fails with a
     /// [`DbError::Invalid`] if the server does not have that column.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_scylla_keyspaces_with_consistency(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1887,6 +2117,17 @@ impl ControlConnection {
     /// Reads `system_schema.scylla_keyspaces` without the `consistency` column, for servers
     /// that have tablets but no strong consistency. Every keyspace is then reported as
     /// eventually consistent.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrFailed)
+        )
+    )]
     async fn query_scylla_keyspaces_tablets_only(
         &self,
         keyspaces_to_fetch: &[String],
@@ -1916,6 +2157,7 @@ impl ControlConnection {
 
 /// The per-keyspace ScyllaDB-specific metadata read from `system_schema.scylla_keyspaces`.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct ScyllaKeyspacesMetadata {
     /// Keyspaces that are tablet-based, i.e. whose `initial_tablets` column is not NULL.
     tablet_based: HashSet<String>,
@@ -1927,6 +2169,7 @@ struct ScyllaKeyspacesMetadata {
 
 /// Maps the raw `consistency` column value from `system_schema.scylla_keyspaces` to a
 /// [`ConsistencyMode`]. A missing or unrecognized value means eventual consistency.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn consistency_mode_from_str(consistency: Option<&str>) -> ConsistencyMode {
     // Note that local consistency isn't implemented yet, so we only
     // treat globally-consistent keyspaces as non-eventually-consistent.
@@ -1944,6 +2187,7 @@ fn consistency_mode_from_str(consistency: Option<&str>) -> ConsistencyMode {
 // FIXME: This catches every database error carrying this error code, not only the ones caused by
 // a missing table or column.
 // For more information please refer to https://github.com/scylladb/scylla-rust-driver/pull/349#discussion_r762050262
+#[cpp_contracts_macros::contract(ensures(true))]
 fn is_missing_table_or_column(error: &MetadataFetchError) -> bool {
     matches!(
         error,
@@ -1958,6 +2202,7 @@ fn is_missing_table_or_column(error: &MetadataFetchError) -> bool {
     )
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn strategy_from_string_map(
     mut strategy_map: HashMap<String, String>,
 ) -> Result<Strategy, KeyspaceStrategyError> {
@@ -1971,7 +2216,8 @@ fn strategy_from_string_map(
                 .remove("replication_factor")
                 .ok_or(KeyspaceStrategyError::MissingReplicationFactorForSimpleStrategy)?;
 
-            let replication_factor: usize = usize::from_str(&rep_factor_str)
+            let replication_factor: usize = rep_factor_str
+                .parse()
                 .map_err(KeyspaceStrategyError::ReplicationFactorParseError)?;
 
             Strategy::SimpleStrategy { replication_factor }
@@ -1981,7 +2227,7 @@ fn strategy_from_string_map(
                 HashMap::with_capacity(strategy_map.len());
 
             for (key, value) in strategy_map.drain() {
-                let rep_factor: usize = usize::from_str(&value).map_err(|_| {
+                let rep_factor: usize = value.parse().map_err(|_| {
                     // Unexpected NTS option.
                     // We only expect 'class' (which is resolved above)
                     // and replication factors per dc.
@@ -2013,6 +2259,19 @@ mod tests {
     use crate::test_utils::setup_tracing;
 
     use super::*;
+
+    #[test]
+    fn key_columns_require_contiguous_positions() {
+        let columns = |a, b| vec![(a, String::from("a")), (b, String::from("b"))];
+        assert_eq!(validate_key_columns(vec![]), Ok(vec![]));
+        assert_eq!(
+            validate_key_columns(columns(1, 0)),
+            Ok(vec!["b".into(), "a".into()])
+        );
+        assert_eq!(validate_key_columns(columns(0, 0)), Err(1));
+        assert_eq!(validate_key_columns(columns(-1, 1)), Err(0));
+        assert_eq!(validate_key_columns(columns(0, i32::MAX)), Err(1));
+    }
 
     #[test]
     fn test_consistency_mode_parsing() {

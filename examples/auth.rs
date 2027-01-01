@@ -19,15 +19,20 @@ use scylla::errors::{
     ConnectionError, ConnectionPoolError, ConnectionSetupRequestErrorKind, DbError, MetadataError,
     NewSessionError,
 };
-use scylla_ccm_bridge::CLUSTER_VERSION;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::Topology;
 
 const USER: &str = "cassandra";
 const PASSWORD: &str = "cassandra";
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     // --- CI setup ---------------------------------------------------------
     // Everything down to the matching banner exists only so that this example
     // can run unattended in CI, against a cluster nobody had to configure by
@@ -37,7 +42,7 @@ async fn main() -> Result<()> {
     // this is the block you replace with your own contact points.
     let mut cluster = Cluster::new(ClusterOptions {
         name: "examples_auth".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version()?,
         topology: Topology::simple([1]),
         ..Default::default()
     })
@@ -93,6 +98,7 @@ async fn main() -> Result<()> {
 /// setting up the control connection, which is what the nesting below spells
 /// out. Anything else - an unreachable node, a broken pool, bad metadata - is
 /// a different problem and is deliberately not swallowed here.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn authentication_failure(err: &NewSessionError) -> Option<&str> {
     let NewSessionError::MetadataError(MetadataError::ConnectionPoolError(
         ConnectionPoolError::Broken {

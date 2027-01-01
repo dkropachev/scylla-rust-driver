@@ -2,7 +2,6 @@
 //! They enable consuming result of a paged query as a stream over rows,
 //! which abstracts over page boundaries.
 
-use std::cell::OnceCell;
 use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,6 +20,7 @@ use crate::client::execution::{
     RunRequestResult, SingleConnectionTarget, choose_tablet_block_hint,
 };
 use crate::client::in_flight::{InFlightGuard, InFlightRequests};
+use crate::client::limits::{AttemptBudget, ExecutionLimits};
 use crate::client::session::Session;
 use crate::cluster::{ClusterState, Node};
 use crate::deserialize::DeserializeOwnedRow;
@@ -52,6 +52,7 @@ use crate::statement::StatementConfig;
 use crate::statement::prepared::{PartitionKey, PartitionKeyError, PreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::utils::background_tasks::TaskHandle;
+use crate::utils::poll_budget::PollBudget;
 
 // Like std::task::ready!, but handles the whole stack of Poll<Option<Result<>>>.
 // If it matches Poll::Ready(Some(Ok(_))), then it returns the innermost value,
@@ -133,6 +134,7 @@ enum ShouldFetchMorePages {
 /// - turning each successful page into a [`NextReceivedPage`] sent over the
 ///   channel, and stopping once the server reports no more pages.
 struct PagingExecutor {
+    execution_limits: ExecutionLimits,
     cluster_state: Arc<ClusterState>,
     load_balancing_policy: Arc<dyn LoadBalancingPolicy>,
     retry_policy: Arc<dyn RetryPolicy>,
@@ -150,6 +152,7 @@ struct PagingExecutor {
 }
 
 impl PagingExecutor {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(session: &Session, statement: &StatementConfig) -> Self {
         let execution_profile = statement
             .execution_profile_handle
@@ -158,6 +161,7 @@ impl PagingExecutor {
             .access();
 
         Self {
+            execution_limits: session.execution_limits,
             cluster_state: session.get_cluster_state(),
             load_balancing_policy: Arc::clone(
                 statement
@@ -203,52 +207,46 @@ impl PagingExecutor {
     /// The last successful coordinator is preferred for the next page
     /// (coordinator stability), but all other nodes remain available
     /// for retry.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ExhaustedOrClosed)
+        )
+    )]
     async fn query_remaining_pages<QueryFunc, QueryFut, SpanCreator>(
         mut self,
         sender: SlotSender<ResultNextPage>,
         page_query: QueryFunc,
         routing_info: RoutingInfo<'_>,
-        span_creator: SpanCreator,
+        mut span_creator: SpanCreator,
     ) where
-        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
-        SpanCreator: Fn(&ClusterState) -> RequestSpan,
+        SpanCreator: FnMut(&ClusterState) -> RequestSpan,
     {
         // Iterates over pages until exhaustion or non-retriable error.
+        let mut budget = PollBudget::new();
         loop {
-            // After a session shutdown starts, the pager must not send new requests.
-            let Some(request_token) = self.in_flight.try_enter() else {
-                let _ = sender.send(Err(SessionShutDownError.into())).await;
-                return;
-            };
-
-            let page_span = span_creator(&self.cluster_state);
-
-            let page_res = await_in_span!(
-                self.fetch_one_page(&request_token, &routing_info, &page_span, &page_query),
-                page_span.span()
-            );
-
-            // The request is complete. Release it before the page waits in the
-            // channel: a user who does not read the pager must not delay a shutdown.
-            drop(request_token);
-
-            let page_res = match page_res {
-                Ok(RequestExecutionOutcome {
-                    result: RunRequestResult::IgnoredWriteError,
-                    coordinator: _,
-                }) => {
-                    warn!("Ignoring error during fetching pages; stopping fetching.");
-                    return;
-                }
-                Ok(RequestExecutionOutcome {
-                    result: RunRequestResult::Completed(page),
-                    coordinator,
-                }) => self.process_next_page(coordinator, &page_span, page),
-                Err(err) => Err(err),
-            };
+            budget.charge().await;
+            let page_res = self
+                .execution_limits
+                .run(
+                    self.fetch_next_page(&routing_info, &page_query, &mut span_creator),
+                    |duration| {
+                        NextPageError::RequestFailure(RequestError::RequestTimeout(duration))
+                    },
+                )
+                .await;
             match page_res {
-                Ok((page, should_fetch_more_pages)) => {
+                Ok(None) => return,
+                Ok(Some((page, should_fetch_more_pages))) => {
                     if sender.send(Ok(page)).await.is_err() {
                         // Channel was closed (pager dropped) - stop fetching pages.
                         return;
@@ -262,15 +260,70 @@ impl PagingExecutor {
                     }
                 }
                 Err(err) => {
-                    let _ = sender.send(Err(NextPageError::RequestFailure(err))).await;
+                    let _ = sender.send(Err(err)).await;
                     return;
                 }
             }
         }
     }
 
+    // Keep admission through result processing under one timer. Receive-side
+    // backpressure must hold neither the request token nor an active timer.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
+    async fn fetch_next_page<QueryFunc, QueryFut, SpanCreator>(
+        &mut self,
+        routing_info: &RoutingInfo<'_>,
+        page_query: &QueryFunc,
+        span_creator: &mut SpanCreator,
+    ) -> Result<Option<(NextReceivedPage, ShouldFetchMorePages)>, NextPageError>
+    where
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
+        QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
+        SpanCreator: FnMut(&ClusterState) -> RequestSpan,
+    {
+        let request_token = self.in_flight.try_enter().ok_or(SessionShutDownError)?;
+        let page_span = span_creator(&self.cluster_state);
+        let outcome = await_in_span!(
+            self.fetch_one_page(&request_token, routing_info, &page_span, page_query),
+            page_span.span()
+        )?;
+        drop(request_token);
+        match outcome.result {
+            RunRequestResult::IgnoredWriteError => {
+                warn!("Ignoring error during fetching pages; stopping fetching.");
+                Ok(None)
+            }
+            RunRequestResult::Completed(page) => Ok(Some(self.process_next_page(
+                outcome.coordinator,
+                &page_span,
+                page,
+            )?)),
+        }
+    }
+
     /// Fetches the first page on the caller task (no spawning).
     /// Returns the first page and whether more pages should be fetched.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn query_first_page<QueryFunc, QueryFut>(
         &mut self,
         request_token: &InFlightGuard,
@@ -281,7 +334,7 @@ impl PagingExecutor {
         page_query: &QueryFunc,
     ) -> Result<(FirstReceivedPage, ShouldFetchMorePages), RequestError>
     where
-        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        QueryFunc: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
     {
         let fetch_result = await_in_span!(
@@ -320,6 +373,17 @@ impl PagingExecutor {
     /// `self.paging_state` is injected into each attempt.
     /// If `self.stable_coordinator` is set, it is tried first (and filtered out
     /// of the fresh load balancing plan so it is not attempted twice).
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn fetch_one_page<PageQuery, QueryFut>(
         &self,
         _request_token: &InFlightGuard,
@@ -328,7 +392,7 @@ impl PagingExecutor {
         page_query: &PageQuery,
     ) -> Result<RequestExecutionOutcome<Coordinator>, RequestError>
     where
-        PageQuery: Fn(Arc<Connection>, Consistency, PagingState) -> QueryFut,
+        PageQuery: Fn(Arc<Connection>, Consistency, PagingState, AttemptBudget) -> QueryFut,
         QueryFut: Future<Output = Result<QueryResponse, RequestAttemptError>>,
     {
         let exec_params = RequestExecutionParams {
@@ -346,11 +410,12 @@ impl PagingExecutor {
             request_kind: RequestPaging::Automatic,
         };
 
-        // Adapt the paging-aware `page_query` to the two-argument closure
-        // expected by the execution core, injecting the current paging state
-        // and normalizing error responses.
-        let run_request_once = move |connection: Arc<Connection>, consistency: Consistency| async move {
-            page_query(connection, consistency, self.paging_state.clone())
+        // Pass the page state and the shared attempt budget to the page query.
+        // Normalize error responses for the execution core.
+        let run_request_once = move |connection: Arc<Connection>,
+                                     consistency: Consistency,
+                                     attempts: AttemptBudget| async move {
+            page_query(connection, consistency, self.paging_state.clone(), attempts)
                 .await
                 .and_then(QueryResponse::into_non_error_query_response)
         };
@@ -389,11 +454,13 @@ impl PagingExecutor {
             params: exec_params,
             routing_info: routing_info.clone(),
             run_once: run_request_once,
+            attempts: self.execution_limits.attempts(),
             span: page_span,
         };
         request.run_request_no_side_effects(&mut plan).await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_first_page(
         &mut self,
         coordinator: Coordinator,
@@ -475,6 +542,7 @@ impl PagingExecutor {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_next_page(
         &mut self,
         coordinator: Coordinator,
@@ -514,8 +582,10 @@ impl PagingExecutor {
 /// No-op LBP implementation, whose sole purpose is to enable plugging [SingleConnectionPagingExecutor]
 /// into the unified execution core.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NoopLBP;
 impl LoadBalancingPolicy for NoopLBP {
+    #[cpp_contracts_macros::contract(ensures(result.is_none()))]
     fn pick<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -524,6 +594,7 @@ impl LoadBalancingPolicy for NoopLBP {
         None
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fallback<'a>(
         &'a self,
         _request: &'a RoutingInfo,
@@ -532,6 +603,7 @@ impl LoadBalancingPolicy for NoopLBP {
         Box::new(std::iter::empty())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn name(&self) -> String {
         "NoopLBP".into()
     }
@@ -562,6 +634,17 @@ struct SingleConnectionPagingExecutor {
 impl SingleConnectionPagingExecutor {
     /// Fetches exactly one page from the fixed connection by delegating to
     /// [`run_request_no_side_effects`] with a single-connection plan.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrError)
+        )
+    )]
     async fn fetch_one_page(
         &self,
         paging_state: &PagingState,
@@ -591,25 +674,27 @@ impl SingleConnectionPagingExecutor {
             node_location_preference: &NodeLocationPreference::Any,
         };
 
-        let run_request_once = |connection: Arc<Connection>, consistency: Consistency| {
-            let args = ExecuteArgs {
-                prepared_statement: &self.prepared,
-                values: &self.values,
-                consistency,
-                serial_consistency: self.serial_consistency,
-                page_size: Some(self.page_size),
-                paging_state,
-                // This API executes on one given connection and has no `ClusterState`
-                // to consult, so there is no cached tablet version to probe.
-                tablet_block_hint: 0,
+        let run_request_once =
+            |connection: Arc<Connection>, consistency: Consistency, attempts: AttemptBudget| {
+                let args = ExecuteArgs {
+                    attempts,
+                    prepared_statement: &self.prepared,
+                    values: &self.values,
+                    consistency,
+                    serial_consistency: self.serial_consistency,
+                    page_size: Some(self.page_size),
+                    paging_state,
+                    // This API executes on one given connection and has no `ClusterState`
+                    // to consult, so there is no cached tablet version to probe.
+                    tablet_block_hint: 0,
+                };
+                async move {
+                    connection
+                        .execute_raw_with_consistency(&args)
+                        .await
+                        .and_then(QueryResponse::into_non_error_query_response)
+                }
             };
-            async move {
-                connection
-                    .execute_raw_with_consistency(&args)
-                    .await
-                    .and_then(QueryResponse::into_non_error_query_response)
-            }
-        };
 
         let mut plan = std::iter::once(SingleConnectionTarget::new(Arc::clone(&self.connection)));
 
@@ -617,21 +702,19 @@ impl SingleConnectionPagingExecutor {
             params: exec_params,
             routing_info,
             run_once: run_request_once,
+            attempts: AttemptBudget::default(),
             span: request_span,
         };
         request.run_request_no_side_effects(&mut plan).await
     }
 
     /// Interprets a page outcome. Only Rows responses are valid here.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn page_from_outcome(
         outcome: RequestExecutionOutcome<()>,
     ) -> Result<(NextReceivedPage, PagingStateResponse), NextPageError> {
         let response = match outcome.result {
-            RunRequestResult::IgnoredWriteError => {
-                unreachable!(
-                    "FallthroughRetryPolicy is used, so errors are always propagated and never ignored."
-                )
-            }
+            RunRequestResult::IgnoredWriteError => return Err(NextPageError::MissingPage),
             RunRequestResult::Completed(response) => response,
         };
 
@@ -653,17 +736,32 @@ impl SingleConnectionPagingExecutor {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn make_span(&self) -> RequestSpan {
         RequestSpan::new_cc_query(self.prepared.get_statement(), self.values.buffer_size())
     }
 
     /// Fetches remaining pages (pages 2+) and sends them through the channel.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ExhaustedOrClosed)
+        )
+    )]
     async fn fetch_remaining_pages(
         self,
         mut paging_state: PagingState,
         sender: SlotSender<ResultNextPage>,
     ) {
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             let request_span = self.make_span();
             let outcome = await_in_span!(
                 self.fetch_one_page(&paging_state, &request_span),
@@ -710,12 +808,14 @@ impl SingleConnectionPagingExecutor {
 /// receiver when sending a page, so a worker awaiting a page response
 /// (possibly without a timeout) would otherwise keep running.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct PageReceiver {
     receiver: SlotReceiver<ResultNextPage>,
     _worker: TaskHandle,
 }
 
 impl PageReceiver {
+    #[cpp_contracts_macros::contract(ensures(result.receiver == receiver))]
     fn new(receiver: SlotReceiver<ResultNextPage>, worker: TaskHandle) -> Self {
         Self {
             receiver,
@@ -734,6 +834,7 @@ mod slot_channel {
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll, Waker};
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn slot_channel<T>() -> (SlotSender<T>, SlotReceiver<T>) {
         let shared = Arc::new(Mutex::new(SlotState {
             item: None,
@@ -760,6 +861,7 @@ mod slot_channel {
         receiver_dropped: bool,
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn register(waker: &mut Option<Waker>, cx: &Context<'_>) {
         match waker {
             Some(waker) => waker.clone_from(cx.waker()),
@@ -769,6 +871,7 @@ mod slot_channel {
 
     /// The receiver was dropped, so no more items can be sent.
     #[derive(Debug)]
+    #[cpp_contracts_macros::contract_derives(ensures(true))]
     pub(super) struct ReceiverDropped;
 
     pub(super) struct SlotSender<T> {
@@ -777,13 +880,27 @@ mod slot_channel {
 
     impl<T> SlotSender<T> {
         /// Waits until the slot is empty, and puts `item` in it.
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_signals_or_drops
+                ),
+                eventually(SentOrDropped)
+            )
+        )]
         pub(super) async fn send(&self, item: T) -> Result<(), ReceiverDropped> {
             // `poll_fn` calls the closure on every poll, so the closure can't move
             // `item` out. It takes it from the `Option` on the poll that succeeds.
             let mut item = Some(item);
             std::future::poll_fn(|cx| {
                 let receiver_waker = {
-                    let mut state = self.shared.lock().unwrap();
+                    let mut state = self
+                        .shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if state.receiver_dropped {
                         return Poll::Ready(Err(ReceiverDropped));
                     }
@@ -804,9 +921,13 @@ mod slot_channel {
     }
 
     impl<T> Drop for SlotSender<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let receiver_waker = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.sender_dropped = true;
                 state.receiver_waker.take()
             };
@@ -823,9 +944,13 @@ mod slot_channel {
     impl<T> SlotReceiver<T> {
         /// Takes the item from the slot. Returns `None` once the sender is dropped
         /// and the slot is empty.
+        #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn poll_recv(&mut self, cx: &Context<'_>) -> Poll<Option<T>> {
             let (item, sender_waker) = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let Some(item) = state.item.take() else {
                     if state.sender_dropped {
                         return Poll::Ready(None);
@@ -843,9 +968,13 @@ mod slot_channel {
     }
 
     impl<T> Drop for SlotReceiver<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
             let sender_waker = {
-                let mut state = self.shared.lock().unwrap();
+                let mut state = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.receiver_dropped = true;
                 state.sender_waker.take()
             };
@@ -856,6 +985,7 @@ mod slot_channel {
     }
 
     impl<T> fmt::Debug for SlotReceiver<T> {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_struct("SlotReceiver").finish_non_exhaustive()
         }
@@ -886,6 +1016,22 @@ mod slot_channel {
             fn wake(self: Arc<Self>) {
                 self.0.store(true, Ordering::Relaxed);
             }
+        }
+
+        #[tokio::test]
+        async fn slot_channel_recovers_after_poison() {
+            let (sender, mut receiver) = slot_channel();
+            assert!(
+                std::panic::catch_unwind(|| {
+                    let _guard = sender.shared.lock().unwrap();
+                    panic!("interrupted sender");
+                })
+                .is_err()
+            );
+            sender.send(1).await.unwrap();
+            drop(sender);
+            assert_eq!(poll_fn(|cx| receiver.poll_recv(cx)).await, Some(1));
+            assert_eq!(poll_fn(|cx| receiver.poll_recv(cx)).await, None);
         }
 
         #[tokio::test]
@@ -946,6 +1092,7 @@ mod slot_channel {
 ///
 /// When more pages follow, room for several is reserved, to spare most of
 /// the reallocations of a list growing by one coordinator per page.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn first_page_coordinators(first: Option<Coordinator>, more_pages: bool) -> Vec<Coordinator> {
     const MULTI_PAGE_INITIAL_CAPACITY: usize = 8;
 
@@ -967,6 +1114,7 @@ fn first_page_coordinators(first: Option<Coordinator>, more_pages: bool) -> Vec<
 /// As the method is generic over the target type, the turbofish syntax
 /// can come in handy there, e.g. `query_pager.rows_stream::<(i32, String, Uuid)>()`.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct QueryPager {
     current_page: RawRowLendingIterator,
     // `None` if the first page was the only one.
@@ -991,6 +1139,17 @@ impl QueryPager {
     /// borrows from self.
     ///
     /// This is cancel-safe.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     async fn next(&mut self) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {
         let res = std::future::poll_fn(|cx| Pin::new(&mut *self).poll_fill_page(cx)).await;
         let fresh_page = match res {
@@ -1002,8 +1161,8 @@ impl QueryPager {
         Some(
             self.current_page
                 .next()
-                .unwrap()
-                .map_err(NextRowError::RowDeserializationError)
+                .ok_or(NextRowError::NextPageError(NextPageError::MissingPage))
+                .and_then(|row| row.map_err(NextRowError::RowDeserializationError))
                 .map(|x| (x, fresh_page)),
         )
     }
@@ -1015,6 +1174,17 @@ impl QueryPager {
     /// that is conditionally compiled and is public.
     #[cfg(all(scylla_unstable, feature = "unstable-csharp-rs"))]
     #[inline]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(RowOrExhausted)
+        )
+    )]
     pub async fn next_column_iterator(
         &mut self,
     ) -> Option<Result<(ColumnIterator<'_, '_>, bool), NextRowError>> {
@@ -1023,6 +1193,7 @@ impl QueryPager {
 
     /// Tries to acquire a non-empty page, if current page is exhausted.
     /// Boolean value in `Some(Ok(r))` is true if a new page was fetched.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_fill_page(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1046,6 +1217,7 @@ impl QueryPager {
     /// On success, returns Some(Ok()).
     /// On failure, returns Some(Err()).
     /// If there are no more pages, returns None.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_next_page(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1080,6 +1252,7 @@ impl QueryPager {
 Also, the only thing user can do (rows_stream) will take care of type check anyway.
 If you are using this API, you are probably doing something wrong."
     )]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn type_check<'frame, 'metadata, RowT: DeserializeRow<'frame, 'metadata>>(
         &self,
     ) -> Result<(), TypeCheckError> {
@@ -1091,12 +1264,24 @@ If you are using this API, you are probably doing something wrong."
     /// It only allows deserializing owned types, because [Stream] is not lending.
     /// Begins with performing type check.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rows_stream<RowT: for<'frame, 'metadata> DeserializeRow<'frame, 'metadata>>(
         self,
     ) -> Result<TypedRowStream<RowT>, TypeCheckError> {
         TypedRowStream::<RowT>::new(self)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_unprepared_statement_without_values(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1106,6 +1291,7 @@ If you are using this API, you are probably doing something wrong."
         let consistency = executor.consistency;
         let serial_consistency = executor.serial_consistency;
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn create_span(statement_contents: &str) -> RequestSpan {
             let span = RequestSpan::new_query(statement_contents);
             span.record_request_size(0);
@@ -1116,7 +1302,8 @@ If you are using this API, you are probably doing something wrong."
         let statement_ref = &statement;
         let page_query = |connection: Arc<Connection>,
                           consistency: Consistency,
-                          paging_state: PagingState| {
+                          paging_state: PagingState,
+                          _: AttemptBudget| {
             async move {
                 connection
                     .query_raw_with_consistency(
@@ -1168,20 +1355,20 @@ If you are using this API, you are probably doing something wrong."
                     };
 
                     let statement_ref = &statement;
-                    let page_query =
-                        |connection: Arc<Connection>,
-                         consistency: Consistency,
-                         paging_state: PagingState| async move {
-                            connection
-                                .query_raw_with_consistency(
-                                    statement_ref,
-                                    consistency,
-                                    serial_consistency,
-                                    Some(page_size),
-                                    paging_state,
-                                )
-                                .await
-                        };
+                    let page_query = |connection: Arc<Connection>,
+                                      consistency: Consistency,
+                                      paging_state: PagingState,
+                                      _: AttemptBudget| async move {
+                        connection
+                            .query_raw_with_consistency(
+                                statement_ref,
+                                consistency,
+                                serial_consistency,
+                                Some(page_size),
+                                paging_state,
+                            )
+                            .await
+                    };
 
                     let span_creator = move |_: &ClusterState| create_span(&statement_ref.contents);
 
@@ -1189,11 +1376,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "A shutdown must not wait for a pager that the user does not read"
-                )]
-                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                let worker = spawn_page_worker(worker_task)?;
                 Some(PageReceiver::new(receiver, worker))
             }
         };
@@ -1205,6 +1388,17 @@ If you are using this API, you are probably doing something wrong."
     ///
     /// The values are not checked to match the statement, so this must not be
     /// exposed to end users. It isn't generic, to reduce code bloat.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_prepared_statement(
         request_token: &InFlightGuard,
         session: &Session,
@@ -1220,13 +1414,14 @@ If you are using this API, you are probably doing something wrong."
         // a `SmallVec` would make the pager's futures bigger.
         type Replicas = Vec<(Arc<Node>, Shard)>;
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn create_span(
             partition_key: &Option<PartitionKey>,
             token: Option<Token>,
             serialized_values_size: usize,
             cluster_state: &ClusterState,
             table_spec: Option<&TableSpec<'_>>,
-            replicas: &OnceCell<Option<Replicas>>,
+            replicas: &mut Option<Option<Replicas>>,
         ) -> RequestSpan {
             let span = RequestSpan::new_prepared(
                 partition_key.as_ref().map(|pk| pk.iter()),
@@ -1239,17 +1434,19 @@ If you are using this API, you are probably doing something wrong."
                 // Replicas are costly to compute, so we only do it if some page's span is
                 // enabled, and then at most once for the whole paged request: `cluster_state`
                 // is a fixed snapshot, so the replica set cannot change between pages.
-                let replicas = replicas.get_or_init(|| {
-                    cluster_state
-                        .get_token_endpoints_iter(table_spec, token)
-                        .ok()
-                        .map(|replicas| {
-                            replicas
-                                .map(|(node, shard)| (node.clone(), shard))
-                                .collect()
-                        })
-                });
-                if let Some(replicas) = replicas {
+                if replicas.is_none() {
+                    *replicas = Some(
+                        cluster_state
+                            .get_token_endpoints_iter(table_spec, token)
+                            .ok()
+                            .map(|replicas| {
+                                replicas
+                                    .map(|(node, shard)| (node.clone(), shard))
+                                    .collect()
+                            }),
+                    );
+                }
+                if let Some(Some(replicas)) = replicas {
                     span.record_replicas(replicas.iter().map(|(node, shard)| (node, *shard)));
                 }
             }
@@ -1261,7 +1458,7 @@ If you are using this API, you are probably doing something wrong."
 
         // Shared by the first page and every remaining page, so that the replica set is
         // computed at most once - and only if at least one of those spans is enabled.
-        let replicas: OnceCell<Option<Replicas>> = OnceCell::new();
+        let mut replicas = None;
 
         // Scoped, so that the partition key, needed only for the span, is not kept
         // in this future's state while the first page is fetched.
@@ -1281,7 +1478,7 @@ If you are using this API, you are probably doing something wrong."
                 serialized_values_size,
                 &executor.cluster_state,
                 table_spec,
-                &replicas,
+                &mut replicas,
             );
             (token, request_span)
         };
@@ -1304,9 +1501,11 @@ If you are using this API, you are probably doing something wrong."
             choose_tablet_block_hint(&executor.cluster_state, table_spec, token);
         let page_query = move |connection: Arc<Connection>,
                                consistency: Consistency,
-                               paging_state: PagingState| async move {
+                               paging_state: PagingState,
+                               attempts: AttemptBudget| async move {
             connection
                 .execute_raw_with_consistency(&ExecuteArgs {
+                    attempts,
                     prepared_statement: prepared_ref,
                     values: values_ref,
                     consistency,
@@ -1364,9 +1563,11 @@ If you are using this API, you are probably doing something wrong."
                     let page_query =
                         move |connection: Arc<Connection>,
                               consistency: Consistency,
-                              paging_state: PagingState| async move {
+                              paging_state: PagingState,
+                              attempts: AttemptBudget| async move {
                             connection
                                 .execute_raw_with_consistency(&ExecuteArgs {
+                                    attempts,
                                     prepared_statement: prepared,
                                     values: values_ref,
                                     consistency,
@@ -1385,7 +1586,7 @@ If you are using this API, you are probably doing something wrong."
                             serialized_values_size,
                             cluster_state,
                             table_spec,
-                            &replicas,
+                            &mut replicas,
                         )
                     };
 
@@ -1393,11 +1594,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "A shutdown must not wait for a pager that the user does not read"
-                )]
-                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                let worker = spawn_page_worker(worker_task)?;
                 Some(PageReceiver::new(receiver, worker))
             }
         };
@@ -1405,6 +1602,17 @@ If you are using this API, you are probably doing something wrong."
         Self::new_from_first_page(request_token, first_page, receiver, session).await
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     pub(crate) async fn new_for_connection_execute_iter(
         prepared: PreparedStatement,
         values: SerializedValues,
@@ -1482,6 +1690,17 @@ If you are using this API, you are probably doing something wrong."
         })
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(PageOrClosed)
+        )
+    )]
     async fn new_from_first_page(
         request_token: &InFlightGuard,
         first_page: FirstReceivedPage,
@@ -1548,22 +1767,26 @@ If you are using this API, you are probably doing something wrong."
 
     /// If tracing was enabled, returns tracing ids of all finished page queries.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tracing_ids(&self) -> &[Uuid] {
         &self.tracing_ids
     }
 
     /// Returns the targets that served finished page queries, in query order.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_coordinators(&self) -> impl Iterator<Item = &Coordinator> {
         self.request_coordinators.iter()
     }
 
     /// Returns specification of row columns
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn column_specs(&self) -> ColumnSpecs<'_, '_> {
         ColumnSpecs::new(self.current_page.metadata().col_specs())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_current_page_exhausted(&self) -> bool {
         self.current_page.rows_remaining() == 0
     }
@@ -1583,6 +1806,7 @@ pub struct TypedRowStream<RowT> {
 // Explanation: automatic derive of Debug would impose the RowT: Debug
 // constaint for the Debug impl.
 impl<T> std::fmt::Debug for TypedRowStream<T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TypedRowStream")
             .field("raw_row_lending_stream", &self.raw_row_lending_stream)
@@ -1596,6 +1820,7 @@ impl<RowT> TypedRowStream<RowT>
 where
     RowT: for<'frame, 'metadata> DeserializeRow<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(raw_stream: QueryPager) -> Result<Self, TypeCheckError> {
         #[expect(deprecated)] // In TypedRowStream we take care to type check each page.
         raw_stream.type_check::<RowT>()?;
@@ -1611,18 +1836,21 @@ where
 impl<RowT> TypedRowStream<RowT> {
     /// If tracing was enabled, returns tracing ids of all finished page queries.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn tracing_ids(&self) -> &[Uuid] {
         self.raw_row_lending_stream.tracing_ids()
     }
 
     /// Returns the targets that served finished page queries, in query order.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn request_coordinators(&self) -> impl Iterator<Item = &Coordinator> {
         self.raw_row_lending_stream.request_coordinators()
     }
 
     /// Returns specification of row columns
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn column_specs(&self) -> ColumnSpecs<'_, '_> {
         self.raw_row_lending_stream.column_specs()
     }
@@ -1637,6 +1865,7 @@ where
 {
     type Item = Result<RowT, NextRowError>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let next_fut = async {
             let real_self: &mut Self = &mut self; // Self is Unpin, and this lets us perform partial borrows.
@@ -1657,15 +1886,25 @@ where
             })
         };
 
-        futures::pin_mut!(next_fut);
+        let next_fut = std::pin::pin!(next_fut);
         let value = ready_some_ok!(next_fut.poll(cx));
         Poll::Ready(Some(Ok(value)))
     }
 }
 
+// Shutdown must not wait for a pager that the user does not read.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn spawn_page_worker(
+    worker: impl Future<Output = ()> + Send + 'static,
+) -> Result<TaskHandle, NextPageError> {
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| NextPageError::NoRuntime)?;
+    Ok(TaskHandle::untracked(runtime.spawn(worker)))
+}
+
 /// An error returned that occurred during next page fetch.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NextPageError {
     /// PK extraction and/or token calculation error. Applies only for prepared statements.
     #[error("Failed to extract PK and compute token required for routing: {0}")]
@@ -1687,11 +1926,20 @@ pub enum NextPageError {
     /// The session is shut down. It does not accept new requests.
     #[error(transparent)]
     SessionShutDown(#[from] SessionShutDownError),
+
+    /// A page was expected but the executor returned no rows response.
+    #[error("Missing page in a paging response")]
+    MissingPage,
+
+    /// Fetching additional pages requires an active Tokio runtime.
+    #[error("No Tokio runtime available for paging")]
+    NoRuntime,
 }
 
 /// An error returned by async pager API.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum NextRowError {
     /// Failed to fetch next page of result.
     #[error("Failed to fetch next page of result: {0}")]
@@ -1700,4 +1948,24 @@ pub enum NextRowError {
     /// An error occurred during row deserialization.
     #[error("Row deserialization error: {0}")]
     RowDeserializationError(#[from] DeserializationError),
+}
+
+#[test]
+fn page_worker_requires_a_runtime() {
+    assert!(matches!(
+        spawn_page_worker(async {}),
+        Err(NextPageError::NoRuntime)
+    ));
+}
+
+#[test]
+fn ignored_write_cannot_satisfy_a_page_request() {
+    let outcome = RequestExecutionOutcome {
+        result: RunRequestResult::IgnoredWriteError,
+        coordinator: (),
+    };
+    assert!(matches!(
+        SingleConnectionPagingExecutor::page_from_outcome(outcome),
+        Err(NextPageError::MissingPage)
+    ));
 }

@@ -19,8 +19,15 @@ Stay safe. Page your SELECTs.
 
 ## `QueryPager`
 
-The automated way to achieve that is `QueryPager`. It always fetches and enables access to one page,
-while prefetching the next one. This limits latency and is a convenient abstraction.
+`QueryPager` fetches the first page before returning. While you read it,
+a worker can buffer one more page and start another fetch. Dropping the
+pager or row stream asks the worker to stop. A request already sent can
+still reach the server.
+
+The stream preserves the order of rows in the server's replies. An empty
+page can still have a continuation. The stream follows it even if its bytes
+are the same as the last token. To bound a traversal when the server keeps
+returning continuations, stop polling and drop the stream.
 
 On API level, `Session::query_iter` and `Session::execute_iter` take a [unprepared statement](unprepared.md)
 or a [prepared statement](prepared.md), respectively, and return a `QueryPager`. `QueryPager` needs
@@ -96,6 +103,9 @@ while let Some(next_row_res) = rows_stream.next().await {
 Statement values can be passed to `query_iter` and `execute_iter` just like in an [unprepared statement](unprepared.md)
 
 ### Configuring page size
+
+Statement setters accept a validated `scylla::statement::PageSize`.
+Convert an `i32` with `try_into()?` to reject zero and negative values before changing the statement.
 It's possible to configure the size of a single page.
 
 On a `Statement`:
@@ -107,7 +117,7 @@ On a `Statement`:
 use scylla::statement::unprepared::Statement;
 
 let mut query: Statement = Statement::new("SELECT a, b FROM ks.t");
-query.set_page_size(16);
+query.set_page_size(16.try_into()?);
 
 let _ = session.query_iter(query, &[]).await?; // ...
 # Ok(())
@@ -126,7 +136,7 @@ let mut prepared: PreparedStatement = session
     .prepare("SELECT a, b FROM ks.t")
     .await?;
 
-prepared.set_page_size(16);
+prepared.set_page_size(16.try_into()?);
 
 let _ = session.execute_iter(prepared, &[]).await?; // ...
 # Ok(())
@@ -134,9 +144,11 @@ let _ = session.execute_iter(prepared, &[]).await?; // ...
 ```
 
 ## Manual paging
-It's possible to fetch a single page from the table, and manually pass paging state
-to the next query. That way, the next query will start fetching the results
-from where the previous one left off.
+Start with `PagingState::start()`. Pass the exact state returned by each
+page to the next request for the same statement, keyspace, bound values and
+page settings. Treat the token as opaque. The driver cannot check which
+operation produced the bytes. Stop when the response reports
+`NoMorePages`, even if the last page is full.
 
 On a `Query`:
 ```rust
@@ -148,7 +160,7 @@ use scylla::statement::unprepared::Statement;
 use scylla::response::{PagingState, PagingStateResponse};
 use std::ops::ControlFlow;
 
-let paged_query = Statement::new("SELECT a, b, c FROM ks.t").with_page_size(6);
+let paged_query = Statement::new("SELECT a, b, c FROM ks.t").with_page_size(6.try_into()?);
 
 let mut paging_state = PagingState::start();
 loop {
@@ -195,7 +207,7 @@ use scylla::response::{PagingState, PagingStateResponse};
 use std::ops::ControlFlow;
 
 let paged_prepared = session
-    .prepare(Statement::new("SELECT a, b, c FROM ks.t").with_page_size(7))
+    .prepare(Statement::new("SELECT a, b, c FROM ks.t").with_page_size(7.try_into()?))
     .await?;
 
 let mut paging_state = PagingState::start();

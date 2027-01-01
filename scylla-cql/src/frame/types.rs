@@ -22,29 +22,37 @@ pub use scylla_cql_core::frame::types::{
     read_string, read_string_list, read_value,
 };
 
-/// Parses a prefix of `bytes` with `parse`, then drops the parsed prefix.
+/// Parses a prefix of `bytes`, then drops the parsed prefix on success.
+/// Errors leave the original bytes unchanged.
 ///
 /// Unlike slicing `bytes`, this doesn't clone them. The first clone of `Bytes`
 /// created from a `Vec`, which response bodies are, allocates a shared header.
 // Without `#[inline]`, release builds don't inline it, which costs every SELECT
 // ~0.3% instructions.
 #[inline]
-pub(crate) fn parse_prefix<R>(bytes: &mut Bytes, parse: impl FnOnce(&mut &[u8]) -> R) -> R {
+#[cpp_contracts_macros::contract(ensures(true))]
+pub(crate) fn parse_prefix<R, E: From<LowLevelDeserializationError>>(
+    bytes: &mut Bytes,
+    parse: impl FnOnce(&mut &[u8]) -> Result<R, E>,
+) -> Result<R, E> {
     #[expect(
         clippy::disallowed_types,
-        reason = "advance() drops the prefix without cloning, and can't panic: parsed <= bytes.len()"
+        reason = "advance() drops a validated prefix without cloning the buffer"
     )]
     use bytes::Buf;
 
-    let mut buf = &bytes[..];
-    let ret = parse(&mut buf);
-    // Readers only consume the front of the buffer.
-    debug_assert_eq!(buf.as_ptr_range().end, bytes.as_ptr_range().end);
-    let parsed = bytes.len() - buf.len();
+    let mut buf = bytes.as_ref();
+    let ret = parse(&mut buf)?;
+    let parsed = bytes
+        .len()
+        .checked_sub(buf.len())
+        .filter(|_| buf.as_ptr_range().end == bytes.as_ptr_range().end)
+        .ok_or(LowLevelDeserializationError::InvalidPrefixRemainder)?;
     bytes.advance(parsed);
-    ret
+    Ok(ret)
 }
 
+#[cpp_contracts_macros::contract(modifies(buf), ensures(true))]
 pub(crate) fn read_raw_bytes<'a>(
     count: usize,
     buf: &mut &'a [u8],
@@ -60,10 +68,12 @@ pub(crate) fn read_raw_bytes<'a>(
     Ok(ret)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_int(v: i32, buf: &mut impl BufMut) {
     buf.put_i32(v);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn write_int_length(
     v: usize,
     buf: &mut impl BufMut,
@@ -84,6 +94,7 @@ fn type_int() {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_long(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
     let (bytes, rest) = buf
         .split_first_chunk()
@@ -94,6 +105,7 @@ pub fn read_long(buf: &mut &[u8]) -> Result<i64, std::io::Error> {
 
 /// Reads a single byte from the buffer, advancing it past that byte.
 /// Fails if the buffer is empty.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_byte(buf: &mut &[u8]) -> Result<u8, std::io::Error> {
     let byte = buf
         .split_off_first()
@@ -110,6 +122,7 @@ fn type_byte() {
     assert!(read_byte(&mut &[][..]).is_err());
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_long(v: i64, buf: &mut impl BufMut) {
     buf.put_i64(v);
 }
@@ -124,10 +137,12 @@ fn type_long() {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_short(v: u16, buf: &mut impl BufMut) {
     buf.put_u16(v);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn write_short_length(
     v: usize,
     buf: &mut impl BufMut,
@@ -148,18 +163,21 @@ fn type_short() {
 }
 
 // Same as read_bytes, but we assume the value won't be `null`
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_bytes<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8], LowLevelDeserializationError> {
     let len = read_int_length(buf)?;
     let v = read_raw_bytes(len, buf)?;
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_bytes(v: &[u8], buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
     write_int_length(v.len(), buf)?;
     buf.put_slice(v);
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_bytes_opt(
     v: Option<impl AsRef<[u8]>>,
     buf: &mut impl BufMut,
@@ -175,12 +193,14 @@ pub fn write_bytes_opt(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_short_bytes(v: &[u8], buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
     write_short_length(v.len(), buf)?;
     buf.put_slice(v);
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn read_bytes_map(
     buf: &mut &[u8],
 ) -> Result<HashMap<String, Bytes>, LowLevelDeserializationError> {
@@ -194,6 +214,7 @@ pub fn read_bytes_map(
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_bytes_map<B>(
     v: &HashMap<String, B>,
     buf: &mut impl BufMut,
@@ -221,6 +242,7 @@ fn type_bytes_map() {
     assert_eq!(read_bytes_map(&mut &*buf).unwrap(), val);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_string(v: &str, buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
     let raw = v.as_bytes();
     write_short_length(v.len(), buf)?;
@@ -238,6 +260,7 @@ fn type_string() {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_long_string<'a>(buf: &mut &'a [u8]) -> Result<&'a str, LowLevelDeserializationError> {
     let len = read_int_length(buf)?;
     let raw = read_raw_bytes(len, buf)?;
@@ -245,6 +268,7 @@ pub fn read_long_string<'a>(buf: &mut &'a [u8]) -> Result<&'a str, LowLevelDeser
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_long_string(v: &str, buf: &mut impl BufMut) -> Result<(), std::num::TryFromIntError> {
     let raw = v.as_bytes();
     let len = raw.len();
@@ -263,6 +287,7 @@ fn type_long_string() {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn read_string_map(
     buf: &mut &[u8],
 ) -> Result<HashMap<String, String>, LowLevelDeserializationError> {
@@ -276,6 +301,7 @@ pub fn read_string_map(
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_string_map(
     v: &HashMap<impl AsRef<str>, impl AsRef<str>>,
     buf: &mut impl BufMut,
@@ -302,6 +328,7 @@ fn type_string_map() {
 
 /// Creates an iterator over CQL string list.
 /// Returns pair (list length, list iterator).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn read_string_list_iter<'buf>(
     buf: &mut &'buf [u8],
 ) -> Result<
@@ -321,7 +348,7 @@ pub(crate) fn read_string_list_iter<'buf>(
             }
             let res = read_string(buf);
             match res {
-                Ok(_) => remaining -= 1,
+                Ok(_) => remaining = remaining.saturating_sub(1),
                 Err(_) => remaining = 0,
             }
             Some(res)
@@ -329,6 +356,7 @@ pub(crate) fn read_string_list_iter<'buf>(
     ))
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_string_list(
     v: &[String],
     buf: &mut impl BufMut,
@@ -354,6 +382,7 @@ fn type_string_list() {
     assert_eq!(read_string_list(&mut &buf[..]).unwrap(), val);
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn read_string_multimap(
     buf: &mut &[u8],
 ) -> Result<HashMap<String, Vec<String>>, LowLevelDeserializationError> {
@@ -367,6 +396,7 @@ pub fn read_string_multimap(
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 pub fn write_string_multimap(
     v: &HashMap<String, Vec<String>>,
     buf: &mut impl BufMut,
@@ -394,6 +424,7 @@ fn type_string_multimap() {
     assert_eq!(read_string_multimap(&mut &buf[..]).unwrap(), val);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_uuid(buf: &mut &[u8]) -> Result<Uuid, LowLevelDeserializationError> {
     let Some((raw, rest)) = buf.split_first_chunk() else {
         return Err(LowLevelDeserializationError::TooFewBytesReceived {
@@ -405,8 +436,9 @@ pub fn read_uuid(buf: &mut &[u8]) -> Result<Uuid, LowLevelDeserializationError> 
     Ok(Uuid::from_bytes(*raw))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_uuid(uuid: &Uuid, buf: &mut impl BufMut) {
-    buf.put_slice(&uuid.as_bytes()[..]);
+    buf.put_slice(uuid.as_bytes().as_slice());
 }
 
 #[test]
@@ -418,10 +450,12 @@ fn type_uuid() {
     assert_eq!(u, u2);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_consistency(c: Consistency, buf: &mut impl BufMut) {
     write_short(c as u16, buf);
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_serial_consistency(c: SerialConsistency, buf: &mut impl BufMut) {
     write_short(c as u16, buf);
 }
@@ -445,6 +479,7 @@ fn type_consistency() {
     assert!(err_str.contains(&format!("{c}")));
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn read_inet(buf: &mut &[u8]) -> Result<SocketAddr, LowLevelDeserializationError> {
     let len = read_byte(buf)?;
     let ip_addr = match len {
@@ -465,6 +500,7 @@ pub fn read_inet(buf: &mut &[u8]) -> Result<SocketAddr, LowLevelDeserializationE
     Ok(SocketAddr::new(ip_addr, port))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn write_inet(addr: SocketAddr, buf: &mut impl BufMut) {
     match addr.ip() {
         IpAddr::V4(v4) => {
@@ -526,4 +562,35 @@ fn type_inet() {
         read_inet(&mut buf_valid_port.as_slice()).unwrap(),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 1)
     );
+}
+
+#[test]
+fn prefix_parser_only_commits_a_valid_suffix() {
+    let original = Bytes::from_static(b"abc");
+    let mut bytes = original.clone();
+    for other in [b"x".as_slice(), b"longer"] {
+        let result: Result<(), LowLevelDeserializationError> = parse_prefix(&mut bytes, |cursor| {
+            *cursor = other;
+            Ok(())
+        });
+        assert_matches!(
+            result,
+            Err(LowLevelDeserializationError::InvalidPrefixRemainder)
+        );
+        assert_eq!(bytes, original);
+    }
+    let failure = parse_prefix(&mut bytes, |cursor| {
+        read_byte(cursor)?;
+        read_byte(cursor)?;
+        read_short(cursor).map_err(LowLevelDeserializationError::from)
+    });
+    assert!(failure.is_err());
+    assert_eq!(bytes, original);
+    assert_eq!(
+        parse_prefix(&mut bytes, |buf| read_short(buf)
+            .map_err(LowLevelDeserializationError::from))
+        .unwrap(),
+        0x6162
+    );
+    assert_eq!(bytes.as_ref(), b"c");
 }

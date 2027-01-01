@@ -176,7 +176,8 @@ async fn test_unprepared_reprepare_in_caching_session_execute() {
     session.ddl(format!("CREATE KEYSPACE IF NOT EXISTS {ks} WITH REPLICATION = {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}")).await.unwrap();
     session.use_keyspace(&ks, false).await.unwrap();
 
-    let caching_session: CachingSession = CachingSession::from(session, 64);
+    let caching_session: CachingSession =
+        CachingSession::from(session, 64usize.try_into().unwrap());
 
     caching_session
         .ddl("CREATE TABLE IF NOT EXISTS tab (a int, b int, c int, primary key (a, b, c))")

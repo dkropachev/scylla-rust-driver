@@ -7,6 +7,7 @@ use crate::frame::types;
 
 /// Represents AUTHENTICATE CQL response.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Authenticate {
     /// The name of the authenticator requested by the server to use.
     pub authenticator_name: String,
@@ -14,6 +15,7 @@ pub struct Authenticate {
 
 impl Authenticate {
     /// Deserializes an `AUTHENTICATE` message from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, CqlAuthenticateParseError> {
         let authenticator_name = types::read_string(buf)
             .map_err(CqlAuthenticateParseError::AuthNameParseError)?
@@ -25,6 +27,7 @@ impl Authenticate {
 
 /// Represents AUTH_SUCCESS CQL response.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct AuthSuccess {
     /// Optional success message provided by the server.
     pub success_message: Option<Vec<u8>>,
@@ -32,6 +35,7 @@ pub struct AuthSuccess {
 
 impl AuthSuccess {
     /// Deserializes an `AUTH_SUCCESS` message from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, CqlAuthSuccessParseError> {
         let success_message = types::read_bytes_opt(buf)
             .map_err(CqlAuthSuccessParseError::SuccessMessageParseError)?
@@ -47,6 +51,7 @@ impl AuthSuccess {
 /// authentication credentials. The client must respond with an `AUTH_RESPONSE`
 /// message containing the credentials.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct AuthChallenge {
     /// The challenge sent by the server, whose semantics depend on the
     /// authenticator being used.
@@ -55,6 +60,7 @@ pub struct AuthChallenge {
 
 impl AuthChallenge {
     /// Deserializes an `AUTH_CHALLENGE` message from the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, CqlAuthChallengeParseError> {
         let authenticate_message = types::read_bytes_opt(buf)
             .map_err(CqlAuthChallengeParseError::AuthMessageParseError)?

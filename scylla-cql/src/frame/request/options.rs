@@ -11,6 +11,7 @@ pub struct Options;
 impl SerializableRequest for Options {
     const OPCODE: RequestOpcode = RequestOpcode::Options;
 
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn serialize(&self, _buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
         Ok(())
     }

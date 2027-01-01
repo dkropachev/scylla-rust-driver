@@ -9,13 +9,18 @@ use tracing::info;
 // To run this example, and view logged messages, RUST_LOG env var needs to be set
 // This can be done using shell command presented below
 // RUST_LOG=info cargo run --example logging_via_log
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     // Driver uses `tracing` for logging purposes, but it's possible to use `log`
     // ecosystem to view the messages. This requires adding `tracing` crate to
     // dependencies and enabling its "log" feature. Then you will be able to use
     // loggers like `env_logger` to see driver's messages.
-    env_logger::init();
+    env_logger::try_init()?;
 
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
     info!("Connecting to {}", uri);

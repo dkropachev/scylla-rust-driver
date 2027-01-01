@@ -84,6 +84,7 @@ async fn metadata_fetch_completes_despite_event_flood() {
                 // Far beyond the test duration: the only full fetch on the
                 // established control connection is the explicit one below.
                 .cluster_metadata_refresh_interval(Duration::from_secs(10_000))
+                .unwrap()
                 .build()
                 .await
                 .unwrap();
@@ -236,6 +237,7 @@ async fn cc_reestablishment_completes_despite_event_flood() {
                 // Far beyond the test duration, so that the only fetches are
                 // those the test provokes.
                 .cluster_metadata_refresh_interval(Duration::from_secs(10_000))
+                .unwrap()
                 .build()
                 .await
                 .unwrap();

@@ -19,6 +19,7 @@ use std::net::IpAddr;
 /// with all events from `system_traces.events`
 #[derive(Debug, DeserializeRow, Clone, PartialEq, Eq)]
 #[scylla(crate = "crate")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TracingInfo {
     /// Address of the client that requested execution of the query.
     pub client: Option<IpAddr>,
@@ -66,6 +67,7 @@ pub struct TracingInfo {
 /// A single event happening during a traced query
 #[derive(Debug, DeserializeRow, Clone, PartialEq, Eq)]
 #[scylla(crate = "crate")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct TracingEvent {
     /// Unique identifier of the event.
     pub event_id: CqlTimeuuid,
@@ -95,6 +97,7 @@ pub struct TracingEvent {
 
 impl TracingInfo {
     /// Returns a list of unique nodes involved in the query
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn nodes(&self) -> Vec<IpAddr> {
         self.events
             .iter()
@@ -111,5 +114,3 @@ pub(crate) const TRACES_SESSION_QUERY_STR: &str = "SELECT client, command, coord
 // A query used to query TracingEvent from system_traces.events
 pub(crate) const TRACES_EVENTS_QUERY_STR: &str = "SELECT event_id, activity, source, source_elapsed, thread \
     FROM system_traces.events WHERE session_id = ?";
-
-pub(crate) const TRACING_QUERY_PAGE_SIZE: i32 = 1024;

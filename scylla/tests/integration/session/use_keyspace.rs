@@ -353,7 +353,8 @@ async fn test_concurrent_use_keyspace_calls_are_serialized() {
             node.change_response_rules(Some(vec![ResponseRule(
                 Condition::BodyContainsCaseSensitive(Box::from(first_ks.as_bytes())),
                 ResponseReaction::delay(USE_RESPONSE_DELAY),
-            )]));
+            )]))
+            .expect("real proxy node");
         }
 
         let session = Arc::new(session);
@@ -386,7 +387,7 @@ async fn test_concurrent_use_keyspace_calls_are_serialized() {
         // The rules would delay the DROPs below as well.
         for node in &mut running_proxy.running_nodes {
             node.change_request_rules(None);
-            node.change_response_rules(None);
+            node.change_response_rules(None).expect("real proxy node");
         }
         for ks in [&first_ks, &second_ks] {
             session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();

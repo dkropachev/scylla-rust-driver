@@ -14,6 +14,11 @@
 
 #![allow(missing_docs)]
 
+mod support;
+use support::require_success;
+
+cpp_contracts_macros::contract_macros!(ensures(true));
+
 use std::hint::black_box;
 
 use benchmarks::{BenchContext, ScenarioConfig, node_address};
@@ -32,9 +37,13 @@ use gungraun::prelude::*;
 /// configured number of requests.
 type State = (BenchContext, usize);
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_default(n: usize) -> State {
     (
-        BenchContext::new(&node_address(), ScenarioConfig::default()).unwrap(),
+        require_success(BenchContext::new(
+            &node_address(),
+            ScenarioConfig::default(),
+        )),
         n,
     )
 }
@@ -43,16 +52,16 @@ fn setup_default(n: usize) -> State {
 /// batch is built in `setup` (whose cost the harness excludes from the
 /// measurement) so that only its execution is measured. gungraun passes each
 /// tuple in `args` as the two arguments of this function.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_batch(batch_size: usize, n: usize) -> State {
     (
-        BenchContext::new(
+        require_success(BenchContext::new(
             &node_address(),
             ScenarioConfig {
                 batch_size,
                 ..ScenarioConfig::default()
             },
-        )
-        .unwrap(),
+        )),
         n,
     )
 }
@@ -60,23 +69,24 @@ fn setup_batch(batch_size: usize, n: usize) -> State {
 /// Setup for the `tablet_learning` scenario: a context that has not learned the
 /// table's tablets, so that the measured loop does. The prefill is skipped too,
 /// because its requests would learn tablets as well.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_tablet_learning(n: usize) -> State {
     (
-        BenchContext::new(
+        require_success(BenchContext::new(
             &node_address(),
             ScenarioConfig {
                 prefilled_partitions: 0,
                 warm_up_tablets: false,
                 ..ScenarioConfig::default()
             },
-        )
-        .unwrap(),
+        )),
         n,
     )
 }
 
 // Dropping the state (closing the session, shutting down the runtime) is done in
 // teardown so that it is not attributed to the benchmark.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn teardown<T>(state: T) {
     drop(state);
 }
@@ -84,14 +94,14 @@ fn teardown<T>(state: T) {
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_default, teardown = teardown)]
 fn insert(state: State) -> State {
-    state.0.run_inserts(black_box(state.1));
+    require_success(state.0.run_inserts(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_default, teardown = teardown)]
 fn unpaged_select(state: State) -> State {
-    state.0.run_unpaged_selects(black_box(state.1));
+    require_success(state.0.run_unpaged_selects(black_box(state.1)));
     state
 }
 
@@ -102,14 +112,14 @@ fn unpaged_select(state: State) -> State {
     teardown = teardown,
 )]
 fn batch(state: State) -> State {
-    state.0.run_batches(black_box(state.1));
+    require_success(state.0.run_batches(black_box(state.1)));
     state
 }
 
 #[library_benchmark]
 #[benches::counts(args = [100], setup = setup_default, teardown = teardown)]
 fn paged_select(state: State) -> State {
-    state.0.run_paged_selects(black_box(state.1));
+    require_success(state.0.run_paged_selects(black_box(state.1)));
     state
 }
 
@@ -120,17 +130,14 @@ fn paged_select(state: State) -> State {
 #[library_benchmark]
 #[benches::counts(args = [1024], setup = setup_tablet_learning, teardown = teardown)]
 fn tablet_learning(state: State) -> State {
-    state.0.run_tablet_learning(black_box(state.1));
+    require_success(state.0.run_tablet_learning(black_box(state.1)));
     state
 }
 
-library_benchmark_group!(
-    name = requests;
-    benchmarks = insert, unpaged_select, paged_select, batch, tablet_learning
-);
-
-main!(
-    config = LibraryBenchmarkConfig::default()
+support::benchmark_main!(
+    requests,
+    [insert, unpaged_select, paged_select, batch, tablet_learning],
+    LibraryBenchmarkConfig::default()
         // Measure allocations and peak memory with DHAT in addition to the
         // default Callgrind instruction counting.
         .tool(Dhat::default())
@@ -150,6 +157,5 @@ main!(
         .valgrind_args(["--trace-children=no", "--num-callers=500"])
         // The environment is cleared for library benchmarks; the setup
         // functions need these to find the cluster.
-        .pass_through_envs(["SCYLLA_URI", "SCYLLA_URI2", "SCYLLA_URI3"]);
-    library_benchmark_groups = requests
+        .pass_through_envs(["SCYLLA_URI", "SCYLLA_URI2", "SCYLLA_URI3"])
 );

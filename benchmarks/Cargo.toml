@@ -12,6 +12,7 @@ license = "MIT OR Apache-2.0"
 bench = false
 
 [dependencies]
+cpp-contracts-macros = { path = "../contracts/vendor/cpp-contracts-macros" }
 scylla = { path = "../scylla" }
 anyhow = "1.0.33"
 futures = "0.3.6"

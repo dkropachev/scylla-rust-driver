@@ -1,0 +1,3 @@
+# Keep the vendored source identical to the upstream Rust 2021 crate.
+edition = "2021"
+style_edition = "2021"

@@ -31,6 +31,26 @@ use response::ResponseOpcode;
 
 const HEADER_SIZE: usize = 9;
 
+/// Maximum frame body length in bytes (CQL v4 §2.5).
+/// Applies independently to the wire representation and the decompressed body.
+pub const MAX_BODY_SIZE: usize = 256 * 1024 * 1024;
+
+#[cpp_contracts_macros::contract(
+    ensures(if n > 268435456usize { result.tag == 0 } else { result.tag == 1 && result.Some == n })
+)]
+fn checked_request_body_size(n: usize) -> Option<u32> {
+    if n > MAX_BODY_SIZE {
+        None
+    } else {
+        Some(n as u32)
+    }
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+fn request_size(n: usize) -> Result<u32, CqlRequestSerializationError> {
+    checked_request_body_size(n).ok_or(CqlRequestSerializationError::BodyTooLarge(n))
+}
+
 pub mod flag {
     //! Frame flags
 
@@ -63,10 +83,15 @@ pub struct SerializedRequest {
 impl SerializedRequest {
     /// Creates a new serialized request frame from a request object.
     ///
+    /// Rejects a body larger than 256 MiB on the wire or before compression.
+    /// The latter is a local resource limit, including for compressible data.
+    /// Only the lower bound of the size hint affects reservation.
+    ///
     /// # Parameters
     /// - `req`: The request object to serialize. Must implement `SerializableRequest`.
     /// - `compression`: An optional compression algorithm to use for the request body.
     /// - `tracing`: A boolean indicating whether to request tracing information in the response.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn make<R: SerializableRequest>(
         req: &R,
         compression: Option<Compression>,
@@ -81,28 +106,30 @@ impl SerializedRequest {
             data = vec![0; HEADER_SIZE];
             compress_append(&body, compression, &mut data)?;
         } else {
-            let (min_body_size, max_body_size) = req.serialized_size_hint();
-            data = Vec::with_capacity(HEADER_SIZE + min_body_size);
+            let (min, max) = req.serialized_size_hint();
+            request_size(min)?;
+            data = Vec::with_capacity(HEADER_SIZE.saturating_add(min));
             data.resize(HEADER_SIZE, 0);
             req.serialize(&mut data)?;
-            let body_size = data.len() - HEADER_SIZE;
-            debug_assert!(
-                min_body_size <= body_size && max_body_size.is_none_or(|max| body_size <= max),
-                "serialized_size_hint() does not match the serialized body"
-            );
+            let actual = data
+                .len()
+                .checked_sub(HEADER_SIZE)
+                .ok_or(CqlRequestSerializationError::MissingFrameHeader)?;
+            if actual < min || max.is_some_and(|limit| actual > limit) {
+                return Err(CqlRequestSerializationError::InvalidSizeHint { min, max, actual });
+            }
         }
 
         if tracing {
             flags |= flag::TRACING;
         }
 
-        data[0] = 4; // We only support version 4 for now
-        data[1] = flags;
-        // Leave space for the stream number
-        data[4] = R::OPCODE as u8;
-
-        let req_size = (data.len() - HEADER_SIZE) as u32;
-        data[5..9].copy_from_slice(&req_size.to_be_bytes());
+        let (header, body) = data
+            .split_first_chunk_mut::<HEADER_SIZE>()
+            .ok_or(CqlRequestSerializationError::MissingFrameHeader)?;
+        let [a, b, c, d] = request_size(body.len())?.to_be_bytes();
+        // Protocol v4. The stream is assigned just before sending.
+        *header = [4, flags, 0, 0, R::OPCODE as u8, a, b, c, d];
 
         Ok(Self { data })
     }
@@ -110,18 +137,27 @@ impl SerializedRequest {
     /// Sets the stream number for this request frame.
     /// Intended to be called before sending the request,
     /// once a stream ID has been assigned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_stream(&mut self, stream: i16) {
-        self.data[2..4].copy_from_slice(&stream.to_be_bytes());
+        if let Some(slot) = self
+            .data
+            .get_mut(2..)
+            .and_then(<[u8]>::first_chunk_mut::<2>)
+        {
+            *slot = stream.to_be_bytes();
+        }
     }
 
     /// Returns the serialized frame data, including the header and body.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_data(&self) -> &[u8] {
-        &self.data[..]
+        self.data.as_slice()
     }
 }
 
 /// Parts of the frame header which are not determined by the request/response type.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct FrameParams {
     /// The version of the frame protocol. Currently, only version 4 is supported.
     /// The most significant bit (0x80) is treated specially:
@@ -137,6 +173,9 @@ pub struct FrameParams {
 }
 
 impl Default for FrameParams {
+    #[cpp_contracts_macros::contract(
+        ensures(result.version == 4u8 && result.flags == 0u8 && result.stream == 0i16)
+    )]
     fn default() -> Self {
         Self {
             version: 0x04,
@@ -148,18 +187,30 @@ impl Default for FrameParams {
 
 /// Reads a response frame from the provided reader (usually, a socket).
 /// Then parses and validates the frame header and extracts the body.
+/// On any error discard the connection. The reader may be between frame
+/// boundaries, including when it rejects a body over 256 MiB.
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 pub async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<(FrameParams, ResponseOpcode, Bytes), FrameHeaderParseError> {
     let mut raw_header = [0u8; HEADER_SIZE];
     reader
-        .read_exact(&mut raw_header[..])
+        .read_exact(&mut raw_header)
         .await
         .map_err(FrameHeaderParseError::HeaderIoError)?;
 
     let [version, flags, stream_hi, stream_lo, opcode, length @ ..] = raw_header;
 
-    // TODO: Validate version
     if version & 0x80 != 0x80 {
         return Err(FrameHeaderParseError::FrameFromClient);
     }
@@ -177,14 +228,16 @@ pub async fn read_response_frame(
 
     let opcode = ResponseOpcode::try_from(opcode)?;
 
-    // TODO: Guard from frames that are too large
     let length = u32::from_be_bytes(length) as usize;
+    if length > MAX_BODY_SIZE {
+        return Err(FrameHeaderParseError::BodyTooLarge(length));
+    }
 
     // Every successful write gets a RESULT Void response, so serving its body
     // from a static buffer saves an allocation per write.
     let body = if opcode == ResponseOpcode::Result && length == VOID_RESULT_BODY.len() {
         let mut raw_body = [0u8; VOID_RESULT_BODY.len()];
-        read_response_body(reader, &mut raw_body[..], length).await?;
+        read_response_body(reader, raw_body.as_mut_slice(), length).await?;
         if raw_body == VOID_RESULT_BODY {
             Bytes::from_static(&VOID_RESULT_BODY)
         } else {
@@ -203,6 +256,17 @@ pub async fn read_response_frame(
 static VOID_RESULT_BODY: [u8; 4] = 0x0001_i32.to_be_bytes();
 
 /// Fills `body` from `reader`. `length` is the length of the whole body.
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(FrameReadOrClosed)
+    )
+)]
 async fn read_response_body(
     reader: &mut (impl AsyncRead + Unpin),
     mut body: impl BufMut,
@@ -247,6 +311,7 @@ pub struct ResponseBodyWithExtensions {
 
 /// Decompresses the response body if compression is enabled,
 /// and parses any extensions like trace ID, warnings, and custom payload.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn parse_response_body_extensions(
     flags: u8,
     compression: Option<Compression>,
@@ -293,41 +358,63 @@ pub fn parse_response_body_extensions(
 
 /// Compresses the request body using the specified compression algorithm,
 /// appending the compressed data to the provided output buffer.
+/// An error leaves the existing bytes and length unchanged.
+#[cpp_contracts_macros::contract(ensures(result.is_err() ==> out.len() == old(out.len())))]
 pub fn compress_append(
     uncomp_body: &[u8],
     compression: Compression,
     out: &mut Vec<u8>,
 ) -> Result<(), CqlRequestSerializationError> {
+    let uncomp_len = request_size(uncomp_body.len())?;
     match compression {
         Compression::Lz4 => {
-            let uncomp_len = uncomp_body.len() as u32;
             let tmp = lz4_flex::compress(uncomp_body);
-            out.reserve_exact(std::mem::size_of::<u32>() + tmp.len());
+            let encoded = std::mem::size_of::<u32>().saturating_add(tmp.len());
+            request_size(encoded)?;
+            out.try_reserve_exact(encoded)?;
             out.put_u32(uncomp_len);
-            out.extend_from_slice(&tmp[..]);
+            out.extend_from_slice(tmp.as_slice());
             Ok(())
         }
         Compression::Snappy => {
             let old_size = out.len();
-            out.resize(old_size + snap::raw::max_compress_len(uncomp_body.len()), 0);
-            let compressed_size = snap::raw::Encoder::new()
-                .compress(uncomp_body, &mut out[old_size..])
-                .map_err(|err| CqlRequestSerializationError::SnapCompressError(Arc::new(err)))?;
-            out.truncate(old_size + compressed_size);
+            let capacity = snap::raw::max_compress_len(uncomp_body.len());
+            out.try_reserve_exact(capacity)?;
+            let Some(new_len) = old_size.checked_add(capacity) else {
+                return Err(CqlRequestSerializationError::BodyTooLarge(usize::MAX));
+            };
+            out.resize(new_len, 0);
+            let dst = out.get_mut(old_size..).unwrap_or(&mut []);
+            let compressed_size = match snap::raw::Encoder::new().compress(uncomp_body, dst) {
+                Ok(size) => size,
+                Err(err) => {
+                    out.truncate(old_size);
+                    return Err(CqlRequestSerializationError::SnapCompressError(Arc::new(
+                        err,
+                    )));
+                }
+            };
+            if compressed_size > MAX_BODY_SIZE {
+                out.truncate(old_size);
+                return Err(CqlRequestSerializationError::BodyTooLarge(compressed_size));
+            }
+            out.truncate(old_size.saturating_add(compressed_size));
             Ok(())
         }
     }
 }
 
-/// Deompresses the response body using the specified compression algorithm
+/// Decompresses the response body using the specified compression algorithm
 /// and returns the decompressed data as an owned buffer.
+/// The local output limit is 256 MiB even if the compressed wire body fits.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn decompress(
     comp_body: &[u8],
     compression: Compression,
 ) -> Result<Vec<u8>, FrameBodyExtensionsParseError> {
-    match compression {
+    let (expected, input) = match compression {
         Compression::Lz4 => {
-            let (uncomp_len, comp_body) = comp_body.split_first_chunk::<4>().ok_or_else(|| {
+            let (prefix, payload) = comp_body.split_first_chunk::<4>().ok_or_else(|| {
                 FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(
                     LowLevelDeserializationError::IoError(Arc::new(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -335,20 +422,88 @@ pub fn decompress(
                     ))),
                 ))
             })?;
-            let uncomp_len = u32::from_be_bytes(*uncomp_len) as usize;
-            let uncomp_body = lz4_flex::decompress(comp_body, uncomp_len)
-                .map_err(|err| FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(err)))?;
-            Ok(uncomp_body)
+            (u32::from_be_bytes(*prefix) as usize, payload)
         }
-        Compression::Snappy => snap::raw::Decoder::new()
-            .decompress_vec(comp_body)
-            .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err))),
+        Compression::Snappy => {
+            let len = snap::raw::decompress_len(comp_body)
+                .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err)))?;
+            (len, comp_body)
+        }
+    };
+    if expected > MAX_BODY_SIZE {
+        return Err(FrameBodyExtensionsParseError::BodyTooLarge(expected));
     }
+
+    let mut body = vec![0; expected];
+    let actual = match compression {
+        Compression::Lz4 => lz4_flex::block::decompress_into(input, &mut body)
+            .map_err(|err| FrameBodyExtensionsParseError::Lz4DecompressError(Arc::new(err)))?,
+        Compression::Snappy => snap::raw::Decoder::new()
+            .decompress(input, &mut body)
+            .map_err(|err| FrameBodyExtensionsParseError::SnapDecompressError(Arc::new(err)))?,
+    };
+    if actual != expected {
+        return Err(FrameBodyExtensionsParseError::DecompressedLengthMismatch { expected, actual });
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    struct SizedRequest {
+        hint: (usize, Option<usize>),
+        clear: bool,
+    }
+
+    impl SerializableRequest for SizedRequest {
+        const OPCODE: request::RequestOpcode = request::RequestOpcode::Query;
+
+        fn serialized_size_hint(&self) -> (usize, Option<usize>) {
+            self.hint
+        }
+
+        fn serialize(&self, buf: &mut Vec<u8>) -> Result<(), CqlRequestSerializationError> {
+            if self.clear {
+                buf.clear();
+            }
+            buf.push(42);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn frame_construction_checks_serializer_bounds_and_header() {
+        for hint in [(2, None), (0, Some(0))] {
+            assert!(matches!(
+                SerializedRequest::make(&SizedRequest { hint, clear: false }, None, false),
+                Err(CqlRequestSerializationError::InvalidSizeHint { actual: 1, .. })
+            ));
+        }
+        let mut request = SizedRequest {
+            hint: (1, Some(1)),
+            clear: true,
+        };
+        assert!(matches!(
+            SerializedRequest::make(&request, None, false),
+            Err(CqlRequestSerializationError::MissingFrameHeader)
+        ));
+        request.clear = false;
+        let mut frame = SerializedRequest::make(&request, None, true).unwrap();
+        frame.set_stream(0x1234);
+        assert_eq!(frame.get_data(), &[4, 2, 0x12, 0x34, 7, 0, 0, 0, 1, 42]);
+    }
+
+    #[test]
+    fn snappy_append_keeps_existing_bytes() {
+        for payload in [&b""[..], b"compressed payload"] {
+            let mut out = b"header".to_vec();
+            compress_append(payload, Compression::Snappy, &mut out).unwrap();
+            assert_eq!(&out[..6], b"header");
+            assert_eq!(decompress(&out[6..], Compression::Snappy).unwrap(), payload);
+        }
+    }
 
     #[test]
     fn test_lz4_compress() {

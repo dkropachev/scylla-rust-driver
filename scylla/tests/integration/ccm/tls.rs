@@ -21,12 +21,12 @@ use crate::utils::{check_session_works_and_fully_connected, setup_tracing};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::node::Node;
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 fn cluster_3_nodes() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_tls_3_node".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([3]),
         ..ClusterOptions::default()
     }
@@ -131,6 +131,7 @@ pub(super) async fn run_ccm_tls_test(
         async |cluster: &mut Cluster| test(&ca, cluster).await,
     )
     .await
+    .expect("CCM test failed")
 }
 
 pub(super) fn build_openssl_ca_store(ca: &CertifiedIssuer<'_, KeyPair>) -> X509Store {

@@ -994,11 +994,13 @@ fn install_feedback_channels(
         .map(|_| mpsc::unbounded_channel::<(ResponseFrame, Option<TargetShard>)>())
         .unzip();
     for (i, tx) in feedback_txs.into_iter().enumerate() {
-        running_proxy.running_nodes[i].change_response_rules(Some(vec![ResponseRule(
-            Condition::ResponseOpcode(ResponseOpcode::Result)
-                .and(Condition::not(Condition::ConnectionRegisteredAnyEvent)),
-            ResponseReaction::noop().with_feedback_when_performed(tx),
-        )]));
+        running_proxy.running_nodes[i]
+            .change_response_rules(Some(vec![ResponseRule(
+                Condition::ResponseOpcode(ResponseOpcode::Result)
+                    .and(Condition::not(Condition::ConnectionRegisteredAnyEvent)),
+                ResponseReaction::noop().with_feedback_when_performed(tx),
+            )]))
+            .expect("real proxy node");
     }
     feedback_rxs
 }

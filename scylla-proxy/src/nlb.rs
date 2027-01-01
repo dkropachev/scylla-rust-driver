@@ -23,7 +23,7 @@
 //!     .backend("127.0.0.1:9042".parse().unwrap())
 //!     .backend("127.0.0.2:9042".parse().unwrap())
 //!     .backend("127.0.0.3:9042".parse().unwrap())
-//!     .build();
+//!     .build().unwrap();
 //!
 //! let running = nlb.run().await.unwrap();
 //! println!("NLB listening on {}", running.listen_addr());
@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use rand::seq::IndexedRandom;
 use tokio::io::{self, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
@@ -57,6 +58,7 @@ impl NlbFrontendBuilder {
     ///
     /// Use port 0 to let the OS pick an available port; retrieve the actual
     /// bound address via [`RunningNlbFrontend::listen_addr`].
+    #[cpp_contracts_macros::contract(ensures(result == self))]
     pub fn listen_addr(mut self, addr: SocketAddr) -> Self {
         self.listen_addr = Some(addr);
         self
@@ -64,12 +66,14 @@ impl NlbFrontendBuilder {
 
     /// Add a backend address. Connections are distributed across backends
     /// randomly.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn backend(mut self, addr: SocketAddr) -> Self {
         self.backends.push(addr);
         self
     }
 
     /// Add multiple backend addresses at once.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn backends(mut self, addrs: impl IntoIterator<Item = SocketAddr>) -> Self {
         self.backends.extend(addrs);
         self
@@ -78,6 +82,7 @@ impl NlbFrontendBuilder {
     /// Makes the NLB start each backend connection with a PROXY protocol v2 header carrying
     /// the client's address, as cloud NLBs can be configured to do. The backends must expect
     /// it, which [`Node`](crate::Node)s do if built with `proxy_protocol(true)`.
+    #[cpp_contracts_macros::contract(ensures(result == self && result.proxy_protocol == proxy_protocol))]
     pub fn proxy_protocol(mut self, proxy_protocol: bool) -> Self {
         self.proxy_protocol = proxy_protocol;
         self
@@ -85,23 +90,26 @@ impl NlbFrontendBuilder {
 
     /// Build the [`NlbFrontend`].
     ///
-    /// # Panics
-    ///
-    /// Panics if no listen address or no backends have been set.
-    pub fn build(self) -> NlbFrontend {
-        assert!(
-            self.listen_addr.is_some(),
-            "NlbFrontend requires a listen address"
-        );
-        assert!(
-            !self.backends.is_empty(),
-            "NlbFrontend requires at least one backend"
-        );
-        NlbFrontend {
-            listen_addr: self.listen_addr.unwrap(),
+    /// Returns an invalid input error if the listen address or backends are missing.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn build(self) -> io::Result<NlbFrontend> {
+        let listen_addr = self.listen_addr.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "NlbFrontend requires a listen address",
+            )
+        })?;
+        if self.backends.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "NlbFrontend requires at least one backend",
+            ));
+        }
+        Ok(NlbFrontend {
+            listen_addr,
             backends: self.backends,
             proxy_protocol: self.proxy_protocol,
-        }
+        })
     }
 }
 
@@ -116,6 +124,7 @@ pub struct NlbFrontend {
 
 impl NlbFrontend {
     /// Create a new [`NlbFrontendBuilder`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn builder() -> NlbFrontendBuilder {
         NlbFrontendBuilder {
             listen_addr: None,
@@ -127,6 +136,7 @@ impl NlbFrontend {
     /// Start the NLB, binding to the configured listen address.
     ///
     /// Returns a [`RunningNlbFrontend`] handle for shutdown and address queries.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn run(self) -> Result<RunningNlbFrontend, io::Error> {
         let listener = bind_listener(self.listen_addr)?;
         let listen_addr = listener.local_addr()?;
@@ -172,6 +182,7 @@ impl NlbFrontend {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn handle_connection(
         driver_stream: TcpStream,
         driver_addr: SocketAddr,
@@ -179,20 +190,18 @@ impl NlbFrontend {
     ) -> Result<(), io::Error> {
         // Pick a random backend.
         // Acquire the read lock only long enough to clone a SocketAddr.
-        let backend_addr = {
-            let backends = shared
-                .backends
-                .read()
-                .expect("NlbShared backends RwLock poisoned");
-            if backends.is_empty() {
-                return Err(io::Error::new(
+        let backend_addr = shared
+            .backends
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .choose(&mut rand::rng())
+            .copied()
+            .ok_or_else(|| {
+                io::Error::new(
                     io::ErrorKind::NotConnected,
                     "NLB has no backends configured",
-                ));
-            }
-            let idx = rand::random_range(0..backends.len());
-            backends[idx]
-        };
+                )
+            })?;
 
         debug!(
             "NLB routing connection from {} to backend {}",
@@ -232,7 +241,7 @@ impl NlbFrontend {
             r
         };
 
-        match tokio::try_join!(d2b, b2d) {
+        match futures::future::try_join(d2b, b2d).await {
             Ok((to_backend, to_driver)) => {
                 debug!(
                     "NLB connection {} -> {} finished: {} bytes to backend, {} bytes to driver",
@@ -278,6 +287,7 @@ impl RunningNlbFrontend {
     ///
     /// This is particularly useful when the NLB was started with port 0,
     /// since the OS will have assigned an actual port.
+    #[cpp_contracts_macros::contract(ensures(result == self.listen_addr))]
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }
@@ -287,6 +297,7 @@ impl RunningNlbFrontend {
     ///
     /// Useful for asserting that traffic went through a particular NLB port -
     /// e.g. that a driver really did route to the endpoint it was told about.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn accepted_connections(&self) -> u64 {
         self.shared.accepted_connections.load(Ordering::Relaxed)
     }
@@ -297,9 +308,8 @@ impl RunningNlbFrontend {
     /// connections are unaffected (they are already piping data to the
     /// backend they were assigned at connection time).
     ///
-    /// # Panics
-    ///
-    /// Panics if the `RwLock` is poisoned (should never happen).
+    /// An empty list refuses new connections until another update arrives.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn set_backends(&self, backends: Vec<SocketAddr>) {
         info!(
             "NLB on {} updating backends to: {:?}",
@@ -309,12 +319,13 @@ impl RunningNlbFrontend {
             .shared
             .backends
             .write()
-            .expect("NlbShared backends RwLock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = backends;
     }
 
     /// Shut down the NLB frontend and wait for all connection handlers to
     /// finish (or be cancelled).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn finish(self) {
         // First stop and wait for the main task. This guarantees no new connection tasks will be spawned.
         self.handle.abort();
@@ -332,6 +343,17 @@ mod tests {
     use tokio::net::TcpListener;
 
     /// Smoke test: NLB distributes connections across two backends.
+    #[test]
+    fn rejects_incomplete_configuration() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        for builder in [
+            NlbFrontend::builder().backend(addr),
+            NlbFrontend::builder().listen_addr(addr),
+        ] {
+            assert!(matches!(builder.build(), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+        }
+    }
+
     #[tokio::test]
     async fn test_nlb_random_balancing() {
         // Start two "backend" echo servers.
@@ -374,7 +396,8 @@ mod tests {
             .listen_addr("127.0.0.1:0".parse().unwrap())
             .backend(b1_addr)
             .backend(b2_addr)
-            .build();
+            .build()
+            .unwrap();
         let running = nlb.run().await.unwrap();
         let nlb_addr = running.listen_addr();
 

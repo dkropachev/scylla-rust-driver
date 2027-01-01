@@ -15,16 +15,19 @@ use tracing::warn;
 
 /// Id of a single request, i.e. a single call to Session::{query,execute}_{unpaged,single_page}/etc.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RequestId(pub usize);
 
 /// Id of a single attempt within a request run - a single request sent on some connection.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct AttemptId(pub usize);
 
 /// Id of a speculative execution fiber.
 /// When speculative execution is enabled the driver will start multiple
 /// speculative threads, each of them performing sequential attempts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SpeculativeId(pub usize);
 
 /// Any type implementing this trait can be passed to Session
@@ -36,22 +39,29 @@ pub struct SpeculativeId(pub usize);
 /// The listener has to generate unique IDs for new requests, attempts and speculative fibers.
 /// These ids are then used by the caller to identify them.
 ///
-/// It's important to note that even after a request is finished there still might come events related to it.
-/// These events come from speculative futures that didn't notice the request is done already.
+/// Each request runner, including each automatic page fetch, has its own ID.
+/// Admission or serialization can fail before the runner starts. Cancellation
+/// can leave a request or attempt without a completion. A successful runner
+/// can still be followed by an error while processing the response.
+///
+/// The driver calls these methods synchronously. They must return promptly.
+/// A panic propagates out of the current poll. Blocking, waiting for the
+/// same request or reentering with a lock held can delay progress or
+/// deadlock. Listener work can affect timing and which attempt wins.
 pub trait HistoryListener: Debug + Send + Sync {
-    /// Log that a request has started on request start - right after the call to Session::{query,execute}_*/batch.
+    /// Start a request after selecting its settings and before arming its statement or profile timer.
     fn log_request_start(&self) -> RequestId;
 
-    /// Log that request was successful - called right before returning the result from Session::query_*, execute_*, etc.
+    /// The runner succeeded, including a write error ignored by the retry policy.
     fn log_request_success(&self, request_id: RequestId);
 
-    /// Log that request ended with an error - called right before returning the error from Session::query_*, execute_*, etc.
+    /// The runner returned an error, including expiry of its statement or profile timeout.
     fn log_request_error(&self, request_id: RequestId, error: &RequestError);
 
     /// Log that a new speculative fiber has started.
     fn log_new_speculative_fiber(&self, request_id: RequestId) -> SpeculativeId;
 
-    /// Log that an attempt has started - request has been sent on some Connection, now awaiting for an answer.
+    /// An attempt has a connection and is about to run. It may still fail before sending any bytes.
     fn log_attempt_start(
         &self,
         request_id: RequestId,
@@ -77,12 +87,14 @@ pub type TimePoint = DateTime<Utc>;
 /// HistoryCollector can be used as [HistoryListener] to collect all the request history events.
 /// Each event is marked with a UTC timestamp.
 #[derive(Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct HistoryCollector {
     data: Mutex<HistoryCollectorData>,
 }
 
 /// Data collected by [HistoryCollector].
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct HistoryCollectorData {
     events: Vec<(HistoryEvent, TimePoint)>,
     next_request_id: RequestId,
@@ -93,6 +105,7 @@ pub struct HistoryCollectorData {
 /// Events that can happen during request execution,
 /// which are collected by [HistoryCollector].
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum HistoryEvent {
     /// A new request has started, with a unique [RequestId].
     NewRequest(RequestId),
@@ -113,6 +126,7 @@ pub enum HistoryEvent {
 }
 
 impl HistoryCollectorData {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> HistoryCollectorData {
         HistoryCollectorData {
             events: Vec::new(),
@@ -122,6 +136,7 @@ impl HistoryCollectorData {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn add_event(&mut self, event: HistoryEvent) {
         let event_time: TimePoint = SystemTime::now().into();
         self.events.push((event, event_time));
@@ -129,6 +144,7 @@ impl HistoryCollectorData {
 }
 
 impl Default for HistoryCollectorData {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> HistoryCollectorData {
         HistoryCollectorData::new()
     }
@@ -136,11 +152,13 @@ impl Default for HistoryCollectorData {
 
 impl HistoryCollector {
     /// Creates a new HistoryCollector with empty data.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new() -> HistoryCollector {
         HistoryCollector::default()
     }
 
     /// Clones the data collected by the collector.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn clone_collected(&self) -> HistoryCollectorData {
         self.do_with_data(|data| data.clone())
     }
@@ -149,6 +167,7 @@ impl HistoryCollector {
     ///
     /// It's possible that after finishing a request and taking out the events
     /// new ones will still come - from requests that haven't been cancelled yet.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn take_collected(&self) -> HistoryCollectorData {
         self.do_with_data(|data| {
             let mut data_to_swap = HistoryCollectorData {
@@ -163,16 +182,19 @@ impl HistoryCollector {
     }
 
     /// Clone the collected events and convert them to StructuredHistory.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn clone_structured_history(&self) -> StructuredHistory {
         StructuredHistory::from(&self.clone_collected())
     }
 
     /// Take the collected events out, just like in `take_collected` and convert them to StructuredHistory.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn take_structured_history(&self) -> StructuredHistory {
         StructuredHistory::from(&self.take_collected())
     }
 
     /// Lock the data mutex and perform an operation on it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn do_with_data<OpRetType>(
         &self,
         do_fn: impl Fn(&mut HistoryCollectorData) -> OpRetType,
@@ -191,31 +213,35 @@ impl HistoryCollector {
 }
 
 impl HistoryListener for HistoryCollector {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_request_start(&self) -> RequestId {
         self.do_with_data(|data| {
             let new_request_id: RequestId = data.next_request_id;
-            data.next_request_id.0 += 1;
+            data.next_request_id.0 = data.next_request_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewRequest(new_request_id));
             new_request_id
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_request_success(&self, request_id: RequestId) {
         self.do_with_data(|data| {
             data.add_event(HistoryEvent::RequestSuccess(request_id));
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_request_error(&self, request_id: RequestId, error: &RequestError) {
         self.do_with_data(|data| {
             data.add_event(HistoryEvent::RequestError(request_id, error.clone()))
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_new_speculative_fiber(&self, request_id: RequestId) -> SpeculativeId {
         self.do_with_data(|data| {
             let new_speculative_id: SpeculativeId = data.next_speculative_fiber_id;
-            data.next_speculative_fiber_id.0 += 1;
+            data.next_speculative_fiber_id.0 = data.next_speculative_fiber_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewSpeculativeFiber(
                 new_speculative_id,
                 request_id,
@@ -224,6 +250,7 @@ impl HistoryListener for HistoryCollector {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_start(
         &self,
         request_id: RequestId,
@@ -232,7 +259,7 @@ impl HistoryListener for HistoryCollector {
     ) -> AttemptId {
         self.do_with_data(|data| {
             let new_attempt_id: AttemptId = data.next_attempt_id;
-            data.next_attempt_id.0 += 1;
+            data.next_attempt_id.0 = data.next_attempt_id.0.wrapping_add(1);
             data.add_event(HistoryEvent::NewAttempt(
                 new_attempt_id,
                 request_id,
@@ -243,10 +270,12 @@ impl HistoryListener for HistoryCollector {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_success(&self, attempt_id: AttemptId) {
         self.do_with_data(|data| data.add_event(HistoryEvent::AttemptSuccess(attempt_id)))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn log_attempt_error(
         &self,
         attempt_id: AttemptId,
@@ -270,6 +299,7 @@ impl HistoryListener for HistoryCollector {
 ///
 /// It has a `Display` impl which can be used for printing pretty request history.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct StructuredHistory {
     /// List of requests with their history.
     pub requests: Vec<RequestHistory>,
@@ -277,6 +307,7 @@ pub struct StructuredHistory {
 
 /// History of a single request, including its speculative fibers and attempts.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RequestHistory {
     /// Time when the request started.
     pub start_time: TimePoint,
@@ -292,6 +323,7 @@ pub struct RequestHistory {
 /// Result of a request execution, either successful or with an error,
 /// including the time when it finished execution.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum RequestHistoryResult {
     /// Request was successful, with the time it finished.
     Success(TimePoint),
@@ -301,6 +333,7 @@ pub enum RequestHistoryResult {
 
 /// History of a speculative fiber, which includes its start time and attempts made within it.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct FiberHistory {
     /// Time when the speculative fiber started.
     pub start_time: TimePoint,
@@ -311,6 +344,7 @@ pub struct FiberHistory {
 /// History of a single attempt, including the time it was sent, the node it was sent to,
 /// and the result of the attempt (success or error).
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct AttemptHistory {
     /// Time when the attempt was sent.
     pub send_time: TimePoint,
@@ -325,6 +359,7 @@ pub struct AttemptHistory {
 /// Result of an attempt execution, either successful or with an error,
 /// including the time when it finished execution and the retry decision made.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum AttemptResult {
     /// Attempt was successful, with the time it finished.
     Success(TimePoint),
@@ -334,10 +369,11 @@ pub enum AttemptResult {
 }
 
 impl From<&HistoryCollectorData> for StructuredHistory {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn from(data: &HistoryCollectorData) -> StructuredHistory {
-        let mut attempts: BTreeMap<AttemptId, AttemptHistory> = BTreeMap::new();
+        let mut attempts: BTreeMap<AttemptId, Option<AttemptHistory>> = BTreeMap::new();
         let mut requests: BTreeMap<RequestId, RequestHistory> = BTreeMap::new();
-        let mut fibers: BTreeMap<SpeculativeId, FiberHistory> = BTreeMap::new();
+        let mut fibers: BTreeMap<SpeculativeId, Option<FiberHistory>> = BTreeMap::new();
 
         // Collect basic data about requests, attempts and speculative fibers
         for (event, event_time) in &data.events {
@@ -345,20 +381,20 @@ impl From<&HistoryCollectorData> for StructuredHistory {
                 HistoryEvent::NewAttempt(attempt_id, _, _, node_addr) => {
                     attempts.insert(
                         *attempt_id,
-                        AttemptHistory {
+                        Some(AttemptHistory {
                             send_time: *event_time,
                             node_addr: *node_addr,
                             result: None,
-                        },
+                        }),
                     );
                 }
                 HistoryEvent::AttemptSuccess(attempt_id) => {
-                    if let Some(attempt) = attempts.get_mut(attempt_id) {
+                    if let Some(attempt) = attempts.get_mut(attempt_id).and_then(Option::as_mut) {
                         attempt.result = Some(AttemptResult::Success(*event_time));
                     }
                 }
                 HistoryEvent::AttemptError(attempt_id, error, retry_decision) => {
-                    match attempts.get_mut(attempt_id) {
+                    match attempts.get_mut(attempt_id).and_then(Option::as_mut) {
                         Some(attempt) => {
                             if attempt.result.is_some() {
                                 warn!(
@@ -406,10 +442,10 @@ impl From<&HistoryCollectorData> for StructuredHistory {
                 HistoryEvent::NewSpeculativeFiber(speculative_id, _) => {
                     fibers.insert(
                         *speculative_id,
-                        FiberHistory {
+                        Some(FiberHistory {
                             start_time: *event_time,
                             attempts: Vec::new(),
-                        },
+                        }),
                     );
                 }
             }
@@ -418,11 +454,11 @@ impl From<&HistoryCollectorData> for StructuredHistory {
         // Move attempts to their speculative fibers
         for (event, _) in &data.events {
             if let HistoryEvent::NewAttempt(attempt_id, request_id, speculative_id, _) = event
-                && let Some(attempt) = attempts.remove(attempt_id)
+                && let Some(attempt) = attempts.get_mut(attempt_id).and_then(Option::take)
             {
                 match speculative_id {
                     Some(spec_id) => {
-                        if let Some(spec_fiber) = fibers.get_mut(spec_id) {
+                        if let Some(spec_fiber) = fibers.get_mut(spec_id).and_then(Option::as_mut) {
                             spec_fiber.attempts.push(attempt);
                         }
                     }
@@ -438,7 +474,7 @@ impl From<&HistoryCollectorData> for StructuredHistory {
         // Move speculative fibers to their requests
         for (event, _) in &data.events {
             if let HistoryEvent::NewSpeculativeFiber(speculative_id, request_id) = event
-                && let Some(fiber) = fibers.remove(speculative_id)
+                && let Some(fiber) = fibers.get_mut(speculative_id).and_then(Option::take)
                 && let Some(request) = requests.get_mut(request_id)
             {
                 request.speculative_fibers.push(fiber);
@@ -453,14 +489,17 @@ impl From<&HistoryCollectorData> for StructuredHistory {
 
 /// StructuredHistory should be used for printing request history.
 impl Display for StructuredHistory {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Requests History:")?;
-        for (i, request) in self.requests.iter().enumerate() {
+        for (i, request) in (0..self.requests.len()).zip(self.requests.iter()) {
             writeln!(f, "=== Request #{i} ===")?;
             writeln!(f, "| start_time: {}", request.start_time)?;
             writeln!(f, "| Non-speculative attempts:")?;
             write_fiber_attempts(&request.non_speculative_fiber, f)?;
-            for (spec_i, speculative_fiber) in request.speculative_fibers.iter().enumerate() {
+            for (spec_i, speculative_fiber) in
+                (0..request.speculative_fibers.len()).zip(request.speculative_fibers.iter())
+            {
                 writeln!(f, "|")?;
                 writeln!(f, "|")?;
                 writeln!(f, "| > Speculative fiber #{spec_i}")?;
@@ -484,8 +523,9 @@ impl Display for StructuredHistory {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn write_fiber_attempts(fiber: &FiberHistory, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    for (i, attempt) in fiber.attempts.iter().enumerate() {
+    for (i, attempt) in (0..fiber.attempts.len()).zip(fiber.attempts.iter()) {
         if i != 0 {
             writeln!(f, "|")?;
         }
@@ -709,7 +749,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: READY. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind READY)
 |   Retry decision: RetrySameTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.1:19042
@@ -844,7 +884,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: EVENT. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind EVENT)
 |   Retry decision: RetryNextTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.3:19042
@@ -923,7 +963,7 @@ mod tests {
 | - Attempt #0 sent to 127.0.0.1:19042
 |   request send time: 2022-02-22 20:22:22 UTC
 |   Error at 2022-02-22 20:22:22 UTC
-|   Error: Received unexpected response from the server: SUPPORTED. Expected RESULT or ERROR response.
+|   Error: Received unexpected response from the server (opcode kind SUPPORTED)
 |   Retry decision: RetryNextTarget(Some(Quorum))
 |
 | - Attempt #1 sent to 127.0.0.2:19042

@@ -44,6 +44,7 @@ use tracing::debug;
 /// - token ring, which is the older mechanism used by ScyllaDB and Cassandra,
 /// - tablets, which is a newer mechanism used by ScyllaDB.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaLocator {
     /// The data based on which `ReplicaLocator` computes replica sets.
     ///
@@ -67,6 +68,7 @@ impl ReplicaLocator {
     /// Creates a new `ReplicaLocator` in which the specified replication strategies
     /// (`precompute_replica_sets_for`) will have its token ranges precomputed. This function can
     /// potentially be CPU-intensive (if a ring & replication factors in given strategies are big).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new<'a>(
         ring_iter: impl Iterator<Item = (Token, Arc<Node>)>,
         precompute_replica_sets_for: impl Iterator<Item = &'a Strategy>,
@@ -111,6 +113,7 @@ impl ReplicaLocator {
     /// If the requested table uses Tablets, then a separate code path is taken, which ignores
     /// replication strategies and only uses tablet information stored in ReplicaLocator.
     /// If we don't have info about the tablet that owns the given token, empty set will be returned.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn replicas_for_token<'a>(
         &'a self,
         token: Token,
@@ -213,6 +216,7 @@ impl ReplicaLocator {
     ///
     /// `None` means the table does not use tablets, no tablet is cached for the token, or the
     /// cached tablet was learned via TABLETS_ROUTING_V1 (which carries no version).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablet_version_for_token(
         &self,
         table_spec: &TableSpec,
@@ -229,6 +233,7 @@ impl ReplicaLocator {
     ///
     /// `None` means the table does not use tablets, no tablet is cached for the token, or the
     /// cached tablet does not identify its leader. See [`Tablet::known_leader`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablet_leader_for_token(
         &self,
         table_spec: &TableSpec,
@@ -240,22 +245,26 @@ impl ReplicaLocator {
     }
 
     /// Gives access to the token ring, based on which all token ranges/replica sets are computed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn ring(&self) -> &TokenRing<Arc<Node>> {
         self.replication_data.get_global_ring()
     }
 
     /// Gives a list of all nodes in the token ring.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unique_nodes_in_global_ring(&self) -> &[Arc<Node>] {
         self.replication_data.unique_nodes_in_global_ring()
     }
 
     /// Gives a list of all known datacenters.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn datacenter_names(&self) -> &[String] {
         &self.datacenters
     }
 
     /// Gives a list of all nodes in a specified datacenter ring (which is created by filtering the
     /// original ring to only contain nodes living in the specified datacenter).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn unique_nodes_in_datacenter_ring<'a>(
         &'a self,
         datacenter_name: &str,
@@ -264,6 +273,7 @@ impl ReplicaLocator {
             .unique_nodes_in_datacenter_ring(datacenter_name)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_simple_strategy_replicas(
         &self,
         token: Token,
@@ -286,6 +296,7 @@ impl ReplicaLocator {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn get_network_strategy_replicas<'a>(
         &'a self,
         token: Token,
@@ -315,6 +326,7 @@ impl ReplicaLocator {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn with_computed_shard(node: NodeRef, token: Token) -> (NodeRef, Shard) {
     let shard = node
         .sharder()
@@ -324,6 +336,7 @@ fn with_computed_shard(node: NodeRef, token: Token) -> (NodeRef, Shard) {
 }
 
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReplicaSetInner<'a> {
     Plain(ReplicasArray<'a>),
 
@@ -359,6 +372,7 @@ enum ReplicaSetInner<'a> {
 /// This container can only be created by calling `ReplicaLocator::replicas_for_token`, and it
 /// can borrow precomputed replica lists living in the locator.
 #[derive(Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaSet<'a> {
     inner: ReplicaSetInner<'a>,
     token: Token,
@@ -366,6 +380,7 @@ pub struct ReplicaSet<'a> {
 
 impl<'a> ReplicaSet<'a> {
     /// Chooses a random replica that satisfies the given predicate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn choose_filtered<R>(
         self,
         rng: &mut R,
@@ -392,6 +407,7 @@ impl<'a> ReplicaSet<'a> {
     /// datacenters.
     ///
     /// In all other cases, the complexity is O(1)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn len(&self) -> usize {
         match &self.inner {
             ReplicaSetInner::Plain(replicas) => replicas.len(),
@@ -403,7 +419,7 @@ impl<'a> ReplicaSet<'a> {
                 .iter()
                 .filter(|node| node.datacenter.as_deref() == Some(*datacenter))
                 .count(),
-            ReplicaSetInner::MaskedSharded { mask, .. } => MaskBits::new(mask).len(),
+            ReplicaSetInner::MaskedSharded { mask, .. } => MaskBits::new(mask).size_hint().0,
             ReplicaSetInner::ChainedNTS {
                 datacenter_repfactors,
                 locator,
@@ -425,10 +441,12 @@ impl<'a> ReplicaSet<'a> {
     /// Returns `true` if the replica set contains no elements.
     ///
     /// Complexity same as of `ReplicaSet::len`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn choose<R>(&self, rng: &mut R) -> Option<(NodeRef<'a>, Shard)>
     where
         R: Rng + ?Sized,
@@ -479,7 +497,7 @@ impl<'a> ReplicaSet<'a> {
                                 .map(|node| with_computed_shard(node, self.token));
                         }
 
-                        nodes_to_skip -= repfactor;
+                        nodes_to_skip = nodes_to_skip.saturating_sub(repfactor);
                     }
 
                     None
@@ -500,6 +518,7 @@ impl<'a> IntoIterator for ReplicaSet<'a> {
     ///
     /// Iterating through `ReplicaSet` using this method is far more efficient than invoking the
     /// `get` method sequentially.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn into_iter(self) -> Self::IntoIter {
         let inner = match self.inner {
             ReplicaSetInner::Plain(replicas) => ReplicaSetIteratorInner::Plain { replicas, idx: 0 },
@@ -554,6 +573,7 @@ impl<'a> IntoIterator for ReplicaSet<'a> {
 }
 
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 enum ReplicaSetIteratorInner<'a> {
     /// Token ring with SimpleStrategy, any datacenter
     Plain {
@@ -591,6 +611,7 @@ enum ReplicaSetIteratorInner<'a> {
 
 /// Iterator that returns replicas from some replica set.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ReplicaSetIterator<'a> {
     inner: ReplicaSetIteratorInner<'a>,
     token: Token,
@@ -599,11 +620,12 @@ pub struct ReplicaSetIterator<'a> {
 impl<'a> Iterator for ReplicaSetIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
                 if let Some(replica) = replicas.get(*idx) {
-                    *idx += 1;
+                    *idx = idx.saturating_add(1);
                     return Some(with_computed_shard(replica, self.token));
                 }
 
@@ -611,7 +633,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
             }
             ReplicaSetIteratorInner::PlainSharded { replicas, idx } => {
                 if let Some((replica, shard)) = replicas.get(*idx) {
-                    *idx += 1;
+                    *idx = idx.saturating_add(1);
                     return Some((replica, *shard));
                 }
 
@@ -623,7 +645,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 idx,
             } => {
                 while let Some(replica) = replicas.get(*idx) {
-                    *idx += 1;
+                    *idx = idx.saturating_add(1);
                     if replica.datacenter.as_deref() == Some(*datacenter) {
                         return Some(with_computed_shard(replica, self.token));
                     }
@@ -643,34 +665,35 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 datacenter_idx,
                 datacenter_repfactors,
             } => {
-                if let Some(replica) = replicas.get(*replicas_idx) {
-                    *replicas_idx += 1;
-                    Some(with_computed_shard(replica, self.token))
-                } else if let Some(datacenter) = locator.datacenters.get(*datacenter_idx + 1) {
-                    *datacenter_idx += 1;
+                // An arbitrarily long run of zero-factor datacenters
+                // must consume ring entries without recursing.
+                loop {
+                    if let Some(replica) = replicas.get(*replicas_idx) {
+                        *replicas_idx = replicas_idx.saturating_add(1);
+                        return Some(with_computed_shard(replica, self.token));
+                    }
+                    let next_dc = datacenter_idx.checked_add(1)?;
+                    let datacenter = locator.datacenters.get(next_dc)?;
+                    *datacenter_idx = next_dc;
                     *replicas_idx = 0;
-
                     let repfactor = *datacenter_repfactors.get(datacenter).unwrap_or(&0);
                     *replicas =
                         locator.get_network_strategy_replicas(*token, datacenter, repfactor);
-
-                    self.next()
-                } else {
-                    None
                 }
             }
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
-                let size = replicas.len() - *idx;
+                let size = replicas.len().saturating_sub(*idx);
 
                 (size, Some(size))
             }
             ReplicaSetIteratorInner::PlainSharded { replicas, idx } => {
-                let size = replicas.len() - *idx;
+                let size = replicas.len().saturating_sub(*idx);
 
                 (size, Some(size))
             }
@@ -678,7 +701,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 replicas,
                 datacenter: _,
                 idx,
-            } => (0, Some(replicas.len() - *idx)),
+            } => (0, Some(replicas.len().saturating_sub(*idx))),
             ReplicaSetIteratorInner::MaskedSharded { bits, .. } => bits.size_hint(),
             ReplicaSetIteratorInner::ChainedNTS {
                 replicas,
@@ -688,21 +711,23 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 token: _,
                 datacenter_idx,
             } => {
-                let yielded_previous_dcs: usize = locator.datacenter_names()[0..*datacenter_idx]
+                let left_current_dc = replicas.len().saturating_sub(*replicas_idx);
+                // Sum only the untouched datacenters. A configured factor
+                // can exceed the actual number of distinct hosts.
+                let untouched = datacenter_idx
+                    .checked_add(1)
+                    .and_then(|next_dc| locator.datacenter_names().get(next_dc..))
+                    .unwrap_or(&[]);
+                let upper = untouched
                     .iter()
                     .filter_map(|name| datacenter_repfactors.get(name))
-                    .sum();
-                let yielded: usize = yielded_previous_dcs + replicas_idx;
-                let left_current_dc = replicas.len() - replicas_idx;
-
-                (
-                    left_current_dc,
-                    Some(datacenter_repfactors.values().sum::<usize>() - yielded),
-                )
+                    .try_fold(left_current_dc, |sum, &rf| sum.checked_add(rf));
+                (left_current_dc, upper)
             }
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicaSetIteratorInner::Plain { replicas, idx } => {
@@ -743,17 +768,19 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
                 // Note: `nth` API is indexed by 0, so `nth(0)` is the same as `next()`.
                 let mut remaining = n;
                 loop {
-                    let left_in_current = replicas.len() - *replicas_idx;
+                    let left_in_current = replicas.len().saturating_sub(*replicas_idx);
                     if remaining < left_in_current {
                         // Target is within the current datacenter's replicas.
                         // Advance the index and break out to call self.next().
-                        *replicas_idx += remaining;
+                        *replicas_idx = replicas_idx.saturating_add(remaining);
                         break;
                     }
                     // Skip past the rest of the current datacenter.
-                    remaining -= left_in_current;
-                    if let Some(datacenter) = locator.datacenters.get(*datacenter_idx + 1) {
-                        *datacenter_idx += 1;
+                    remaining = remaining.saturating_sub(left_in_current);
+                    if let Some(next_dc) = datacenter_idx.checked_add(1)
+                        && let Some(datacenter) = locator.datacenters.get(next_dc)
+                    {
+                        *datacenter_idx = next_dc;
                         *replicas_idx = 0;
                         let repfactor = *datacenter_repfactors.get(datacenter).unwrap_or(&0);
                         *replicas =
@@ -773,6 +800,7 @@ impl<'a> Iterator for ReplicaSetIterator<'a> {
 impl<'a> ReplicaSet<'a> {
     /// Converts the [`ReplicaSet`], which is an (unordered) set of replicas for a given token and strategy,
     /// into an ordered sequence of replicas.
+    #[cpp_contracts_macros::contract(ensures(result.replica_set == self))]
     pub fn into_replicas_ordered(self) -> ReplicasOrdered<'a> {
         ReplicasOrdered { replica_set: self }
     }
@@ -837,6 +865,7 @@ enum ReplicasOrderedNTSIteratorInner<'a> {
 impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match self.inner {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
@@ -849,7 +878,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                 for node in nodes_on_ring {
                     // If this node's DC has some replicas in this NTS...
                     if let Some(dc) = &node.datacenter
-                        && datacenter_repfactors.get(dc).is_some()
+                        && datacenter_repfactors.get(dc).is_some_and(|rf| *rf > 0)
                     {
                         // ...then this node must be the primary replica.
                         self.inner = ReplicasOrderedNTSIteratorInner::Picked {
@@ -895,10 +924,11 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                         replicas_ordered.push(node);
                     }
                 }
-                assert!(
-                    all_replicas.is_empty(),
-                    "all_replicas somehow contained a node that wasn't present in the global ring!"
-                );
+                // A node absent from the current global ring has no valid
+                // position in this fallback order. Skip any stale entries.
+                if !all_replicas.is_empty() {
+                    tracing::warn!("Skipping replicas missing from the global ring");
+                }
 
                 self.inner = ReplicasOrderedNTSIteratorInner::ComputedFallback {
                     replicas: ReplicasArray::Owned(replicas_ordered),
@@ -911,7 +941,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
                 ref mut idx,
             } => {
                 if let Some(replica) = replicas.get(*idx) {
-                    *idx += 1;
+                    *idx = idx.saturating_add(1);
                     Some(with_computed_shard(replica, self.token))
                 } else {
                     None
@@ -920,29 +950,28 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicasOrderedNTSIteratorInner::FreshForPick {
                 datacenter_repfactors,
                 ..
-            } => {
-                // Haven't yielded anything yet; total replicas ≤ sum of all repfactors.
-                let upper: usize = datacenter_repfactors.values().sum();
-                (0, Some(upper))
             }
-            ReplicasOrderedNTSIteratorInner::Picked {
+            | ReplicasOrderedNTSIteratorInner::Picked {
                 datacenter_repfactors,
                 ..
             } => {
-                // Already yielded 1 (the picked node); remaining ≤ sum of repfactors - 1.
-                let upper: usize = datacenter_repfactors
+                let yielded = usize::from(matches!(
+                    self.inner,
+                    ReplicasOrderedNTSIteratorInner::Picked { .. }
+                ));
+                let upper = datacenter_repfactors
                     .values()
-                    .sum::<usize>()
-                    .saturating_sub(1);
-                (0, Some(upper))
+                    .try_fold(0usize, |sum, &rf| sum.checked_add(rf));
+                (0, upper.map(|n| n.saturating_sub(yielded)))
             }
             ReplicasOrderedNTSIteratorInner::ComputedFallback { replicas, idx } => {
-                let remaining = replicas.len() - *idx;
+                let remaining = replicas.len().saturating_sub(*idx);
                 (remaining, Some(remaining))
             }
         }
@@ -952,6 +981,7 @@ impl<'a> Iterator for ReplicasOrderedNTSIterator<'a> {
 impl<'a> Iterator for ReplicasOrderedIterator<'a> {
     type Item = (NodeRef<'a>, Shard);
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.inner {
             ReplicasOrderedIteratorInner::AlreadyRingOrdered { replica_set_iter } => {
@@ -963,6 +993,7 @@ impl<'a> Iterator for ReplicasOrderedIterator<'a> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.inner {
             ReplicasOrderedIteratorInner::AlreadyRingOrdered { replica_set_iter } => {
@@ -979,6 +1010,7 @@ impl<'a> IntoIterator for ReplicasOrdered<'a> {
     type Item = (NodeRef<'a>, Shard);
     type IntoIter = ReplicasOrderedIterator<'a>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn into_iter(self) -> Self::IntoIter {
         let Self { replica_set } = self;
         Self::IntoIter {

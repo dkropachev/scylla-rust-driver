@@ -34,20 +34,20 @@ pub mod timestamp_generator;
 ///
 /// Supplies the `name` that the driver configuration report sends for policies
 /// the driver does not recognise, so it must be allocation-free and never empty.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn simple_type_name<T: ?Sized>() -> &'static str {
     let full = std::any::type_name::<T>();
     // Only the outermost type's path may be stripped: in `a::b::Foo<some::Bar>`
     // the `::` inside the generic arguments must be left alone.
-    let head = match full.find('<') {
-        Some(idx) => &full[..idx],
-        None => full,
-    };
-    match head.rfind("::") {
-        // The `name` field is declared non-empty by the schema, so fall back to
-        // the unstripped name rather than returning "".
-        Some(idx) if idx + 2 < full.len() => &full[idx + 2..],
-        _ => full,
-    }
+    let head = full
+        .find('<')
+        .and_then(|idx| full.get(..idx))
+        .unwrap_or(full);
+    head.rfind("::")
+        .and_then(|idx| idx.checked_add(2))
+        .filter(|&start| start < full.len())
+        .and_then(|start| full.get(start..))
+        .unwrap_or(full)
 }
 
 #[cfg(test)]

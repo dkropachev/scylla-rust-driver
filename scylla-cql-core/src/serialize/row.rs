@@ -3,10 +3,9 @@
 // Note: When editing above doc-comment edit the corresponding comment on
 // re-export module in scylla crate too.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::hash::BuildHasher;
-use std::{collections::HashMap, sync::Arc};
 
 use bytes::BufMut;
 use thiserror::Error;
@@ -29,6 +28,7 @@ pub struct RowSerializationContext<'a> {
 impl<'a> RowSerializationContext<'a> {
     /// Creates the serialization context from prepared statement metadata.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_prepared(prepared: &'a PreparedMetadata) -> Self {
         Self {
             columns: prepared.col_specs.as_slice(),
@@ -37,6 +37,7 @@ impl<'a> RowSerializationContext<'a> {
 
     /// Creates the serialization context directly from column specs.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.columns == specs))]
     pub fn from_specs(specs: &'a [ColumnSpec<'a>]) -> Self {
         Self { columns: specs }
     }
@@ -44,12 +45,14 @@ impl<'a> RowSerializationContext<'a> {
     /// Constructs an empty `RowSerializationContext`, as if for a statement
     /// with no bind markers.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn empty() -> Self {
         Self { columns: &[] }
     }
 
     /// Returns column/bind marker specifications for given query.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn columns(&self) -> &'a [ColumnSpec<'_>] {
         self.columns
     }
@@ -88,6 +91,7 @@ pub trait SerializeRow {
 
 macro_rules! impl_serialize_row_for_unit {
     () => {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn serialize(
             &self,
             ctx: &RowSerializationContext<'_>,
@@ -106,6 +110,7 @@ macro_rules! impl_serialize_row_for_unit {
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn is_empty(&self) -> bool {
             true
         }
@@ -125,6 +130,7 @@ impl SerializeRow for [u8; 0] {
 /// `T` is not used for any sanity nor logical checks; it is only used when creating an
 /// error message.
 #[inline]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_column<'b, T>(
     value: &impl SerializeValue,
     spec: &ColumnSpec,
@@ -141,6 +147,7 @@ fn serialize_column<'b, T>(
 
 macro_rules! impl_serialize_row_for_slice {
     () => {
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn serialize(
             &self,
             ctx: &RowSerializationContext<'_>,
@@ -161,6 +168,7 @@ macro_rules! impl_serialize_row_for_slice {
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn is_empty(&self) -> bool {
             <[T]>::is_empty(self.as_ref())
         }
@@ -177,6 +185,7 @@ impl<T: SerializeValue> SerializeRow for Vec<T> {
 
 impl<T: SerializeRow + ?Sized> SerializeRow for Box<T> {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(
         &self,
         ctx: &RowSerializationContext<'_>,
@@ -186,6 +195,7 @@ impl<T: SerializeRow + ?Sized> SerializeRow for Box<T> {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty(&self) -> bool {
         self.as_ref().is_empty()
     }
@@ -193,6 +203,7 @@ impl<T: SerializeRow + ?Sized> SerializeRow for Box<T> {
 
 macro_rules! impl_serialize_row_for_map {
     () => {
+        #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
         fn serialize(
             &self,
             ctx: &RowSerializationContext<'_>,
@@ -219,9 +230,8 @@ macro_rules! impl_serialize_row_for_map {
                 }
             }
 
-            if !unused_columns.is_empty() {
+            if let Some(name) = unused_columns.iter().min() {
                 // Report the lexicographically first value for deterministic error messages
-                let name = unused_columns.iter().min().unwrap();
                 return Err(mk_typck_err::<Self>(
                     BuiltinTypeCheckErrorKind::NoColumnWithName {
                         name: name.to_string(),
@@ -233,6 +243,7 @@ macro_rules! impl_serialize_row_for_map {
         }
 
         #[inline]
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn is_empty(&self) -> bool {
             Self::is_empty(self)
         }
@@ -256,6 +267,7 @@ impl<T: SerializeValue, S: BuildHasher> SerializeRow for HashMap<&str, T, S> {
 }
 
 impl<T: SerializeRow + ?Sized> SerializeRow for &T {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize(
         &self,
         ctx: &RowSerializationContext<'_>,
@@ -265,6 +277,7 @@ impl<T: SerializeRow + ?Sized> SerializeRow for &T {
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty(&self) -> bool {
         <T as SerializeRow>::is_empty(self)
     }
@@ -278,6 +291,7 @@ macro_rules! impl_tuple {
         $length:expr
     ) => {
         impl<$($typs: SerializeValue),*> SerializeRow for ($($typs,)*) {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn serialize(
                 &self,
                 ctx: &RowSerializationContext<'_>,
@@ -299,6 +313,7 @@ macro_rules! impl_tuple {
             }
 
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn is_empty(&self) -> bool {
                 $length == 0
             }
@@ -340,6 +355,7 @@ impl_tuples!(
 /// built into the driver.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to type check query arguments {rust_name}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinTypeCheckError {
     /// Name of the Rust type used to represent the values.
     pub rust_name: &'static str,
@@ -349,10 +365,12 @@ pub struct BuiltinTypeCheckError {
 }
 
 /// Creates a [`BuiltinTypeCheckError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_typck_err<T: ?Sized>(kind: impl Into<BuiltinTypeCheckErrorKind>) -> SerializationError {
     mk_typck_err_named(std::any::type_name::<T>(), kind)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_typck_err_named(
     name: &'static str,
     kind: impl Into<BuiltinTypeCheckErrorKind>,
@@ -367,6 +385,7 @@ fn mk_typck_err_named(
 /// built into the driver.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to serialize query arguments {rust_name}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinSerializationError {
     /// Name of the Rust type used to represent the values.
     pub rust_name: &'static str,
@@ -376,10 +395,12 @@ pub struct BuiltinSerializationError {
 }
 
 /// Creates a [`BuiltinSerializationError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_ser_err<T: ?Sized>(kind: impl Into<BuiltinSerializationErrorKind>) -> SerializationError {
     mk_ser_err_named(std::any::type_name::<T>(), kind)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_ser_err_named(
     name: &'static str,
     kind: impl Into<BuiltinSerializationErrorKind>,
@@ -393,6 +414,7 @@ fn mk_ser_err_named(
 /// Describes why type checking values for a statement failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinTypeCheckErrorKind {
     /// The Rust type provides `rust_cols` columns, but the statement operates on `cql_cols`.
     WrongColumnCount {
@@ -428,6 +450,7 @@ pub enum BuiltinTypeCheckErrorKind {
 }
 
 impl Display for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinTypeCheckErrorKind::WrongColumnCount {
@@ -465,6 +488,7 @@ impl Display for BuiltinTypeCheckErrorKind {
 /// Describes why serializing values for a statement failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinSerializationErrorKind {
     /// One of the columns failed to serialize.
     ColumnSerializationFailed {
@@ -476,13 +500,19 @@ pub enum BuiltinSerializationErrorKind {
     },
     /// Too many values to add, max 65,535 values can be sent in a request.
     TooManyValues,
+    /// A custom serializer did not write exactly the declared number of complete cells.
+    InvalidCellEncoding,
 }
 
 impl Display for BuiltinSerializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinSerializationErrorKind::ColumnSerializationFailed { name, err } => {
                 write!(f, "failed to serialize column {name}: {err}")
+            }
+            BuiltinSerializationErrorKind::InvalidCellEncoding => {
+                f.write_str("serialized row contains incomplete or unexpected cells")
             }
             BuiltinSerializationErrorKind::TooManyValues => {
                 write!(
@@ -502,13 +532,48 @@ impl Display for BuiltinSerializationErrorKind {
 /// The exception are APIs like `ClusterState::compute_token` / `ClusterState::get_endpoints`.
 /// Allows adding new values to the buffer and iterating over the content.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SerializedValues {
     serialized_values: Vec<u8>,
     element_count: u16,
 }
 
+// A custom serializer can unwind after appending a partial cell. Keep the
+// original row usable even if the caller catches the unwind.
+struct PendingCell<'a> {
+    buf: &'a mut Vec<u8>,
+    start: usize,
+    committed: bool,
+}
+
+impl Drop for PendingCell<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn drop(&mut self) {
+        if !self.committed {
+            self.buf.truncate(self.start);
+        }
+    }
+}
+
 impl SerializedValues {
+    // Check headers only. Skip payloads without copying them.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
+    fn validate_cells(mut data: &[u8], count: u16) -> Result<(), SerializationError> {
+        for _ in 0..count {
+            types::read_value(&mut data).map_err(|_| {
+                mk_ser_err::<Self>(BuiltinSerializationErrorKind::InvalidCellEncoding)
+            })?;
+        }
+        if !data.is_empty() {
+            return Err(mk_ser_err::<Self>(
+                BuiltinSerializationErrorKind::InvalidCellEncoding,
+            ));
+        }
+        Ok(())
+    }
+
     /// Constructs a new, empty `SerializedValues`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn new() -> Self {
         SerializedValues {
             serialized_values: Vec::new(),
@@ -520,6 +585,7 @@ impl SerializedValues {
     pub const EMPTY: &'static SerializedValues = &SerializedValues::new();
 
     /// Constructs `SerializedValues` from given [`SerializeRow`] object.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_serializable<T: SerializeRow + ?Sized>(
         ctx: &RowSerializationContext,
         row: &T,
@@ -527,16 +593,19 @@ impl SerializedValues {
         // Each value is an [int] length followed by its bytes. Reserving the lengths
         // and the fixed-size parts of values up front saves growing the buffer, fully
         // when no column has a variable size.
-        let expected_size = ctx
-            .columns()
-            .iter()
-            .map(|spec| size_of::<i32>() + spec.typ().size_hint())
-            .sum();
+        let mut expected_size = 0usize;
+        for spec in ctx.columns() {
+            expected_size = expected_size
+                .saturating_add(size_of::<i32>())
+                .saturating_add(spec.typ().size_hint());
+        }
         Self::from_closure_with_capacity(expected_size, |writer| row.serialize(ctx, writer))
             .map(|(sr, _)| sr)
     }
 
-    /// Constructs `SerializedValues` via given closure.
+    /// Constructs `SerializedValues` via the given closure.
+    /// Returns an error if the closure leaves a cell unfinished.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_closure<F, R>(f: F) -> Result<(Self, R), SerializationError>
     where
         F: FnOnce(&mut RowWriter) -> Result<R, SerializationError>,
@@ -544,6 +613,7 @@ impl SerializedValues {
         Self::from_closure_with_capacity(0, f)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from_closure_with_capacity<F, R>(
         capacity: usize,
         f: F,
@@ -551,15 +621,17 @@ impl SerializedValues {
     where
         F: FnOnce(&mut RowWriter) -> Result<R, SerializationError>,
     {
-        let mut data = Vec::with_capacity(capacity);
+        // The size hint may come from server-provided metadata.
+        let mut data = Vec::with_capacity(capacity.min(1 << 20));
         let mut writer = RowWriter::new(&mut data);
         let ret = f(&mut writer)?;
         let Ok(element_count) = writer.value_count().try_into() else {
-            return Err(SerializationError(Arc::new(mk_ser_err::<Self>(
+            return Err(mk_ser_err::<Self>(
                 BuiltinSerializationErrorKind::TooManyValues,
-            ))));
+            ));
         };
 
+        Self::validate_cells(&data, element_count)?;
         Ok((
             SerializedValues {
                 serialized_values: data,
@@ -571,12 +643,14 @@ impl SerializedValues {
 
     /// Returns `true` if the row contains no elements.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn is_empty(&self) -> bool {
         self.element_count() == 0
     }
 
     /// Returns an iterator over the values serialized into the object so far.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn iter(&self) -> impl Iterator<Item = RawValue<'_>> {
         SerializedValuesIterator {
             serialized_values: &self.serialized_values,
@@ -585,12 +659,14 @@ impl SerializedValues {
 
     /// Returns the number of values written so far.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.element_count))]
     pub fn element_count(&self) -> u16 {
         self.element_count
     }
 
     /// Returns the total serialized size of the values written so far.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.serialized_values.len))]
     pub fn buffer_size(&self) -> usize {
         self.serialized_values.len()
     }
@@ -599,38 +675,41 @@ impl SerializedValues {
     ///
     /// It will write a `[short]` N describing the number of elements,
     /// and then N values, each of which is `[value]` (`[short]` and `[value]` are described by CQL protocol).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn write_to_request(&self, buf: &mut impl BufMut) {
         buf.put_u16(self.element_count);
         buf.put(self.serialized_values.as_slice())
     }
 
     // Gets the serialized values as raw bytes, without the preceding u16 length.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_contents(&self) -> &[u8] {
         &self.serialized_values
     }
 
     /// Serializes value and appends it to the list
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn add_value<T: SerializeValue>(
         &mut self,
         val: &T,
         typ: &ColumnType,
     ) -> Result<(), SerializationError> {
         if self.element_count() == u16::MAX {
-            return Err(SerializationError(Arc::new(mk_ser_err::<Self>(
+            return Err(mk_ser_err::<Self>(
                 BuiltinSerializationErrorKind::TooManyValues,
-            ))));
+            ));
         }
 
-        let len_before_serialize: usize = self.serialized_values.len();
-
-        let writer = CellWriter::new(&mut self.serialized_values);
-        if let Err(e) = val.serialize(typ, writer) {
-            self.serialized_values.resize(len_before_serialize, 0);
-            Err(e)
-        } else {
-            self.element_count += 1;
-            Ok(())
-        }
+        let mut cell = PendingCell {
+            start: self.serialized_values.len(),
+            buf: &mut self.serialized_values,
+            committed: false,
+        };
+        val.serialize(typ, CellWriter::new(cell.buf))?;
+        Self::validate_cells(cell.buf.get(cell.start..).unwrap_or_default(), 1)?;
+        cell.committed = true;
+        self.element_count = self.element_count.saturating_add(1);
+        Ok(())
     }
 
     /// Creates value list from the request frame
@@ -640,6 +719,7 @@ impl SerializedValues {
     /// described in CQL protocol).
     /// Buffer may contain additional data, and will be advanced past all the values.
     /// The format is, in other words: `[<n><value_1>...<value_n>]<arbitrary data>`.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn new_from_frame(buf: &mut &[u8]) -> Result<Self, LowLevelDeserializationError> {
         let values_num = types::read_short(buf)?;
         let values_beg = *buf;
@@ -647,8 +727,8 @@ impl SerializedValues {
             let _serialized = types::read_value(buf)?;
         }
 
-        let values_len_in_buf = values_beg.len() - buf.len();
-        let values_in_frame = &values_beg[0..values_len_in_buf];
+        let values_len_in_buf = values_beg.len().saturating_sub(buf.len());
+        let values_in_frame = values_beg.get(..values_len_in_buf).unwrap_or(values_beg);
         Ok(SerializedValues {
             serialized_values: values_in_frame.to_vec(),
             element_count: values_num,
@@ -657,6 +737,7 @@ impl SerializedValues {
 }
 
 impl Default for SerializedValues {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
@@ -664,6 +745,7 @@ impl Default for SerializedValues {
 
 /// An iterator over raw values in some [`SerializedValues`].
 #[derive(Clone, Copy)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct SerializedValuesIterator<'a> {
     serialized_values: &'a [u8],
 }
@@ -671,12 +753,21 @@ pub struct SerializedValuesIterator<'a> {
 impl<'a> Iterator for SerializedValuesIterator<'a> {
     type Item = RawValue<'a>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         if self.serialized_values.is_empty() {
             return None;
         }
 
-        Some(types::read_value(&mut self.serialized_values).expect("badly encoded value"))
+        // Constructors validate all cells. Stop permanently on any corrupt
+        // internal encoding, without interpreting payload bytes as a new header.
+        match types::read_value(&mut self.serialized_values) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                self.serialized_values = &[];
+                None
+            }
+        }
     }
 }
 

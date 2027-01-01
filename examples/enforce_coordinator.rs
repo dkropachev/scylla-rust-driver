@@ -16,34 +16,51 @@ use scylla::statement::prepared::PreparedStatement;
 /// Checks whether the result matches the expected values (i.e. ones stored in peers metadata).
 /// Additionally, it verifies that the coordinator node (as observed by the driver based on the metadata
 /// fetched from the cluster previosly) is the same as the one we enforced.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn query_system_local_and_verify(
     session: &Session,
     enforced_node: &Arc<Node>,
     query_local: &PreparedStatement,
-) {
+) -> Result<()> {
     let result = session
         .execute_unpaged(query_local, ())
-        .await
-        .unwrap()
-        .into_rows_result()
-        .unwrap();
+        .await?
+        .into_rows_result()?;
 
     // "Actual" host_id and node_ip are the ones returned by the query, i.e. the ones stored in system.local.
-    let (actual_host_id, actual_node_ip) = result.single_row::<(uuid::Uuid, IpAddr)>().unwrap();
+    let (actual_host_id, actual_node_ip) = result.single_row::<(uuid::Uuid, IpAddr)>()?;
     println!("queried host_id: {actual_host_id}; queried node_ip: {actual_node_ip}");
 
-    assert_eq!(enforced_node.host_id, actual_host_id);
-    assert_eq!(enforced_node.address.ip(), actual_node_ip);
+    anyhow::ensure!(
+        enforced_node.host_id == actual_host_id,
+        "Coordinator mismatch for actual_host_id"
+    );
+    anyhow::ensure!(
+        enforced_node.address.ip() == actual_node_ip,
+        "Coordinator mismatch for actual_node_ip"
+    );
 
     // "Coordinator" is the node that executed the request, as observed by the driver
     // based on the metadata fetched from the cluster previously.
     let coordinator_node = result.request_coordinator().node();
-    assert_eq!(coordinator_node.host_id, actual_host_id);
-    assert_eq!(coordinator_node.address.ip(), actual_node_ip);
+    anyhow::ensure!(
+        coordinator_node.host_id == actual_host_id,
+        "Coordinator mismatch for actual_host_id"
+    );
+    anyhow::ensure!(
+        coordinator_node.address.ip() == actual_node_ip,
+        "Coordinator mismatch for actual_node_ip"
+    );
+    Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = std::env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     let session: Session = SessionBuilder::new().known_node(uri).build().await?;
@@ -70,7 +87,7 @@ async fn main() -> Result<()> {
             None,
         )));
 
-        query_system_local_and_verify(&session, node, &query_local).await;
+        query_system_local_and_verify(&session, node, &query_local).await?;
     }
 
     // Enforce the node using host_id.
@@ -82,7 +99,7 @@ async fn main() -> Result<()> {
             None,
         )));
 
-        query_system_local_and_verify(&session, node, &query_local).await;
+        query_system_local_and_verify(&session, node, &query_local).await?;
     }
 
     // Enforce the node using **untranslated** node address.
@@ -95,7 +112,7 @@ async fn main() -> Result<()> {
             None,
         )));
 
-        query_system_local_and_verify(&session, node, &query_local).await;
+        query_system_local_and_verify(&session, node, &query_local).await?;
     }
 
     Ok(())

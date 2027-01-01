@@ -7,6 +7,7 @@ use std::collections::HashMap;
 #[derive(Debug)]
 /// The CQL protocol-level representation of an `SUPPORTED` response,
 /// used to present the server's supported options.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct Supported {
     /// A map of option names to their supported values.
     pub options: HashMap<String, Vec<String>>,
@@ -14,6 +15,7 @@ pub struct Supported {
 
 impl Supported {
     /// Deserializes a `SUPPORTED` response from the provided byte buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(buf: &mut &[u8]) -> Result<Self, CqlSupportedParseError> {
         let options = types::read_string_multimap(buf)
             .map_err(CqlSupportedParseError::OptionsMapDeserialization)?;

@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{BuildHasher, Hash},
     net::IpAddr,
+    num::NonZeroUsize,
     sync::Arc,
 };
 
@@ -70,11 +71,13 @@ where
 }
 
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for CqlValue {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(_typ: &ColumnType) -> Result<(), TypeCheckError> {
         // CqlValue accepts all possible CQL types
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -257,10 +260,12 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for Option<T>
 where
     T: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         T::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -276,11 +281,13 @@ where
     T: DeserializeValue<'frame, 'metadata> + Emptiable,
 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <T as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -302,6 +309,7 @@ macro_rules! impl_strict_type {
         where
             $('frame: $l)?
         {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
                 // TODO: Format the CQL type names in the same notation
                 // that ScyllaDB/Cassandra uses internally and include them
@@ -314,6 +322,7 @@ macro_rules! impl_strict_type {
             // construction is outlined, and callers - in particular a
             // collection's element loop - benefit a lot from inlining them.
             #[inline]
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn deserialize(
                 typ: &'metadata ColumnType<'metadata>,
                 v: Option<FrameSlice<'frame>>,
@@ -413,6 +422,7 @@ impl_strict_type!(
     }
 );
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn get_unscaled_and_scale_from_decimal_column<'frame, T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'frame>>,
@@ -511,8 +521,19 @@ macro_rules! impl_string_type {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn check_ascii<T>(typ: &ColumnType, s: &[u8]) -> Result<(), DeserializationError> {
-    if matches!(typ, ColumnType::Native(NativeType::Ascii)) && !s.is_ascii() {
+    if !matches!(typ, ColumnType::Native(NativeType::Ascii)) {
+        return Ok(());
+    }
+    // Each ASCII byte must have its high bit clear. Fixed-size chunks
+    // allow word reads without alignment assumptions or fallible casts.
+    let (words, tail) = s.as_chunks::<8>();
+    if words
+        .iter()
+        .any(|word| u64::from_ne_bytes(*word) & 0x8080_8080_8080_8080 != 0)
+        || tail.iter().any(|byte| !byte.is_ascii())
+    {
         return Err(mk_deser_err::<T>(
             typ,
             BuiltinDeserializationErrorKind::ExpectedAscii,
@@ -568,45 +589,62 @@ impl_strict_type!(
     Duration,
     |typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>| {
         let mut val = ensure_not_null_slice::<Self>(typ, v)?;
-
-        macro_rules! mk_err {
-            ($err: expr) => {
-                mk_deser_err::<Self>(typ, $err)
-            };
-        }
-
-        let months_i64 = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "months",
-                err: err.into()
-            })
-        })?;
-        let months = i32::try_from(months_i64)
-            .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
-
-        let days_i64 = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "days",
-                err: err.into()
-            })
-        })?;
-        let days = i32::try_from(days_i64)
-            .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
-
-        let nanoseconds = types::vint_decode(&mut val).map_err(|err| {
-            mk_err!(BuiltinDeserializationErrorKind::BadDate {
-                date_field: "nanoseconds",
-                err: err.into()
-            })
-        })?;
-
-        Ok(CqlDuration {
-            months,
-            days,
-            nanoseconds,
-        })
+        decode_duration(typ, &mut val)
     }
 );
+
+#[cpp_contracts_macros::contract(ensures(result.is_ok() ==> val.is_empty()))]
+fn decode_duration(typ: &ColumnType, val: &mut &[u8]) -> Result<CqlDuration, DeserializationError> {
+    macro_rules! mk_err {
+        ($err: expr) => {
+            mk_deser_err::<CqlDuration>(typ, $err)
+        };
+    }
+
+    let input_len = val.len();
+    let months_i64 = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "months",
+            err: err.into()
+        })
+    })?;
+    let months = i32::try_from(months_i64)
+        .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
+
+    let days_i64 = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "days",
+            err: err.into()
+        })
+    })?;
+    let days = i32::try_from(days_i64)
+        .map_err(|_| mk_err!(BuiltinDeserializationErrorKind::ValueOverflow))?;
+
+    let nanoseconds = types::vint_decode(val).map_err(|err| {
+        mk_err!(BuiltinDeserializationErrorKind::BadDate {
+            date_field: "nanoseconds",
+            err: err.into()
+        })
+    })?;
+
+    if !val.is_empty() {
+        let Some(consumed) = input_len.checked_sub(val.len()) else {
+            return Err(mk_err!(BuiltinDeserializationErrorKind::ValueOverflow));
+        };
+        return Err(mk_err!(
+            BuiltinDeserializationErrorKind::ByteLengthMismatch {
+                expected: consumed,
+                got: input_len,
+            }
+        ));
+    }
+
+    Ok(CqlDuration {
+        months,
+        days,
+        nanoseconds,
+    })
+}
 
 impl_strict_type!(
     CqlDate,
@@ -620,6 +658,7 @@ impl_strict_type!(
 );
 
 #[cfg(any(feature = "chrono-04", feature = "time-03"))]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn get_days_since_epoch_from_date_column<T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'_>>,
@@ -627,7 +666,7 @@ fn get_days_since_epoch_from_date_column<T>(
     let val = ensure_not_null_slice::<T>(typ, v)?;
     let arr = ensure_exact_length::<T, 4>(typ, val)?;
     let days = u32::from_be_bytes(*arr);
-    let days_since_epoch = days as i64 - (1i64 << 31);
+    let days_since_epoch = (days as i64).wrapping_sub(1i64 << 31);
     Ok(days_since_epoch)
 }
 
@@ -643,7 +682,7 @@ impl_strict_type!(chrono_04::NaiveDate, Date, |typ: &'metadata ColumnType<
         chrono_04::Duration::try_days(get_days_since_epoch_from_date_column::<Self>(typ, v)?)
             .ok_or_else(fail)?;
     chrono_04::NaiveDate::from_ymd_opt(1970, 1, 1)
-        .unwrap()
+        .ok_or_else(fail)?
         .checked_add_signed(days_since_epoch)
         .ok_or_else(fail)
 });
@@ -656,7 +695,7 @@ impl_strict_type!(
         let days_since_epoch =
             time_03::Duration::days(get_days_since_epoch_from_date_column::<Self>(typ, v)?);
         time_03::Date::from_calendar_date(1970, time_03::Month::January, 1)
-            .unwrap()
+            .map_err(|_| mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow))?
             .checked_add(days_since_epoch)
             .ok_or_else(|| {
                 mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
@@ -664,6 +703,7 @@ impl_strict_type!(
     }
 );
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn get_nanos_from_time_column<T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'_>>,
@@ -722,6 +762,7 @@ impl_strict_type!(
     }
 );
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn get_millis_from_timestamp_column<T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'_>>,
@@ -766,7 +807,7 @@ impl_strict_type!(
     Timestamp,
     |typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>| {
         let millis = get_millis_from_timestamp_column::<Self>(typ, v)?;
-        time_03::OffsetDateTime::from_unix_timestamp_nanos(millis as i128 * 1_000_000)
+        time_03::OffsetDateTime::from_unix_timestamp_nanos((millis as i128).wrapping_mul(1_000_000))
             .map_err(|_| mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow))
     }
 );
@@ -821,11 +862,13 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for secrecy_08::S
 where
     T: DeserializeValue<'frame, 'metadata> + secrecy_08::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <T as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -841,11 +884,13 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for secrecy_10::S
 where
     T: DeserializeValue<'frame, 'metadata> + secrecy_10::zeroize::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <T as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -859,11 +904,13 @@ where
 // Special implementation for SecretString (SecretBox<str>)
 #[cfg(feature = "secrecy-10")]
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for secrecy_10::SecretString {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <String as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -881,11 +928,13 @@ where
     S: DeserializeValue<'frame, 'metadata> + secrecy_10::zeroize::Zeroize,
     [S]: secrecy_10::zeroize::Zeroize,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <Vec<S> as DeserializeValue<'frame, 'metadata>>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -936,7 +985,21 @@ make_error_replace_rust_name!(
     BuiltinDeserializationError
 );
 
-/// Collects a fallible iterator of known length into a `Vec`, allocating once.
+// A wire count is untrusted until the elements have actually been decoded.
+// Bound the initial reservation to 1 MiB of element data, counting at least
+// one byte per item for zero-sized hash keys. Valid larger collections grow
+// normally as their elements arrive.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn initial_capacity<T>(count: usize) -> usize {
+    count.min(
+        (1usize << 20)
+            .checked_div(size_of::<T>().max(1))
+            .unwrap_or(0),
+    )
+}
+
+/// Collects a fallible iterator of known length into a `Vec`, reserving ahead
+/// for collections that fit within the initial allocation budget.
 ///
 /// `collect::<Result<Vec<_>, _>>()` would not: it goes through an adapter whose
 /// `size_hint` has a lower bound of 0, because iteration stops early on an
@@ -944,8 +1007,9 @@ make_error_replace_rust_name!(
 /// then grown geometrically from empty, which for a 1536-element vector means
 /// ten allocations instead of one.
 /// See <https://github.com/rust-lang/rust/issues/48994>.
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn collect_exact_vec<T, E>(iter: impl ExactSizeIterator<Item = Result<T, E>>) -> Result<Vec<T>, E> {
-    let mut collected = Vec::with_capacity(iter.len());
+    let mut collected = Vec::with_capacity(initial_capacity::<T>(iter.size_hint().0));
     for item in iter {
         collected.push(item?);
     }
@@ -956,6 +1020,7 @@ fn collect_exact_vec<T, E>(iter: impl ExactSizeIterator<Item = Result<T, E>>) ->
 
 /// An iterator over either a CQL set or list.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct ListlikeIterator<'frame, 'metadata, T> {
     coll_typ: &'metadata ColumnType<'metadata>,
     elem_typ: &'metadata ColumnType<'metadata>,
@@ -964,6 +1029,7 @@ pub struct ListlikeIterator<'frame, 'metadata, T> {
 }
 
 impl<'frame, 'metadata, T> ListlikeIterator<'frame, 'metadata, T> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         coll_typ: &'metadata ColumnType<'metadata>,
         elem_typ: &'metadata ColumnType<'metadata>,
@@ -978,6 +1044,7 @@ impl<'frame, 'metadata, T> ListlikeIterator<'frame, 'metadata, T> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn empty(
         coll_typ: &'metadata ColumnType<'metadata>,
         elem_typ: &'metadata ColumnType<'metadata>,
@@ -996,6 +1063,7 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata>
 where
     T: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         match typ {
             ColumnType::Collection {
@@ -1020,6 +1088,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1033,14 +1102,17 @@ where
             typ: CollectionType::Set(elem_typ),
         }) = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                SetOrListTypeCheckErrorKind::NotSetOrList,
+            )));
         };
 
         let Some(mut v) = v else {
             return Ok(Self::empty(typ, elem_typ));
         };
 
-        let count = types::read_int_length(v.as_slice_mut()).map_err(|err| {
+        let count = v.read_int_length().map_err(|err| {
             mk_deser_err::<Self>(
                 typ,
                 SetOrListDeserializationErrorKind::LengthDeserializationFailed(
@@ -1060,6 +1132,7 @@ where
     type Item = Result<T, DeserializationError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         let raw = self.raw_iter.next()?.map_err(|err| {
             mk_deser_err::<Self>(
@@ -1079,6 +1152,7 @@ where
 
     // We only return `None` when underlying `FixedLengthBytesSequenceIterator` does.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.raw_iter.size_hint()
     }
@@ -1095,6 +1169,7 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for Vec<T>
 where
     T: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         // It makes sense for Set, List and Vector to deserialize to Vec.
         match typ {
@@ -1112,6 +1187,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1128,7 +1204,10 @@ where
                     .and_then(VectorIterator::into_vec)
                     .map_err(deser_error_replace_rust_name::<Self>)
             }
-            _ => unreachable!("Should be prevented by typecheck"),
+            _ => Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                BuiltinTypeCheckErrorKind::NotDeserializableToVec,
+            ))),
         }
     }
 }
@@ -1137,6 +1216,7 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata> for BTreeSet<T>
 where
     T: DeserializeValue<'frame, 'metadata> + Ord,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         // It only makes sense for Set to deserialize to BTreeSet.
         // Deserializing List straight to BTreeSet would be lossy.
@@ -1153,6 +1233,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1168,6 +1249,7 @@ where
     T: DeserializeValue<'frame, 'metadata> + Eq + Hash,
     S: BuildHasher + Default + 'frame,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         // It only makes sense for Set to deserialize to HashSet.
         // Deserializing List straight to HashSet would be lossy.
@@ -1184,6 +1266,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1191,7 +1274,10 @@ where
         ListlikeIterator::<'frame, 'metadata, T>::deserialize(typ, v)
             .and_then(|it| {
                 // Not `collect()`, for the reason described on `collect_exact_vec`.
-                let mut set = HashSet::with_capacity_and_hasher(it.len(), S::default());
+                let mut set = HashSet::with_capacity_and_hasher(
+                    initial_capacity::<T>(it.size_hint().0),
+                    S::default(),
+                );
                 for item in it {
                     set.insert(item?);
                 }
@@ -1221,6 +1307,7 @@ where
 /// however, we only have a heuristic. There are a few types that should, for all intents and purposes,
 /// be considered fixed-length, but are not, e.g TinyInt. See ColumnType::type_size_for_vector() for the list.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct VectorIterator<'frame, 'metadata, T> {
     collection_type: &'metadata ColumnType<'metadata>,
     element_type: &'metadata ColumnType<'metadata>,
@@ -1231,6 +1318,7 @@ pub struct VectorIterator<'frame, 'metadata, T> {
 }
 
 impl<'frame, 'metadata, T> VectorIterator<'frame, 'metadata, T> {
+    #[cpp_contracts_macros::contract(ensures(result.collection_type == collection_type && result.element_length == element_length && result.element_type == element_type && result.remaining == count && result.slice == slice))]
     fn new(
         collection_type: &'metadata ColumnType<'metadata>,
         element_type: &'metadata ColumnType<'metadata>,
@@ -1254,6 +1342,7 @@ impl<'frame, 'metadata, T> DeserializeValue<'frame, 'metadata>
 where
     T: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         match typ {
             ColumnType::Vector { typ: t, .. } => {
@@ -1269,6 +1358,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1278,7 +1368,10 @@ where
             dimensions,
         } = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                VectorTypeCheckErrorKind::NotVector,
+            )));
         };
 
         let v = ensure_not_null_frame_slice::<Self>(typ, v)?;
@@ -1304,19 +1397,31 @@ where
     /// through `Iterator::next` instead costs, for every element, a bounds
     /// check and a `Result<Option<FrameSlice>>` to build and match - which for
     /// a 1536-dimension `vector<float>` is most of the work.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn into_vec(mut self) -> Result<Vec<T>, DeserializationError> {
         // A zero length would make `chunks_exact` panic.
-        let Some(element_length) = self.element_length.filter(|&len| len > 0) else {
+        let Some(element_length) = self.element_length.and_then(NonZeroUsize::new) else {
             return collect_exact_vec(self);
         };
 
-        let mut collected = Vec::with_capacity(self.remaining);
+        let mut collected = Vec::with_capacity(initial_capacity::<T>(self.remaining));
 
         // Only the elements that are entirely present are taken in bulk.
-        let bulk = (self.slice.as_slice().len() / element_length).min(self.remaining);
-        let (run, rest) = self.slice.split_at(bulk * element_length);
+        let bulk = self
+            .slice
+            .as_slice()
+            .len()
+            .checked_div(element_length.get())
+            .unwrap_or(0)
+            .min(self.remaining);
+        let Some((run, rest)) = self
+            .slice
+            .split_at_checked(bulk.saturating_mul(element_length.get()))
+        else {
+            return collect_exact_vec(self);
+        };
         self.slice = rest;
-        self.remaining -= bulk;
+        self.remaining = self.remaining.saturating_sub(bulk);
 
         for raw in run.chunks_exact(element_length) {
             let elem = T::deserialize(self.element_type, Some(raw)).map_err(|err| {
@@ -1337,6 +1442,7 @@ where
         Ok(collected)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next_constant_length_elem(
         &mut self,
         element_length: usize,
@@ -1358,9 +1464,10 @@ where
         }))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next_variable_length_elem(&mut self) -> Option<<Self as Iterator>::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let size = types::unsigned_vint_decode(self.slice.as_slice_mut()).map_err(|err| {
+        let size = self.slice.read_unsigned_vint().map_err(|err| {
             mk_deser_err::<Self>(
                 self.collection_type,
                 BuiltinDeserializationErrorKind::RawCqlBytesReadError(
@@ -1403,6 +1510,7 @@ where
 {
     type Item = Result<T, DeserializationError>;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         match self.element_length {
             Some(element_length) => self.next_constant_length_elem(element_length),
@@ -1411,10 +1519,12 @@ where
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         if let Some(element_length) = self.element_length {
             // Fast path: fixed-size elements — skip n elements by advancing the frame
@@ -1424,17 +1534,17 @@ where
                 return None;
             }
             if n > 0 {
-                let bytes_to_skip = n * element_length;
+                let bytes_to_skip = n.saturating_mul(element_length);
                 if let Err(err) = self.slice.read_exact_bytes(bytes_to_skip) {
                     // We checked that `n < self.remaining`, so this won't cause
                     // negative overflow.
-                    self.remaining -= n + 1;
+                    self.remaining = self.remaining.saturating_sub(n.saturating_add(1));
                     return Some(Err(mk_deser_err::<Self>(
                         self.collection_type,
                         BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
                     )));
                 }
-                self.remaining -= n;
+                self.remaining = self.remaining.saturating_sub(n);
             }
             self.next_constant_length_elem(element_length)
         } else {
@@ -1456,6 +1566,7 @@ impl<'frame, 'metadata, T> ExactSizeIterator for VectorIterator<'frame, 'metadat
 
 /// An iterator over a CQL map.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct MapIterator<'frame, 'metadata, K, V> {
     coll_typ: &'metadata ColumnType<'metadata>,
     k_typ: &'metadata ColumnType<'metadata>,
@@ -1466,6 +1577,7 @@ pub struct MapIterator<'frame, 'metadata, K, V> {
 }
 
 impl<'frame, 'metadata, K, V> MapIterator<'frame, 'metadata, K, V> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         coll_typ: &'metadata ColumnType<'metadata>,
         k_typ: &'metadata ColumnType<'metadata>,
@@ -1483,6 +1595,7 @@ impl<'frame, 'metadata, K, V> MapIterator<'frame, 'metadata, K, V> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn empty(
         coll_typ: &'metadata ColumnType<'metadata>,
         k_typ: &'metadata ColumnType<'metadata>,
@@ -1505,6 +1618,7 @@ where
     K: DeserializeValue<'frame, 'metadata>,
     V: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         match typ {
             ColumnType::Collection {
@@ -1523,6 +1637,7 @@ where
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1532,14 +1647,17 @@ where
             typ: CollectionType::Map(k_typ, v_typ),
         } = typ
         else {
-            unreachable!("Typecheck should have prevented this scenario!")
+            return Err(DeserializationError::new(mk_typck_err::<Self>(
+                typ,
+                MapTypeCheckErrorKind::NotMap,
+            )));
         };
 
         let Some(mut v) = v else {
             return Ok(Self::empty(typ, k_typ, v_typ));
         };
 
-        let count = types::read_int_length(v.as_slice_mut()).map_err(|err| {
+        let count = v.read_int_length().map_err(|err| {
             mk_deser_err::<Self>(
                 typ,
                 MapDeserializationErrorKind::LengthDeserializationFailed(
@@ -1548,7 +1666,10 @@ where
             )
         })?;
 
-        Ok(Self::new(typ, k_typ, v_typ, 2 * count, v))
+        let cells = count.checked_mul(2).ok_or_else(|| {
+            mk_deser_err::<Self>(typ, BuiltinDeserializationErrorKind::ValueOverflow)
+        })?;
+        Ok(Self::new(typ, k_typ, v_typ, cells, v))
     }
 }
 
@@ -1563,6 +1684,7 @@ where
     // calls twice: inlining only that one leaves this body too big to inline
     // itself, which costs more than it saves.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         // Note the lack of `?` - we want each call to `next()` to consume EXACTLY two items
         // from the inner iterator. This is necessary for correct and precise
@@ -1608,12 +1730,13 @@ where
         Some(do_next())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         // Each call to `next()` consumes exactly two items from the iterator.
         // If, and only if, both are `Some`, this iterator returns `Some`.
         // This makes its item number precise, given that the inner iterator
         // is ExactSizeIterator.
-        let len = self.raw_iter.len() / 2;
+        let len = self.raw_iter.remaining / 2;
         (len, Some(len))
     }
 }
@@ -1630,11 +1753,13 @@ where
     K: DeserializeValue<'frame, 'metadata> + Ord,
     V: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         MapIterator::<'frame, 'metadata, K, V>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1651,11 +1776,13 @@ where
     V: DeserializeValue<'frame, 'metadata>,
     S: BuildHasher + Default + 'frame,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         MapIterator::<'frame, 'metadata, K, V>::type_check(typ)
             .map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1663,7 +1790,10 @@ where
         MapIterator::<'frame, 'metadata, K, V>::deserialize(typ, v)
             .and_then(|it| {
                 // Not `collect()`, for the reason described on `collect_exact_vec`.
-                let mut map = HashMap::with_capacity_and_hasher(it.len(), S::default());
+                let mut map = HashMap::with_capacity_and_hasher(
+                    initial_capacity::<(K, V)>(it.size_hint().0),
+                    S::default(),
+                );
                 for item in it {
                     let (key, value) = item?;
                     map.insert(key, value);
@@ -1692,10 +1822,12 @@ pub struct FrameSliceWithMetadata<'frame, 'metadata> {
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata>
     for FrameSliceWithMetadata<'frame, 'metadata>
 {
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn type_check(_typ: &ColumnType) -> Result<(), TypeCheckError> {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(result.is_ok()))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1717,6 +1849,7 @@ macro_rules! impl_tuple {
         where
             $($Ti: DeserializeValue<'frame, 'metadata>),*
         {
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
                 let [$($idf),*] = ensure_tuple_type::<($($Ti,)*), TUPLE_LEN>(typ)?;
@@ -1732,17 +1865,15 @@ macro_rules! impl_tuple {
                 Ok(())
             }
 
+            #[cpp_contracts_macros::contract(ensures(true))]
             fn deserialize(typ: &'metadata ColumnType<'metadata>, v: Option<FrameSlice<'frame>>) -> Result<Self, DeserializationError> {
                 const TUPLE_LEN: usize = (&[$($idx),*] as &[i32]).len();
-                // Safety: we are allowed to assume that type_check() was already called.
                 let [$($idf),*] = ensure_tuple_type::<($($Ti,)*), TUPLE_LEN>(typ)
-                    .expect("Type check should have prevented this!");
+                    .map_err(DeserializationError::new)?;
 
-                // Ignore the warning for the zero-sized tuple. Not an `expect`,
-                // because other tuple sizes don't trigger it.
-                #[expect(clippy::allow_attributes)]
-                #[allow(unused)]
                 let mut v = ensure_not_null_frame_slice::<Self>(typ, v)?;
+                // The empty tuple still checks for null but reads no fields.
+                let _ = &mut v;
                 let ret = (
                     $(
                         {
@@ -1841,6 +1972,7 @@ impl_tuple_multiple!(
 /// - `Some(None)` - present, but null
 /// - `Some(Some(...))` - non-null, present value
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct UdtIterator<'frame, 'metadata> {
     all_fields: &'metadata [(Cow<'metadata, str>, ColumnType<'metadata>)],
     type_name: &'metadata str,
@@ -1850,6 +1982,7 @@ pub struct UdtIterator<'frame, 'metadata> {
 }
 
 impl<'frame, 'metadata> UdtIterator<'frame, 'metadata> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(
         fields: &'metadata [(Cow<'metadata, str>, ColumnType<'metadata>)],
         type_name: &'metadata str,
@@ -1867,12 +2000,14 @@ impl<'frame, 'metadata> UdtIterator<'frame, 'metadata> {
 
     /// Returns remaining (i.e., not yet deserialized) fields of the UDT.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result == self.remaining_fields))]
     pub fn fields(&self) -> &'metadata [(Cow<'metadata, str>, ColumnType<'metadata>)] {
         self.remaining_fields
     }
 }
 
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for UdtIterator<'frame, 'metadata> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         match typ {
             ColumnType::UserDefinedType { .. } => Ok(()),
@@ -1880,6 +2015,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for UdtIterator<'fra
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1894,7 +2030,10 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for UdtIterator<'fra
                 udt.keyspace.as_ref(),
             ),
             _ => {
-                unreachable!("Typecheck should have prevented this scenario!")
+                return Err(DeserializationError::new(mk_typck_err::<Self>(
+                    typ,
+                    UdtTypeCheckErrorKind::NotUdt,
+                )));
             }
         };
         Ok(Self::new(fields, type_name, keyspace, v))
@@ -1908,6 +2047,7 @@ impl<'frame, 'metadata> Iterator for UdtIterator<'frame, 'metadata> {
     );
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         let (head, fields) = self.remaining_fields.split_first()?;
         self.remaining_fields = fields;
@@ -1934,6 +2074,7 @@ impl<'frame, 'metadata> Iterator for UdtIterator<'frame, 'metadata> {
         Some((head, raw_res))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         // The iterator yields exactly one item per remaining field, regardless of whether
         // the serialized form contains a value for that field or not (missing fields are
@@ -1953,10 +2094,12 @@ impl<'frame, 'metadata> ExactSizeIterator for UdtIterator<'frame, 'metadata> {}
 impl<'frame, 'metadata, T: DeserializeValue<'frame, 'metadata>> DeserializeValue<'frame, 'metadata>
     for Box<T>
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         T::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1970,10 +2113,12 @@ impl<'frame, 'metadata, T: DeserializeValue<'frame, 'metadata>> DeserializeValue
 impl<'frame, 'metadata, T: DeserializeValue<'frame, 'metadata>> DeserializeValue<'frame, 'metadata>
     for Arc<T>
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         T::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -1984,15 +2129,17 @@ impl<'frame, 'metadata, T: DeserializeValue<'frame, 'metadata>> DeserializeValue
     }
 }
 
-impl<'frame, 'metadata, T: 'frame + ToOwned + ?Sized> DeserializeValue<'frame, 'metadata>
-    for Cow<'frame, T>
+impl<'frame: 'a, 'metadata, 'a, T: 'a + ToOwned + ?Sized> DeserializeValue<'frame, 'metadata>
+    for Cow<'a, T>
 where
-    &'frame T: DeserializeValue<'frame, 'metadata>,
+    &'a T: DeserializeValue<'frame, 'metadata>,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <&T>::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -2009,10 +2156,12 @@ where
 // the type for DeserializeValue must be Sized because it is returned from deserialize method.
 
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Box<str> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <String as DeserializeValue>::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -2024,10 +2173,12 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Box<str> {
 }
 
 impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Arc<str> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn type_check(typ: &ColumnType) -> Result<(), TypeCheckError> {
         <&str as DeserializeValue>::type_check(typ).map_err(typck_error_replace_rust_name::<Self>)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize(
         typ: &'metadata ColumnType<'metadata>,
         v: Option<FrameSlice<'frame>>,
@@ -2040,6 +2191,7 @@ impl<'frame, 'metadata> DeserializeValue<'frame, 'metadata> for Arc<str> {
 
 // Utilities
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_not_null_frame_slice<'frame, T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'frame>>,
@@ -2047,6 +2199,7 @@ fn ensure_not_null_frame_slice<'frame, T>(
     v.ok_or_else(|| mk_deser_err::<T>(typ, BuiltinDeserializationErrorKind::ExpectedNonNull))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_not_null_slice<'frame, T>(
     typ: &ColumnType,
     v: Option<FrameSlice<'frame>>,
@@ -2054,6 +2207,7 @@ fn ensure_not_null_slice<'frame, T>(
     ensure_not_null_frame_slice::<T>(typ, v).map(|frame_slice| frame_slice.as_slice())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_not_null_owned<T>(
     typ: &ColumnType,
     v: Option<FrameSlice>,
@@ -2061,6 +2215,7 @@ fn ensure_not_null_owned<T>(
     ensure_not_null_frame_slice::<T>(typ, v).map(|frame_slice| frame_slice.to_bytes())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_not_empty<'frame, T>(
     typ: &ColumnType,
     v: &'frame [u8],
@@ -2074,6 +2229,7 @@ fn ensure_not_empty<'frame, T>(
     Ok(v)
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_exact_length<'frame, T, const SIZE: usize>(
     typ: &ColumnType,
     v: &'frame [u8],
@@ -2089,6 +2245,7 @@ fn ensure_exact_length<'frame, T, const SIZE: usize>(
     })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn ensure_tuple_type<'a, 'b, T, const SIZE: usize>(
     typ: &'b ColumnType<'a>,
 ) -> Result<&'b [ColumnType<'a>; SIZE], TypeCheckError> {
@@ -2115,12 +2272,14 @@ fn ensure_tuple_type<'a, 'b, T, const SIZE: usize>(
 /// The iterator does not consider it to be an error if there are some bytes
 /// remaining in the slice after parsing requested amount of items.
 #[derive(Clone, Copy, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct FixedLengthBytesSequenceIterator<'frame> {
     slice: FrameSlice<'frame>,
     remaining: usize,
 }
 
 impl<'frame> FixedLengthBytesSequenceIterator<'frame> {
+    #[cpp_contracts_macros::contract(ensures(result.remaining == count && result.slice == slice))]
     fn new(count: usize, slice: FrameSlice<'frame>) -> Self {
         Self {
             slice,
@@ -2128,6 +2287,7 @@ impl<'frame> FixedLengthBytesSequenceIterator<'frame> {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn empty() -> Self {
         Self {
             slice: FrameSlice::new_empty(),
@@ -2142,6 +2302,7 @@ impl<'frame> Iterator for FixedLengthBytesSequenceIterator<'frame> {
     // Not generic, so without this its body is not available for inlining into
     // the collection iterators wrapping it, in this crate or any other.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
         Some(self.slice.read_cql_bytes())
@@ -2149,6 +2310,7 @@ impl<'frame> Iterator for FixedLengthBytesSequenceIterator<'frame> {
 
     // Always yields exactly the requested number of elements.
     // Some of them may be errors, but it is irrelevant for `size_hint`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
     }
@@ -2160,13 +2322,17 @@ impl<'frame> ExactSizeIterator for FixedLengthBytesSequenceIterator<'frame> {}
 
 /// Iterates over a sequence of `[bytes]` items from a frame subslice.
 ///
-/// The `[bytes]` items are parsed until the end of subslice is reached.
+/// The `[bytes]` items are parsed until the end of the subslice or the first
+/// malformed item. A malformed item yields one error and ends iteration because
+/// the next boundary is unknown.
 #[derive(Clone, Copy, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BytesSequenceIterator<'frame> {
     slice: FrameSlice<'frame>,
 }
 
 impl<'frame> BytesSequenceIterator<'frame> {
+    #[cpp_contracts_macros::contract(ensures(result.slice == slice))]
     fn new(slice: FrameSlice<'frame>) -> Self {
         Self { slice }
     }
@@ -2174,6 +2340,7 @@ impl<'frame> BytesSequenceIterator<'frame> {
 
 impl<'frame> From<FrameSlice<'frame>> for BytesSequenceIterator<'frame> {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(slice: FrameSlice<'frame>) -> Self {
         Self::new(slice)
     }
@@ -2183,20 +2350,30 @@ impl<'frame> Iterator for BytesSequenceIterator<'frame> {
     type Item = Result<Option<FrameSlice<'frame>>, LowLevelDeserializationError>;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         if self.slice.as_slice().is_empty() {
             None
         } else {
-            Some(self.slice.read_cql_bytes())
+            match self.slice.read_cql_bytes() {
+                Ok(bytes) => Some(Ok(bytes)),
+                Err(error) => {
+                    self.slice = FrameSlice::new_empty();
+                    Some(Err(error))
+                }
+            }
         }
     }
 }
+
+impl std::iter::FusedIterator for BytesSequenceIterator<'_> {}
 
 // Error facilities
 
 /// Type checking of one of the built-in types failed.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to type check Rust type {rust_name} against CQL type {cql_type:?}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinTypeCheckError {
     /// Name of the Rust type being deserialized.
     pub rust_name: &'static str,
@@ -2209,6 +2386,7 @@ pub struct BuiltinTypeCheckError {
 }
 
 /// Creates a [`BuiltinTypeCheckError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_typck_err<T>(
     cql_type: &ColumnType,
     kind: impl Into<BuiltinTypeCheckErrorKind>,
@@ -2221,6 +2399,7 @@ pub fn mk_typck_err<T>(
 // stop it being inlined into a collection's element loop.
 #[cold]
 #[inline(never)]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_typck_err_named(
     name: &'static str,
     cql_type: &ColumnType,
@@ -2251,6 +2430,7 @@ use exact_type_check;
 /// Describes why type checking some of the built-in types failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinTypeCheckErrorKind {
     /// Expected one from a list of particular types.
     MismatchedType {
@@ -2279,6 +2459,7 @@ pub enum BuiltinTypeCheckErrorKind {
 
 impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: SetOrListTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::SetOrListError(value)
     }
@@ -2286,6 +2467,7 @@ impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<VectorTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: VectorTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::VectorError(value)
     }
@@ -2293,6 +2475,7 @@ impl From<VectorTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: MapTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::MapError(value)
     }
@@ -2300,6 +2483,7 @@ impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: TupleTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::TupleError(value)
     }
@@ -2307,12 +2491,14 @@ impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<UdtTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(value: UdtTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::UdtError(value)
     }
 }
 
 impl Display for BuiltinTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinTypeCheckErrorKind::MismatchedType { expected } => {
@@ -2333,6 +2519,7 @@ impl Display for BuiltinTypeCheckErrorKind {
 /// Describes why type checking of a set or list type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SetOrListTypeCheckErrorKind {
     /// The CQL type is neither a set not a list.
     NotSetOrList,
@@ -2343,6 +2530,7 @@ pub enum SetOrListTypeCheckErrorKind {
 }
 
 impl Display for SetOrListTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SetOrListTypeCheckErrorKind::NotSetOrList => {
@@ -2361,6 +2549,7 @@ impl Display for SetOrListTypeCheckErrorKind {
 /// Describes why type checking a vector type failed.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum VectorTypeCheckErrorKind {
     /// The CQL type is not a vector.
     #[error("the CQL type the Rust type was attempted to be type checked against was not a vector")]
@@ -2369,12 +2558,13 @@ pub enum VectorTypeCheckErrorKind {
     #[error(
         "the vector element types between the CQL type and the Rust type failed to type check against each other: {0}"
     )]
-    ElementTypeCheckFailed(TypeCheckError),
+    ElementTypeCheckFailed(#[source] TypeCheckError),
 }
 
 /// Describes why type checking of a map type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MapTypeCheckErrorKind {
     /// The CQL type is not a map.
     NotMap,
@@ -2385,6 +2575,7 @@ pub enum MapTypeCheckErrorKind {
 }
 
 impl Display for MapTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MapTypeCheckErrorKind::NotMap => {
@@ -2403,6 +2594,7 @@ impl Display for MapTypeCheckErrorKind {
 /// Describes why type checking of a tuple failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TupleTypeCheckErrorKind {
     /// The CQL type is not a tuple.
     NotTuple,
@@ -2427,6 +2619,7 @@ pub enum TupleTypeCheckErrorKind {
 }
 
 impl Display for TupleTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TupleTypeCheckErrorKind::NotTuple => write!(
@@ -2452,6 +2645,7 @@ impl Display for TupleTypeCheckErrorKind {
 /// Describes why type checking of a user defined type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UdtTypeCheckErrorKind {
     /// The CQL type is not a user defined type.
     NotUdt,
@@ -2504,6 +2698,7 @@ pub enum UdtTypeCheckErrorKind {
 }
 
 impl Display for UdtTypeCheckErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UdtTypeCheckErrorKind::NotUdt => write!(
@@ -2550,6 +2745,7 @@ impl Display for UdtTypeCheckErrorKind {
 /// Deserialization of one of the built-in types failed.
 #[derive(Debug, Error, Clone)]
 #[error("Failed to deserialize Rust type {rust_name} from CQL type {cql_type:?}: {kind}")]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct BuiltinDeserializationError {
     /// Name of the Rust type being deserialized.
     pub rust_name: &'static str,
@@ -2562,6 +2758,7 @@ pub struct BuiltinDeserializationError {
 }
 
 /// Creates a [`BuiltinDeserializationError`] with the given kind.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn mk_deser_err<T>(
     cql_type: &ColumnType,
     kind: impl Into<BuiltinDeserializationErrorKind>,
@@ -2574,6 +2771,7 @@ pub fn mk_deser_err<T>(
 // stop it being inlined into a collection's element loop.
 #[cold]
 #[inline(never)]
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mk_deser_err_named(
     name: &'static str,
     cql_type: &ColumnType,
@@ -2589,6 +2787,7 @@ fn mk_deser_err_named(
 /// Describes why deserialization of some of the built-in types failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum BuiltinDeserializationErrorKind {
     /// Failed to deserialize one of date's fields.
     BadDate {
@@ -2648,6 +2847,7 @@ pub enum BuiltinDeserializationErrorKind {
 }
 
 impl Display for BuiltinDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltinDeserializationErrorKind::BadDate { date_field, err } => write!(
@@ -2700,6 +2900,7 @@ impl Display for BuiltinDeserializationErrorKind {
 /// Describes why deserialization of a set or list type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum SetOrListDeserializationErrorKind {
     /// Failed to deserialize set or list's length.
     LengthDeserializationFailed(DeserializationError),
@@ -2709,6 +2910,7 @@ pub enum SetOrListDeserializationErrorKind {
 }
 
 impl Display for SetOrListDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SetOrListDeserializationErrorKind::LengthDeserializationFailed(err) => {
@@ -2723,6 +2925,7 @@ impl Display for SetOrListDeserializationErrorKind {
 
 impl From<SetOrListDeserializationErrorKind> for BuiltinDeserializationErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: SetOrListDeserializationErrorKind) -> Self {
         Self::SetOrListError(err)
     }
@@ -2731,14 +2934,16 @@ impl From<SetOrListDeserializationErrorKind> for BuiltinDeserializationErrorKind
 /// Describes why deserialization of a vector type failed.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum VectorDeserializationErrorKind {
     /// One of the elements of the vector failed to deserialize.
     #[error("failed to deserialize one of the elements: {0}")]
-    ElementDeserializationFailed(DeserializationError),
+    ElementDeserializationFailed(#[source] DeserializationError),
 }
 
 impl From<VectorDeserializationErrorKind> for BuiltinDeserializationErrorKind {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: VectorDeserializationErrorKind) -> Self {
         Self::VectorError(err)
     }
@@ -2750,6 +2955,7 @@ impl From<VectorDeserializationErrorKind> for BuiltinDeserializationErrorKind {
 // Check triggers because all variants end with "DeserializationFailed".
 // TODO(2.0): Remove the "DeserializationFailed" postfix from variants.
 #[expect(clippy::enum_variant_names)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum MapDeserializationErrorKind {
     /// Failed to deserialize map's length.
     LengthDeserializationFailed(DeserializationError),
@@ -2762,6 +2968,7 @@ pub enum MapDeserializationErrorKind {
 }
 
 impl Display for MapDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MapDeserializationErrorKind::LengthDeserializationFailed(err) => {
@@ -2778,6 +2985,7 @@ impl Display for MapDeserializationErrorKind {
 }
 
 impl From<MapDeserializationErrorKind> for BuiltinDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: MapDeserializationErrorKind) -> Self {
         Self::MapError(err)
     }
@@ -2786,6 +2994,7 @@ impl From<MapDeserializationErrorKind> for BuiltinDeserializationErrorKind {
 /// Describes why deserialization of a tuple failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum TupleDeserializationErrorKind {
     /// One of the tuple fields failed to deserialize.
     FieldDeserializationFailed {
@@ -2798,6 +3007,7 @@ pub enum TupleDeserializationErrorKind {
 }
 
 impl Display for TupleDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TupleDeserializationErrorKind::FieldDeserializationFailed {
@@ -2811,6 +3021,7 @@ impl Display for TupleDeserializationErrorKind {
 }
 
 impl From<TupleDeserializationErrorKind> for BuiltinDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: TupleDeserializationErrorKind) -> Self {
         Self::TupleError(err)
     }
@@ -2819,7 +3030,10 @@ impl From<TupleDeserializationErrorKind> for BuiltinDeserializationErrorKind {
 /// Describes why deserialization of a user defined type failed.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum UdtDeserializationErrorKind {
+    /// The field metadata differs from the layout expected by the decoder.
+    InvalidMetadata { name: String, reason: &'static str },
     /// One of the fields failed to deserialize.
     FieldDeserializationFailed {
         /// Name of the field which failed to deserialize.
@@ -2831,8 +3045,10 @@ pub enum UdtDeserializationErrorKind {
 }
 
 impl Display for UdtDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidMetadata { name, reason } => write!(f, "field {name} {reason}"),
             UdtDeserializationErrorKind::FieldDeserializationFailed { field_name, err } => {
                 write!(f, "field {field_name} failed to deserialize: {err}")
             }
@@ -2841,6 +3057,7 @@ impl Display for UdtDeserializationErrorKind {
 }
 
 impl From<UdtDeserializationErrorKind> for BuiltinDeserializationErrorKind {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(err: UdtDeserializationErrorKind) -> Self {
         Self::UdtError(err)
     }

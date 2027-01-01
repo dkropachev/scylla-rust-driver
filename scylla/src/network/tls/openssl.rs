@@ -31,9 +31,11 @@ const MAX_NODES: usize = 256;
 
 /// A single TLS session banked for a node, DER-encoded.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct NodeTicket(Vec<u8>);
 
 impl NodeTicket {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn der(&self) -> &[u8] {
         &self.0
     }
@@ -41,6 +43,7 @@ impl NodeTicket {
 
 /// Sessions banked for a single node.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct TicketBank {
     /// The latest TLS 1.2 session, if any.
     ///
@@ -65,6 +68,7 @@ struct TicketBank {
 
 /// The [`TicketStore`]'s contents, all of it behind one lock.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct Nodes {
     tickets: HashMap<IpAddr, TicketBank>,
     /// Ticks once per [`TicketStore::store`].
@@ -95,12 +99,14 @@ struct Nodes {
 /// at most [`MAX_NODES`] nodes, the least recently banked one being dropped to make room.
 /// A node whose sessions all get used up stops being tracked at all.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TicketStore {
     nodes: Mutex<Nodes>,
 }
 
 impl TicketStore {
     /// Banks a session issued by the node at `node_ip`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn store(&self, node_ip: IpAddr, session: &SslSessionRef) {
         // Done before taking the lock: it can fail, and it allocates.
         let ticket = match session.to_der() {
@@ -112,9 +118,9 @@ impl TicketStore {
         };
         let single_use = session.protocol_version() == SslVersion::TLS1_3;
 
-        let mut nodes = self.nodes.lock().unwrap();
+        let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let nodes = &mut *nodes;
-        nodes.clock += 1;
+        nodes.clock = nodes.clock.wrapping_add(1);
 
         if nodes.tickets.len() >= MAX_NODES && !nodes.tickets.contains_key(&node_ip) {
             let stalest = nodes
@@ -142,8 +148,9 @@ impl TicketStore {
     /// Produces the DER of a session to offer to the node at `node_ip`, if we have one.
     ///
     /// A TLS 1.3 ticket is removed from the store by this call; a TLS 1.2 session is not.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn take(&self, node_ip: IpAddr) -> Option<NodeTicket> {
-        let mut nodes = self.nodes.lock().unwrap();
+        let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let Entry::Occupied(mut entry) = nodes.tickets.entry(node_ip) else {
             return None;
         };
@@ -181,6 +188,7 @@ static NODE_IP_INDEX: LazyLock<Option<Index<Ssl, IpAddr>>> =
 /// This is the recommended way of configuring the OpenSSL backend of the driver.
 /// Create it from an [`SslConnectorBuilder`] with [`OpenSsl010Config::new`].
 #[derive(Clone)] // Cheaply clonable - reference counted.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct OpenSsl010Config {
     context: SslContext,
     tickets: Arc<TicketStore>,
@@ -192,6 +200,7 @@ impl OpenSsl010Config {
     ///
     /// This is the recommended constructor: [`SslConnector`](openssl::ssl::SslConnector)
     /// comes with safe defaults, most notably peer certificate verification.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(mut builder: SslConnectorBuilder) -> Self {
         let tickets = Arc::new(TicketStore::default());
         // `SslConnectorBuilder` cannot be unwrapped into its `SslContextBuilder`,
@@ -210,6 +219,7 @@ impl OpenSsl010Config {
     /// a bare [`SslContextBuilder`] has insecure defaults - in particular, it does
     /// not verify the peer's certificate at all. Prefer [`OpenSsl010Config::new`]
     /// unless you really need full control over the context.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn from_dangerous_builder(mut builder: SslContextBuilder) -> Self {
         let tickets = Arc::new(TicketStore::default());
         Self::configure(&mut builder, &tickets);
@@ -222,6 +232,7 @@ impl OpenSsl010Config {
 
     /// The single place where the driver configures a context builder,
     /// shared by both constructors.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn configure(builder: &mut SslContextBuilder, tickets: &Arc<TicketStore>) {
         // `CLIENT`, because client-side session caching is off by default and without it
         // the new-session callback would never be called at all. `NO_INTERNAL_STORE`,
@@ -252,6 +263,7 @@ impl OpenSsl010Config {
     /// resuming earlier TLS sessions instead of performing a full handshake.
     ///
     /// Enabled by default, matching the rustls backend, which resumes natively.
+    #[cpp_contracts_macros::contract(ensures(result == self.use_tls_tickets))]
     pub fn use_tls_tickets(&self) -> bool {
         self.use_tls_tickets
     }
@@ -262,12 +274,20 @@ impl OpenSsl010Config {
     ///
     /// With tickets disabled the driver neither offers a banked session on a new
     /// connection nor banks the ones the cluster issues, so the store stays empty.
+    #[cpp_contracts_macros::contract(ensures(result.use_tls_tickets == use_tls_tickets))]
     pub fn set_use_tls_tickets(mut self, use_tls_tickets: bool) -> Self {
         self.use_tls_tickets = use_tls_tickets;
         self
     }
 
     /// Creates a fresh per-connection [`Ssl`] object out of this context.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        unsafe_boundary(
+            id = "ffi/tls-openssl-and-rustls",
+            safety = "SSL_set_session receives a freshly DER-decoded SslSession not attached to any other SslContext"
+        )
+    )]
     pub(crate) fn new_ssl(&self, node_address: SocketAddr) -> Result<Ssl, ErrorStack> {
         let node_ip = node_address.ip();
         let mut ssl = new_ssl(&self.context, node_address)?;
@@ -315,6 +335,7 @@ impl OpenSsl010Config {
 }
 
 /// Creates a fresh per-connection [`Ssl`] object out of an [`SslContext`].
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn new_ssl(context: &SslContext, node_address: SocketAddr) -> Result<Ssl, ErrorStack> {
     let mut ssl = Ssl::new(context)?;
     ssl.set_connect_state();
@@ -325,18 +346,21 @@ pub(crate) fn new_ssl(context: &SslContext, node_address: SocketAddr) -> Result<
 }
 
 impl From<SslConnectorBuilder> for OpenSsl010Config {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(builder: SslConnectorBuilder) -> Self {
         Self::new(builder)
     }
 }
 
 impl From<OpenSsl010Config> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(context: OpenSsl010Config) -> Self {
         TlsContext::OpenSsl010Config(context)
     }
 }
 
 impl From<SslConnectorBuilder> for TlsContext {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn from(builder: SslConnectorBuilder) -> Self {
         TlsContext::OpenSsl010Config(OpenSsl010Config::new(builder))
     }

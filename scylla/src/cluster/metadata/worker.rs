@@ -112,6 +112,17 @@ struct CandidateFetcher<'a> {
 impl FetchOnCandidate for CandidateFetcher<'_> {
     type Payload = FetchPlan;
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch(
         &mut self,
         cc: &ControlConnection,
@@ -162,6 +173,7 @@ impl FetchPlan {
     /// earlier than now - hence after the events that made the partial work
     /// due - and reads everything a partial fetch would, so it subsumes that
     /// work.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_full_needed(&mut self) {
         *self = FetchPlan::Full;
     }
@@ -170,6 +182,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, the work is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_client_routes(&mut self, request: ClientRoutesFetchRequest) {
         match self {
             FetchPlan::Partial { client_routes, .. } => match client_routes {
@@ -184,6 +197,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, this is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_topology(&mut self) {
         match self {
             FetchPlan::Partial { topology, .. } => *topology = true,
@@ -196,6 +210,7 @@ impl FetchPlan {
     ///
     /// If a full fetch is already owed, the work is dropped - subsumed, by the
     /// argument in [`note_full_needed`](Self::note_full_needed).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_schema(&mut self, keyspace: String, change: LastKeyspaceChange) {
         match self {
             FetchPlan::Partial { schema, .. } => schema
@@ -210,6 +225,7 @@ impl FetchPlan {
     /// It will only insert the keyspace into the fetch plan
     /// if it's not already there. If it's there, then we received an
     /// event after we started the fetch, and it should take precedence.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_keyspace_err(&mut self, keyspace: String) {
         match self {
             FetchPlan::Partial { schema, .. } => schema
@@ -220,6 +236,7 @@ impl FetchPlan {
     }
 
     /// Nothing owed: the state of a plan whose work has all been started.
+    #[cpp_contracts_macros::contract(ensures(true))]
     const fn empty() -> Self {
         Self::Partial {
             client_routes: None,
@@ -240,6 +257,7 @@ struct ClientRoutesFetchRequest {
 
 impl ClientRoutesFetchRequest {
     /// Merges another event's pairs in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn merge(&mut self, newer: Self) {
         self.pairs.extend(newer.pairs);
     }
@@ -249,6 +267,17 @@ impl ClientRoutesFetchRequest {
     /// Takes `self` by value so that the returned future borrows only the
     /// control connection - it is stored in [`PendingFetches`] across
     /// `select!` iterations.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on(
         self,
         cc: &ControlConnection,
@@ -266,6 +295,7 @@ impl ClientRoutesFetchRequest {
 /// is of no interest - and a keyspace whose last event dropped it needs no read
 /// at all.
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 struct SchemaFetchRequest {
     keyspaces: HashMap<String, LastKeyspaceChange>,
 }
@@ -273,11 +303,13 @@ struct SchemaFetchRequest {
 impl SchemaFetchRequest {
     /// Records what the newest event did to `keyspace`, overriding what an
     /// older one did to it.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note(&mut self, keyspace: String, change: LastKeyspaceChange) {
         self.keyspaces.insert(keyspace, change);
     }
 
     /// Records that we failed to process the keyspace.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_error(&mut self, keyspace: String) {
         self.keyspaces
             .entry(keyspace)
@@ -288,6 +320,17 @@ impl SchemaFetchRequest {
     ///
     /// Takes `self` by value for the same reason as
     /// [`ClientRoutesFetchRequest::fetch_on`].
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on(self, cc: &ControlConnection) -> Result<Option<SchemaUpdate>, MetadataError> {
         cc.fetch_schema_update(self.keyspaces).await
     }
@@ -355,6 +398,7 @@ impl<'cc> PendingFetches<'cc> {
     /// The starter step of [`MetadataWorker::work_on_cc`]: starts every fetch
     /// that is due per `plan` (or per the periodic refresh schedule) and not
     /// blocked, so that the worker never awaits while startable work is owed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn start_due_fetches(
         &mut self,
         plan: &mut FetchPlan,
@@ -443,6 +487,7 @@ impl<'cc> PendingFetches<'cc> {
 
     /// Nothing in flight: the state a fetch's completion leaves behind when no
     /// other one is running.
+    #[cpp_contracts_macros::contract(ensures(true))]
     const fn empty() -> Self {
         Self::Partial {
             client_routes_fetch: None,
@@ -465,6 +510,7 @@ enum FetchOutcome {
 ///
 /// Generic over the future type so that both slots of
 /// [`PendingFetches::Partial`] can use it; both are heap-pinned, hence `Unpin`.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn poll_slot<F: Future + Unpin>(slot: &mut Option<F>, cx: &mut Context<'_>) -> Option<F::Output> {
     let fetch = slot.as_mut()?;
     match Pin::new(fetch).poll(cx) {
@@ -479,6 +525,7 @@ fn poll_slot<F: Future + Unpin>(slot: &mut Option<F>, cx: &mut Context<'_>) -> O
 impl Future for PendingFetches<'_> {
     type Output = FetchOutcome;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // `PendingFetches` is `Unpin` (the fetch futures are heap-pinned), so
         // it can be worked on through a plain `&mut`.
@@ -550,6 +597,17 @@ impl Relocation {
     /// Resolves to the result of the attempt in flight, together with whether
     /// it is outdated, or to `None` once an attempt is due. Pends forever when
     /// idle.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn wait(&mut self) -> Option<(RelocationResult<FetchPlan>, bool)> {
         match self {
             Relocation::Idle => std::future::pending().await,
@@ -568,6 +626,7 @@ impl Relocation {
     }
 
     /// An attempt due after [`CONTROL_CONNECTION_REPAIR_INTERVAL`].
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn due_later() -> Self {
         Relocation::Due(deadline_after(
             Instant::now(),
@@ -577,6 +636,7 @@ impl Relocation {
 
     /// Makes an idle relocation check the known peers again: the topology
     /// changed, so a better-located one may be known now.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_topology_change(&mut self) {
         if let Relocation::Idle = self {
             *self = Relocation::Due(Instant::now());
@@ -590,6 +650,7 @@ impl Relocation {
     /// published anything, and one that started before the attempt may still
     /// have read data after the attempt did. A fetch still running when the
     /// attempt completes is dropped together with the current connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn note_fetch_completed(&mut self) {
         if let Relocation::InFlight { outdated, .. } = self {
             *outdated = true;
@@ -598,6 +659,7 @@ impl Relocation {
 }
 
 impl MetadataWorker {
+    #[cpp_contracts_macros::contract(ensures(result.cc_establisher == cc_establisher && result.cluster_metadata_refresh_interval == cluster_metadata_refresh_interval && result.periodic_fetch_mode == periodic_fetch_mode && result.refresh_channel == refresh_channel && result.updates == updates))]
     pub(in super::super) fn new(
         cc_establisher: ControlConnectionEstablisher,
         cluster_metadata_refresh_interval: Duration,
@@ -619,6 +681,18 @@ impl MetadataWorker {
     /// see [`ControlConnectionEstablisher::establish_cc_and_fetch_metadata`], to which this
     /// delegates the candidate iteration. Each candidate is fetched on (and
     /// its events drained) by [`fetch_on_candidate`](Self::fetch_on_candidate).
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(EstablishedOrFailed)
+        )
+    )]
     pub(in super::super) async fn establish(
         &mut self,
         initial: bool,
@@ -665,6 +739,17 @@ impl MetadataWorker {
     /// events would thus let a burst of events deadlock the establishment.
     /// Hence the fetch is awaited only in `select!`, with event draining as
     /// the other branch.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(FetchedOrClosed)
+        )
+    )]
     async fn fetch_on_candidate(
         mut updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         cc: &ControlConnection,
@@ -683,43 +768,45 @@ impl MetadataWorker {
         // in [`PendingFetches`].
         let mut fetch: FullFetch<'_> = Box::pin(cc.query_metadata());
         loop {
-            tokio::select! {
+            crate::utils::race::race! {
                 fetch_result = &mut fetch => {
                     return fetch_result.map(|topology_update| (topology_update, plan));
                 }
 
-                cc_event = cc_events.wait_for_event() => match cc_event {
-                    ControlConnectionEvent::ServerEvent(event) => {
-                        // `Break` (the cluster worker is gone) is deliberately
-                        // ignored.
-                        // Returning Err will cause ControlConnectionEstablisher to move to the next
-                        // node in the plan, which is pointless on shutdown. It will only
-                        // cause unnecessary connections, and weird errors, potentially
-                        // even returning dummy metadata on initial fetch.
-                        // If ClusterWorker is shutting down (which is the only case this
-                        // could happen), then we will shutdown soon too, so ignoring is not a problem.
-                        let _ = Self::handle_server_event(updates.as_deref_mut(), event, &mut plan);
+                cc_event = cc_events.wait_for_event() => {
+                    match cc_event {
+                        ControlConnectionEvent::ServerEvent(event) => {
+                            // `Break` (the cluster worker is gone) is deliberately
+                            // ignored.
+                            // Returning Err will cause ControlConnectionEstablisher to move to the next
+                            // node in the plan, which is pointless on shutdown. It will only
+                            // cause unnecessary connections, and weird errors, potentially
+                            // even returning dummy metadata on initial fetch.
+                            // If ClusterWorker is shutting down (which is the only case this
+                            // could happen), then we will shutdown soon too, so ignoring is not a problem.
+                            let _ = Self::handle_server_event(updates.as_deref_mut(), event, &mut plan);
+                        }
+                        ControlConnectionEvent::Broken(err) => {
+                            return Err(MetadataError::ConnectionPoolError(
+                                ConnectionPoolError::Broken {
+                                    last_connection_error: err,
+                                },
+                            ));
+                        }
+                        ControlConnectionEvent::Shutdown => {
+                            // The runtime is shutting down; the connection's router
+                            // is gone without a farewell. Fail the candidate with
+                            // the closest error the vocabulary offers.
+                            return Err(MetadataError::ConnectionPoolError(
+                                ConnectionPoolError::Broken {
+                                    last_connection_error: ConnectionError::BrokenConnection(
+                                        BrokenConnectionErrorKind::ChannelError.into(),
+                                    ),
+                                },
+                            ));
+                        }
                     }
-                    ControlConnectionEvent::Broken(err) => {
-                        return Err(MetadataError::ConnectionPoolError(
-                            ConnectionPoolError::Broken {
-                                last_connection_error: err,
-                            },
-                        ));
-                    }
-                    ControlConnectionEvent::Shutdown => {
-                        // The runtime is shutting down; the connection's router
-                        // is gone without a farewell. Fail the candidate with
-                        // the closest error the vocabulary offers.
-                        return Err(MetadataError::ConnectionPoolError(
-                            ConnectionPoolError::Broken {
-                                last_connection_error: ConnectionError::BrokenConnection(
-                                    BrokenConnectionErrorKind::ChannelError.into(),
-                                ),
-                            },
-                        ));
-                    }
-                },
+                }
             }
         }
     }
@@ -728,6 +815,19 @@ impl MetadataWorker {
     ///
     /// `initial_cc` is the control connection that the initial metadata was fetched
     /// on; `None` means none could be kept, in which case one is established first.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Stopped)
+        )
+    )]
     pub(in super::super) async fn work(mut self, initial_cc: Option<EstablishedCc>) {
         let mut next_cc = initial_cc;
 
@@ -759,6 +859,19 @@ impl MetadataWorker {
     /// pending refresh request (through the cluster worker) and publishes an update.
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(EstablishedOrStopped)
+        )
+    )]
     async fn work_without_cc(&mut self) -> ControlFlow<(), EstablishedCc> {
         loop {
             debug!("Attempting to establish a new control connection");
@@ -793,8 +906,8 @@ impl MetadataWorker {
             // makes us attempt earlier.
             let sleep_until = deadline_after(attempt_time, CONTROL_CONNECTION_REPAIR_INTERVAL);
 
-            tokio::select! {
-                _sleep_finished = tokio::time::sleep_until(sleep_until) => (),
+            crate::utils::race::race! {
+                _sleep_finished = tokio::time::sleep_until(sleep_until) => {}
 
                 maybe_refresh_request = self.refresh_channel.recv() => {
                     match maybe_refresh_request {
@@ -860,6 +973,19 @@ impl MetadataWorker {
     /// replaced: with `None` if it is deemed defunct, or with the new control
     /// connection if one was established on a better-located node. Returns
     /// [`ControlFlow::Break`] if the worker should stop.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(ReplacedOrStopped)
+        )
+    )]
     async fn work_on_cc(
         &mut self,
         established: EstablishedCc,
@@ -937,7 +1063,7 @@ impl MetadataWorker {
             // borrow `pending_fetches`: the fetch branch polls it mutably.
             let full_fetch_in_flight = matches!(pending_fetches, PendingFetches::Full { .. });
 
-            tokio::select! {
+            crate::utils::race::race! {
                 fetch_outcome = &mut pending_fetches => {
                     relocation.note_fetch_completed();
                     match fetch_outcome {
@@ -1020,7 +1146,7 @@ impl MetadataWorker {
                 // request, so its data may predate it. With this guard, a
                 // request is only received when the starter step can begin a
                 // full fetch for it right away.
-                maybe_refresh_request = self.refresh_channel.recv(), if !full_fetch_in_flight => {
+                maybe_refresh_request = crate::utils::race::when(!full_fetch_in_flight, self.refresh_channel.recv()) => {
                     match maybe_refresh_request {
                         Some(request) => {
                             self.set_pending_request(request);
@@ -1063,7 +1189,7 @@ impl MetadataWorker {
                 // it is reset when the fetch completes. Once no full fetch
                 // runs, a passed deadline completes this branch immediately and
                 // the starter step begins the periodic fetch.
-                _deadline_passed = tokio::time::sleep_until(next_refresh_deadline), if !full_fetch_in_flight => {
+                _deadline_passed = crate::utils::race::when(!full_fetch_in_flight, tokio::time::sleep_until(next_refresh_deadline)) => {
                     // Nothing to do here: the starter step notices the passed
                     // deadline.
                 }
@@ -1099,6 +1225,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn take_over_cc(
         &mut self,
         cc: ControlConnection,
@@ -1148,6 +1275,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_server_event(
         updates: Option<&mut merge_channel::Sender<MetadataUpdate>>,
         event: Event,
@@ -1179,7 +1307,10 @@ impl MetadataWorker {
                     | SchemaChangeEvent::Aggregate { keyspace_name, .. } => {
                         (keyspace_name, LastKeyspaceChange::Altered)
                     }
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => {
+                        plan.note_full_needed();
+                        return ControlFlow::Continue(());
+                    }
                 };
                 plan.note_schema(keyspace_name, last_change);
             }
@@ -1195,7 +1326,10 @@ impl MetadataWorker {
                         connection_ids,
                         host_ids,
                     } => connection_ids.into_iter().zip(host_ids).collect(),
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => {
+                        plan.note_full_needed();
+                        return ControlFlow::Continue(());
+                    }
                 };
                 plan.note_client_routes(ClientRoutesFetchRequest { pairs })
             }
@@ -1248,7 +1382,7 @@ impl MetadataWorker {
                             return ControlFlow::Break(());
                         }
                     }
-                    _ => unreachable!("clippy testifies that the match is exhaustive"),
+                    _ => plan.note_full_needed(),
                 }
 
                 // A node's `rpc_address` can change while the node itself is
@@ -1257,11 +1391,12 @@ impl MetadataWorker {
                 // events it produces are this DOWN/UP pair.
                 plan.note_topology();
             }
-            _ => unreachable!("clippy testifies that the match is exhaustive"),
+            _ => plan.note_full_needed(),
         };
         ControlFlow::Continue(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_metadata_keyspace_errors(plan: &mut FetchPlan, metadata: &Metadata) {
         for (name, ks) in metadata.keyspaces.iter() {
             if let Err(_e) = ks {
@@ -1273,6 +1408,7 @@ impl MetadataWorker {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn handle_partial_fetch_keyspace_errors(plan: &mut FetchPlan, schema: &SchemaUpdate) {
         for (name, ks) in schema.keyspaces.iter() {
             if let FetchedKeyspace::Present(Err(_e)) = ks {
@@ -1293,6 +1429,7 @@ impl MetadataWorker {
     ///
     /// Returns [`ControlFlow::Break`] if the worker should stop (the cluster
     /// worker is gone).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn publish_metadata(&mut self, metadata: Metadata) -> ControlFlow<()> {
         let response_chan = self
             .pending_request
@@ -1309,15 +1446,24 @@ impl MetadataWorker {
     ///
     /// Upholds the `pending_request` invariant: both loops take the pending request
     /// before awaiting the next one, so there can never be one already stored.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn set_pending_request(&mut self, request: RefreshRequest) {
-        debug_assert!(self.pending_request.is_none());
-        self.pending_request = Some(request);
+        if self.pending_request.is_some() {
+            // A running fetch may predate the second request. Never answer
+            // it with stale metadata or discard the first caller's sender.
+            let _ = request
+                .response_chan
+                .send(Err(MetadataError::RefreshAlreadyPending));
+        } else {
+            self.pending_request = Some(request);
+        }
     }
 
     /// Merges an update into the pending one, to be picked up by the cluster worker.
     ///
     /// An error means that the cluster worker is gone, in which case this worker
     /// has nothing left to work for and should end.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn send_update(
         &mut self,
         f: impl FnOnce(&mut Option<MetadataUpdate>),
@@ -1327,6 +1473,7 @@ impl MetadataWorker {
 
     /// [`send_update`](Self::send_update) for callers that hold the updates
     /// sender rather than the whole worker.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn send_update_on(
         updates: &mut merge_channel::Sender<MetadataUpdate>,
         f: impl FnOnce(&mut Option<MetadataUpdate>),
@@ -1340,6 +1487,7 @@ impl MetadataWorker {
 /// `start + interval`, with `interval` capped at about 30 years, so that a huge
 /// interval means "never" rather than overflowing `Instant` (which would otherwise
 /// have to saturate to "now" and make the worker busy-loop).
+#[cpp_contracts_macros::contract(ensures(true))]
 fn deadline_after(start: Instant, interval: Duration) -> Instant {
     // Same cap as Tokio's `safe_delay` (`tokio::time`), whose `sleep` computes
     // `Instant::now() + safe_delay(duration)` just like this. 30 years is well
@@ -1387,6 +1535,67 @@ mod tests {
                 schema_fetch: None,
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn metadata_snapshot_marks_a_delayed_relocation_outdated() {
+        use super::Relocation;
+
+        let mut relocation = Relocation::InFlight {
+            attempt: Box::pin(pending()),
+            outdated: false,
+        };
+        assert!(futures::poll!(Box::pin(relocation.wait())).is_pending());
+        let mut active = PendingFetches::Full {
+            fetch: Box::pin(async { Ok(dummy_topology_update()) }),
+        };
+        assert!(matches!(
+            poll_once(&mut active),
+            Poll::Ready(FetchOutcome::Full(Ok(_)))
+        ));
+        relocation.note_fetch_completed();
+        relocation.note_topology_change();
+        assert!(matches!(
+            relocation,
+            Relocation::InFlight { outdated: true, .. }
+        ));
+    }
+
+    #[test]
+    fn metadata_snapshot_coalesces_refreshes_without_losing_waiters() {
+        use super::MetadataUpdate;
+        use crate::cluster::metadata::update::MetadataChanges;
+
+        let mut slot = None;
+        let (first, mut a) = tokio::sync::oneshot::channel();
+        let (second, mut b) = tokio::sync::oneshot::channel();
+        for (name, reply) in [("first", first), ("second", second)] {
+            let mut metadata = Metadata::new_dummy(&[]);
+            metadata.cluster_name = Some(name.to_owned());
+            MetadataUpdate::merge_metadata(&mut slot, metadata, Some(reply));
+        }
+        let Some(MetadataChanges::Full {
+            metadata,
+            refresh_responses,
+        }) = slot.unwrap().metadata_changes
+        else {
+            panic!("missing full fetch")
+        };
+        assert_eq!(metadata.cluster_name.as_deref(), Some("second"));
+        assert_eq!(refresh_responses.len(), 2);
+        assert!(matches!(
+            a.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            b.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        for reply in refresh_responses {
+            reply.send(Ok(())).unwrap();
+        }
+        a.try_recv().unwrap().unwrap();
+        b.try_recv().unwrap().unwrap();
     }
 
     /// With nothing in flight, `PendingFetches` must pend (and not panic or

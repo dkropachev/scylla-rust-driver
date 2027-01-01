@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 /// DatacenterNodes nodes holds a token ring in which all nodes belong to one datacenter.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct DatacenterNodes {
     dc_ring: TokenRing<Arc<Node>>,
     unique_nodes_in_dc_ring: Vec<Arc<Node>>,
@@ -17,6 +18,7 @@ pub(crate) struct DatacenterNodes {
 }
 
 impl DatacenterNodes {
+    #[cpp_contracts_macros::contract(ensures(true))]
     const fn new_empty() -> Self {
         Self {
             dc_ring: TokenRing::new_empty(),
@@ -25,10 +27,12 @@ impl DatacenterNodes {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_dc_ring(&self) -> &TokenRing<Arc<Node>> {
         &self.dc_ring
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self.rack_count))]
     pub(crate) fn get_rack_count(&self) -> usize {
         self.rack_count
     }
@@ -37,6 +41,7 @@ impl DatacenterNodes {
 /// ReplicationInfo keeps information about the token ring
 /// and provides methods to calculate replica lists for SimpleStrategy and NetworkTopologyStrategy.
 #[derive(Debug, Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ReplicationInfo {
     /// Global ring is used to calculate SimpleStrategy replicas.
     global_ring: TokenRing<Arc<Node>>,
@@ -51,14 +56,17 @@ pub(crate) struct ReplicationInfo {
 static EMPTY_DATACENTER_NODES: DatacenterNodes = DatacenterNodes::new_empty();
 
 impl ReplicationInfo {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_datacenters(&self) -> &HashMap<String, DatacenterNodes> {
         &self.datacenters
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_global_ring(&self) -> &TokenRing<Arc<Node>> {
         &self.global_ring
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub(crate) fn new(ring_iter: impl Iterator<Item = (Token, Arc<Node>)>) -> ReplicationInfo {
         let global_ring: TokenRing<Arc<Node>> = TokenRing::new(ring_iter);
 
@@ -109,6 +117,7 @@ impl ReplicationInfo {
 
     /// Creates an iterator over SimpleStrategy replicas for the given token and replication factor.
     /// The iterator computes consecutive replicas lazily as needed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn simple_strategy_replicas(
         &self,
         token: Token,
@@ -124,6 +133,7 @@ impl ReplicationInfo {
 
     /// Creates an iterator over network topology strategy replicas for the given datacenter.
     /// The iterator computes consecutive replicas lazily as needed.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn nts_replicas_in_datacenter<'a>(
         &'a self,
         token: Token,
@@ -146,10 +156,12 @@ impl ReplicationInfo {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn unique_nodes_in_global_ring(&self) -> &[Arc<Node>] {
         self.unique_nodes_in_global_ring.as_slice()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn unique_nodes_in_datacenter_ring<'a>(
         &'a self,
         datacenter_name: &str,
@@ -176,6 +188,7 @@ where
 {
     type Item = &'a Arc<Node>;
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn next(&mut self) -> Option<&'a Arc<Node>> {
         if self.replicas_left_to_find == 0 {
             return None;
@@ -187,13 +200,13 @@ where
             if !self.used_racks.contains(&cur_rack) {
                 // We haven't used this rack yet, we can use the node and mark the rack as used.
                 self.used_racks.insert(cur_rack);
-                self.replicas_left_to_find -= 1;
+                self.replicas_left_to_find = self.replicas_left_to_find.saturating_sub(1);
                 return Some(next_node);
             } else if self.acceptable_repeats > 0 {
                 // We have already seen this rack but we have acceptable repeats left.
                 // Use this node.
-                self.acceptable_repeats -= 1;
-                self.replicas_left_to_find -= 1;
+                self.acceptable_repeats = self.acceptable_repeats.saturating_sub(1);
+                self.replicas_left_to_find = self.replicas_left_to_find.saturating_sub(1);
                 return Some(next_node);
             }
         }
@@ -201,6 +214,7 @@ where
         None
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn size_hint(&self) -> (usize, Option<usize>) {
         // The lower bound is 0 because rack-filtering may cause fewer replicas
         // to be found than requested. The upper bound is the number of replicas still

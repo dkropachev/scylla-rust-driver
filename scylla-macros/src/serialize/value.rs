@@ -7,20 +7,15 @@ use syn::parse_quote;
 
 use crate::Flavor;
 
-#[derive(FromAttributes)]
-#[darling(attributes(scylla))]
 struct Attributes {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the UDT field names.
     // UDT fields will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` flavor is specified.
-    #[darling(default)]
     skip_name_checks: bool,
 
     // If true, then the type checking code will require that the UDT does not
@@ -29,11 +24,25 @@ struct Attributes {
     // they will be sent as NULLs (if they are in the middle of the UDT) or not
     // sent at all (if they are in the prefix of the UDT), which means that
     // the DB will interpret them as NULLs anyway.
-    #[darling(default)]
     forbid_excess_udt_fields: bool,
 }
 
+impl FromAttributes for Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+            forbid_excess_udt_fields: options.read("forbid_excess_udt_fields"),
+        };
+        options.finish(value)
+    }
+}
+
 impl Attributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -49,6 +58,7 @@ struct Field {
 }
 
 impl Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn field_name(&self) -> String {
         match &self.attrs.rename {
             Some(name) => name.clone(),
@@ -58,13 +68,12 @@ impl Field {
 
     // Returns whether this field must be serialized (can't be ignored in case
     // that there is no corresponding field in UDT).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_required(&self) -> bool {
         !self.attrs.skip && !self.attrs.ignore_missing
     }
 }
 
-#[derive(FromAttributes)]
-#[darling(attributes(scylla))]
 struct FieldAttributes {
     // If set, then serializes from the UDT field with this particular name
     // instead of the Rust field name.
@@ -72,19 +81,28 @@ struct FieldAttributes {
 
     // If true, then the field is not serialized at all, but simply ignored.
     // All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // If true, then - if this field is missing from the UDT fields metadata
     // - it will be ignored during serialization.
-    #[darling(default)]
-    #[darling(rename = "allow_missing")]
     ignore_missing: bool,
 
     // Used for deserialization only. Ignored in serialization.
-    #[darling(default)]
-    #[darling(rename = "default_when_null")]
     _default_when_null: bool,
+}
+
+impl FromAttributes for FieldAttributes {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            rename: options.read("rename"),
+            skip: options.read("skip"),
+            ignore_missing: options.read("allow_missing"),
+            _default_when_null: options.read("default_when_null"),
+        };
+        options.finish(value)
+    }
 }
 
 struct Context {
@@ -92,6 +110,7 @@ struct Context {
     fields: Vec<Field>,
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn derive_serialize_value(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
@@ -106,11 +125,11 @@ pub(crate) fn derive_serialize_value(
     let fields = named_fields
         .named
         .iter()
-        .map(|f| {
-            FieldAttributes::from_attributes(&f.attrs).map(|attrs| Field {
-                ident: f.ident.clone().unwrap(),
+        .map(|f| -> darling::Result<Field> {
+            Ok(Field {
+                ident: crate::parser::require_ident(f.ident.clone())?,
                 typ: f.ty.clone(),
-                attrs,
+                attrs: FieldAttributes::from_attributes(&f.attrs)?,
             })
         })
         // Filter the fields now instead of at the places that use them later
@@ -148,6 +167,7 @@ pub(crate) fn derive_serialize_value(
 }
 
 impl Context {
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn validate(&self, struct_ident: &syn::Ident) -> Result<(), syn::Error> {
         let mut errors = darling::Error::accumulator();
 
@@ -215,6 +235,7 @@ impl Context {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_udt_type_match(&self, err: syn::Expr) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
 
@@ -228,6 +249,7 @@ impl Context {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_mk_typck_err(&self) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
         parse_quote! {
@@ -243,6 +265,7 @@ impl Context {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_mk_ser_err(&self) -> syn::Stmt {
         let crate_path = self.attributes.crate_path();
         parse_quote! {
@@ -260,6 +283,7 @@ impl Context {
 }
 
 trait Generator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_serialize(&self) -> syn::TraitItemFn;
 }
 
@@ -304,7 +328,7 @@ impl Generator for FieldSortingGenerator<'_> {
                 }
             } else {
                 parse_quote! {
-                    skipped_fields += 1
+                    skipped_fields = skipped_fields.saturating_add(1)
                 }
             };
 
@@ -320,10 +344,9 @@ impl Generator for FieldSortingGenerator<'_> {
             }
         } else {
             parse_quote! {
-                while skipped_fields > 0 {
+                for _ in 0..::std::mem::take(&mut skipped_fields) {
                     let sub_builder = #crate_path::CellValueBuilder::make_sub_writer(&mut builder);
                     sub_builder.set_null();
-                    skipped_fields -= 1;
                 }
             }
         };
@@ -338,6 +361,7 @@ impl Generator for FieldSortingGenerator<'_> {
                 .generate_udt_type_match(parse_quote!(#crate_path::UdtTypeCheckErrorKind::NotUdt)),
         );
 
+        #[cpp_contracts_macros::contract(ensures(true))]
         fn make_visited_flag_ident(field_name: &syn::Ident) -> syn::Ident {
             syn::Ident::new(
                 &format!("visited_flag_{}", field_name.unraw()),
@@ -365,19 +389,13 @@ impl Generator for FieldSortingGenerator<'_> {
             .map(|f| f.field_name())
             .collect::<Vec<_>>();
 
-        // Generate a variable that counts down visited fields.
-        let field_count = self.ctx.fields.len();
-        statements.push(parse_quote! {
-            let mut remaining_count = #field_count;
-        });
-
         // We want to send nulls for missing rust fields in the middle, but send
         // nothing for those fields at the end of UDT. While executing the loop
         // we don't know if there will be any more present fields. The solution is
         // to count how many fields we missed and send them when we find any present field.
         if !self.ctx.attributes.forbid_excess_udt_fields {
             statements.push(parse_quote! {
-                let mut skipped_fields = 0;
+                let mut skipped_fields: ::std::primitive::usize = 0;
             });
         }
 
@@ -406,10 +424,7 @@ impl Generator for FieldSortingGenerator<'_> {
                                     ));
                                 }
                             }
-                            if !#visited_flag_names {
-                                #visited_flag_names = true;
-                                remaining_count -= 1;
-                            }
+                            #visited_flag_names = true;
                         }
                     )*
                     _ => #missing_rust_field_expression,
@@ -420,21 +435,20 @@ impl Generator for FieldSortingGenerator<'_> {
         // Finally, check that all fields were consumed.
         // If there are some missing fields that don't have the `#[allow_missing]`
         // attribute on them, return an error.
-        statements.push(parse_quote! {
-            if remaining_count > 0 {
-                #(
-                    if !#nonignorable_visited_flag_names {
-                        return ::std::result::Result::Err(mk_typck_err(
-                            #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
-                                field_name: <_ as ::std::string::ToString>::to_string(#nonignorable_rust_field_names),
-                            }
-                        ));
-                    }
-                )*
-            }
+        statements.extend::<Vec<_>>(parse_quote! {
+            #(
+                if !#nonignorable_visited_flag_names {
+                    return ::std::result::Result::Err(mk_typck_err(
+                        #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
+                            field_name: <_ as ::std::string::ToString>::to_string(#nonignorable_rust_field_names),
+                        }
+                    ));
+                }
+            )*
         });
 
         parse_quote! {
+            #[#crate_path::contract(ensures(true))]
             fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,
@@ -482,9 +496,9 @@ impl Generator for FieldOrderedGenerator<'_> {
             let mut builder = #crate_path::CellWriter::into_value_builder(writer);
         });
 
-        // Create a peekable iterator over fields.
+        // Keep the current field until it has matched a Rust field.
         statements.push(parse_quote! {
-            let mut field_iter = ::std::iter::Iterator::peekable(field_types.iter());
+            let mut remaining_fields = field_types.as_slice();
         });
 
         // Serialize each field
@@ -499,11 +513,10 @@ impl Generator for FieldOrderedGenerator<'_> {
                 parse_quote! { true }
             };
             statements.push(parse_quote! {
-                match field_iter.peek() {
-                    ::std::option::Option::Some((field_name, typ)) => {
+                match remaining_fields.split_first() {
+                    ::std::option::Option::Some(((field_name, typ), rest)) => {
                         if #name_check_expression {
-                            // Advance the iterator.
-                            ::std::iter::Iterator::next(&mut field_iter);
+                            remaining_fields = rest;
 
                             let sub_builder = #crate_path::CellValueBuilder::make_sub_writer(&mut builder);
                             match <#typ as #crate_path::SerializeValue>::serialize(&self.#rust_field_ident, typ, sub_builder) {
@@ -544,7 +557,7 @@ impl Generator for FieldOrderedGenerator<'_> {
         if self.ctx.attributes.forbid_excess_udt_fields {
             // Check whether there are some fields remaining
             statements.push(parse_quote! {
-                if let ::std::option::Option::Some((field_name, typ)) = ::std::iter::Iterator::next(&mut field_iter) {
+                if let ::std::option::Option::Some((field_name, _)) = remaining_fields.first() {
                     return ::std::result::Result::Err(mk_typck_err(
                         #crate_path::UdtTypeCheckErrorKind::NoSuchFieldInUdt {
                             field_name: <_ as ::std::clone::Clone>::clone(field_name).into_owned(),
@@ -555,6 +568,7 @@ impl Generator for FieldOrderedGenerator<'_> {
         }
 
         parse_quote! {
+            #[#crate_path::contract(ensures(true))]
             fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,

@@ -1,6 +1,6 @@
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::parse_quote;
+use syn::{ext::IdentExt, parse_quote};
 
 /// Generates `FieldType: Trait` bounds for the impl derived for a generic struct.
 ///
@@ -16,6 +16,7 @@ use syn::parse_quote;
 /// - fields like `&'a T` and `&'b T`, which still get ambiguous bounds (E0283),
 /// - recursive structs, e.g. `MyStruct<T>` with an `Option<Box<MyStruct<T>>>`
 ///   field, whose bounds can't be proven (E0275).
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn field_bounds<'a>(
     generics: &'a syn::Generics,
     field_types: impl IntoIterator<Item = &'a syn::Type>,
@@ -27,7 +28,9 @@ pub(crate) fn field_bounds<'a>(
         .map(move |typ| parse_quote!(#typ: #trait_))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn mentions_type_or_const_param(typ: &syn::Type, generics: &syn::Generics) -> bool {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_param(ident: &proc_macro2::Ident, generics: &syn::Generics) -> bool {
         generics.params.iter().any(|param| match param {
             syn::GenericParam::Type(param) => param.ident == *ident,
@@ -36,24 +39,75 @@ fn mentions_type_or_const_param(typ: &syn::Type, generics: &syn::Generics) -> bo
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mentions(tokens: TokenStream, generics: &syn::Generics) -> bool {
-        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-        tokens.iter().enumerate().any(|(i, token)| match token {
-            // A generic parameter can only start a path, so `a::T` doesn't
-            // mention `T`. Neither does the lifetime `'T`.
-            TokenTree::Ident(ident) => {
-                let after_path_separator = matches!(
-                    &tokens[..i],
-                    [.., TokenTree::Punct(a), TokenTree::Punct(b)]
-                        if a.as_char() == ':' && b.as_char() == ':'
-                );
-                let in_lifetime =
-                    matches!(&tokens[..i], [.., TokenTree::Punct(p)] if p.as_char() == '\'');
-                !after_path_separator && !in_lifetime && is_param(ident, generics)
-            }
-            TokenTree::Group(group) => mentions(group.stream(), generics),
-            TokenTree::Punct(_) | TokenTree::Literal(_) => false,
-        })
+        // Only the two preceding punctuation marks can disqualify an
+        // identifier. A qualified path segment and a lifetime are not params.
+        let mut previous = (None, None);
+        for token in tokens {
+            let punctuation = match token {
+                TokenTree::Punct(p) => Some(p.as_char()),
+                TokenTree::Ident(ident) => {
+                    if previous != (Some(':'), Some(':'))
+                        && previous.1 != Some('\'')
+                        && is_param(&ident, generics)
+                    {
+                        return true;
+                    }
+                    None
+                }
+                TokenTree::Group(group) if mentions(group.stream(), generics) => return true,
+                TokenTree::Group(_) | TokenTree::Literal(_) => None,
+            };
+            previous = (previous.1, punctuation);
+        }
+        false
     }
     mentions(typ.to_token_stream(), generics)
+}
+
+/// Extend a generated lifetime until it is distinct from every input lifetime.
+#[cpp_contracts_macros::contract(ensures(true))]
+pub(crate) fn fresh_lifetime(
+    generics: &syn::Generics,
+    mut candidate: syn::Lifetime,
+) -> syn::Lifetime {
+    while generics
+        .lifetimes()
+        .any(|lt| lt.lifetime.ident.unraw() == candidate.ident)
+    {
+        candidate.ident = quote::format_ident!("{}_", candidate.ident.unraw());
+    }
+    candidate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifetimes_avoid_raw_and_ordinary_names() {
+        let generics = parse_quote!(<'r#metadata, 'metadata_>);
+        let fresh = fresh_lifetime(&generics, parse_quote!('metadata));
+        assert_eq!(fresh.ident, "metadata__");
+    }
+
+    #[test]
+    fn bounds_distinguish_type_parameters_from_path_segments_and_lifetimes() {
+        let generics = parse_quote!(<T, const N: usize>);
+        for ty in [
+            parse_quote!(T::Item),
+            parse_quote!(Option<(T,)>),
+            parse_quote!([u8; N]),
+        ] {
+            assert!(mentions_type_or_const_param(&ty, &generics));
+        }
+        for ty in [
+            parse_quote!(module::T),
+            parse_quote!(&'T str),
+            parse_quote!(Vec<u8>),
+        ] {
+            assert!(!mentions_type_or_const_param(&ty, &generics));
+        }
+    }
 }

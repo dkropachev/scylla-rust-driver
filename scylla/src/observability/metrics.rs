@@ -9,6 +9,7 @@ const ORDER_TYPE: Ordering = Ordering::Relaxed;
 
 /// Error that occured upon a metrics operation.
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Error, Debug)]
 pub enum MetricsError {
     /// Computing histogram statistics failed.
@@ -23,6 +24,7 @@ pub enum MetricsError {
 /// min, max, mean, standard deviation, median, and most common percentiles
 /// collected in a certain moment.
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     /// Minimum value in the histogram.
@@ -51,6 +53,7 @@ pub struct Snapshot {
 const INTERVAL: u64 = 5;
 
 /// An implementation of an Exponentially Weighted Moving Average (EWMA).
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug)]
 struct ExponentiallyWeightedMovingAverage {
     /// Smoothing factor, a value between 0 and 1.
@@ -68,6 +71,7 @@ struct ExponentiallyWeightedMovingAverage {
 }
 
 impl ExponentiallyWeightedMovingAverage {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(alpha: f64) -> Self {
         Self {
             alpha,
@@ -78,6 +82,7 @@ impl ExponentiallyWeightedMovingAverage {
     }
 
     /// Returns the current `rate` as a floating point number.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn rate(&self) -> f64 {
         f64::from_bits(self.rate.load(Ordering::Acquire))
     }
@@ -85,6 +90,7 @@ impl ExponentiallyWeightedMovingAverage {
     /// Increments the `uncounted` requests counter.
     ///
     /// Should be called every time a new request is made.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn update(&self) {
         self.uncounted.fetch_add(1, ORDER_TYPE);
     }
@@ -100,8 +106,12 @@ impl ExponentiallyWeightedMovingAverage {
     /// where `instant_rate` is the number of requests in the last interval.
     ///
     /// The first time this function is called, the `rate` is set to the `instant_rate`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn tick(&self) {
-        let mut is_initialized = self.is_initialized.lock().unwrap();
+        let mut is_initialized = self
+            .is_initialized
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         let count = self.uncounted.swap(0, ORDER_TYPE);
         let instant_rate = count as f64 / INTERVAL as f64;
@@ -120,6 +130,7 @@ impl ExponentiallyWeightedMovingAverage {
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug)]
 struct RequestRateMeter {
     one_minute_rate: ExponentiallyWeightedMovingAverage,
@@ -131,6 +142,7 @@ struct RequestRateMeter {
 }
 
 impl RequestRateMeter {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new() -> Self {
         let now = std::time::Instant::now();
         Self {
@@ -149,6 +161,7 @@ impl RequestRateMeter {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mark(&self) {
         self.tick_if_necessary();
         self.count.fetch_add(1, ORDER_TYPE);
@@ -157,18 +170,22 @@ impl RequestRateMeter {
         self.fifteen_minute_rate.update();
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn one_minute_rate(&self) -> f64 {
         self.one_minute_rate.rate()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn five_minute_rate(&self) -> f64 {
         self.five_minute_rate.rate()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fifteen_minute_rate(&self) -> f64 {
         self.fifteen_minute_rate.rate()
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn mean_rate(&self) -> f64 {
         let count = self.count();
         if count == 0 {
@@ -179,26 +196,30 @@ impl RequestRateMeter {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(&self) -> u64 {
         self.count.load(ORDER_TYPE)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn tick_if_necessary(&self) {
         // Multiple threads could read the same `old_tick`...
         let old_tick = self.last_tick.load(ORDER_TYPE);
         let new_tick = self.start_time.elapsed().as_nanos() as u64;
-        let elapsed = new_tick - old_tick;
+        let elapsed = new_tick.saturating_sub(old_tick);
 
         // _"Problematic"_ `if` - see a comment below.
-        if elapsed > INTERVAL * 1_000_000_000 {
-            let new_interval_start_tick = new_tick - elapsed % (INTERVAL * 1_000_000_000);
+        const INTERVAL_NANOS: u64 = INTERVAL * 1_000_000_000;
+        if elapsed > INTERVAL_NANOS {
+            let new_interval_start_tick =
+                new_tick.saturating_sub(elapsed.checked_rem(INTERVAL_NANOS).unwrap_or(0));
             // But then only one will succeed in the following COMPARE EXCHANGE operation.
             if self
                 .last_tick
                 .compare_exchange(old_tick, new_interval_start_tick, ORDER_TYPE, ORDER_TYPE)
                 .is_ok()
             {
-                let required_ticks = elapsed / (INTERVAL * 1_000_000_000);
+                let required_ticks = elapsed.checked_div(INTERVAL_NANOS).unwrap_or(0);
                 // So only one thread will do the following ticks.
                 // The only concern is that this loop might take so long that another thread
                 // enters the _"problematic"_ `if` and then we have two threads in `tick()`.
@@ -216,6 +237,7 @@ impl RequestRateMeter {
 }
 
 impl Default for RequestRateMeter {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self::new()
     }
@@ -227,6 +249,7 @@ impl Default for RequestRateMeter {
 /// counters and histogram, so recording on any clone is visible through every
 /// other clone.  This is achieved by wrapping the actual data in an `Arc`
 /// internally; cloning `Metrics` costs one atomic reference-count increment.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone)]
 pub struct Metrics {
     inner: Arc<MetricsInner>,
@@ -259,7 +282,8 @@ struct MetricsInner {
 }
 
 impl Metrics {
-    pub(crate) fn new() -> Self {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(crate) fn new() -> Result<Self, crate::errors::NewSessionError> {
         // Configuration:
         //  - exponent of max value: n = 16
         //  - inverse exponent of relative error: p = 12,
@@ -272,7 +296,10 @@ impl Metrics {
         let max_value_power = 16;
         let grouping_power = 12;
 
-        Self {
+        let histogram = AtomicHistogram::new(grouping_power, max_value_power).map_err(|error| {
+            crate::errors::NewSessionError::MetricsInitialization(Arc::new(error))
+        })?;
+        Ok(Self {
             inner: Arc::new(MetricsInner {
                 errors_unpaged: AtomicU64::new(0),
                 requests_unpaged: AtomicU64::new(0),
@@ -281,23 +308,25 @@ impl Metrics {
                 errors_iter: AtomicU64::new(0),
                 requests_iter: AtomicU64::new(0),
                 retries_num: AtomicU64::new(0),
-                histogram: Arc::new(AtomicHistogram::new(grouping_power, max_value_power).unwrap()),
+                histogram: Arc::new(histogram),
                 meter: Arc::new(RequestRateMeter::new()),
                 total_connections: AtomicU64::new(0),
                 connection_timeouts: AtomicU64::new(0),
                 request_timeouts: AtomicU64::new(0),
             }),
-        }
+        })
     }
 
     /// Increments counter for errors that occurred in nonpaged execution
     /// (`Session::{query,execute}_unpaged()` and `Session::batch()`).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_nonpaged_queries(&self) {
         self.inner.errors_unpaged.fetch_add(1, ORDER_TYPE);
     }
 
     /// Increments counter for nonpaged request execution
     /// (`Session::{query,execute}_unpaged()` and `Session::batch()`).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_nonpaged_queries(&self) {
         self.inner.requests_unpaged.fetch_add(1, ORDER_TYPE);
         self.inner.meter.mark();
@@ -305,12 +334,14 @@ impl Metrics {
 
     /// Increments counter for errors that occurred in manually paged execution
     /// (`Session::{query,execute}_single_page()`).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_manually_paged_queries(&self) {
         self.inner.errors_single_page.fetch_add(1, ORDER_TYPE);
     }
 
     /// Increments counter for page queries in manually paged execution
     /// (`Session::{query,execute}_single_page()`).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_manually_paged_queries(&self) {
         self.inner.requests_single_page.fetch_add(1, ORDER_TYPE);
         self.inner.meter.mark();
@@ -318,6 +349,7 @@ impl Metrics {
 
     /// Increments counter for errors that occurred in automatically paged execution
     /// (`Session::{query,execute}_iter()`).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_failed_automatically_paged_queries(&self) {
         self.inner.errors_iter.fetch_add(1, ORDER_TYPE);
     }
@@ -325,6 +357,7 @@ impl Metrics {
     /// Increments counter for page queries in automatically paged execution
     /// (`Session::{query,execute}_iter()`).
     /// If `query_iter` would return 4 pages, then this counter should be incremented 4 times.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_automatically_paged_queries(&self) {
         self.inner.requests_iter.fetch_add(1, ORDER_TYPE);
         self.inner.meter.mark();
@@ -332,28 +365,33 @@ impl Metrics {
 
     /// Increments counter measuring how many times a retry policy has decided
     /// to retry a request.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_retries_num(&self) {
         self.inner.retries_num.fetch_add(1, ORDER_TYPE);
     }
 
     /// Increments counter for active number of connections to the cluster.
     /// Should be called when opening new connections, once per connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_total_connections(&self) {
         self.inner.total_connections.fetch_add(1, ORDER_TYPE);
     }
 
     /// Decrements counter for number of active connections to the cluster.
     /// Should be called when closing the connections, once per connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn dec_total_connections(&self) {
         self.inner.total_connections.fetch_sub(1, ORDER_TYPE);
     }
 
     /// Increments counter for timeouts for new connections to the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_connection_timeouts(&self) {
         self.inner.connection_timeouts.fetch_add(1, ORDER_TYPE);
     }
 
     /// Increments counter for client request timeouts.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn inc_request_timeouts(&self) {
         self.inner.request_timeouts.fetch_add(1, ORDER_TYPE);
     }
@@ -364,6 +402,7 @@ impl Metrics {
     /// # Arguments
     ///
     /// * `latency` - time in milliseconds that should be logged
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn log_query_latency(&self, latency: u64) -> Result<(), MetricsError> {
         if let Err(err) = self.inner.histogram.increment(latency) {
             Err(MetricsError::HistogramError(Arc::new(err)))
@@ -373,6 +412,7 @@ impl Metrics {
     }
 
     /// Returns average latency in milliseconds
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_latency_avg_ms(&self) -> Result<u64, MetricsError> {
         Self::mean(&self.inner.histogram.load())
     }
@@ -381,6 +421,7 @@ impl Metrics {
     /// # Arguments
     ///
     /// * `percentile` - float value (0.0..=100.0)
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_latency_percentile_ms(&self, percentile: f64) -> Result<u64, MetricsError> {
         // `histogram` 1.x uses the 0.0..=1.0 quantile scale, whereas our
         // public API uses the 0.0..=100.0 percentile scale.
@@ -404,6 +445,7 @@ impl Metrics {
     /// Available metrics: min, max, mean, std_dev, median,
     ///                    percentile_75, percentile_95, percentile_98,
     ///                    percentile_99, and percentile_99_9.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_snapshot(&self) -> Result<Snapshot, MetricsError> {
         let h = self.inner.histogram.load();
 
@@ -413,14 +455,12 @@ impl Metrics {
         let quantile_args = [0.50, 0.75, 0.95, 0.98, 0.99, 0.999];
         let mut percentiles = Self::percentiles(&h, &quantile_args)?;
 
-        // SAFETY: `unwrap()`s are OK here, because `Self::percentiles()` returned iterator's length
-        // is equal to number of elements in `quantile_args`.
-        let median = percentiles.next().unwrap();
-        let percentile_75 = percentiles.next().unwrap();
-        let percentile_95 = percentiles.next().unwrap();
-        let percentile_98 = percentiles.next().unwrap();
-        let percentile_99 = percentiles.next().unwrap();
-        let percentile_99_9 = percentiles.next().unwrap();
+        let median = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_75 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_95 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_98 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_99 = percentiles.next().ok_or(MetricsError::Empty)?;
+        let percentile_99_9 = percentiles.next().ok_or(MetricsError::Empty)?;
 
         Ok(Snapshot {
             min,
@@ -437,11 +477,13 @@ impl Metrics {
     }
 
     /// Returns count of errors occurred in unpaged execution.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_unpaged_num(&self) -> u64 {
         self.inner.errors_unpaged.load(ORDER_TYPE)
     }
 
     /// Returns count of errors occurred in manually paged execution.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_manually_paged_num(&self) -> u64 {
         self.inner.errors_single_page.load(ORDER_TYPE)
     }
@@ -452,16 +494,20 @@ impl Metrics {
         and `get_errors_manually_paged_num()` and add their results together instead."
     )]
     /// Returns count of errors occurred in **non** `*_iter()` queries (**non** `QueryPager` APIs).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_num(&self) -> u64 {
-        self.get_errors_unpaged_num() + self.get_errors_manually_paged_num()
+        self.get_errors_unpaged_num()
+            .saturating_add(self.get_errors_manually_paged_num())
     }
 
     /// Returns count of unpaged requests.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_requests_unpaged_num(&self) -> u64 {
         self.inner.requests_unpaged.load(ORDER_TYPE)
     }
 
     /// Returns count of manually paged requests.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_requests_manually_paged_num(&self) -> u64 {
         self.inner.requests_single_page.load(ORDER_TYPE)
     }
@@ -472,12 +518,15 @@ impl Metrics {
         and `get_requests_manually_paged_num()` and add their results together instead."
     )]
     /// Returns count of **non** `*_iter()` queries (**non** `QueryPager` APIs).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_queries_num(&self) -> u64 {
-        self.get_requests_unpaged_num() + self.get_requests_manually_paged_num()
+        self.get_requests_unpaged_num()
+            .saturating_add(self.get_requests_manually_paged_num())
     }
 
     /// Returns count of errors occurred in automatically paged requests
     /// (`QueryPager` APIs, `*_iter()` execution).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_automatically_paged_num(&self) -> u64 {
         self.inner.errors_iter.load(ORDER_TYPE)
     }
@@ -487,11 +536,13 @@ impl Metrics {
         note = "Method's naming is confusing. Use `get_errors_automatically_paged_num()` instead."
     )]
     /// Returns counter for errors occurred in `*_iter()` queries (`QueryPager` APIs).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_errors_iter_num(&self) -> u64 {
         self.inner.errors_iter.load(ORDER_TYPE)
     }
 
     /// Returns count of automatically paged requests (`QueryPager` APIs, `*_iter()` execution).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_requests_automatically_paged_num(&self) -> u64 {
         self.inner.requests_iter.load(ORDER_TYPE)
     }
@@ -501,46 +552,55 @@ impl Metrics {
         note = "Method's naming is confusing. Use `get_requests_automatically_paged_num()` instead."
     )]
     /// Returns count of `*_iter()` queries (`QueryPager` APIs).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_queries_iter_num(&self) -> u64 {
         self.get_requests_automatically_paged_num()
     }
 
     /// Returns counter measuring how many times a retry policy has decided to retry a query
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_retries_num(&self) -> u64 {
         self.inner.retries_num.load(ORDER_TYPE)
     }
 
     /// Returns mean rate of queries per second
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_mean_rate(&self) -> f64 {
         self.inner.meter.mean_rate()
     }
 
     /// Returns one-minute rate of queries per second
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_one_minute_rate(&self) -> f64 {
         self.inner.meter.one_minute_rate()
     }
 
     /// Returns five-minute rate of queries per second
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_five_minute_rate(&self) -> f64 {
         self.inner.meter.five_minute_rate()
     }
 
     /// Returns fifteen-minute rate of queries per second
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_fifteen_minute_rate(&self) -> f64 {
         self.inner.meter.fifteen_minute_rate()
     }
 
     /// Returns total number of active connections
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_total_connections(&self) -> u64 {
         self.inner.total_connections.load(ORDER_TYPE)
     }
 
     /// Returns counter for connection timeouts
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_connection_timeouts(&self) -> u64 {
         self.inner.connection_timeouts.load(ORDER_TYPE)
     }
 
     /// Returns counter for request timeouts
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn get_request_timeouts(&self) -> u64 {
         self.inner.request_timeouts.load(ORDER_TYPE)
     }
@@ -556,6 +616,7 @@ impl Metrics {
     // > a percentile, the best we can do is return the Bucket where the percentile falls into its range.
     // > It may depend on your use-case on what value to report. Previous assumptions of over-reporting
     // > latencies by using the upper-edge of the bucket might not be appropriate for all use-cases.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn mean(h: &Histogram) -> Result<u64, MetricsError> {
         // Compute the mean (count each bucket as its interval's center).
         let mut weighted_sum = 0_u128;
@@ -563,8 +624,9 @@ impl Metrics {
 
         for bucket in h {
             let mid = bucket.start().midpoint(bucket.end()) as u128;
-            weighted_sum += mid * bucket.count() as u128;
-            count += bucket.count() as u128;
+            let bucket_count = bucket.count() as u128;
+            weighted_sum = weighted_sum.saturating_add(mid.saturating_mul(bucket_count));
+            count = count.saturating_add(bucket_count);
         }
 
         weighted_sum
@@ -575,6 +637,7 @@ impl Metrics {
 
     /// Computes the bucket midpoints for the given `quantiles`, which must be
     /// on the 0.0..=1.0 scale used by the `histogram` crate.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn percentiles(
         h: &Histogram,
         quantiles: &[f64],
@@ -601,25 +664,30 @@ impl Metrics {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn stddev(h: &Histogram) -> Result<u64, MetricsError> {
-        let total_count = h
-            .into_iter()
-            .map(|bucket| bucket.count() as u128)
-            .sum::<u128>();
+        let total_count = h.into_iter().fold(0u128, |acc, bucket| {
+            acc.saturating_add(bucket.count() as u128)
+        });
 
         let mean = Self::mean(h)? as u128;
-        let mut variance_sum = 0;
+        let mut variance_sum = 0_u128;
         for bucket in h {
             let count = bucket.count() as u128;
             let mid = bucket.start().midpoint(bucket.end()) as u128;
 
-            variance_sum += count * (mid as i128 - mean as i128).pow(2) as u128;
+            let diff = mid.abs_diff(mean);
+            variance_sum =
+                variance_sum.saturating_add(count.saturating_mul(diff.saturating_mul(diff)));
         }
-        let variance = variance_sum / total_count;
+        let variance = variance_sum
+            .checked_div(total_count)
+            .ok_or(MetricsError::Empty)?;
 
         Ok((variance as f64).sqrt() as u64)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn minmax(h: &Histogram) -> Result<(u64, u64), MetricsError> {
         let mut min = u64::MAX;
         let mut max = 0;
@@ -645,11 +713,12 @@ impl Metrics {
 #[cfg(test)]
 impl Default for Metrics {
     fn default() -> Self {
-        Self::new()
+        Self::new().expect("valid histogram configuration")
     }
 }
 
 impl std::fmt::Debug for Metrics {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let h = self.inner.histogram.load();
         f.debug_struct("Metrics")
@@ -682,7 +751,7 @@ mod tests {
     // so the bucket midpoints equal the inserted values exactly.
     #[test]
     fn characterization_known_distribution() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         for v in 0..=100u64 {
             metrics.log_query_latency(v).unwrap();
         }
@@ -704,7 +773,7 @@ mod tests {
 
     #[test]
     fn regression_get_latency_percentile_ms() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
         // One bucket (value 5) with 10 observations, another (value 1000) with 1.
         for _ in 0..10 {
             metrics.log_query_latency(5).unwrap();
@@ -718,7 +787,7 @@ mod tests {
         assert_eq!(metrics.get_latency_percentile_ms(100.0).unwrap(), 1000);
 
         // Empty histogram yields the `Empty` error.
-        let empty = Metrics::new();
+        let empty = Metrics::new().expect("valid histogram configuration");
         assert!(matches!(
             empty.get_latency_percentile_ms(50.0),
             Err(super::MetricsError::Empty)
@@ -729,7 +798,7 @@ mod tests {
     // the number of observations in the bucket for the given percentile.
     #[test]
     fn regression_test_snapshot_one_bucket() {
-        let metrics = Metrics::new();
+        let metrics = Metrics::new().expect("valid histogram configuration");
 
         // Histogram will have one non-empty bucket [0, 0] with 32 observations.
         for _ in 0..32 {
@@ -767,7 +836,7 @@ mod tests {
     fn test_snapshot_ordering() {
         fn test_with_seed(seed: u64) {
             let rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
-            let metrics = Metrics::new();
+            let metrics = Metrics::new().expect("valid histogram configuration");
 
             for v in rng.random_iter::<u16>().take(100) {
                 metrics.log_query_latency(v as u64).unwrap();

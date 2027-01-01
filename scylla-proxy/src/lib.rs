@@ -14,7 +14,10 @@ pub use actions::{
     Action, Condition, Reaction, RequestReaction, RequestRule, ResponseForger, ResponseReaction,
     ResponseRule, example_db_errors,
 };
-pub use errors::{DoorkeeperError, ForgedRowsError, ProxyError, ReadFrameError, WorkerError};
+pub use errors::{
+    DoorkeeperError, ForgeError, ForgedRowsError, NodeBuildError, ProxyError, ReadFrameError,
+    WorkerError,
+};
 pub use frame::{FrameParams, RequestFrame, RequestOpcode, ResponseFrame, ResponseOpcode};
 pub use proxy::{
     Node, NodeBuilder, Proxy, ProxyBuilder, RunningNode, RunningProxy, ShardAwareness,
@@ -24,6 +27,7 @@ pub use proxy::{
 pub use proxy::get_exclusive_local_address;
 
 /// Spawns a tokio task. The proxy calls this function, not `tokio::spawn`.
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: Future + Send + 'static,

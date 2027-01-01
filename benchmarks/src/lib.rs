@@ -24,7 +24,7 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use anyhow::Result;
-use futures::StreamExt as _;
+use futures::{StreamExt as _, TryStreamExt as _};
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 use scylla::statement::batch::{Batch, BatchType};
@@ -62,11 +62,13 @@ const BACKGROUND_WORK_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Returns the contact point to connect to, taken from the `SCYLLA_URI`
 /// environment variable and falling back to [`DEFAULT_NODE`].
+#[cpp_contracts_macros::contract(ensures(true))]
 pub fn node_address() -> String {
     env::var("SCYLLA_URI").unwrap_or_else(|_| DEFAULT_NODE.to_string())
 }
 
 /// Tunable sizes for the benchmark scenarios.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Copy, Debug)]
 pub struct ScenarioConfig {
     /// Number of partitions inserted for the `SELECT` scenarios.
@@ -85,6 +87,7 @@ pub struct ScenarioConfig {
 }
 
 impl Default for ScenarioConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             prefilled_partitions: 100,
@@ -114,14 +117,21 @@ pub struct BenchContext {
 }
 
 impl BenchContext {
+    /// Returns errors for invalid CQL dimensions and for failed setup requests.
     /// Connects to `node`, (re)creates the benchmark schema, prepares the
     /// statements used by the scenarios, pre-populates the data needed by the
     /// auto-paged `SELECT` scenario and warms up tablet routing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(node: &str, config: ScenarioConfig) -> Result<Self> {
         Self::build(node, config)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn build(node: &str, config: ScenarioConfig) -> Result<Self> {
+        let batch_size = u16::try_from(config.batch_size)?;
+        let partitions = i32::try_from(config.prefilled_partitions)?;
+        let rows = i32::try_from(config.prefilled_rows_per_partition)?;
+        let page_size = config.page_size.try_into()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -139,7 +149,7 @@ impl BenchContext {
                 let builder = SessionBuilder::new()
                     .known_node(node)
                     .keepalive_interval(BACKGROUND_WORK_INTERVAL)
-                    .cluster_metadata_refresh_interval(BACKGROUND_WORK_INTERVAL);
+                    .cluster_metadata_refresh_interval(BACKGROUND_WORK_INTERVAL)?;
                 let session: Session = builder.build().await?;
 
                 session
@@ -183,32 +193,35 @@ impl BenchContext {
                 let mut prepared_select_all = session
                     .prepare(format!("SELECT a, b, c FROM {KEYSPACE}.{TABLE}"))
                     .await?;
-                prepared_select_all.set_page_size(config.page_size);
+                prepared_select_all.set_page_size(page_size);
 
                 // Build the batch once so that the measured loop only executes it.
                 let mut batch = Batch::new(BatchType::Unlogged);
-                let mut batch_values = Vec::with_capacity(config.batch_size);
-                for i in 0..config.batch_size {
+                let mut batch_values = Vec::with_capacity(usize::from(batch_size));
+                for i in 0..i32::from(batch_size) {
                     batch.append_statement(prepared_insert.clone());
-                    batch_values.push((i as i32, (2 * i) as i32));
+                    batch_values.push((
+                        i,
+                        i.checked_mul(2)
+                            .ok_or_else(|| anyhow::anyhow!("batch key overflow"))?,
+                    ));
                 }
 
                 // Pre-populate rows for the SELECT scenarios.
-                futures::stream::iter(0..config.prefilled_partitions)
-                    .for_each_concurrent(16, async |partition| {
-                        futures::stream::iter(0..config.prefilled_rows_per_partition)
-                            .for_each_concurrent(16, async |row| {
+                futures::stream::iter(0..partitions)
+                    .map(Ok::<_, anyhow::Error>)
+                    .try_for_each_concurrent(16, async |partition| {
+                        futures::stream::iter(0..rows)
+                            .map(Ok::<_, anyhow::Error>)
+                            .try_for_each_concurrent(16, async |row| {
                                 session
-                                    .execute_unpaged(
-                                        &prepared_insert,
-                                        (partition as i32, row as i32),
-                                    )
-                                    .await
-                                    .unwrap();
+                                    .execute_unpaged(&prepared_insert, (partition, row))
+                                    .await?;
+                                Ok(())
                             })
-                            .await;
+                            .await
                     })
-                    .await;
+                    .await?;
 
                 // Warm up tablet routing before the measured loop runs.
                 //
@@ -228,13 +241,12 @@ impl BenchContext {
                 // teaches the driver the tablet just as a write would.
                 if config.warm_up_tablets {
                     futures::stream::iter(0..TABLET_WARMUP_REQUESTS as i32)
-                        .for_each_concurrent(64, async |i| {
-                            session
-                                .execute_unpaged(&prepared_select, (i,))
-                                .await
-                                .unwrap();
+                        .map(Ok::<_, anyhow::Error>)
+                        .try_for_each_concurrent(64, async |i| {
+                            session.execute_unpaged(&prepared_select, (i,)).await?;
+                            Ok(())
                         })
-                        .await;
+                        .await?;
                 }
 
                 session.refresh_metadata().await?;
@@ -260,31 +272,42 @@ impl BenchContext {
         })
     }
 
+    /// Propagates request and decoding failures.
     /// Runs `n` `INSERT`s via [`Session::execute_unpaged`].
-    pub fn run_inserts(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn run_inserts(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
-            for i in 0..n as i32 {
+            for i in 0..i32::try_from(n)? {
                 let result = self
                     .session
-                    .execute_unpaged(&self.prepared_insert, (i, 2 * i))
-                    .await
-                    .unwrap();
+                    .execute_unpaged(
+                        &self.prepared_insert,
+                        (
+                            i,
+                            i.checked_mul(2)
+                                .ok_or_else(|| anyhow::anyhow!("insert key overflow"))?,
+                        ),
+                    )
+                    .await?;
                 black_box(result);
             }
+            Ok(())
         })
     }
 
+    /// Propagates request and decoding failures.
     /// Runs `n` unpaged `SELECT`s via [`Session::execute_unpaged`].
-    pub fn run_unpaged_selects(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn run_unpaged_selects(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
-            for i in 0..n as i32 {
+            for i in 0..i32::try_from(n)? {
                 let result = self
                     .session
                     .execute_unpaged(&self.prepared_select, (i,))
-                    .await
-                    .unwrap();
+                    .await?;
                 black_box(result);
             }
+            Ok(())
         })
     }
 
@@ -310,51 +333,81 @@ impl BenchContext {
     ///   times to be learned even though an individual request to an unlearned
     ///   tablet is not guaranteed to trigger feedback (it does not when it happens
     ///   to be routed to the right node and shard).
-    pub fn run_tablet_learning(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn run_tablet_learning(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
-            for i in 0..n as i32 {
+            for i in 0..i32::try_from(n)? {
                 let result = self
                     .session
                     .execute_unpaged(&self.prepared_select, (i,))
-                    .await
-                    .unwrap();
+                    .await?;
                 black_box(result);
                 tokio::task::yield_now().await;
             }
+            Ok(())
         })
     }
 
+    /// Propagates request and decoding failures.
     /// Runs `n` `BATCH`es, each containing [`ScenarioConfig::batch_size`]
     /// prepared `INSERT`s, via [`Session::batch`].
-    pub fn run_batches(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn run_batches(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
-            for _ in 0..n as i32 {
-                let result = self
-                    .session
-                    .batch(&self.batch, &self.batch_values)
-                    .await
-                    .unwrap();
+            for _ in 0..n {
+                let result = self.session.batch(&self.batch, &self.batch_values).await?;
                 black_box(result);
             }
+            Ok(())
         })
     }
 
+    /// Propagates request and decoding failures.
     /// Runs `n` auto-paged `SELECT`s via [`Session::execute_iter`], draining
     /// every page of every result.
-    pub fn run_paged_selects(&self, n: usize) {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub fn run_paged_selects(&self, n: usize) -> Result<()> {
         self.runtime.block_on(async {
-            for _ in 0..n as i32 {
+            for _ in 0..n {
                 let mut stream = self
                     .session
                     .execute_iter(self.prepared_select_all.clone(), &[])
-                    .await
-                    .unwrap()
-                    .rows_stream::<(i32, i32, String)>()
-                    .unwrap();
+                    .await?
+                    .rows_stream::<(i32, i32, String)>()?;
                 while let Some(row) = stream.next().await {
-                    black_box(row.unwrap());
+                    black_box(row?);
                 }
             }
+            Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_sizes_before_connecting() {
+        for config in [
+            ScenarioConfig {
+                batch_size: usize::MAX,
+                ..Default::default()
+            },
+            ScenarioConfig {
+                prefilled_rows_per_partition: usize::MAX,
+                ..Default::default()
+            },
+            ScenarioConfig {
+                prefilled_partitions: usize::MAX,
+                ..Default::default()
+            },
+            ScenarioConfig {
+                page_size: 0,
+                ..Default::default()
+            },
+        ] {
+            assert!(BenchContext::new("", config).is_err());
+        }
     }
 }

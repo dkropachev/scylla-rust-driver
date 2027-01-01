@@ -42,6 +42,7 @@ use crate::statement::prepared::{PreparedStatement, RawPreparedStatement};
 use crate::statement::unprepared::Statement;
 use crate::statement::{Consistency, PageSize};
 use crate::utils::background_tasks::{BackgroundTasks, TaskHandle};
+use crate::utils::poll_budget::PollBudget;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -52,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU64;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{
     cmp::Ordering,
@@ -64,10 +65,16 @@ use tokio::sync::{Notify, mpsc};
 use tracing::{debug, error, trace, warn};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod durability_tests;
+#[cfg(test)]
+mod keyspace_tests;
 mod stream_slots;
+#[cfg(test)]
+mod writer_tests;
 
 pub(crate) use stream_slots::MAX_IN_FLIGHT_REQUESTS;
-use stream_slots::{ResponseFuture, StreamSlots};
+use stream_slots::{KeyspaceRequest, ResponseFuture, StreamSlots};
 
 // FIXME: Make this constants configurable
 // The term "orphan" refers to stream ids, that were allocated for a {request, response} that no
@@ -81,6 +88,7 @@ const OLD_AGE_ORPHAN_THRESHOLD: std::time::Duration = std::time::Duration::from_
 /// Represents a write coalescing delay configuration option.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub enum WriteCoalescingDelay {
     /// A delay implemented by yielding a tokio task.
     /// This should be used for sub-millisecond delays.
@@ -133,6 +141,10 @@ struct RouterHandle {
     /// already hold, so the hint needs no extra plumbing through
     /// `HostConnectionConfig` or `router()`.
     keepalive_hint: Notify,
+
+    // Empty until STARTUP selects a supported algorithm. Response waiters
+    // and the already running event reader must see the same choice.
+    compression: OnceLock<Compression>,
 }
 
 /// The part of [`HostConnectionConfig`] that the router uses.
@@ -140,21 +152,22 @@ struct RouterConfig {
     write_coalescing_delay: Option<WriteCoalescingDelay>,
     keepalive_interval: Option<Duration>,
     keepalive_timeout: Option<Duration>,
+    orphan_lifetime: Option<Duration>,
     event_sender: Option<mpsc::Sender<Event>>,
-    compression: Option<Compression>,
 }
 
 impl RouterConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn new(config: &HostConnectionConfig) -> Self {
         Self {
             write_coalescing_delay: config.write_coalescing_delay.clone(),
             keepalive_interval: config.keepalive_interval,
             keepalive_timeout: config.keepalive_timeout,
+            orphan_lifetime: config.orphan_lifetime,
             event_sender: config
                 .event_sender
                 .as_ref()
                 .map(|(sender, _)| sender.clone()),
-            compression: config.compression,
         }
     }
 }
@@ -170,6 +183,7 @@ struct RouterGuard {
 }
 
 impl Drop for RouterGuard {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn drop(&mut self) {
         // After the error path of `router`, this changes nothing: `fail_all`
         // keeps the error of its first call.
@@ -180,6 +194,17 @@ impl Drop for RouterGuard {
 }
 
 impl RouterHandle {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn send_request(
         &self,
         request: SerializedRequest,
@@ -220,6 +245,7 @@ impl RouterHandle {
     }
 
     /// Allocates a stream id for `request` and submits it for writing.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn submit<'a>(
         &'a self,
         permit: mpsc::Permit<'_, SerializedRequest>,
@@ -233,6 +259,7 @@ impl RouterHandle {
 }
 
 #[derive(Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ConnectionFeatures {
     shard_info: Option<ShardInfo>,
     shard_aware_port: Option<u16>,
@@ -251,6 +278,7 @@ const DEFAULT_DRIVER_NAME: &str = "ScyllaDB Rust Driver";
 const DEFAULT_DRIVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl<'id: 'map, 'map> SelfIdentity<'id> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn add_startup_options(&'id self, options: &'map mut HashMap<Cow<'id, str>, Cow<'id, str>>) {
         /* Driver identity. */
         let driver_name = self.get_custom_driver_name().unwrap_or(DEFAULT_DRIVER_NAME);
@@ -293,6 +321,7 @@ impl<'id: 'map, 'map> SelfIdentity<'id> {
 ///
 /// These options are applied to the socket before binding and connecting.
 #[derive(Clone, Debug)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct TcpSocketOptions {
     /// Whether to set the `TCP_NODELAY` flag on the socket.
     pub(crate) nodelay: bool,
@@ -316,6 +345,7 @@ pub(crate) struct TcpSocketOptions {
 }
 
 impl Default for TcpSocketOptions {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn default() -> Self {
         Self {
             nodelay: true,
@@ -338,6 +368,7 @@ pub(crate) type TabletSender = mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)
 /// [HostConnectionConfig] using [ConnectionConfig::for_regular_connection_host]
 /// or [ConnectionConfig::for_control_connection_host].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct ConnectionConfig {
     pub(crate) local_ip_address: Option<IpAddr>,
     pub(crate) shard_aware_local_port_range: ShardAwarePortRange,
@@ -352,6 +383,7 @@ pub(crate) struct ConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
 
     pub(crate) identity: SelfIdentity<'static>,
 
@@ -372,6 +404,7 @@ impl ConnectionConfig {
     ///
     /// A pool connection feeds the tablet updater. It does not receive server
     /// events, and it does not report the driver configuration.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_regular_connection_host(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -385,6 +418,7 @@ impl ConnectionConfig {
     /// A control connection passes the server events of `event_types` on
     /// through `event_sender`, and it reports the driver configuration if
     /// `driver_config_reporter` is set. It does not feed the tablet updater.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn for_control_connection_host(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -405,6 +439,7 @@ impl ConnectionConfig {
     /// The arguments are the values that depend on the kind of the connection.
     /// Only the constructors above call it, so that each kind gets its own
     /// combination of them.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn to_host_connection_config(
         &self,
         endpoint: &UntranslatedEndpoint,
@@ -431,6 +466,7 @@ impl ConnectionConfig {
             write_coalescing_delay: self.write_coalescing_delay.clone(),
             keepalive_interval: self.keepalive_interval,
             keepalive_timeout: self.keepalive_timeout,
+            orphan_lifetime: self.orphan_lifetime,
             tablet_sender,
             identity: self.identity.clone(),
             session_id: self.session_id,
@@ -446,6 +482,7 @@ impl ConnectionConfig {
 ///
 /// Created from [ConnectionConfig] using [ConnectionConfig::to_host_connection_config].
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct HostConnectionConfig {
     pub(crate) local_ip_address: Option<IpAddr>,
     pub(crate) shard_aware_local_port_range: ShardAwarePortRange,
@@ -462,6 +499,7 @@ pub(crate) struct HostConnectionConfig {
 
     pub(crate) keepalive_interval: Option<Duration>,
     pub(crate) keepalive_timeout: Option<Duration>,
+    pub(crate) orphan_lifetime: Option<Duration>,
     pub(crate) tablet_sender: Option<mpsc::Sender<(Arc<TableSpec<'static>>, RawTablet)>>,
 
     pub(crate) identity: SelfIdentity<'static>,
@@ -493,6 +531,7 @@ impl Default for HostConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             tablet_sender: None,
 
@@ -530,6 +569,7 @@ impl Default for ConnectionConfig {
             // Note: this is different than SessionConfig default values.
             keepalive_interval: None,
             keepalive_timeout: None,
+            orphan_lifetime: None,
 
             identity: SelfIdentity::default(),
 
@@ -542,8 +582,32 @@ impl Default for ConnectionConfig {
 }
 
 impl HostConnectionConfig {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn request_timestamp(&self, explicit: Option<i64>) -> Result<Option<i64>, RequestAttemptError> {
+        if explicit.is_some() {
+            return Ok(explicit);
+        }
+        Ok(self
+            .timestamp_generator
+            .as_ref()
+            .map(|generator| generator.next_timestamp())
+            .transpose()?)
+    }
+
+    #[cfg_attr(
+        not(any(feature = "openssl-010", feature = "rustls-023")),
+        cpp_contracts_macros::contract(ensures(result == (self.tls_config.tag == 1)))
+    )]
+    #[cfg_attr(
+        any(feature = "openssl-010", feature = "rustls-023"),
+        cpp_contracts_macros::contract(ensures(true))
+    )]
+    #[expect(
+        clippy::redundant_pattern_matching,
+        reason = "The TLS contract needs an explicit Option discriminant in the extracted MIR"
+    )]
     fn is_tls(&self) -> bool {
-        self.tls_config.is_some()
+        matches!(self.tls_config, Some(_))
     }
 }
 
@@ -554,6 +618,7 @@ pub(crate) type ErrorReceiver = tokio::sync::oneshot::Receiver<ConnectionError>;
 /// they are passed by a single reference: an async fn keeps arguments taken by
 /// value twice in its state, and the caller's future keeps them too.
 pub(crate) struct ExecuteArgs<'a> {
+    pub(crate) attempts: crate::client::limits::AttemptBudget,
     pub(crate) prepared_statement: &'a PreparedStatement,
     pub(crate) values: &'a SerializedValues,
     pub(crate) consistency: Consistency,
@@ -573,6 +638,17 @@ impl Connection {
     // Returns new connection and ErrorReceiver which can be used to wait for a fatal error
     /// Opens a connection and makes it ready to send/receive CQL frames on it,
     /// but does not yet send any frames (no OPTIONS/STARTUP handshake nor REGISTER requests).
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn new(
         connect_address: SocketAddr,
         source_port: Option<u16>,
@@ -626,6 +702,17 @@ impl Connection {
         .await
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn new_with_transport(
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         connect_address: SocketAddr,
@@ -640,6 +727,7 @@ impl Connection {
             submit_channel: sender,
             streams: StreamSlots::new(),
             keepalive_hint: Notify::new(),
+            compression: OnceLock::new(),
         });
 
         let _worker_handle = Self::run_router(
@@ -665,6 +753,17 @@ impl Connection {
         Ok((connection, error_receiver))
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn startup(
         &self,
         options: HashMap<Cow<'_, str>, Cow<'_, str>>,
@@ -717,6 +816,17 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn get_options(&self) -> Result<response::Supported, ConnectionSetupRequestError> {
         let err = |kind: ConnectionSetupRequestErrorKind| {
             ConnectionSetupRequestError::new(CqlRequestKind::Options, kind)
@@ -766,18 +876,28 @@ impl Connection {
     ///
     /// Extracted in order to avoid needless allocations upon [PreparedStatement] construction
     /// in cases when the [PreparedStatement] is not used anyway.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn prepare_raw<'statement>(
         &self,
         statement: &'statement Statement,
     ) -> Result<RawPreparedStatement<'statement>, RequestAttemptError> {
         let query_response = self
-            .send_request(
+            .send_keyspace_request(
                 &request::Prepare {
                     query: &statement.contents,
                 },
-                true,
+                KeyspaceRequest::Prepare,
                 statement.config.tracing,
-                None,
             )
             .await?;
 
@@ -804,6 +924,17 @@ impl Connection {
     }
 
     /// Prepares the given statement and returns [PreparedStatement].
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn prepare(
         &self,
         statement: &Statement,
@@ -814,6 +945,17 @@ impl Connection {
         Ok(prepared_statement)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn reprepare(
         &self,
         query: impl Into<Statement>,
@@ -832,9 +974,19 @@ impl Connection {
             });
         }
 
+        // The statement ID need not include the schema. Reusing bytes
+        // serialized before a type or marker change can silently misbind.
+        if !raw_prepared.matches_bindings(previous_prepared) {
+            return Err(RequestAttemptError::RepreparedMetadataChanged);
+        }
+
         let response = raw_prepared.into_response();
 
         if response.result_metadata.id().is_none() {
+            // Without metadata IDs the server cannot correct stale cached
+            // columns on the retry. Replace even with empty metadata so the
+            // retry requests fresh columns when PREPARE supplies none.
+            previous_prepared.update_current_result_metadata(Arc::new(response.result_metadata));
             return Ok(());
         }
 
@@ -864,6 +1016,49 @@ impl Connection {
         Ok(())
     }
 
+    // While a provider is running there can be no pending wire request
+    // to observe a lost connection. Keep the router failure subscribed
+    // through the final callback, and return the receiver to the caller
+    // on success. Dropping the losing future cancels its pending work.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn authenticate_while_live(
+        &mut self,
+        authenticate: &Authenticate,
+        failure: &mut ErrorReceiver,
+    ) -> Result<(), ConnectionError> {
+        use futures::future::{Either, select};
+
+        let exchange = std::pin::pin!(self.perform_authenticate(authenticate));
+        match select(failure, exchange).await {
+            Either::Left((Ok(error), _)) => Err(error),
+            Either::Left((Err(_), _)) => Err(ConnectionError::BrokenConnection(
+                BrokenConnectionErrorKind::ChannelError.into(),
+            )),
+            Either::Right((result, _)) => result.map_err(ConnectionError::from),
+        }
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn perform_authenticate(
         &mut self,
         authenticate: &Authenticate,
@@ -879,7 +1074,11 @@ impl Connection {
                 let (mut response, mut auth_session) = authenticator_provider
                     .start_authentication_session(authenticator)
                     .await
-                    .map_err(|e| err(ConnectionSetupRequestErrorKind::StartAuthSessionError(e)))?;
+                    .map_err(|_| {
+                        err(ConnectionSetupRequestErrorKind::StartAuthSessionError(
+                            "[redacted]".into(),
+                        ))
+                    })?;
 
                 loop {
                     match self.authenticate_response(response).await? {
@@ -887,10 +1086,10 @@ impl Connection {
                             response = auth_session
                                 .evaluate_challenge(challenge.authenticate_message.as_deref())
                                 .await
-                                .map_err(|e| {
+                                .map_err(|_| {
                                     err(
                                         ConnectionSetupRequestErrorKind::AuthChallengeEvaluationError(
-                                            e,
+                                            "[redacted]".into(),
                                         ),
                                     )
                                 })?;
@@ -899,8 +1098,10 @@ impl Connection {
                             auth_session
                                 .success(success.success_message.as_deref())
                                 .await
-                                .map_err(|e| {
-                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(e))
+                                .map_err(|_| {
+                                    err(ConnectionSetupRequestErrorKind::AuthFinishError(
+                                        "[redacted]".into(),
+                                    ))
                                 })?;
                             break;
                         }
@@ -913,6 +1114,65 @@ impl Connection {
         Ok(())
     }
 
+    // Neither the free-form reason nor additional fields of unexpected DB
+    // errors are safe to include in a diagnostic after sending credentials.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn redacted_setup_error(&self, error: DbError) -> ConnectionSetupRequestErrorKind {
+        let error = match error {
+            DbError::AuthenticationError
+            | DbError::Unauthorized
+            | DbError::ServerError
+            | DbError::ProtocolError
+            | DbError::Overloaded => error,
+            // An extension error without a negotiated code is a protocol violation.
+            _ => error
+                .code(&self.features.protocol_features)
+                .map(DbError::Other)
+                .unwrap_or(DbError::ProtocolError),
+        };
+        ConnectionSetupRequestErrorKind::DbError(error, "[redacted]".into())
+    }
+
+    // AUTH_RESPONSE and the subsequent REGISTER can receive echoed
+    // credentials even in warning extensions or on unexpected opcodes.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn send_sensitive_request(
+        &self,
+        request: &impl SerializableRequest,
+        compress: bool,
+    ) -> Result<QueryResponse, InternalRequestError> {
+        let request = self.serialize_request(request, compress, false)?;
+        let task_response = self.router_handle.send_request(request).await?;
+        Ok(Self::decode_response(
+            task_response,
+            self.router_handle.compression.get().copied(),
+            &self.features.protocol_features,
+            None,
+            false,
+        )?)
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn authenticate_response(
         &self,
         response: Option<Vec<u8>>,
@@ -922,7 +1182,7 @@ impl Connection {
         };
 
         let req_result = self
-            .send_request(&request::AuthResponse { response }, false, false, None)
+            .send_sensitive_request(&request::AuthResponse { response }, false)
             .await;
 
         // Extract non-error response to AUTH_RESPONSE request and tidy up errors.
@@ -934,8 +1194,8 @@ impl Connection {
                 Response::AuthChallenge(auth_challenge) => {
                     NonErrorAuthResponse::AuthChallenge(auth_challenge)
                 }
-                Response::Error(Error { error, reason }) => {
-                    return Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)));
+                Response::Error(Error { error, .. }) => {
+                    return Err(err(self.redacted_setup_error(error)));
                 }
                 _ => {
                     return Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
@@ -970,20 +1230,42 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn query_unpaged(
         &self,
         statement: &Statement,
-    ) -> Result<QueryResult, RequestAttemptError> {
+    ) -> Result<QueryResult<()>, RequestAttemptError> {
         // This method is used only for driver internal queries, so no need to consult execution profile here.
         self.query_raw_unpaged(statement)
             .await
             .and_then(|response| {
                 response
                     .into_non_error_query_response()?
-                    .into_query_result_with_unknown_coordinator()
+                    .into_query_result(())
             })
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn query_raw_unpaged(
         &self,
         statement: &Statement,
@@ -1001,6 +1283,17 @@ impl Connection {
         .await
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn query_raw_with_consistency(
         &self,
         statement: &Statement,
@@ -1009,13 +1302,7 @@ impl Connection {
         page_size: Option<PageSize>,
         paging_state: PagingState,
     ) -> Result<QueryResponse, RequestAttemptError> {
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = statement.get_timestamp().or_else(get_timestamp_from_gen);
+        let timestamp = self.config.request_timestamp(statement.get_timestamp())?;
 
         let query_frame = query::Query {
             contents: Cow::Borrowed(&statement.contents),
@@ -1037,6 +1324,7 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn handle_result_metadata_new_id(
         prepared_statement: &PreparedStatement,
         query_response: &QueryResponse,
@@ -1070,6 +1358,7 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn calculate_cached_metadata_params<'statement>(
         &self,
         statement: &'statement PreparedStatement,
@@ -1142,20 +1431,25 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn execute_raw_with_consistency(
         &self,
         args: &ExecuteArgs<'_>,
     ) -> Result<QueryResponse, RequestAttemptError> {
         let prepared_statement = args.prepared_statement;
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = prepared_statement
-            .get_timestamp()
-            .or_else(get_timestamp_from_gen);
+        let timestamp = self
+            .config
+            .request_timestamp(prepared_statement.get_timestamp())?;
 
         // On a connection that negotiated TABLETS_ROUTING_V2 the server reads exactly one
         // tablet-version block byte after the query parameters for every EXECUTE. Enforce
@@ -1246,8 +1540,11 @@ impl Connection {
                 else {
                     return Ok(query_response);
                 };
-                // Still `Unprepared` after repreparing: give up, and return it.
-                if reprepared {
+                // An unrelated ID cannot authorize replay of this statement.
+                if statement_id != prepared_statement.get_id()
+                    || reprepared
+                    || !args.attempts.admit()
+                {
                     return Ok(query_response);
                 }
                 debug!(
@@ -1270,6 +1567,17 @@ impl Connection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn execute_iter(
         self: Arc<Self>,
         prepared_statement: PreparedStatement,
@@ -1291,6 +1599,17 @@ impl Connection {
         .map_err(NextRowError::NextPageError)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(crate) async fn batch_with_consistency(
         &self,
         init_batch: &Batch,
@@ -1298,6 +1617,7 @@ impl Connection {
         consistency: Consistency,
         serial_consistency: Option<SerialConsistency>,
         routing_hint: batch::BatchRoutingHint,
+        attempts: crate::client::limits::AttemptBudget,
     ) -> Result<QueryResponse, RequestAttemptError> {
         // Set only if some statements had to be prepared. Boxed, as a `Cow` would
         // take a whole `Batch` in this future's state even when borrowing.
@@ -1326,13 +1646,7 @@ impl Connection {
 
         let values = RawBatchValuesAdapter::new(values, contexts);
 
-        let get_timestamp_from_gen = || {
-            self.config
-                .timestamp_generator
-                .as_ref()
-                .map(|generator| generator.next_timestamp())
-        };
-        let timestamp = batch.get_timestamp().or_else(get_timestamp_from_gen);
+        let timestamp = self.config.request_timestamp(batch.get_timestamp())?;
 
         // On a connection that negotiated TABLETS_ROUTING_V2, the server
         // requires a routing hint on every BATCH.
@@ -1362,7 +1676,9 @@ impl Connection {
                 BatchStatement::Query(_) => None,
             });
 
+        let mut budget = PollBudget::new();
         loop {
+            budget.charge().await;
             // Scoped, so that the response is not kept in this future's state
             // while repreparing.
             let statement_id = {
@@ -1373,7 +1689,7 @@ impl Connection {
 
                 match query_response.response {
                     Response::Error(err) => match err.error {
-                        DbError::Unprepared { statement_id } => statement_id,
+                        DbError::Unprepared { statement_id } if attempts.admit() => statement_id,
                         _ => return Err(err.into()),
                     },
                     Response::Result(_) => {
@@ -1426,6 +1742,7 @@ impl Connection {
 
     /// Returns the unprepared statements of the batch that have values, which
     /// have to be prepared before sending the batch.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn batch_statements_to_prepare(batch: &Batch, values: impl BatchValues) -> HashSet<&str> {
         let mut to_prepare = HashSet::<&str>::new();
         let mut values_iter = values.batch_values_iter();
@@ -1441,6 +1758,17 @@ impl Connection {
         to_prepare
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn prepare_batch(
         &self,
         init_batch: &Batch,
@@ -1470,30 +1798,53 @@ impl Connection {
         Ok(batch)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     pub(super) async fn use_keyspace(
         &self,
         keyspace_name: &VerifiedKeyspaceName,
     ) -> Result<(), UseKeyspaceError> {
-        // Trying to pass keyspace_name as bound value doesn't work
-        // We have to send "USE " + keyspace_name
-        let query: Statement = match keyspace_name.is_case_sensitive {
-            true => format!("USE \"{}\"", keyspace_name.as_str()).into(),
-            false => format!("USE {}", keyspace_name.as_str()).into(),
+        // Only the driver-generated USE is ordered. Raw QUERY text is opaque.
+        let contents = match keyspace_name.is_case_sensitive {
+            true => format!("USE \"{}\"", keyspace_name.as_str()),
+            false => format!("USE {}", keyspace_name.as_str()),
         };
-
-        let query_response = self.query_raw_unpaged(&query).await?;
+        let query = query::Query {
+            contents: Cow::Owned(contents),
+            parameters: query::QueryParameters {
+                consistency: INTERNAL_STATEMENT_CONSISTENCY,
+                timestamp: self.config.request_timestamp(None)?,
+                ..Default::default()
+            },
+        };
+        let query_response = self
+            .send_keyspace_request(&query, KeyspaceRequest::Use, false)
+            .await?;
         Self::verify_use_keyspace_result(keyspace_name, query_response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn verify_use_keyspace_result(
         keyspace_name: &VerifiedKeyspaceName,
         query_response: QueryResponse,
     ) -> Result<(), UseKeyspaceError> {
         match query_response.response {
             Response::Result(result::Result::SetKeyspace(set_keyspace)) => {
+                let folded = |byte: u8| byte.to_ascii_lowercase();
                 if !set_keyspace
                     .keyspace_name
-                    .eq_ignore_ascii_case(keyspace_name.as_str())
+                    .bytes()
+                    .map(folded)
+                    .eq(keyspace_name.as_str().bytes().map(folded))
                 {
                     let expected_keyspace_name_lowercase = keyspace_name.as_str().to_lowercase();
                     let result_keyspace_name_lowercase = set_keyspace.keyspace_name.to_lowercase();
@@ -1515,6 +1866,17 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn register(
         &self,
         event_types_to_register_for: Vec<EventType>,
@@ -1528,12 +1890,10 @@ impl Connection {
         };
 
         // Extract the response and tidy up the errors.
-        match self.send_request(&register_frame, true, false, None).await {
+        match self.send_sensitive_request(&register_frame, true).await {
             Ok(r) => match r.response {
                 Response::Ready => Ok(()),
-                Response::Error(Error { error, reason }) => {
-                    Err(err(ConnectionSetupRequestErrorKind::DbError(error, reason)))
-                }
+                Response::Error(Error { error, .. }) => Err(err(self.redacted_setup_error(error))),
                 _ => Err(err(ConnectionSetupRequestErrorKind::UnexpectedResponse(
                     r.response.to_response_kind(),
                 ))),
@@ -1556,6 +1916,66 @@ impl Connection {
         }
     }
 
+    // PREPARE, including implicit preparation and recovery, may run in
+    // parallel with other PREPAREs. A driver-issued USE needs exclusive
+    // access until the peer has finished changing this connection's default.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn send_keyspace_request(
+        &self,
+        request: &impl SerializableRequest,
+        kind: KeyspaceRequest,
+        tracing: bool,
+    ) -> Result<QueryResponse, RequestAttemptError> {
+        let request = self.serialize_request(request, true, tracing)?;
+        let router = &*self.router_handle;
+        let closed = || -> BrokenConnectionError {
+            router
+                .streams
+                .closed_error()
+                .unwrap_or_else(|| BrokenConnectionErrorKind::ChannelError.into())
+        };
+
+        // Never occupy writer capacity while waiting for a conflicting
+        // operation. Cancellation at either await drops any local permit.
+        let access = router
+            .streams
+            .keyspace
+            .acquire(kind)
+            .await
+            .map_err(|_| closed())?;
+        let permit = router
+            .submit_channel
+            .reserve()
+            .await
+            .map_err(|_| closed())?;
+        let response = router
+            .streams
+            .submit_keyspace(permit, request, access)
+            .ok_or(RequestAttemptError::UnableToAllocStreamId)?;
+        Ok(self.parse_task_response(response.await?, None)?)
+    }
+
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn send_request(
         &self,
         request: &impl SerializableRequest,
@@ -1568,6 +1988,7 @@ impl Connection {
         self.parse_task_response(task_response, cached_metadata)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_request(
         &self,
         request: &impl SerializableRequest,
@@ -1575,13 +1996,14 @@ impl Connection {
         tracing: bool,
     ) -> Result<SerializedRequest, CqlRequestSerializationError> {
         let compression = if compress {
-            self.config.compression
+            self.router_handle.compression.get().copied()
         } else {
             None
         };
         SerializedRequest::make(request, compression, tracing)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_task_response(
         &self,
         task_response: TaskResponse,
@@ -1589,7 +2011,7 @@ impl Connection {
     ) -> Result<QueryResponse, InternalRequestError> {
         let response = Self::parse_response(
             task_response,
-            self.config.compression,
+            self.router_handle.compression.get().copied(),
             &self.features.protocol_features,
             cached_metadata,
         )?;
@@ -1597,11 +2019,23 @@ impl Connection {
         Ok(response)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn parse_response(
         task_response: TaskResponse,
         compression: Option<Compression>,
         features: &ProtocolFeatures,
         cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
+    ) -> Result<QueryResponse, ResponseParseError> {
+        Self::decode_response(task_response, compression, features, cached_metadata, true)
+    }
+
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
+    fn decode_response(
+        task_response: TaskResponse,
+        compression: Option<Compression>,
+        features: &ProtocolFeatures,
+        cached_metadata: Option<&Arc<ResultMetadata<'static>>>,
+        log_warnings: bool,
     ) -> Result<QueryResponse, ResponseParseError> {
         let body_with_ext = frame::parse_response_body_extensions(
             task_response.params.flags,
@@ -1609,13 +2043,14 @@ impl Connection {
             task_response.body,
         )?;
 
-        for warn_description in &body_with_ext.warnings {
-            warn!(
-                warning = warn_description.as_str(),
-                "Response from the database contains a warning",
-            );
+        if log_warnings {
+            for warn_description in &body_with_ext.warnings {
+                warn!(
+                    warning = warn_description.as_str(),
+                    "Response from the database contains a warning",
+                );
+            }
         }
-
         let response = Response::deserialize(
             features,
             task_response.opcode,
@@ -1632,6 +2067,17 @@ impl Connection {
         })
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn run_router(
         config: HostConnectionConfig,
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -1640,6 +2086,17 @@ impl Connection {
         router_handle: Arc<RouterHandle>,
         node_address: SocketAddr,
     ) -> Result<TaskHandle, std::io::Error> {
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(RespondedOrClosed)
+            )
+        )]
         async fn spawn_router_and_get_handle(
             config: HostConnectionConfig,
             stream: impl AsyncRead + AsyncWrite + Send + 'static,
@@ -1711,6 +2168,18 @@ impl Connection {
         .await)
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(TerminatedOrClosed)
+        )
+    )]
     async fn router(
         config: RouterConfig,
         stream: impl AsyncRead + AsyncWrite + Send,
@@ -1734,14 +2203,14 @@ impl Connection {
             BufReader::with_capacity(8192, read_half),
             streams,
             config.event_sender,
-            config.compression,
+            &guard.router_handle.compression,
         );
         let w = Self::writer(
             BufWriter::with_capacity(8192, write_half),
             &mut guard.receiver,
             write_coalescing_delay,
         );
-        let o = Self::orphaner(streams);
+        let o = Self::orphaner(streams, config.orphan_lifetime);
 
         // Unlike `try_join!`, this gives each future its own waker, so a wakeup
         // polls only the futures that were woken. Reads and writes then don't
@@ -1764,11 +2233,23 @@ impl Connection {
         let _ = error_sender.send(error.into());
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(TerminatedOrClosed)
+        )
+    )]
     async fn reader(
         mut read_half: impl AsyncRead + Unpin,
         streams: &StreamSlots,
         event_sender: Option<mpsc::Sender<Event>>,
-        compression: Option<Compression>,
+        compression: &OnceLock<Compression>,
     ) -> Result<(), BrokenConnectionError> {
         loop {
             let (params, opcode, body) = frame::read_response_frame(&mut read_half)
@@ -1789,7 +2270,7 @@ impl Connection {
                 }
                 Ordering::Equal => {
                     if let Some(event_sender) = event_sender.as_ref() {
-                        Self::handle_event(response, compression, event_sender)
+                        Self::handle_event(response, compression.get().copied(), event_sender)
                             .await
                             .map_err(BrokenConnectionErrorKind::CqlEventHandlingError)?
                     }
@@ -1798,6 +2279,9 @@ impl Connection {
                 _ => {}
             }
 
+            // The complete frame ends this peer operation. Retire its permit
+            // before waking the caller or allowing reuse of the stream ID.
+            streams.keyspace.received(params.stream);
             if !streams.complete(params.stream, response) {
                 // Unsolicited frame. This should not happen and indicates
                 // a bug either in the driver, or in the database
@@ -1810,25 +2294,45 @@ impl Connection {
         }
     }
 
+    // A continually replenished channel cannot serve as a batch boundary.
+    // Bound the work before a flush even when every try_recv succeeds.
+    const WRITE_BATCH_LIMIT: usize = 64;
+
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(TerminatedOrClosed)
+        )
+    )]
     async fn writer(
         mut write_half: impl AsyncWrite + Unpin,
         request_receiver: &mut mpsc::Receiver<SerializedRequest>,
         write_coalescing_delay: Option<WriteCoalescingDelay>,
     ) -> Result<(), BrokenConnectionError> {
-        // When the Connection object is dropped, the sender half
-        // of the channel will be dropped, this task will return an error
-        // and the whole worker will be stopped
+        // On channel EOF the last batch has already been flushed.
         while let Some(mut req) = request_receiver.recv().await {
-            let mut num_requests = 0;
-            let mut total_sent = 0;
+            let mut num_requests = 0usize;
+            let mut total_sent = 0usize;
             loop {
                 let req_data: &[u8] = req.get_data();
-                total_sent += req_data.len();
-                num_requests += 1;
+                total_sent = total_sent.saturating_add(req_data.len());
+                num_requests = num_requests.saturating_add(1);
                 write_half
                     .write_all(req_data)
                     .await
                     .map_err(BrokenConnectionErrorKind::WriteError)?;
+                // Leave the next request (and its channel capacity) in the
+                // queue until the current batch has flushed successfully.
+                if num_requests == Self::WRITE_BATCH_LIMIT {
+                    break;
+                }
                 req = match request_receiver.try_recv() {
                     Ok(r) => r,
                     Err(_) => match write_coalescing_delay {
@@ -1858,18 +2362,61 @@ impl Connection {
                 .flush()
                 .await
                 .map_err(BrokenConnectionErrorKind::WriteError)?;
+            if num_requests == Self::WRITE_BATCH_LIMIT {
+                // Even a flush can complete immediately under load.
+                tokio::task::yield_now().await;
+            }
         }
 
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
+    async fn orphaner(
+        streams: &StreamSlots,
+        orphan_lifetime: Option<Duration>,
+    ) -> Result<(), BrokenConnectionError> {
+        let count = Self::count_old_orphans(streams);
+        match orphan_lifetime {
+            None => count.await,
+            Some(limit) => {
+                // Both monitors run until they fail. Either error tears down
+                // the connection, never an individual unresolved stream.
+                futures::future::try_join(count, streams.expire_orphan(limit)).await?;
+                Ok(())
+            }
+        }
+    }
+
     // Checks the count of old orphans periodically. After an old orphan
     // threshold is reached, `orphaner` returns an error causing the connection
     // to break.
-    async fn orphaner(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
-        let mut interval = tokio::time::interval(OLD_AGE_ORPHAN_THRESHOLD);
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
+    async fn count_old_orphans(streams: &StreamSlots) -> Result<(), BrokenConnectionError> {
+        let mut next_check = tokio::time::Instant::now();
         loop {
-            interval.tick().await;
+            tokio::time::sleep_until(next_check).await;
             let old_orphan_count = streams.old_orphans_count();
             if old_orphan_count > OLD_ORPHAN_COUNT_THRESHOLD {
                 warn!("Too many old orphaned stream ids: {}", old_orphan_count);
@@ -1878,15 +2425,47 @@ impl Connection {
                 )
                 .into());
             }
+            // Preserve the fixed cadence, including missed periods. If the
+            // next instant cannot be represented, avoid a busy retry loop.
+            next_check = match next_check.checked_add(OLD_AGE_ORPHAN_THRESHOLD) {
+                Some(deadline) => deadline,
+                None => {
+                    tokio::time::sleep(OLD_AGE_ORPHAN_THRESHOLD).await;
+                    tokio::time::Instant::now()
+                }
+            };
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                timer_eventually_fires,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn keepaliver(
         router_handle: Arc<RouterHandle>,
         keepalive_interval: Option<Duration>,
         keepalive_timeout: Option<Duration>,
         node_address: SocketAddr, // This address is only used to enrich the log messages
     ) -> Result<(), BrokenConnectionError> {
+        #[cpp_contracts_macros::contract(
+            ensures(true),
+            progress(
+                assumes(
+                    runnable_eventually_polled,
+                    wake_eventually_delivered,
+                    peer_eventually_responds_or_closes
+                ),
+                eventually(RespondedOrClosed)
+            )
+        )]
         async fn issue_keepalive_query(
             router_handle: &RouterHandle,
         ) -> Result<(), BrokenConnectionError> {
@@ -1903,28 +2482,24 @@ impl Connection {
         }
 
         if let Some(keepalive_interval) = keepalive_interval {
-            let mut interval = tokio::time::interval(keepalive_interval);
-            interval.tick().await; // Use up the first, instant tick.
-
-            // Default behaviour (Burst) is not suitable for sending keepalives.
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
+            use futures::future::{Either, select};
+            use std::pin::pin;
+            if keepalive_interval.is_zero() {
+                return Err(BrokenConnectionErrorKind::ZeroKeepaliveInterval.into());
+            }
+            let mut delay_until_probe = keepalive_interval;
             loop {
-                // A lost wakeup is impossible here: `Notify::notify_one` stores a permit
-                // when no task is awaiting `notified()`, so a hint that arrives while this
-                // loop is busy sending a keepalive is consumed by the next iteration.
-                tokio::select! {
-                    _ = interval.tick() => {}
-                    () = router_handle.keepalive_hint.notified() => {
-                        debug!(
-                            "Received a keepalive hint for the connection to node {} - issuing a keepalive request immediately",
-                            node_address
-                        );
-                        // The keepalive that is about to be sent restarts the idle period,
-                        // so the next periodic keepalive should be a full interval away.
-                        interval.reset();
-                    }
+                // Start the next period when issuing a probe. A slow probe
+                // can cause one immediate retry, never a burst of missed ticks.
+                let delay = tokio::time::sleep(delay_until_probe);
+                let hint = router_handle.keepalive_hint.notified();
+                if let Either::Left(_) = select(pin!(hint), pin!(delay)).await {
+                    debug!(
+                        "Received a keepalive hint for the connection to node {} - issuing a keepalive request immediately",
+                        node_address
+                    );
                 }
+                let started = tokio::time::Instant::now();
 
                 let keepalive_query = issue_keepalive_query(&router_handle);
                 let query_result = if let Some(timeout) = keepalive_timeout {
@@ -1952,6 +2527,7 @@ impl Connection {
                     return Err(err);
                 }
 
+                delay_until_probe = keepalive_interval.saturating_sub(started.elapsed());
                 trace!(
                     "Keepalive request successful on connection to node {}",
                     node_address
@@ -1963,6 +2539,17 @@ impl Connection {
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn handle_event(
         task_response: TaskResponse,
         compression: Option<Compression>,
@@ -1983,7 +2570,7 @@ impl Connection {
             Ok(r) => match r.response {
                 Response::Event(event) => event,
                 _ => {
-                    error!("Expected to receive Event response, got {:?}", r.response);
+                    error!("Expected to receive Event response");
                     return Err(CqlEventHandlingError::UnexpectedResponse(
                         r.response.to_response_kind(),
                     ));
@@ -2009,10 +2596,17 @@ impl Connection {
             .map_err(|_| CqlEventHandlingError::SendError)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_shard_info(&self) -> &Option<ShardInfo> {
         &self.features.shard_info
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(
+            result.tag == self.features.shard_aware_port.tag
+                && (result.tag == 0 || result.Some == self.features.shard_aware_port.Some)
+        )
+    )]
     pub(crate) fn get_shard_aware_port(&self) -> Option<u16> {
         self.features.shard_aware_port
     }
@@ -2021,14 +2615,17 @@ impl Connection {
     ///
     /// `None` if the node did not report one (Cassandra, ScyllaDB without host ID
     /// discovery) or reported a malformed value.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn get_host_id(&self) -> Option<Uuid> {
         self.features.host_id
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn set_features(&mut self, features: ConnectionFeatures) {
         self.features = features;
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn is_to_scylladb(&self) -> bool {
         let features = &self.features;
         let proto_features = &features.protocol_features;
@@ -2041,15 +2638,18 @@ impl Connection {
             || proto_features.scylla_metadata_id_supported
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn tablets_v2_supported(&self) -> bool {
-        self.features.protocol_features.tablets_v2_supported
+        self.features.protocol_features.is_tablets_v2_supported()
     }
 
+    #[cpp_contracts_macros::contract(ensures(result == self.connect_address))]
     pub(crate) fn get_connect_address(&self) -> SocketAddr {
         self.connect_address
     }
 
     /// The background tasks of the session that opened this connection.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn background_tasks(&self) -> &BackgroundTasks {
         &self.config.background_tasks
     }
@@ -2070,8 +2670,18 @@ impl Connection {
     /// This is a no-op if keepalives are disabled for this connection
     /// (`keepalive_interval == None`), because then there is no keepaliver task to
     /// consume the notification.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn trigger_keepalive(&self) {
         self.router_handle.keepalive_hint.notify_one();
+    }
+
+    /// The first error published by the router or its drop guard.
+    #[cpp_contracts_macros::contract(ensures(true))]
+    pub(super) fn closed_error(&self) -> Option<ConnectionError> {
+        self.router_handle
+            .streams
+            .closed_error()
+            .map(ConnectionError::BrokenConnection)
     }
 
     /// Passes the tablet info carried by the response, if any, to the tablet
@@ -2079,6 +2689,17 @@ impl Connection {
     ///
     /// Takes the response and gives it back, so that the caller can box this
     /// future together with the response.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(RespondedOrClosed)
+        )
+    )]
     async fn update_tablets_from_response(
         &self,
         table: &Arc<TableSpec<'static>>,
@@ -2113,6 +2734,17 @@ impl Connection {
     }
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 async fn maybe_translated_addr(
     endpoint: &UntranslatedEndpoint,
     address_translator: Option<&dyn AddressTranslator>,
@@ -2172,6 +2804,18 @@ async fn maybe_translated_addr(
 /// - registers for all event types using REGISTER request (if this is control connection).
 ///
 /// At the beginning, translates node's address, if it is subject to address translation.
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            timer_eventually_fires,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(ConnectedOrFailed)
+    )
+)]
 pub(crate) async fn open_connection(
     endpoint: &UntranslatedEndpoint,
     source_port: Option<u16>,
@@ -2181,7 +2825,7 @@ pub(crate) async fn open_connection(
     let addr = maybe_translated_addr(endpoint, config.address_translator.as_deref()).await?;
 
     /* Setup connection on TCP level and prepare for sending/receiving CQL frames. */
-    let (mut connection, error_receiver) =
+    let (mut connection, mut error_receiver) =
         Connection::new(addr, source_port, config.clone()).await?;
 
     /* Perform OPTIONS/SUPPORTED/STARTUP handshake. */
@@ -2300,8 +2944,12 @@ pub(crate) async fn open_connection(
     if let Some(compression) = &config.compression {
         let compression_str = compression.as_str();
         if supported_compression.iter().any(|c| c == compression_str) {
-            // Compression is reported to be supported by the server,
-            // request it from the server
+            // STARTUP itself is plain but its reply may already be compressed.
+            connection
+                .router_handle
+                .compression
+                .set(*compression)
+                .map_err(|_| ConnectionError::CompressionAlreadySelected)?;
             options.insert(
                 Cow::Borrowed(options::COMPRESSION),
                 Cow::Borrowed(compression_str),
@@ -2312,7 +2960,6 @@ pub(crate) async fn open_connection(
                 "Requested compression <{}> is not supported by the cluster. Falling back to no compression",
                 compression_str
             );
-            connection.config.compression = None;
         }
     }
 
@@ -2321,7 +2968,9 @@ pub(crate) async fn open_connection(
     match startup_result {
         NonErrorStartupResponse::Ready => {}
         NonErrorStartupResponse::Authenticate(authenticate) => {
-            connection.perform_authenticate(&authenticate).await?;
+            connection
+                .authenticate_while_live(&authenticate, &mut error_receiver)
+                .await?;
         }
     }
 
@@ -2330,9 +2979,34 @@ pub(crate) async fn open_connection(
         connection.register(event_types.clone()).await?;
     }
 
+    finish_setup(connection, error_receiver)
+}
+
+// The router can publish failure during the last callback poll, after
+// select polled the receiver. Check the first failure immediately before
+// handoff. Later failures still travel through the returned receiver.
+#[cpp_contracts_macros::contract(ensures(true))]
+fn finish_setup(
+    connection: Connection,
+    error_receiver: ErrorReceiver,
+) -> Result<(Connection, ErrorReceiver), ConnectionError> {
+    if let Some(error) = connection.router_handle.streams.closed_error() {
+        return Err(ConnectionError::BrokenConnection(error));
+    }
     Ok((connection, error_receiver))
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 pub(super) async fn open_connection_to_shard_aware_port(
     endpoint: &UntranslatedEndpoint,
     shard: Shard,
@@ -2356,6 +3030,17 @@ pub(super) async fn open_connection_to_shard_aware_port(
     Err(ConnectionError::NoSourcePortForShard(shard))
 }
 
+#[cpp_contracts_macros::contract(
+    ensures(true),
+    progress(
+        assumes(
+            runnable_eventually_polled,
+            wake_eventually_delivered,
+            peer_eventually_responds_or_closes
+        ),
+        eventually(RespondedOrClosed)
+    )
+)]
 async fn connect_with_source_ip_and_port(
     connect_address: SocketAddr,
     source_ip: Option<IpAddr>,
@@ -2390,6 +3075,7 @@ async fn connect_with_source_ip_and_port(
 /// Uses Tokio's built-in `TcpSocket` methods where possible. TCP keepalive
 /// and `SO_LINGER` are configured via `socket2` since Tokio does not expose a
 /// keepalive API on `TcpSocket`, and `TcpSocket::set_linger` is deprecated.
+#[cpp_contracts_macros::contract(ensures(true))]
 fn apply_socket_options(
     socket: &TcpSocket,
     options: &TcpSocketOptions,
@@ -2419,6 +3105,7 @@ fn apply_socket_options(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn setup_tcp_keepalive(sf: &SockRef<'_>, tcp_keepalive_interval: Duration) -> std::io::Result<()> {
     // It may be surprising why we call `with_time()` with `tcp_keepalive_interval`
     // and `with_interval() with some other value. This is due to inconsistent naming:
@@ -2469,12 +3156,14 @@ fn setup_tcp_keepalive(sf: &SockRef<'_>, tcp_keepalive_interval: Duration) -> st
 
 /// This type can only hold a valid keyspace name
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct VerifiedKeyspaceName {
     name: Arc<String>,
     pub(crate) is_case_sensitive: bool,
 }
 
 impl VerifiedKeyspaceName {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new(
         keyspace_name: String,
         case_sensitive: bool,
@@ -2487,6 +3176,7 @@ impl VerifiedKeyspaceName {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn as_str(&self) -> &str {
         self.name.as_str()
     }
@@ -2497,13 +3187,16 @@ impl VerifiedKeyspaceName {
     // Despite that cassandra accepts underscore as first character so we do too
     // https://github.com/scylladb/scylla/blob/62551b3bd382c7c47371eb3fc38173bd0cfed44d/test/cql-pytest/test_keyspace.py#L58
     // https://github.com/scylladb/scylla/blob/718976e794790253c4b24e2c78208e11f24e7502/cql3/statements/create_keyspace_statement.cc#L75
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn verify_keyspace_name_is_valid(keyspace_name: &str) -> Result<(), BadKeyspaceName> {
         if keyspace_name.is_empty() {
             return Err(BadKeyspaceName::Empty);
         }
 
         // Verify that length <= 48
-        let keyspace_name_len: usize = keyspace_name.chars().count(); // Only ascii allowed so it's equal to .len()
+        let keyspace_name_len = keyspace_name
+            .chars()
+            .fold(0usize, |n, _| n.saturating_add(1));
         if keyspace_name_len > 48 {
             return Err(BadKeyspaceName::TooLong(
                 keyspace_name.to_string(),
@@ -2575,16 +3268,46 @@ mod tests {
         connection: Arc<super::Connection>,
     }
 
+    #[test]
+    fn explicit_timestamp_bypasses_generator_failure() {
+        use crate::policies::timestamp_generator::{TimestampGenerator, TimestampOutOfRange};
+        struct Exhausted;
+        impl TimestampGenerator for Exhausted {
+            fn next_timestamp(&self) -> Result<i64, TimestampOutOfRange> {
+                Err(TimestampOutOfRange)
+            }
+        }
+        let config = HostConnectionConfig {
+            timestamp_generator: Some(Arc::new(Exhausted)),
+            ..Default::default()
+        };
+        assert_eq!(config.request_timestamp(Some(42)).unwrap(), Some(42));
+        assert!(matches!(
+            config.request_timestamp(None),
+            Err(crate::errors::RequestAttemptError::Timestamp(_))
+        ));
+        assert_eq!(
+            HostConnectionConfig::default()
+                .request_timestamp(None)
+                .unwrap(),
+            None
+        );
+    }
+
     impl FixedConnectionPagingFixture {
         async fn setup(execute_rules: Vec<RequestRule>) -> Self {
-            let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+            let proxy_addr = SocketAddr::new(
+                scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+                9042,
+            );
 
             let proxy = Proxy::builder()
                 .with_node(
                     Node::builder()
                         .proxy_address(proxy_addr)
                         .request_rules(Self::rules(execute_rules))
-                        .build_dry_mode(),
+                        .build_dry_mode()
+                        .expect("valid test node"),
                 )
                 .build()
                 .run()
@@ -3007,7 +3730,10 @@ mod tests {
 
         let lwt_optimisation_entry = format!("{LWT_OPTIMIZATION_META_BIT_MASK_KEY}={MASK}");
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let config = HostConnectionConfig::default();
 
@@ -3041,7 +3767,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(options_without_lwt_optimisation_support))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3088,7 +3815,10 @@ mod tests {
     async fn host_id_is_read_from_supported() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
         let config = HostConnectionConfig::default();
         let endpoint = UntranslatedEndpoint::ContactPoint(ResolvedContactPoint {
             address: proxy_addr,
@@ -3122,7 +3852,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules(options_with_host_id))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3161,7 +3892,10 @@ mod tests {
 
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let (options_tx, mut options_rx) = mpsc::unbounded_channel();
         let answer_options_rule = RequestRule(
@@ -3193,7 +3927,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(rules_with(answer_options_rule))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3268,7 +4003,10 @@ mod tests {
         const SEND_BUFFER_SIZE: usize = 65_536;
         const LINGER_DUR: Duration = Duration::from_secs(42);
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         // A dry-mode proxy that allows finishing creation of a Session.
         // It performs the whole handshake on all connections, but responds to all
@@ -3291,7 +4029,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(proxy_rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3354,7 +4093,10 @@ mod tests {
 
     async fn orphaning_test_setup() -> (RunningProxy, Arc<super::Connection>, super::ErrorReceiver)
     {
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let mk_rule = |marker: &str, reaction: RequestReaction| {
             RequestRule(
@@ -3411,7 +4153,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(request_rules)
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -3585,7 +4328,10 @@ mod tests {
         submit_period_duration: Duration,
     ) -> Vec<
         JoinHandle<
-            Result<Result<super::QueryResult, RequestAttemptError>, tokio::time::error::Elapsed>,
+            Result<
+                Result<super::QueryResult<()>, RequestAttemptError>,
+                tokio::time::error::Elapsed,
+            >,
         >,
     > {
         // Delaying responses for double the threshold means that each request
@@ -3666,3 +4412,31 @@ mod tests {
         assert_too_many_orphaned_streams_error(err);
     }
 }
+
+#[cfg(test)]
+mod callback_tests;
+#[cfg(test)]
+mod deadline_tests;
+
+#[cfg(test)]
+mod test_support {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    #[derive(Default)]
+    pub(super) struct WakeCount(pub(super) AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod query_tests;
+#[cfg(test)]
+mod reader_tests;
+#[cfg(test)]
+mod setup_tests;

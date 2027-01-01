@@ -20,9 +20,9 @@
 use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
-use scylla_ccm_bridge::CLUSTER_VERSION;
 use scylla_ccm_bridge::client_routes::{ClientRoute, publish_client_routes};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::Topology;
 use scylla_proxy::nlb::{NlbFrontend, RunningNlbFrontend};
 use uuid::Uuid;
@@ -32,11 +32,12 @@ use uuid::Uuid;
 pub(crate) const CONNECTION_ID: &str = "examples-client-routes";
 
 /// Starts a load balancer on an OS-assigned local port, forwarding to `backend`.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn start_nlb(backend: SocketAddr) -> Result<RunningNlbFrontend> {
     NlbFrontend::builder()
-        .listen_addr("127.0.0.1:0".parse().unwrap())
+        .listen_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
         .backend(backend)
-        .build()
+        .build()?
         .run()
         .await
         .context("failed to start the load balancer")
@@ -56,10 +57,11 @@ pub(crate) struct ClientRoutesCluster {
 }
 
 impl ClientRoutesCluster {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn start() -> Result<Self> {
         let mut cluster = Cluster::new(ClusterOptions {
             name: "examples_client_routes".to_string(),
-            version: CLUSTER_VERSION.clone(),
+            version: cluster_version()?,
             topology: Topology::simple([1]),
             ..Default::default()
         })
@@ -115,27 +117,32 @@ impl ClientRoutesCluster {
     }
 
     /// The private endpoint handed to the driver as its contact point.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn contact_point(&self) -> SocketAddr {
         self.contact_point.listen_addr()
     }
 
     /// The endpoint registered for the node in `system.client_routes`.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn routed_endpoint(&self) -> SocketAddr {
         self.routed.listen_addr()
     }
 
     /// The address the node advertises to clients, which none of them can reach
     /// here.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn advertised_node_address(&self) -> &str {
         &self.advertised_node_address
     }
 
     /// TCP connections accepted by the contact-point endpoint.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn contact_point_connections(&self) -> u64 {
         self.contact_point.accepted_connections()
     }
 
     /// TCP connections accepted by the routed endpoint.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn routed_connections(&self) -> u64 {
         self.routed.accepted_connections()
     }

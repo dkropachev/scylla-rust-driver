@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use bytes::{BufMut, Bytes, BytesMut};
-use scylla_cql::frame::flag;
 use scylla_cql::frame::frame_errors::FrameHeaderParseError;
 use scylla_cql::frame::protocol_features::ProtocolFeatures;
 pub use scylla_cql::frame::request::RequestOpcode;
@@ -10,15 +9,18 @@ use scylla_cql::frame::request::{Request, RequestDeserializationError};
 pub use scylla_cql::frame::response::ResponseOpcode;
 use scylla_cql::frame::response::error::DbError;
 use scylla_cql::frame::response::event::SchemaChangeEvent;
-use scylla_cql::frame::response::result::{ColumnSpec, Prepared, PreparedMetadata, ResultMetadata};
+use scylla_cql::frame::response::result::{
+    ColumnSpec, MetadataSerializationError, Prepared, PreparedMetadata, ResultMetadata,
+};
 use scylla_cql::frame::types;
+use scylla_cql::frame::{MAX_BODY_SIZE, flag};
 use scylla_cql::serialize::RowWriter;
 use scylla_cql::serialize::row::{RowSerializationContext, SerializeRow};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use tracing::warn;
 
-use crate::errors::{ForgedRowsError, ReadFrameError};
+use crate::errors::{ForgeError, ForgedRowsError, ReadFrameError};
 use crate::proxy::CompressionReader;
 
 const HEADER_SIZE: usize = 9;
@@ -34,6 +36,7 @@ enum ResultKind {
 }
 
 // Parts of the frame header which are not determined by the request/response type.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct FrameParams {
     pub version: u8,
@@ -42,12 +45,14 @@ pub struct FrameParams {
 }
 
 impl FrameParams {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn for_request(&self) -> FrameParams {
         Self {
             version: self.version & 0x7F,
             ..*self
         }
     }
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn for_response(&self) -> FrameParams {
         Self {
             version: 0x80 | (self.version & 0x7F),
@@ -60,23 +65,27 @@ impl FrameParams {
     /// Note that frames handed out by the proxy always expose a *decompressed*
     /// body, so this flag (together with [`RequestFrame::wire_body_len`]) is the
     /// only way to tell that compression was in play.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub const fn is_compressed(&self) -> bool {
         self.flags & flag::COMPRESSION != 0
     }
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum FrameType {
     Request,
     Response,
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FrameOpcode {
     Request(RequestOpcode),
     Response(ResponseOpcode),
 }
 
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Eq)]
 pub struct RequestFrame {
     pub params: FrameParams,
@@ -95,6 +104,7 @@ pub struct RequestFrame {
 /// Excludes [`RequestFrame::wire_body_len`], which is an observation about how the frame
 /// was transferred rather than a part of its logical content.
 impl PartialEq for RequestFrame {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.params == other.params && self.opcode == other.opcode && self.body == other.body
     }
@@ -103,6 +113,7 @@ impl PartialEq for RequestFrame {
 impl RequestFrame {
     /// Creates a frame whose body did not undergo compression, so that its
     /// [`Self::wire_body_len`] is simply the body length.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(params: FrameParams, opcode: RequestOpcode, body: Bytes) -> Self {
         Self {
             params,
@@ -112,6 +123,7 @@ impl RequestFrame {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn write(
         &self,
         writer: &mut (impl AsyncWrite + Unpin),
@@ -127,13 +139,15 @@ impl RequestFrame {
         .await
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn deserialize(
         &self,
         features: &ProtocolFeatures,
     ) -> Result<Request<'_>, RequestDeserializationError> {
-        Request::deserialize(&mut &self.body[..], self.opcode, features)
+        Request::deserialize(&mut self.body.as_ref(), self.opcode, features)
     }
 }
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Eq)]
 pub struct ResponseFrame {
     pub params: FrameParams,
@@ -150,6 +164,7 @@ pub struct ResponseFrame {
 /// Excludes [`ResponseFrame::wire_body_len`], which is an observation about how the frame
 /// was transferred rather than a part of its logical content.
 impl PartialEq for ResponseFrame {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn eq(&self, other: &Self) -> bool {
         self.params == other.params && self.opcode == other.opcode && self.body == other.body
     }
@@ -158,6 +173,7 @@ impl PartialEq for ResponseFrame {
 impl ResponseFrame {
     /// Creates a frame whose body did not undergo compression, so that its
     /// [`Self::wire_body_len`] is simply the body length.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn new(params: FrameParams, opcode: ResponseOpcode, body: Bytes) -> Self {
         Self {
             params,
@@ -169,21 +185,19 @@ impl ResponseFrame {
 
     /// Creates a response frame that signifies the given DbError type.
     /// Useful for testing server-side error handling in drivers.
+    /// Returns an error for unnegotiated extensions or oversized fields.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_error(
         request_params: FrameParams,
         error: DbError,
         msg: Option<&str>,
-    ) -> Result<Self, std::num::TryFromIntError> {
-        let msg = msg.unwrap_or("Proxy-triggered error.");
-        let len_bytes = (msg.len() as u16).to_be_bytes(); // string len is a short in CQL protocol
-        let code_bytes = error.code(&ProtocolFeatures::default()).to_be_bytes(); // TODO: configurable features
-        let body_len = msg.len() + code_bytes.len() + len_bytes.len();
-        let mut buf = BytesMut::with_capacity(body_len);
-
-        buf.extend_from_slice(&code_bytes);
-        buf.extend_from_slice(&len_bytes);
-        buf.extend_from_slice(msg.as_bytes());
-
+    ) -> Result<Self, ForgeError> {
+        let code = error
+            .code(&ProtocolFeatures::default())
+            .ok_or(ForgeError::UnnegotiatedCode)?;
+        let mut buf = BytesMut::new();
+        types::write_int(code, &mut buf);
+        types::write_string(msg.unwrap_or("Proxy-triggered error."), &mut buf)?;
         serialize_error_specific_fields(&mut buf, error)?;
 
         Ok(ResponseFrame::new(
@@ -194,6 +208,7 @@ impl ResponseFrame {
     }
 
     /// Creates a Supported response frame with given supported options.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_supported(
         request_params: FrameParams,
         options: &HashMap<String, Vec<String>>,
@@ -210,6 +225,7 @@ impl ResponseFrame {
 
     /// Creates a `RESULT::Void` response frame, as sent by a server after a request
     /// that returns nothing, for example a write or a batch.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_void(request_params: FrameParams) -> Self {
         // A Void result has no body after its kind.
         let write_nothing = |_: &mut BytesMut| Ok::<_, Infallible>(());
@@ -225,6 +241,7 @@ impl ResponseFrame {
     ///
     /// If `paging_state` is `Some`, the response announces more pages,
     /// and the driver will request the next one with this paging state.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     pub fn forged_rows<R: SerializeRow>(
         request_params: FrameParams,
         col_specs: &[ColumnSpec<'_>],
@@ -233,10 +250,13 @@ impl ResponseFrame {
     ) -> Result<Self, ForgedRowsError> {
         let ctx = RowSerializationContext::from_specs(col_specs);
         let mut rows_buf = Vec::new();
-        let mut rows_count: usize = 0;
-        for row in rows {
+        let mut rows_count: i32 = 0;
+        // Even an unbounded iterator can supply at most one excess row.
+        for row in rows.into_iter().take(i32::MAX as usize + 1) {
+            rows_count = rows_count
+                .checked_add(1)
+                .ok_or(ForgedRowsError::TooManyRows)?;
             row.serialize(&ctx, &mut RowWriter::new(&mut rows_buf))?;
-            rows_count += 1;
         }
 
         Self::forged_result(request_params, ResultKind::Rows, |buf| {
@@ -247,7 +267,7 @@ impl ResponseFrame {
                 false,
                 paging_state,
             )?;
-            types::write_int(i32::try_from(rows_count)?, buf);
+            types::write_int(rows_count, buf);
             buf.extend_from_slice(&rows_buf);
             Ok(())
         })
@@ -258,12 +278,13 @@ impl ResponseFrame {
     /// `bind_col_specs` describe the bind markers of the statement, and `result_col_specs`
     /// the columns of rows returned by executing it. No bind marker is reported to be
     /// a partition key column.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_prepared(
         request_params: FrameParams,
         id: &[u8],
         bind_col_specs: &[ColumnSpec<'_>],
         result_col_specs: &[ColumnSpec<'_>],
-    ) -> Result<Self, std::num::TryFromIntError> {
+    ) -> Result<Self, MetadataSerializationError> {
         let into_owned = |col_specs: &[ColumnSpec<'_>]| {
             col_specs
                 .iter()
@@ -291,6 +312,7 @@ impl ResponseFrame {
     }
 
     /// Creates a `RESULT::SchemaChange` response frame, as sent by a server after a DDL statement.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_schema_change(
         request_params: FrameParams,
         event: &SchemaChangeEvent,
@@ -302,6 +324,7 @@ impl ResponseFrame {
 
     /// Creates a `RESULT` response frame of the given `kind`.
     /// `write_kind_body` writes the part of the body that follows the kind.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn forged_result<E>(
         request_params: FrameParams,
         kind: ResultKind,
@@ -318,6 +341,7 @@ impl ResponseFrame {
         ))
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn forged_ready(request_params: FrameParams) -> Self {
         ResponseFrame::new(
             request_params.for_response(),
@@ -326,6 +350,7 @@ impl ResponseFrame {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn write(
         &self,
         writer: &mut (impl AsyncWrite + Unpin),
@@ -342,6 +367,7 @@ impl ResponseFrame {
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn serialize_error_specific_fields(
     buf: &mut BytesMut,
     error: DbError,
@@ -425,6 +451,7 @@ fn serialize_error_specific_fields(
     Ok(())
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn write_frame(
     params: FrameParams,
     opcode: FrameOpcode,
@@ -438,27 +465,36 @@ pub(crate) async fn write_frame(
     )]
     use bytes::Buf;
 
+    let too_large = || {
+        tokio::io::Error::new(
+            tokio::io::ErrorKind::InvalidInput,
+            "frame body exceeds 256 MiB",
+        )
+    };
+    if body.len() > MAX_BODY_SIZE {
+        return Err(too_large());
+    }
     let compressed_body = compression
         .maybe_compress_body(params.flags, body)
         .map_err(tokio::io::Error::other)?;
 
     let body = compressed_body.as_deref().unwrap_or(body);
 
-    let mut header = [0; HEADER_SIZE];
-
-    header[0] = params.version;
-    header[1] = params.flags;
-    header[2..=3].copy_from_slice(&params.stream.to_be_bytes());
-    header[4] = match opcode {
+    if body.len() > MAX_BODY_SIZE {
+        return Err(too_large());
+    }
+    let [hi, lo] = params.stream.to_be_bytes();
+    let opcode = match opcode {
         FrameOpcode::Request(op) => op as u8,
         FrameOpcode::Response(op) => op as u8,
     };
-    header[5..9].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    let [a, b, c, d] = (body.len() as u32).to_be_bytes();
+    let header = [params.version, params.flags, hi, lo, opcode, a, b, c, d];
 
     // One (vectored) write instead of two, so that a frame doesn't get split
     // into two TCP segments.
     writer
-        .write_all_buf(&mut Buf::chain(&header[..], body))
+        .write_all_buf(&mut Buf::chain(header.as_slice(), body))
         .await?;
     writer.flush().await?;
     Ok(())
@@ -469,14 +505,15 @@ pub(crate) async fn write_frame(
 /// Returns the body already decompressed, accompanied by the number of body bytes
 /// that were actually read from the socket (i.e. the compressed length, if the frame
 /// was compressed).
-pub(crate) async fn read_frame(
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn read_frame<Opcode: TryFrom<u8>>(
     reader: &mut (impl AsyncRead + Unpin),
     frame_type: FrameType,
     compression: &CompressionReader,
-) -> Result<(FrameParams, FrameOpcode, Bytes, usize), ReadFrameError> {
+) -> Result<(FrameParams, Opcode, Bytes, usize), ReadFrameError> {
     let mut raw_header = [0u8; HEADER_SIZE];
     reader
-        .read_exact(&mut raw_header[..])
+        .read_exact(&mut raw_header)
         .await
         .map_err(FrameHeaderParseError::HeaderIoError)?;
 
@@ -507,17 +544,11 @@ pub(crate) async fn read_frame(
         stream,
     };
 
-    let opcode = match frame_type {
-        FrameType::Request => FrameOpcode::Request(
-            RequestOpcode::try_from(opcode).map_err(|_| FrameHeaderParseError::FrameFromServer)?,
-        ),
-        FrameType::Response => FrameOpcode::Response(
-            ResponseOpcode::try_from(opcode).map_err(|_| FrameHeaderParseError::FrameFromClient)?,
-        ),
-    };
-
+    let opcode = Opcode::try_from(opcode).map_err(|_| ReadFrameError::InvalidOpcode(opcode))?;
     let length = u32::from_be_bytes(length) as usize;
-
+    if length > MAX_BODY_SIZE {
+        return Err(FrameHeaderParseError::BodyTooLarge(length).into());
+    }
     let mut body = Vec::with_capacity(length).limit(length);
 
     while body.has_remaining_mut() {
@@ -539,6 +570,7 @@ pub(crate) async fn read_frame(
     Ok((frame_params, opcode, body, length))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_request_frame(
     reader: &mut (impl AsyncRead + Unpin),
     compression: &CompressionReader,
@@ -547,15 +579,13 @@ pub(crate) async fn read_request_frame(
         .await
         .map(|(params, opcode, body, wire_body_len)| RequestFrame {
             params,
-            opcode: match opcode {
-                FrameOpcode::Request(op) => op,
-                FrameOpcode::Response(_) => unreachable!(),
-            },
+            opcode,
             body,
             wire_body_len,
         })
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) async fn read_response_frame(
     reader: &mut (impl AsyncRead + Unpin),
     compression: &CompressionReader,
@@ -564,11 +594,40 @@ pub(crate) async fn read_response_frame(
         .await
         .map(|(params, opcode, body, wire_body_len)| ResponseFrame {
             params,
-            opcode: match opcode {
-                FrameOpcode::Request(_) => unreachable!(),
-                FrameOpcode::Response(op) => op,
-            },
+            opcode,
             body,
             wire_body_len,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::no_compression;
+
+    #[tokio::test]
+    async fn rejects_oversized_frame_before_reading_body() {
+        let raw = [4, 0, 0, 1, RequestOpcode::Options as u8, 0x10, 0, 0, 1];
+        let err = read_request_frame(&mut raw.as_slice(), &no_compression())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ReadFrameError::Header(FrameHeaderParseError::BodyTooLarge(n)) if n == MAX_BODY_SIZE + 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn opcode_and_direction_errors_are_distinct() {
+        let raw = [4, 0, 0, 1, 0xff, 0, 0, 0, 0];
+        assert!(matches!(
+            read_request_frame(&mut raw.as_slice(), &no_compression()).await,
+            Err(ReadFrameError::InvalidOpcode(0xff))
+        ));
+        assert!(matches!(
+            read_response_frame(&mut raw.as_slice(), &no_compression()).await,
+            Err(ReadFrameError::Header(
+                FrameHeaderParseError::FrameFromClient
+            ))
+        ));
+    }
 }

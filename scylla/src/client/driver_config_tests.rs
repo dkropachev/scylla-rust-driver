@@ -406,7 +406,8 @@ fn reconnection_policies() -> [(&'static str, Arc<dyn ReconnectPolicy>, Value); 
             "sub-millisecond exponential reconnection",
             Arc::new(
                 ExponentialReconnectPolicy::new()
-                    .with_backoff_limits(Duration::from_micros(1), Duration::from_micros(2)),
+                    .with_backoff_limits(Duration::from_micros(1), Duration::from_micros(2))
+                    .unwrap(),
             ),
             serde_json::json!({"type": "exponential", "base-ms": 1, "max-ms": 1}),
         ),
@@ -720,11 +721,8 @@ fn rack_preference(local_dc: &str, local_rack: &str) -> serde_json::Value {
 /// derived rather than read, and the rack case says `true` even with
 /// datacenter failover disabled, which reads like a bug until one follows
 /// `DefaultPolicy::fallback`'s plan composition.
-///
-/// A Tokio runtime is needed only by [`LatencyAwarenessBuilder::build`],
-/// which spawns the task updating latency averages.
-#[tokio::test]
-async fn default_load_balancing_policy_matrix() {
+#[test]
+fn default_load_balancing_policy_matrix() {
     let dc = || "dc1".to_owned();
     let rack = || "rack1".to_owned();
 
@@ -1413,11 +1411,8 @@ fn conformance_reports() -> Vec<(String, Value)> {
 /// `system.clients` query answer the same question across drivers. Nothing
 /// else in this module checks that - the assertions elsewhere pin the exact
 /// bytes this driver emits, not whether the contract accepts them.
-///
-/// A Tokio runtime is needed only by [`LatencyAwarenessBuilder::build`],
-/// which spawns the task updating latency averages.
-#[tokio::test]
-async fn every_report_conforms_to_the_schema() {
+#[test]
+fn every_report_conforms_to_the_schema() {
     let schema: Value = serde_json::from_str(SCHEMA).unwrap();
     assert_eq!(
         schema["$id"],
@@ -1695,11 +1690,8 @@ mod coverage {
     /// reported fails here rather than silently disappearing from what operators
     /// can inspect, and a schema bump that adds keys fails here until someone
     /// either reports them or writes down why the driver cannot.
-    ///
-    /// A Tokio runtime is needed only by `LatencyAwarenessBuilder::build`,
-    /// which spawns the task updating latency averages.
-    #[tokio::test]
-    async fn every_reportable_schema_key_is_reported() {
+    #[test]
+    fn every_reportable_schema_key_is_reported() {
         let schema: Value = serde_json::from_str(SCHEMA).unwrap();
 
         let mut declared = BTreeSet::new();
@@ -1766,4 +1758,23 @@ fn oversized_reports_are_omitted() {
     assert_eq!(report_len(1 + padding), Some(MAX_REPORT_SIZE));
     assert_eq!(report_len(2 + padding), None);
     assert_eq!(report_len(2 * MAX_REPORT_SIZE), None);
+}
+
+#[test]
+fn positive_timeout_preserves_original_normalization() {
+    for duration in [
+        Duration::ZERO,
+        Duration::from_nanos(1),
+        Duration::from_nanos(999_999),
+        Duration::from_millis(1),
+        Duration::from_millis(1500),
+        Duration::from_millis(u64::MAX),
+        Duration::from_millis(u64::MAX) + Duration::from_millis(1),
+        Duration::MAX,
+    ] {
+        let expected = u64::try_from(duration.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        assert_eq!(positive_millis(duration), expected);
+    }
 }

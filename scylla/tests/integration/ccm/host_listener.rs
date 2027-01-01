@@ -12,7 +12,7 @@ use crate::utils::{check_session_works_and_fully_connected, setup_tracing};
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
 use scylla_ccm_bridge::node::{Node, NodeStartOptions};
 use scylla_ccm_bridge::topology::Topology;
-use scylla_ccm_bridge::{CLUSTER_VERSION, run_ccm_test_with_configuration};
+use scylla_ccm_bridge::{cluster_version, run_ccm_test_with_configuration};
 
 /* LoggingListener HostListener implementation */
 
@@ -262,7 +262,7 @@ impl HostListener for LoggingListener {
 fn cluster_3_nodes() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_3_node".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         topology: Topology::simple([2, 1]),
         ..ClusterOptions::default()
     }
@@ -287,6 +287,7 @@ async fn run_ccm_events_test(
         },
     )
     .await
+    .expect("CCM test failed")
 }
 
 async fn do_with_node<T, E: std::fmt::Debug>(

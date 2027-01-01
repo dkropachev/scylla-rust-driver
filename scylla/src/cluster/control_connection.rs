@@ -22,8 +22,6 @@ use crate::serialize::row::SerializeRow;
 use crate::statement::Statement;
 use crate::statement::prepared::PreparedStatement;
 
-const METADATA_QUERY_PAGE_SIZE: i32 = 1024;
-
 /// How much longer the client-side timeout of a control connection request is
 /// than the server-side one it is derived from.
 const CLIENTSIDE_TIMEOUT_MARGIN: Duration = Duration::from_secs(1);
@@ -42,6 +40,7 @@ const DEFAULT_CLIENTSIDE_TIMEOUT: Duration = Duration::from_secs(30);
 /// By default it is server-side timeout + CLIENTSIDE_TIMEOUT_MARGIN.
 /// If no server-side timeout is set, then a default of 30s is used for client-side timeout.
 #[derive(Clone, Copy, Debug, Default)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(crate) struct MetadataRequestTimeouts {
     pub(crate) serverside_override: Option<Duration>,
     pub(crate) clientside_override: Option<Duration>,
@@ -49,12 +48,14 @@ pub(crate) struct MetadataRequestTimeouts {
 
 impl MetadataRequestTimeouts {
     /// The server-side timeout override actually in effect.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn serverside(&self, target_is_scylladb: bool) -> Option<Duration> {
         self.serverside_override.filter(|_| target_is_scylladb)
     }
 
     /// The client-side timeout actually in effect, derived from the configured
     /// server-side timeout unless explicitly overridden.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn clientside(&self) -> Duration {
         self.clientside_override.unwrap_or_else(|| {
             self.serverside_override.map_or(
@@ -81,6 +82,7 @@ pub(crate) enum ControlConnectionEvent {
 /// Not to be confused with [`ConnectionConfig`](crate::network::ConnectionConfig),
 /// which configures how the underlying network connection is opened.
 #[derive(Clone)]
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 pub(super) struct ControlConnectionConfig {
     /// Keyspaces to restrict the schema metadata fetch to. Empty means no restriction.
     pub(super) keyspaces_to_fetch: Vec<String>,
@@ -114,6 +116,7 @@ pub(super) struct ControlConnectionEvents {
 }
 
 impl ControlConnection {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn new(
         conn: Arc<Connection>,
         endpoint: UntranslatedEndpoint,
@@ -136,42 +139,57 @@ impl ControlConnection {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn endpoint(&self) -> &UntranslatedEndpoint {
         &self.endpoint
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn get_connect_address(&self) -> SocketAddr {
         self.conn.get_connect_address()
     }
 
     /// Returns true iff the target node is a ScyllaDB node (and not a, e.g., Cassandra node).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn is_to_scylladb(&self) -> bool {
         self.conn.is_to_scylladb()
     }
 
     /// Returns true iff this control connection negotiated the `TABLETS_ROUTING_V2` extension.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn tablets_v2_supported(&self) -> bool {
         self.conn.tablets_v2_supported()
     }
 
     /// Appends the custom server-side timeout to the statement string, if such custom timeout
     /// is provided and we are connected to ScyllaDB (since custom timeouts is ScyllaDB-only feature).
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn maybe_append_timeout_override(&self, statement: &mut Statement) {
         if let Some(timeout) = self
             .config
             .request_timeouts
             .serverside(self.is_to_scylladb())
         {
-            // SAFETY: io::fmt::Write impl for String is infallible.
-            write!(
+            // SAFETY: fmt::Write impl for String is infallible.
+            let _ = write!(
                 statement.contents,
                 " USING TIMEOUT {}ms",
                 timeout.as_millis()
-            )
-            .unwrap()
+            );
         }
     }
 
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     async fn get_or_prepare_statement(
         &self,
         statement_str: &str,
@@ -182,7 +200,7 @@ impl ControlConnection {
 
         let mut statement = Statement::new(statement_str);
         self.maybe_append_timeout_override(&mut statement);
-        statement.set_page_size(METADATA_QUERY_PAGE_SIZE);
+        statement.set_page_size(crate::statement::PageSize::METADATA_QUERY);
         statement.set_is_idempotent(true);
         let prepared = Arc::clone(&self.conn).prepare(&statement).await?;
         // Inserting with pre-`maybe_append_timeout_override` key, because
@@ -198,6 +216,17 @@ impl ControlConnection {
     /// NOTE: This function only supports executing SELECT statements.
     /// More specifically, it expects that each response is of Rows kind.
     /// Other kinds of responses will result in an error.
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn query_iter(
         &self,
         statement: &str,
@@ -227,8 +256,19 @@ impl ControlConnection {
 }
 
 impl ControlConnectionEvents {
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes
+            ),
+            eventually(CompletedOrClosed)
+        )
+    )]
     pub(super) async fn wait_for_event(&mut self) -> ControlConnectionEvent {
-        tokio::select! {
+        crate::utils::race::race! {
             // Why only `Some`? `None` means that event channel was dropped.
             // In current implementation (as of writing this comment)
             // this should not be possible: events sender is stored in HostConnectionConfig,
@@ -239,7 +279,7 @@ impl ControlConnectionEvents {
             //  - `tokio::select!` chose this branch instead of error channel.
             // The best thing we can imo do is ignore this `None`. `error_channel` should receive
             // info about connection shutdown very soon.
-            Some(cql_event) = self.events_channel.recv() => {
+            cql_event = crate::utils::race::some(self.events_channel.recv()) => {
                 ControlConnectionEvent::ServerEvent(cql_event)
             },
             maybe_control_connection_failed = &mut self.error_channel => {
@@ -250,7 +290,7 @@ impl ControlConnectionEvents {
                         // was dropped without sending anything. This is definitely a bug in the driver!
                         // We could theoretically recover by dropping a connection and creating new one,
                         // but we would need to add an error variant to `BrokenConnectionErrorKind` that
-                        // could basically never happen. Let's panic instead.
+                        // could basically never happen. Treat this as shutdown.
                         warn!(concat!("Error sender of control connection unexpectedly dropped. The only case when this ",
                         "may happen is during runtime shutdown. If you see this and the runtime isn't shutting down, ",
                         "this is a bug in the driver. Then please open an issue!"));
@@ -294,7 +334,10 @@ mod tests {
     async fn test_custom_timeouts() {
         setup_tracing();
 
-        let proxy_addr = SocketAddr::new(scylla_proxy::get_exclusive_local_address(), 9042);
+        let proxy_addr = SocketAddr::new(
+            scylla_proxy::get_exclusive_local_address().expect("test loopback address"),
+            9042,
+        );
 
         let (feedback_tx, mut feedback_rx) = mpsc::unbounded_channel();
 
@@ -343,7 +386,8 @@ mod tests {
                 Node::builder()
                     .proxy_address(proxy_addr)
                     .request_rules(make_rules.clone()(None))
-                    .build_dry_mode(),
+                    .build_dry_mode()
+                    .expect("valid test node"),
             )
             .build()
             .run()
@@ -486,11 +530,9 @@ mod tests {
 
         // Simulated ScyllaDB node (sharding info present in SUPPORTED)
         {
-            proxy.running_nodes[0].change_request_rules(Some(make_rules(Some(ShardInfo {
-                shard: 2,
-                nr_shards: NonZeroU16::new(4).unwrap(),
-                msb_ignore: 1,
-            }))));
+            proxy.running_nodes[0].change_request_rules(Some(make_rules(Some(
+                ShardInfo::new(2, NonZeroU16::new(4).unwrap(), 1).unwrap(),
+            ))));
 
             test_metadata_timeouts(proxy_addr, &mut feedback_rx).await;
         }

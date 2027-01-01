@@ -47,8 +47,8 @@ use scylla_proxy::{
 
 use tokio::sync::mpsc;
 
-use scylla_ccm_bridge::CLUSTER_VERSION;
 use scylla_ccm_bridge::cluster::{Cluster, ClusterOptions};
+use scylla_ccm_bridge::cluster_version;
 use scylla_ccm_bridge::topology::{Datacenter, Rack, Topology};
 
 use crate::utils::{
@@ -64,7 +64,7 @@ const TABLETS_ROUTING_V2_EXTENSION: &str = "TABLETS_ROUTING_V2_EXPERIMENTAL_V2";
 fn cluster_3_nodes() -> ClusterOptions {
     ClusterOptions {
         name: "cluster_tablets_routing_v2".to_string(),
-        version: CLUSTER_VERSION.clone(),
+        version: cluster_version().expect("valid CCM version"),
         // The keyspaces use RF=2. ScyllaDB versions without rack lists only accept that as
         // RF-rack-valid with exactly two racks.
         topology: Topology::new([Datacenter::new(
@@ -171,9 +171,12 @@ async fn run_proxied_test(
     }
 
     let proxy_addrs: [SocketAddr; 3] = std::array::from_fn(|_| {
-        format!("{}:9042", get_exclusive_local_address())
-            .parse()
-            .unwrap()
+        format!(
+            "{}:9042",
+            get_exclusive_local_address().expect("test loopback address")
+        )
+        .parse()
+        .unwrap()
     });
 
     let proxy = Proxy::new(std::iter::zip(proxy_addrs, real_addrs).map(
@@ -183,6 +186,7 @@ async fn run_proxied_test(
                 .proxy_address(proxy_addr)
                 .shard_awareness(ShardAwareness::QueryNode)
                 .build()
+                .expect("valid test node")
         },
     ));
 
@@ -392,7 +396,8 @@ fn capture_requests_and_results(
             Condition::not(Condition::ConnectionRegisteredAnyEvent)
                 .and(Condition::ResponseOpcode(ResponseOpcode::Result)),
             ResponseReaction::noop().with_feedback_when_performed(tx_resp.clone()),
-        )]);
+        )])
+        .expect("real proxy node");
     });
     (rx_req, rx_resp)
 }
@@ -681,7 +686,8 @@ async fn test_tablets_routing_v2_mixed_feature_connections() {
             // Hide the extension from node 0 only, so the driver negotiates V2
             // with nodes 1 and 2 but not with node 0.
             running_proxy.running_nodes[0]
-                .change_response_rules(Some(vec![hide_v2_extension_rule()]));
+                .change_response_rules(Some(vec![hide_v2_extension_rule()]))
+                .expect("real proxy node");
 
             let session: Session = SessionBuilder::new()
                 .known_node(proxy_uris[0].as_str())
@@ -1264,7 +1270,8 @@ async fn test_tablets_routing_v1_used_when_v2_unavailable() {
 
             // Hide the extension from every node so no connection negotiates V2.
             for node in running_proxy.running_nodes.iter_mut() {
-                node.change_response_rules(Some(vec![hide_v2_extension_rule()]));
+                node.change_response_rules(Some(vec![hide_v2_extension_rule()]))
+                    .expect("real proxy node");
             }
 
             let session: Session = SessionBuilder::new()

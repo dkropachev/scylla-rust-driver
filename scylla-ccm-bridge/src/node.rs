@@ -12,6 +12,7 @@ use super::ip_allocator::NetPrefix;
 pub type NodeId = u16;
 
 /// Configuration options for creating a CCM node.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Clone)]
 pub struct NodeOptions {
     /// Node ID, needed to compose ccm commands properly
@@ -36,10 +37,12 @@ pub struct NodeOptions {
 
 impl NodeOptions {
     /// Returns the CCM node name (e.g., "node1", "node2").
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn name(&self) -> String {
         format!("node{}", self.id)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn from_cluster_opts(
         value: &ClusterOptions,
         id: NodeId,
@@ -60,6 +63,7 @@ impl NodeOptions {
 }
 
 /// The operational status of a node in the cluster.
+#[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(PartialEq)]
 pub enum NodeStatus {
     /// Node is stopped.
@@ -81,6 +85,7 @@ pub struct Node {
 }
 
 impl Node {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(super) fn new(opts: NodeOptions, ccm_cmd: NodeCcm, cluster_dir: &Path) -> Self {
         let node_dir = cluster_dir.join(format!("node{}", opts.id));
         Node {
@@ -92,16 +97,19 @@ impl Node {
     }
 
     /// Returns the name of this node (e.g., "node1").
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn name(&self) -> String {
         self.opts.name()
     }
 
     /// Returns the unique ID of this node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn id(&self) -> NodeId {
         self.opts.id
     }
 
     /// Returns the CQL contact endpoint (address:port) for this node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn contact_endpoint(&self) -> String {
         format!(
             "{}:{}",
@@ -111,27 +119,32 @@ impl Node {
     }
 
     /// Returns the broadcast RPC address for this node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn broadcast_rpc_address(&self) -> IpAddr {
         self.opts.ip_prefix.to_ipaddress(self.opts.id)
     }
 
     /// Returns the native transport port for this node (typically 9042).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn native_transport_port(&self) -> u16 {
         9042
     }
 
     /// Returns the address of the shard-aware native transport port of this node
     /// (typically 19042).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn shard_aware_address(&self) -> SocketAddr {
         SocketAddr::new(self.broadcast_rpc_address(), 19042)
     }
 
     /// Returns the name of the datacenter this node is placed in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn datacenter(&self) -> &str {
         &self.opts.datacenter
     }
 
     /// Returns the name of the rack this node is placed in.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn rack(&self) -> &str {
         &self.opts.rack
     }
@@ -162,6 +175,7 @@ impl Node {
     ///   certificate: db.cert
     ///   keyfile: db.key
     /// ```
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn updateconf<K, V>(
         &mut self,
         key_values: impl IntoIterator<Item = (K, V)>,
@@ -180,6 +194,7 @@ impl Node {
 
     /// This method starts the node. User can provide optional [`NodeStartOptions`] to control the behavior of the node start.
     /// If `None` is provided, the default options are used (see the implementation of Default for [`NodeStartOptions`]).
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn start(&mut self, opts: Option<NodeStartOptions>) -> Result<(), Error> {
         self.ccm_cmd
             .node_start()
@@ -193,6 +208,7 @@ impl Node {
     }
 
     /// Stops the node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn stop(&mut self, opts: Option<NodeStopOptions>) -> Result<(), Error> {
         self.ccm_cmd.node_stop().wait_options(opts).run().await?;
         self.set_status(NodeStatus::Stopped);
@@ -200,6 +216,7 @@ impl Node {
     }
 
     /// Decommissions the node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn decommission(&mut self) -> Result<(), Error> {
         if self.status == NodeStatus::Deleted || self.status == NodeStatus::Decommissioned {
             return Ok(());
@@ -210,6 +227,7 @@ impl Node {
     }
 
     /// Deletes the node from the cluster.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub async fn delete(&mut self) -> Result<(), Error> {
         if self.status == NodeStatus::Deleted {
             return Ok(());
@@ -219,16 +237,19 @@ impl Node {
         Ok(())
     }
 
+    #[cpp_contracts_macros::contract(modifies(self), ensures(true))]
     pub(super) fn set_status(&mut self, status: NodeStatus) {
         self.status = status;
     }
 
     /// Returns the current operational status of this node.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn status(self) -> NodeStatus {
         self.status
     }
 
     /// Returns the path to the node's configuration directory.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub fn node_dir(&self) -> &Path {
         &self.node_dir
     }

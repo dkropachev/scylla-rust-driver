@@ -10,6 +10,7 @@ where
     I: Iterator + Clone,
     <I as Iterator>::Item: Display,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write_separated(self.cloneable_iter.clone(), self.sep, f, Display::fmt)
     }
@@ -20,21 +21,25 @@ where
     I: Iterator + Clone,
     <I as Iterator>::Item: Debug,
 {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write_separated(self.cloneable_iter.clone(), self.sep, f, Debug::fmt)
     }
 }
 
+#[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
 fn write_separated<T>(
     items: impl Iterator<Item = T>,
     sep: &str,
     f: &mut Formatter<'_>,
     fmt_item: fn(&T, &mut Formatter<'_>) -> std::fmt::Result,
 ) -> std::fmt::Result {
-    for (i, item) in items.enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for item in items {
+        if !first {
             f.write_str(sep)?;
         }
+        first = false;
         fmt_item(&item, f)?;
     }
     Ok(())
@@ -47,6 +52,7 @@ pub(crate) trait IteratorSafeFormatExt: Iterator {
 }
 
 impl<I: Iterator> IteratorSafeFormatExt for I {
+    #[cpp_contracts_macros::contract(ensures(result.cloneable_iter == self))]
     fn safe_format(self, sep: &str) -> SafeFormat<'_, Self>
     where
         Self: Clone,

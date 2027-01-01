@@ -25,6 +25,7 @@ pub(crate) struct RunOptions {
 
 impl RunOptions {
     /// The default run options. With empty environment and `allow_failure` set to false.
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         RunOptions {
             env: HashMap::new(),
@@ -33,12 +34,14 @@ impl RunOptions {
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn with_env(mut self, env: HashMap<String, String>) -> Self {
         self.env = env;
         self
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
+    #[cpp_contracts_macros::contract(ensures(result == self && result.allow_failure == allow))]
     pub(crate) fn allow_failure(mut self, allow: bool) -> Self {
         self.allow_failure = allow;
         self
@@ -46,12 +49,14 @@ impl RunOptions {
 }
 
 impl LoggedCmd {
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn new() -> Self {
         LoggedCmd {
             run_id: AtomicI32::new(1),
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn process_child_result(
         status: io::Result<ExitStatus>,
         allow_failure: bool,
@@ -91,6 +96,7 @@ impl LoggedCmd {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn run_command_sync<A, B, C>(
         &self,
         command: C,
@@ -127,7 +133,7 @@ impl LoggedCmd {
             cmd.envs(env);
         }
 
-        let mut child = cmd.spawn().with_context(|| {
+        let child = cmd.spawn().with_context(|| {
             format!("failed to spawn child process for command {command_with_args}",)
         })?;
         tracing::info!(
@@ -136,16 +142,21 @@ impl LoggedCmd {
             command_with_args,
         );
 
-        let status = child.wait();
+        // Drain both pipes while waiting. Waiting first can deadlock if the
+        // command fills a pipe before exiting.
+        let output = child
+            .wait_with_output()
+            .context("Waiting for CCM command")?;
+        let status = Ok(output.status);
 
         Self::stream_reader_sync(
-            child.stdout.take().expect("Failed to capture stdout"),
+            output.stdout.as_slice(),
             format!("{:15} -> ", format!("stdout[{}]", run_id)),
             None,
         );
         let mut stderr_buf = Vec::new();
         Self::stream_reader_sync(
-            child.stderr.take().expect("Failed to capture stderr"),
+            output.stderr.as_slice(),
             format!("{:15} -> ", format!("stderr[{}]", run_id)),
             Some(&mut stderr_buf),
         );
@@ -159,6 +170,7 @@ impl LoggedCmd {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) async fn run_command<A, B, C>(
         &self,
         command: C,
@@ -205,24 +217,25 @@ impl LoggedCmd {
         );
 
         let stdout_task = Self::stream_reader(
-            child.stdout.take().expect("Failed to capture stdout"),
+            child.stdout.take().context("Failed to capture stdout")?,
             format!("{:15} -> ", format!("stdout[{}]", run_id)),
             None,
         );
 
         let mut stderr: Vec<u8> = Vec::new();
         let stderr_task = Self::stream_reader(
-            child.stderr.take().expect("Failed to capture stderr"),
+            child.stderr.take().context("Failed to capture stderr")?,
             format!("{:15} -> ", format!("stderr[{}]", run_id)),
             Some(&mut stderr),
         );
 
-        let (_, _, status) = tokio::join!(stdout_task, stderr_task, child.wait());
+        let (_, _, status) = futures::future::join3(stdout_task, stderr_task, child.wait()).await;
         LoggedCmd::process_child_result(status, allow_failure, run_id, stderr, command_with_args)
     }
 
     /// Reads provided stream, prints each line using `tracing::debug!()`, and optionally
     /// saves the output to the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn stream_reader<T>(stream: T, prefix: String, buffer: Option<&mut Vec<u8>>)
     where
         T: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -246,6 +259,7 @@ impl LoggedCmd {
 
     /// Reads provided stream, prints each line using `tracing::debug!()`, and optionally
     /// saves the output to the provided buffer.
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn stream_reader_sync<T>(stream: T, prefix: String, mut buffer: Option<&mut Vec<u8>>)
     where
         T: std::io::Read,
@@ -266,6 +280,12 @@ impl LoggedCmd {
         }
     }
 }
+
+// A fork can temporarily keep a listener alive until exec closes its
+// inherited descriptors. Also isolate tracing subscriber setup and teardown
+// while command tests assert the exact sequence of events.
+#[cfg(test)]
+pub(crate) static PROCESS_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(test)]
 mod tests {
@@ -337,6 +357,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_success() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -355,6 +376,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -380,6 +402,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_allow_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -404,6 +427,7 @@ mod tests {
 
         #[tokio::test]
         async fn test_run_command_with_env() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.lock().await;
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -432,8 +456,25 @@ mod tests {
         use crate::logged_cmd::{LoggedCmd, RunOptions};
         use std::collections::HashMap;
 
+        #[cfg(unix)]
+        #[test]
+        fn drains_large_output_before_child_exit() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
+            LoggedCmd::new()
+                .run_command_sync(
+                    "sh",
+                    [
+                        "-c",
+                        "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2",
+                    ],
+                    RunOptions::new(),
+                )
+                .unwrap();
+        }
+
         #[test]
         fn test_run_command_success() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -451,6 +492,7 @@ mod tests {
 
         #[test]
         fn test_run_command_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -475,6 +517,7 @@ mod tests {
 
         #[test]
         fn test_run_command_allow_failure() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 
@@ -498,6 +541,7 @@ mod tests {
 
         #[test]
         fn test_run_command_with_env() {
+            let _isolation = crate::logged_cmd::PROCESS_TESTS.blocking_lock();
             let (logs, _guard) = setup_tracing_collected_logs();
             let runner = LoggedCmd::new();
 

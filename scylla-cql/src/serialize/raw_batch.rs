@@ -48,6 +48,7 @@ pub trait RawBatchValuesIterator<'a> {
 
     /// Return the number of sets of values, consuming the iterator in the process.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(mut self) -> usize
     where
         Self: Sized,
@@ -59,36 +60,41 @@ pub trait RawBatchValuesIterator<'a> {
 // An implementation used by `scylla-proxy`
 impl RawBatchValues for Vec<SerializedValues> {
     type RawBatchValuesIter<'r>
-        = std::slice::Iter<'r, SerializedValues>
+        = &'r [SerializedValues]
     where
         Self: 'r;
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::RawBatchValuesIter<'_> {
-        self.iter()
+        self.as_slice()
     }
 }
 
-impl<'r> RawBatchValuesIterator<'r> for std::slice::Iter<'r, SerializedValues> {
+impl<'r> RawBatchValuesIterator<'r> for &'r [SerializedValues] {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_next(&mut self, writer: &mut RowWriter) -> Option<Result<(), SerializationError>> {
-        self.next().map(|sv| {
+        self.split_off_first().map(|sv| {
             writer.append_serialize_row(sv);
             Ok(())
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty_next(&mut self) -> Option<bool> {
-        self.next().map(|sv| sv.is_empty())
+        self.split_off_first().map(|sv| sv.is_empty())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_next(&mut self) -> Option<()> {
-        self.next().map(|_| ())
+        self.split_off_first().map(|_| ())
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn count(self) -> usize {
-        <_ as Iterator>::count(self)
+        self.len()
     }
 }
 
@@ -101,6 +107,7 @@ pub struct RawBatchValuesAdapter<BV, CTX> {
 impl<BV, CTX> RawBatchValuesAdapter<BV, CTX> {
     /// Creates a new `RawBatchValuesAdapter` object.
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(result.batch_values == batch_values && result.contexts == contexts))]
     pub fn new(batch_values: BV, contexts: CTX) -> Self {
         Self {
             batch_values,
@@ -120,6 +127,7 @@ where
         Self: 'r;
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn batch_values_iter(&self) -> Self::RawBatchValuesIter<'_> {
         RawBatchValuesIteratorAdapter {
             batch_values_iterator: self.batch_values.batch_values_iter(),
@@ -140,6 +148,7 @@ where
     CTX: Iterator<Item = RowSerializationContext<'ctx>>,
 {
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn serialize_next(&mut self, writer: &mut RowWriter) -> Option<Result<(), SerializationError>> {
         // We do `unwrap_or` because we want the iterator length to be the same
         // as the amount of values. Limiting to length of the amount of
@@ -152,6 +161,7 @@ where
         self.batch_values_iterator.serialize_next(&ctx, writer)
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_empty_next(&mut self) -> Option<bool> {
         let _ = self.contexts.next();
         let ret = self.batch_values_iterator.is_empty_next()?;
@@ -159,6 +169,7 @@ where
     }
 
     #[inline]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn skip_next(&mut self) -> Option<()> {
         let _ = self.contexts.next();
         self.batch_values_iterator.skip_next()?;

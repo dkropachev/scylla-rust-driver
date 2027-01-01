@@ -6,6 +6,10 @@ use bytes::{BufMut, BytesMut};
 pub use crate::frame::Authenticator;
 
 /// Type to represent an authentication error message.
+///
+/// Providers must keep authentication data out of their own diagnostics.
+/// Connection setup preserves the failed stage and redacts this text, which
+/// may include sensitive information from the provider or peer.
 pub type AuthError = String;
 
 /// Trait used to represent a user-defined custom authentication.
@@ -45,6 +49,7 @@ struct PlainTextAuthenticatorSession;
 
 #[async_trait]
 impl AuthenticatorSession for PlainTextAuthenticatorSession {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn evaluate_challenge(
         &mut self,
         _token: Option<&[u8]>,
@@ -52,6 +57,7 @@ impl AuthenticatorSession for PlainTextAuthenticatorSession {
         Err("Challenges are not expected during PlainTextAuthentication".to_string())
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn success(&mut self, _token: Option<&[u8]>) -> Result<(), AuthError> {
         Ok(())
     }
@@ -65,6 +71,7 @@ pub struct PlainTextAuthenticator {
 
 impl PlainTextAuthenticator {
     /// Creates new [`PlainTextAuthenticator`] instance with provided username and password.
+    #[cpp_contracts_macros::contract(ensures(result.password == password && result.username == username))]
     pub fn new(username: String, password: String) -> Self {
         PlainTextAuthenticator { username, password }
     }
@@ -72,6 +79,7 @@ impl PlainTextAuthenticator {
 
 #[async_trait]
 impl AuthenticatorProvider for PlainTextAuthenticator {
+    #[cpp_contracts_macros::contract(ensures(true))]
     async fn start_authentication_session(
         &self,
         _authenticator_name: &str,

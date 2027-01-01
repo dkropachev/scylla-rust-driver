@@ -9,21 +9,29 @@ use crate::Flavor;
 
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
-#[derive(FromAttributes)]
-#[darling(attributes(scylla))]
 struct StructAttrs {
-    #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
     flavor: Flavor,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
     //
     // This annotation only works if `enforce_order` is specified.
-    #[darling(default)]
     skip_name_checks: bool,
+}
+
+impl FromAttributes for StructAttrs {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_attributes(attributes: &[syn::Attribute]) -> darling::Result<Self> {
+        let mut options = crate::parser::Options::parse(attributes);
+        let value = Self {
+            crate_path: options.read("crate"),
+            flavor: options.read("flavor"),
+            skip_name_checks: options.read("skip_name_checks"),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonStructAttrs for StructAttrs {
@@ -32,27 +40,38 @@ impl DeserializeCommonStructAttrs for StructAttrs {
     }
 }
 
-#[derive(FromField)]
-#[darling(attributes(scylla))]
 struct Field {
     // If true, then the field is not parsed at all, but it is initialized
     // with Default::default() instead. All other attributes are ignored.
-    #[darling(default)]
     skip: bool,
 
     // If set, then deserialization will look for the column with given name
     // and deserialize it to this Rust field, instead of just using the Rust
     // field name.
-    #[darling(default)]
     rename: Option<String>,
 
     // If true, then - if this column is present but set to null - it will be
     // initialized to Default::default().
-    #[darling(default)]
     default_when_null: bool,
 
-    ident: Option<syn::Ident>,
+    ident: syn::Ident,
     ty: syn::Type,
+}
+
+impl FromField for Field {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn from_field(field: &syn::Field) -> darling::Result<Self> {
+        let ident = crate::parser::require_ident(field.ident.clone())?;
+        let mut options = crate::parser::Options::parse(&field.attrs);
+        let value = Self {
+            skip: options.read("skip"),
+            rename: options.read("rename"),
+            default_when_null: options.read("default_when_null"),
+            ident,
+            ty: field.ty.clone(),
+        };
+        options.finish(value)
+    }
 }
 
 impl DeserializeCommonFieldAttrs for Field {
@@ -70,21 +89,15 @@ impl DeserializeCommonFieldAttrs for Field {
 }
 
 // derive(DeserializeRow) for the new DeserializeRow trait
+#[cpp_contracts_macros::contract(ensures(true))]
 pub(crate) fn deserialize_row_derive(
     tokens_input: proc_macro::TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
     let input = syn::parse(tokens_input)?;
 
     let implemented_trait: syn::Path = parse_quote! { DeserializeRow };
-    let implemented_trait_name = implemented_trait
-        .segments
-        .last()
-        .unwrap()
-        .ident
-        .unraw()
-        .to_string();
     let constraining_trait = parse_quote! { DeserializeValue };
-    let s = StructDesc::new(&input, &implemented_trait_name, constraining_trait)?;
+    let s = StructDesc::new(&input, "DeserializeRow", constraining_trait)?;
 
     validate_attrs(&s.attrs, &s.fields)?;
 
@@ -96,6 +109,7 @@ pub(crate) fn deserialize_row_derive(
     Ok(s.generate_impl(implemented_trait, items))
 }
 
+#[cpp_contracts_macros::contract(ensures(true))]
 fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::Error> {
     let mut errors = darling::Error::accumulator();
 
@@ -123,7 +137,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
         for field in fields {
             let column_name = field.column_name();
             if let Some(other_field) = used_names.get(&column_name) {
-                let other_field_ident = other_field.ident.as_ref().unwrap();
+                let other_field_ident = &other_field.ident;
                 let msg = format!(
                     "the column name `{column_name}` used by this struct field is already used by field `{other_field_ident}`"
                 );
@@ -140,19 +154,22 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
 impl Field {
     // Returns whether this field is mandatory for deserialization.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn is_required(&self) -> bool {
         !self.skip
     }
 
     // The name of the column corresponding to this Rust struct field
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn column_name(&self) -> String {
         match self.rename.as_ref() {
             Some(rename) => rename.to_owned(),
-            None => self.ident.as_ref().unwrap().unraw().to_string(),
+            None => self.ident.unraw().to_string(),
         }
     }
 
     // A Rust literal representing the name of this field
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn cql_name_literal(&self) -> syn::LitStr {
         syn::LitStr::new(&self.column_name(), Span::call_site())
     }
@@ -161,6 +178,7 @@ impl Field {
 type StructDesc = super::StructDescForDeserialize<StructAttrs, Field>;
 
 impl StructDesc {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_type_check_method(&self) -> syn::ImplItemFn {
         match self.attrs.flavor {
             Flavor::MatchByName => TypeCheckUnorderedGenerator(self).generate(),
@@ -168,6 +186,7 @@ impl StructDesc {
         }
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialize_method(&self) -> syn::ImplItemFn {
         match self.attrs.flavor {
             Flavor::MatchByName => DeserializeUnorderedGenerator(self).generate(),
@@ -179,6 +198,7 @@ impl StructDesc {
 struct TypeCheckAssumeOrderGenerator<'sd>(&'sd StructDesc);
 
 impl TypeCheckAssumeOrderGenerator<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_name_verification(
         &self,
         field_index: usize, //  These two indices can be different because of `skip` attribute
@@ -208,6 +228,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         // The generated method will check that the order and the types
         // of the columns correspond fields' names/types.
@@ -216,18 +237,17 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
 
         let required_fields_iter = || {
-            self.0
-                .fields()
-                .iter()
-                .enumerate()
+            let fields = self.0.fields();
+            (0..fields.len())
+                .zip(fields.iter())
                 .filter(|(_, f)| f.is_required())
         };
         let required_fields_count = required_fields_iter().count();
-        let required_fields_idents: Vec<_> = (0..required_fields_count)
-            .map(|i| quote::format_ident!("f_{}", i))
+        let required_fields_idents: Vec<_> = required_fields_iter()
+            .map(|(_, field)| quote::format_ident!("f_{}", field.ident.unraw()))
             .collect();
         let name_verifications = required_fields_iter()
-            .zip(required_fields_idents.iter().enumerate())
+            .zip((0..required_fields_idents.len()).zip(required_fields_idents.iter()))
             .map(|((field_idx, field), (col_idx, fidents))| {
                 self.generate_name_verification(field_idx, col_idx, field, fidents)
             });
@@ -244,9 +264,10 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                 }
             }
         });
-        let numbers = 0usize..;
+        let numbers = 0..required_fields_count;
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn type_check(
                 specs: &[#macro_internal::ColumnSpec],
             ) -> ::std::result::Result<(), #macro_internal::TypeCheckError> {
@@ -289,6 +310,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
 struct DeserializeAssumeOrderGenerator<'sd>(&'sd StructDesc);
 
 impl DeserializeAssumeOrderGenerator<'_> {
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
@@ -302,11 +324,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
 
         let name_check: Option<syn::Stmt> = (!self.0.struct_attrs().skip_name_checks).then(|| parse_quote! {
             if col.spec.name() != #cql_name_literal {
-                ::std::panic!(
-                    "Typecheck should have prevented this scenario - field-column name mismatch! Rust field name {}, CQL column name {}",
-                    #cql_name_literal,
-                    col.spec.name()
-                );
+                return ::std::result::Result::Err(#macro_internal::invalid_row_metadata::<Self>(#cql_name_literal, "is out of order"));
             }
         });
 
@@ -339,7 +357,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         parse_quote!(
             {
                 let col = ::std::iter::Iterator::next(&mut row)
-                    .expect("Typecheck should have prevented this scenario! Too few columns in the serialized data.")
+                    .ok_or_else(|| #macro_internal::invalid_row_metadata::<Self>(#cql_name_literal, "is missing"))?
                     .map_err(#macro_internal::row_deser_error_replace_rust_name::<Self>)?;
 
                 #name_check
@@ -349,15 +367,17 @@ impl DeserializeAssumeOrderGenerator<'_> {
         )
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
 
         let fields = self.0.fields();
-        let field_idents = fields.iter().map(|f| f.ident.as_ref().unwrap());
+        let field_idents = fields.iter().map(|f| &f.ident);
         let field_finalizers = fields.iter().map(|f| self.generate_finalize_field(f));
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn deserialize(
                 mut row: #macro_internal::ColumnIterator<#frame_lifetime, #metadata_lifetime>,
             ) -> ::std::result::Result<Self, #macro_internal::DeserializationError> {
@@ -374,13 +394,15 @@ struct TypeCheckUnorderedGenerator<'sd>(&'sd StructDesc);
 impl TypeCheckUnorderedGenerator<'_> {
     // An identifier for a bool variable that represents whether given
     // field was already visited during type check
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn visited_flag_variable(field: &Field) -> syn::Ident {
-        quote::format_ident!("visited_{}", field.ident.as_ref().unwrap().unraw())
+        quote::format_ident!("visited_{}", field.ident.unraw())
     }
 
     // Generates a declaration of a "visited" flag for the purpose of type check.
     // We generate it even if the flag is not required in order to protect
     // from fields appearing more than once
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_visited_flag_decl(field: &Field) -> Option<syn::Stmt> {
         (!field.skip).then(|| {
             let visited_flag = Self::visited_flag_variable(field);
@@ -391,6 +413,7 @@ impl TypeCheckUnorderedGenerator<'_> {
     }
 
     // Generates code that, given variable `typ`, type-checks given field
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_type_check(&self, field: &Field) -> Option<syn::Block> {
         (!field.skip).then(|| {
             let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -398,9 +421,6 @@ impl TypeCheckUnorderedGenerator<'_> {
             let visited_flag = Self::visited_flag_variable(field);
             let typ = field.deserialize_target();
             let cql_name_literal = field.cql_name_literal();
-            let decrement_if_required: Option::<syn::Stmt> = field.is_required().then(|| parse_quote! {
-                remaining_required_fields -= 1;
-            });
 
             let typ_expr: syn::Type = if field.default_when_null {
                 parse_quote! {
@@ -427,7 +447,6 @@ impl TypeCheckUnorderedGenerator<'_> {
                                 )
                             })?;
                         #visited_flag = true;
-                        #decrement_if_required
                     } else {
                         return ::std::result::Result::Err(
                             #macro_internal::mk_row_typck_err::<Self>(
@@ -446,6 +465,7 @@ impl TypeCheckUnorderedGenerator<'_> {
 
     // Generates code that appends the flag name if it is missing.
     // The generated code is used to construct a nice error message.
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_append_name(field: &Field) -> Option<syn::Block> {
         field.is_required().then(|| {
             let visited_flag = Self::visited_flag_variable(field);
@@ -460,6 +480,7 @@ impl TypeCheckUnorderedGenerator<'_> {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
 
@@ -471,21 +492,22 @@ impl TypeCheckUnorderedGenerator<'_> {
             .iter()
             .filter(|f| !f.skip)
             .map(|f| f.cql_name_literal());
-        let field_count_lit = fields.iter().filter(|f| f.is_required()).count();
+        let required_flags = fields
+            .iter()
+            .filter(|f| f.is_required())
+            .map(Self::visited_flag_variable);
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn type_check(
                 specs: &[#macro_internal::ColumnSpec],
             ) -> ::std::result::Result<(), #macro_internal::TypeCheckError> {
-                // Counts down how many required fields are remaining
-                let mut remaining_required_fields: ::std::primitive::usize = #field_count_lit;
-
                 // For each required field, generate a "visited" boolean flag
                 #(#visited_field_declarations)*
 
                 let column_types_iter = || ::std::iter::Iterator::map(specs.iter(), |spec| ::std::clone::Clone::clone(spec.typ()).into_owned());
 
-                for (column_index, spec) in ::std::iter::Iterator::enumerate(specs.iter()) {
+                for (column_index, spec) in ::std::iter::Iterator::zip(0..specs.len(), specs.iter()) {
                     // Pattern match on the name and verify that the type is correct.
                     match spec.name() {
                         #(#nonskipped_field_names => #type_check_blocks,)*
@@ -503,10 +525,10 @@ impl TypeCheckUnorderedGenerator<'_> {
                     }
                 }
 
-                if remaining_required_fields > 0 {
+                if !(true #(&& #required_flags)*) {
                     // If there are some missing required fields, generate an error
                     // which contains missing field names
-                    let mut missing_fields = ::std::vec::Vec::<&'static str>::with_capacity(remaining_required_fields);
+                    let mut missing_fields = ::std::vec::Vec::<&'static str>::new();
                     #(#append_name_blocks)*
                     return ::std::result::Result::Err(
                         #macro_internal::mk_row_typck_err::<Self>(
@@ -529,32 +551,33 @@ struct DeserializeUnorderedGenerator<'sd>(&'sd StructDesc);
 impl DeserializeUnorderedGenerator<'_> {
     // An identifier for a variable that is meant to store the parsed variable
     // before being ultimately moved to the struct on deserialize
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn deserialize_field_variable(field: &Field) -> syn::Ident {
-        quote::format_ident!("f_{}", field.ident.as_ref().unwrap().unraw())
+        quote::format_ident!("f_{}", field.ident.unraw())
     }
 
     // Generates an expression which produces a value ready to be put into a field
     // of the target structure
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
             return field.default_value();
         }
 
+        let macro_internal = self.0.struct_attrs().macro_internal_path();
         let deserialize_field = Self::deserialize_field_variable(field);
         let cql_name_literal = field.cql_name_literal();
         parse_quote! {
-            #deserialize_field.unwrap_or_else(|| ::std::panic!(
-                "column {} missing in DB row - type check should have prevented this!",
-                #cql_name_literal
-            ))
+            #deserialize_field.ok_or_else(|| #macro_internal::invalid_row_metadata::<Self>(#cql_name_literal, "is missing"))?
         }
     }
 
     // Generated code that performs deserialization when the raw field
     // is being processed
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialization(&self, field: &Field) -> syn::Expr {
-        assert!(!field.skip);
+        let cql_name_literal = field.cql_name_literal();
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
         let deserialize_field = Self::deserialize_field_variable(field);
@@ -592,11 +615,9 @@ impl DeserializeUnorderedGenerator<'_> {
 
         parse_quote! {
             {
-                assert!(
-                    #deserialize_field.is_none(),
-                    "duplicated column {} - type check should have prevented this!",
-                    stringify!(#deserialize_field)
-                );
+                if #deserialize_field.is_some() {
+                    return ::std::result::Result::Err(#macro_internal::invalid_row_metadata::<Self>(#cql_name_literal, "is duplicated"));
+                }
 
                 #deserialize_field = ::std::option::Option::Some(
                     #deserialize_expr
@@ -607,6 +628,7 @@ impl DeserializeUnorderedGenerator<'_> {
 
     // Generate a declaration of a variable that temporarily keeps
     // the deserialized value
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_deserialize_field_decl(field: &Field) -> Option<syn::Stmt> {
         (!field.skip).then(|| {
             let deserialize_field = Self::deserialize_field_variable(field);
@@ -616,6 +638,7 @@ impl DeserializeUnorderedGenerator<'_> {
         })
     }
 
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn generate(&self) -> syn::ImplItemFn {
         let macro_internal = self.0.struct_attrs().macro_internal_path();
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
@@ -628,7 +651,7 @@ impl DeserializeUnorderedGenerator<'_> {
             .iter()
             .filter(|f| !f.skip)
             .map(|f| self.generate_deserialization(f));
-        let field_idents = fields.iter().map(|f| f.ident.as_ref().unwrap());
+        let field_idents = fields.iter().map(|f| &f.ident);
         let nonskipped_field_names = fields
             .iter()
             .filter(|&f| !f.skip)
@@ -639,6 +662,7 @@ impl DeserializeUnorderedGenerator<'_> {
         // TODO: Allow collecting unrecognized fields into some special field
 
         parse_quote! {
+            #[#macro_internal::contract(ensures(true))]
             fn deserialize(
                 row: #macro_internal::ColumnIterator<#frame_lifetime, #metadata_lifetime>,
             ) -> ::std::result::Result<Self, #macro_internal::DeserializationError> {
@@ -652,7 +676,7 @@ impl DeserializeUnorderedGenerator<'_> {
                     // Pattern match on the field name and deserialize.
                     match col.spec.name() {
                         #(#nonskipped_field_names => #deserialize_blocks,)*
-                        unknown => ::std::unreachable!("Typecheck should have prevented this scenario! Unknown column name: {}", unknown),
+                        unknown => return ::std::result::Result::Err(#macro_internal::invalid_row_metadata::<Self>(unknown, "is unexpected")),
                     }
                 }
 

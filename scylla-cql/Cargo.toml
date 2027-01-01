@@ -87,6 +87,7 @@ itertools = "0.15.0"
 # Compression algorithms
 snap = "1.0"
 lz4_flex = "0.14.0"
+cpp-contracts-macros = { path = "../contracts/vendor/cpp-contracts-macros" }
 
 [dev-dependencies]
 criterion = "0.8"

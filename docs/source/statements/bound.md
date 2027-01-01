@@ -125,7 +125,7 @@ let mut prepared = session
     .prepare("INSERT INTO ks.tab (a) VALUES(?)")
     .await?;
 prepared.set_consistency(Consistency::Quorum);
-prepared.set_page_size(100);
+prepared.set_page_size(100.try_into()?);
 
 let mut bound = prepared.bind(&(12345,))?;
 bound.set_consistency(Consistency::One);

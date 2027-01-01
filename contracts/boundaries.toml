@@ -1,0 +1,754 @@
+schema_version = 1
+kind = "boundary-registry"
+repository = "dkropachev/scylla-rust-driver"
+
+[scope]
+branch = "experiments/cpp-contracts"
+declared_profiles = ["rust-dev", "rust-release"]
+policy_statement = "Catalogs impossible unconditional guarantees, externally trusted third-party crates/FFI/stdlib/OS components, unverified optimizing rustc/LLVM pipelines, open user callbacks/generics/proc-macros, and unexamined combinatorial feature dimensions. Registry entries never substitute for source-linked proofs, never permit unconditional proved verdicts, and never allow safety to discharge progress (progress.discharged_by_safety is always false)."
+
+[verdict_vocabulary]
+all = [
+    "proved",
+    "conditional",
+    "violated",
+    "unproved",
+    "unsupported",
+    "tool-error",
+    "unexamined",
+]
+allowed_for_boundaries = [
+    "conditional",
+    "unsupported",
+    "unexamined",
+]
+unconditionally_forbidden_for_boundaries = ["proved"]
+annotation_readiness_separate = [
+    "ready",
+    "pending",
+]
+
+[[categories]]
+id = "compiler_and_toolchain"
+title = "Rust compiler, LLVM optimization, and dynamic linkage"
+description = "Source contracts, LLVM optimization, machine code, and dynamically linked Session binaries have separate proof obligations."
+
+[[categories]]
+id = "ffi"
+title = "Third-party external crates and native C FFI libraries"
+description = "External Rust crates and linked C libraries (OpenSSL, rustls/crypto, lz4_flex, snap, optional CQL value crates) outside first-party source verification."
+
+[[categories]]
+id = "syscall_and_kernel"
+title = "Tokio async runtime, stdlib allocator, and Linux kernel syscalls"
+description = "OS syscalls, global allocation/OOM behavior, cooperative epoll scheduling, timers, and process/hardware fail-stop boundaries."
+
+[[categories]]
+id = "callback_and_policy"
+title = "Arbitrary user callbacks, custom policies, and open-world polymorphism"
+description = "User-supplied trait implementations, closures, generic instantiations, and downstream proc-macro derives outside closed verification."
+
+[[categories]]
+id = "impossibility"
+title = "Fundamental distributed-systems and progress impossibilities"
+description = "Properties impossible to prove unconditionally against silent peers, cooperative schedulers, stale replies without wire epochs, ambiguous network failures, or unverified servers."
+
+[[categories]]
+id = "generated_and_unexamined"
+title = "Proc-macro generated code and combinatorial Cargo configuration space"
+description = "Build-time generated macro expansions and the 2^33 combinatorial Cargo feature space bounded via connected-component partitioning and checked equivalence."
+
+[[entries]]
+id = "compiler/ordinary-rust"
+category = "compiler_and_toolchain"
+title = "Ordinary optimizing rustc and LLVM builds and dynamic Session linkage"
+boundary_kind = "unverified-toolchain"
+target_patterns = [
+    "ordinary_optimizing_rust_executable",
+]
+rationale = "Source semantics alone cannot establish bit-exact x86-64 machine-code and dynamic-linker preservation of unverified rustc/LLVM optimization passes across the entire dynamically linked Session executable."
+strongest_achievable_guarantee = "Conditional executable assurance for checked M2 compiled Rust pilots and real Session ELF envelope inspection; unsupported outside checked translation and linkage evidence."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#209",
+    "dkropachev/cpp-contracts#210",
+    "dkropachev/cpp-contracts#341",
+]
+allowed_verdicts = ["unsupported"]
+forbidden_verdicts = ["proved", "conditional"]
+
+[[entries.sources]]
+path = "contracts/limits/trust.md"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.sources]]
+path = "scylla/src/client/session.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "compiler_translation_soundness"
+category = "compiler_translation"
+description = "The exact rustc/LLVM lowering, object emission, and dynamic linker preserve checked source semantics."
+discharge_path = "Run real compiled 4-stage M2 pilots and real ELF envelope checks across rust-dev and rust-release."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Translation of a safety property leaves progress obligations open."
+
+[[entries]]
+id = "compiler/session-source"
+category = "compiler_and_toolchain"
+title = "Rust source semantics for Session methods"
+boundary_kind = "unverified-toolchain"
+target_patterns = [
+    "scylla::client::session::Session::*",
+]
+rationale = "The Session method checks use the pinned compiler's MIR. Applying the checked contract to a running driver requires the compiler, optimizer and linker to preserve those semantics."
+strongest_achievable_guarantee = "A conditional source contract for the checked method and compilation. Whole executable preservation remains unsupported under compiler/ordinary-rust."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#209",
+    "dkropachev/cpp-contracts#210",
+    "dkropachev/cpp-contracts#341",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/trust.md"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.sources]]
+path = "scylla/src/client/session.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "session_compiler_translation_soundness"
+category = "compiler_translation"
+description = "The exact rustc/LLVM lowering, object emission, and dynamic linker preserve checked source semantics."
+discharge_path = "Run real compiled 4-stage M2 pilots and real ELF envelope checks across rust-dev and rust-release."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Translation of a safety property leaves progress obligations open."
+
+[[entries]]
+id = "config/combinatorial-cargo-feature-space"
+category = "generated_and_unexamined"
+title = "Combinatorial 2^33 Cargo feature-request build space"
+boundary_kind = "unexamined-configuration-dimension"
+target_patterns = [
+    "cargo_feature_matrix_unbuilt_combination",
+]
+rationale = "31 stable Cargo feature axes plus --no-default-features across dev and release produce 2^33 (8,589,934,592) raw build spellings; 21 dead/forwarding axes per profile collapse via AST cfg-support + 5-edge FIM to 11 active axes in 5 connected components (30 builds/profile), while raw bit-exact ELF equality across dead-cfg aliases still diverges under default codegen-units=16 due to rustc SVH-hashed CGU partitioning."
+strongest_achievable_guarantee = "Exact AST cfg-support + 5-edge FeatureInterferenceMatrix decomposition (32/32 component states across 30 builds/profile), SVH-normalized MIR equivalence across dead-cfg aliases, user-specific [usage] shrinking to consumer slices, and checked EquivalenceJustification in rust-dev and rust-release."
+issues = [
+    "dkropachev/cpp-contracts#185",
+    "dkropachev/cpp-contracts#210",
+    "dkropachev/cpp-contracts#339",
+]
+allowed_verdicts = ["conditional", "unexamined", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/README.md"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "cargo_orthogonal_feature_invariance"
+category = "build_configuration_scope"
+description = "Orthogonal Cargo features outside an active dependency component preserve unaffected crate MIR and SVH-normalized artifact semantics (and raw ELF requires -C codegen-units=1 or per-function translation validation)."
+discharge_path = "Generate and validate FeaturePartition, 5-edge FeatureInterferenceMatrix, FIM FeatureBuildPlan, and EquivalenceJustification in rust-dev and rust-release."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Feature-space partitioning never discharges safety or progress without underlying proofs."
+
+[[entries]]
+id = "ffi/auxiliary-tooling-and-harness-crates"
+category = "ffi"
+title = "External tooling, benchmark, and example harness crates (anyhow, criterion, gungraun, rustyline, tower, rcgen, tempfile, tracing, env_logger, syn, itertools)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "anyhow::*",
+    "criterion::*",
+    "gungraun::*",
+    "rustyline::*",
+    "tower::*",
+    "rcgen::*",
+    "tempfile::*",
+    "tracing::*",
+    "tracing_subscriber::*",
+    "env_logger::*",
+    "syn::*",
+    "itertools::*",
+]
+rationale = "Auxiliary workspace crates (scylla-proxy, scylla-ccm-bridge, benchmarks, examples, and utils/*) invoke external harness, CLI, logging, TLS fixture, and AST-parsing crates outside first-party verification."
+strongest_achievable_guarantee = "Conditional verification of first-party auxiliary crate logic assuming external harness and tooling crate contracts."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts.toml"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "auxiliary_external_crate_contract"
+category = "external_ffi_abi"
+description = "External tooling, benchmark, and example crates uphold Rust soundness and documented error semantics."
+discharge_path = "Verify all 7 auxiliary workspace crates under rust-dev and rust-release with fail-closed zero-unproved gates."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Auxiliary harness crate safety does not establish async runtime or peer progress."
+
+[[entries]]
+id = "ffi/compression-lz4-and-snap"
+category = "ffi"
+title = "External CQL frame compression crates (lz4_flex and snap)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "lz4_flex::*",
+    "snap::*",
+    "scylla_cql::frame::compress*",
+    "scylla_cql::frame::decompress*",
+]
+rationale = "CQL frame compression and decompression delegate to external lz4_flex and snap crates; lz4_flex (150/150) is verified offline via --verify-dep while snap contains unsafe blocks (81 conditional + 14 unsupported) outside safe-Rust structural MIR verification."
+strongest_achievable_guarantee = "Conditional framing, 256 MiB body-bound enforcement, offline --verify-dep verification of lz4_flex (150/150), and malformed-input rejection assuming external snap codec memory safety and error reporting."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#267",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla-cql/src/frame/mod.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "external_compression_crate_contract"
+category = "external_ffi_abi"
+description = "lz4_flex and snap do not cause UB and report errors on malformed compressed payloads."
+discharge_path = "Verify CQL framing length bounds in Frames.antt and retain negative malformed-payload controls."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Compression is synchronous; driver framing safety never discharges network progress."
+
+[[entries]]
+id = "ffi/third-party-cql-and-utility-crates"
+category = "ffi"
+title = "External third-party Rust dependency crates (bytes, futures, uuid, chrono, time, num-bigint, bigdecimal, secrecy, serde, rand, histogram)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "bytes::*",
+    "futures::*",
+    "uuid::*",
+    "chrono::*",
+    "time::*",
+    "num_bigint::*",
+    "bigdecimal::*",
+    "secrecy::*",
+    "serde::*",
+    "rand::*",
+    "histogram::*",
+]
+rationale = "Optional CQL value adapters and supporting utility crates are third-party dependencies (~63k external call edges); pure-Rust crates (rand_pcg, rand_core, thiserror, futures-io, base64, bitflags, zerofrom, secrecy, num-conv, time-core) are verified offline via --verify-dep while unsafe-containing crates (bytes, smallvec, arc-swap, uuid, histogram, chrono, time, num-bigint, bigdecimal) remain outside safe-Rust structural MIR verification."
+strongest_achievable_guarantee = "Conditional CQL serialization, buffer-bound, and codec correctness backed by offline --verify-dep proofs for 13 pure-Rust dependency crates (1,172/1,172) and documented third-party contracts for unsafe crates."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#267",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla-cql-core/src/frame/types.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "third_party_crate_contract"
+category = "external_ffi_abi"
+description = "Third-party Rust crates uphold Rust soundness and their documented value/buffer invariants."
+discharge_path = "Account for 100% of external crate calls in workspace coverage and verify driver-side Codec.antt proofs."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "External value-type safety does not establish request progress."
+
+[[entries]]
+id = "ffi/tls-openssl-and-rustls"
+category = "ffi"
+title = "OpenSSL C FFI and rustls external TLS/cryptography libraries"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "openssl::*",
+    "tokio_openssl::*",
+    "rustls::*",
+    "tokio_rustls::*",
+    "scylla::network::tls::*",
+]
+rationale = "TLS handshakes, certificate verification, and stream encryption delegate to external openssl/libssl/libcrypto C FFI or rustls crates; pure-Rust tokio-rustls (106/106) and untrusted (32/32) are verified offline via --verify-dep while OpenSSL C FFI, aws-lc-rs/ring crypto, and rustls unsafe/FFI layers remain outside first-party source verification."
+strongest_achievable_guarantee = "Conditional driver TLS setup handoff and configuration dispatch backed by offline --verify-dep proofs of tokio-rustls and untrusted under external TLS/crypto ABI assumptions."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#267",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla/src/network/tls.rs"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "external_tls_library_contract"
+category = "external_ffi_abi"
+description = "OpenSSL and rustls preserve memory safety, stream framing integrity, and documented TLS handshake error semantics."
+discharge_path = "Verify driver TLS setup handoff models and run TLS feature tests across openssl-010 and rustls-023."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "TLS handshake progress depends on peer replies and external crypto/transport completion."
+
+[[entries]]
+id = "generated/scylla-macros-proc-macro-expansion"
+category = "generated_and_unexamined"
+title = "Proc-macro expansion for user-defined types (scylla-macros)"
+boundary_kind = "generated-code-boundary"
+target_patterns = [
+    "scylla_macros::*",
+]
+rationale = "Procedural derives (SerializeRow, DeserializeRow, SerializeValue, DeserializeValue) expand over arbitrary downstream user structs and enums at compile time."
+strongest_achievable_guarantee = "Conditional verification of macro generator contracts and concrete consumer derive harness instantiations in both dev and release."
+issues = [
+    "dkropachev/cpp-contracts#266",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla-macros/src/lib.rs"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "proc_macro_hygiene_and_user_types"
+category = "generator_interface_contract"
+description = "Downstream user types satisfy derive preconditions and Rust macro hygiene rules."
+discharge_path = "Verify Extensions.antt and run the scylla-macros consumer mapping harness."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Macro expansion checks do not discharge runtime progress."
+
+[[entries]]
+id = "generated/workspace-sibling-crate-abi"
+category = "generated_and_unexamined"
+title = "Cross-crate calls to verified workspace sibling crates (scylla-cql-core, scylla-cql)"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "workspace_sibling_crate_abi",
+]
+rationale = "Each workspace crate compiles and extracts MIR independently; cross-crate calls from scylla-cql or scylla into sibling workspace crates are verified separately in the same workspace run."
+strongest_achievable_guarantee = "Conditional per-crate verification paired with full-workspace verification of scylla-cql-core and scylla-cql under rust-dev and rust-release."
+issues = [
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#503",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts.toml"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "workspace_sibling_crate_contracts"
+category = "external_ffi_abi"
+description = "Sibling workspace crates (scylla-cql-core, scylla-cql) uphold their verified contracts under the same profile."
+discharge_path = "Verify all workspace crates together in the same offline dual-kernel AnTT CI run."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Cross-crate safety assumptions do not establish async runtime or peer progress."
+
+[[entries]]
+id = "impossibility/ambiguous-writes-and-server-durability"
+category = "impossibility"
+title = "Exactly-once execution after ambiguous network failure and server durability/consistency"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = [
+    "scylla::client::session::Session::query*",
+    "scylla::client::session::Session::execute*",
+    "scylla::client::session::Session::batch*",
+]
+rationale = "A client cannot distinguish a write lost before server application from one whose reply was lost after application, nor can client-side proofs enforce remote Scylla/Cassandra server durability or consistency."
+strongest_achievable_guarantee = "Conditional client-side retry-idempotency gating and error reporting without falsely claiming exactly-once remote execution or server durability."
+issues = [
+    "dkropachev/cpp-contracts#214",
+    "dkropachev/cpp-contracts#215",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/ambiguous-writes.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "contracts/limits/server-durability.md"
+generated = false
+scope = "whole-file"
+
+[[entries.required_assumptions]]
+id = "remote_server_protocol_and_durability"
+category = "peer_network_liveness"
+description = "Remote database servers implement CQL protocol semantics and configured consistency/durability levels."
+discharge_path = "Verify client-side idempotency retry guards in Retry.antt and Query.antt without claiming remote exactly-once execution."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Client-side request dispatch safety cannot establish remote server application or durability."
+
+[[entries]]
+id = "impossibility/stale-responses-without-wire-epochs"
+category = "impossibility"
+title = "Stale-response detection across reused stream IDs without wire generation identifiers"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = [
+    "scylla::network::connection::stream_slots::*",
+]
+rationale = "CQL wire frames carry only a 15-bit stream ID without a generation/epoch field; reusing a stream ID while a prior in-flight reply may still arrive is indistinguishable on the wire."
+strongest_achievable_guarantee = "Conditional stream-slot retirement safety preventing local stream-ID reuse until a matching reply arrives or the connection is closed/retired."
+issues = [
+    "dkropachev/cpp-contracts#213",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/stale-responses.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "scylla/src/network/connection/stream_slots.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "wire_single_reply_per_stream_generation"
+category = "peer_network_liveness"
+description = "The server emits at most one response frame per issued request on a live connection."
+discharge_path = "Verify Orphan.antt and Allocation.antt proving cancelled stream IDs are never reused prior to safe retirement."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = false
+note = "Preventing premature stream reuse is a safety invariant and does not guarantee peer replies."
+
+[[entries]]
+id = "polymorphism/user-callbacks-and-open-generics"
+category = "callback_and_policy"
+title = "Arbitrary user callbacks, custom policies, and open generic trait instantiations"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = [
+    # Required public trait items. Each signature has separate rustc evidence.
+    # A new public slot requires explicit review, including under existing globs.
+    "scylla::authentication::AuthenticatorProvider::start_authentication_session",
+    "scylla::authentication::AuthenticatorSession::evaluate_challenge",
+    "scylla::authentication::AuthenticatorSession::success",
+    "scylla::observability::history::HistoryListener::log_attempt_error",
+    "scylla::observability::history::HistoryListener::log_attempt_start",
+    "scylla::observability::history::HistoryListener::log_attempt_success",
+    "scylla::observability::history::HistoryListener::log_new_speculative_fiber",
+    "scylla::observability::history::HistoryListener::log_request_error",
+    "scylla::observability::history::HistoryListener::log_request_start",
+    "scylla::observability::history::HistoryListener::log_request_success",
+    "scylla::policies::address_translator::AddressTranslator::translate_address",
+    "scylla::policies::host_filter::HostFilter::accept",
+    "scylla::policies::host_listener::HostListener::on_event",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::fallback",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::name",
+    "scylla::policies::load_balancing::LoadBalancingPolicy::pick",
+    "scylla::policies::retry::retry_policy::RetryPolicy::new_session",
+    "scylla::policies::retry::retry_policy::RetrySession::decide_should_retry",
+    "scylla::policies::retry::retry_policy::RetrySession::reset",
+    "scylla::policies::speculative_execution::SpeculativeExecutionPolicy::max_retry_count",
+    "scylla::policies::speculative_execution::SpeculativeExecutionPolicy::retry_interval",
+    "scylla::policies::timestamp_generator::TimestampGenerator::next_timestamp",
+    "scylla::routing::partitioner::Partitioner::build_hasher",
+    "scylla::routing::partitioner::PartitionerHasher::finish",
+    "scylla::routing::partitioner::PartitionerHasher::write",
+    "scylla_cql::frame::request::DeserializableRequest::deserialize",
+    "scylla_cql::frame::request::SerializableRequest::OPCODE",
+    "scylla_cql::frame::request::SerializableRequest::serialize",
+    "scylla_cql::serialize::raw_batch::RawBatchValues::batch_values_iter",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::is_empty_next",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::serialize_next",
+    "scylla_cql::serialize::raw_batch::RawBatchValuesIterator::skip_next",
+    "scylla_cql_core::_macro_internal::PartialSerializeRowByName::check_missing",
+    "scylla_cql_core::_macro_internal::PartialSerializeRowByName::serialize_field",
+    "scylla_cql_core::_macro_internal::SerializeRowByName::partial",
+    "scylla_cql_core::_macro_internal::SerializeRowInOrder::serialize_in_order",
+    "scylla_cql_core::deserialize::row::DeserializeRow::deserialize",
+    "scylla_cql_core::deserialize::row::DeserializeRow::type_check",
+    "scylla_cql_core::deserialize::value::DeserializeValue::deserialize",
+    "scylla_cql_core::deserialize::value::DeserializeValue::type_check",
+    "scylla_cql_core::serialize::batch::BatchValues::batch_values_iter",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::is_empty_next",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::serialize_next",
+    "scylla_cql_core::serialize::batch::BatchValuesIterator::skip_next",
+    "scylla_cql_core::serialize::row::SerializeRow::is_empty",
+    "scylla_cql_core::serialize::row::SerializeRow::serialize",
+    "scylla_cql_core::serialize::value::SerializeValue::serialize",
+    "scylla_proxy::actions::Reaction::delay",
+    "scylla_proxy::actions::Reaction::drop_connection",
+    "scylla_proxy::actions::Reaction::drop_connection_with_delay",
+    "scylla_proxy::actions::Reaction::drop_frame",
+    "scylla_proxy::actions::Reaction::forge_response",
+    "scylla_proxy::actions::Reaction::forge_response_with_delay",
+    "scylla_proxy::actions::Reaction::noop",
+    "scylla_proxy::actions::Reaction::transform_frame",
+    "scylla_proxy::actions::Reaction::with_feedback_when_performed",
+    # Existing policy orchestration and dispatch boundaries.
+    "scylla::policies::retry::*",
+    "scylla::policies::load_balancing::*",
+    "scylla::policies::host_filter::*",
+    "scylla::policies::speculative_execution::*",
+    "scylla::authentication::*",
+    "scylla_cql::serialize::*",
+    "scylla_cql::deserialize::*",
+]
+rationale = "Arbitrary user-supplied RetryPolicy, LoadBalancingPolicy, HostFilter, SpeculativeExecutionPolicy, AuthenticatorProvider, and generic SerializeRow/DeserializeRow types can diverge, panic, or violate termination."
+strongest_achievable_guarantee = "Conditional driver policy orchestration and dispatch admission assuming user callbacks terminate, obey trait contracts, and do not violate reentrancy invariants."
+issues = [
+    "dkropachev/cpp-contracts#217",
+    "dkropachev/cpp-contracts#264",
+    "dkropachev/cpp-contracts#265",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/callbacks.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "scylla/src/policies/load_balancing/mod.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.sources]]
+path = "scylla/src/policies/retry/mod.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "user_callback_termination_and_contract"
+category = "caller_callback_contract"
+description = "Downstream implementations of the listed trait items must obey the documented input, output and state invariants, provide valid associated constants, and return without panic. Progress also requires termination and timely service of their futures."
+discharge_path = "Verify CallbackTargets.antt, Extensions.antt, and Retry.antt with explicit callback assumptions."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "A non-terminating user callback can block request or retry progress indefinitely."
+
+[[entries]]
+id = "progress/request"
+category = "impossibility"
+title = "A request can remain pending without scheduler or peer service"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = [
+    "scylla::network::connection::Connection::send_request*",
+    "scylla::network::connection::RouterHandle::*",
+]
+rationale = "A pending future cannot complete unconditionally if its caller stops polling, the scheduler starves runnable tasks, or the peer/network never replies or fails."
+strongest_achievable_guarantee = "Conditional progress for the checked request transfer under every stated scheduler, wake-delivery, and peer-service premise."
+issues = [
+    "dkropachev/cpp-contracts#211",
+    "dkropachev/cpp-contracts#216",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/silent-peer.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "contracts/limits/starvation.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "scylla/src/network/connection.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "request_service"
+category = "scheduler_fairness"
+description = "Enabled request tasks are polled and registered wakes are delivered."
+discharge_path = "Replay each scheduler and delivery omission against the live request contract and AnTT Progress model."
+
+[[entries.required_assumptions]]
+id = "peer_service"
+category = "peer_network_liveness"
+description = "The peer and transport eventually deliver the response or expose a detectable failure."
+discharge_path = "Retain network and failure-detection omission counterexamples in dual-kernel AnTT verification."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Ownership of a stream slot cannot force a future poll or a server response."
+
+[[entries]]
+id = "runtime/std-alloc-and-termination"
+category = "syscall_and_kernel"
+title = "Rust stdlib, global allocator/OOM, OS syscalls, and abrupt termination"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "core::*",
+    "alloc::*",
+    "std::*",
+    "libc::*",
+]
+rationale = "Rust core/alloc/std libraries, Linux syscalls, global allocation/OOM aborts, and fail-stop process or hardware crashes lie outside first-party driver verification."
+strongest_achievable_guarantee = "Conditional safety and cleanup up to a fail-stop boundary assuming sound Rust core/std semantics and non-corrupting allocator behavior."
+issues = [
+    "dkropachev/cpp-contracts#218",
+    "dkropachev/cpp-contracts#219",
+    "dkropachev/cpp-contracts#340",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/termination.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "scylla/src/network/connection/stream_slots.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "os_allocator_and_fail_stop"
+category = "fault_termination_model"
+description = "Hardware, OS syscalls, and Rust stdlib preserve declared contracts up to any fail-stop termination."
+discharge_path = "Record explicit fail-stop and allocator premises on every driver proof receipt."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "An abruptly terminated process cannot complete local cleanup or return to its caller."
+
+[[entries]]
+id = "runtime/tokio-cooperative-deadlines"
+category = "syscall_and_kernel"
+title = "Cooperative Tokio executor scheduling and wall-clock deadline bounds"
+boundary_kind = "impossible-unconditional-guarantee"
+target_patterns = [
+    "tokio::*",
+    "scylla::network::connection::*",
+    "scylla::policies::speculative_execution::*",
+]
+rationale = "Tokio is an external cooperative async runtime over OS epoll/timers; a cooperative executor cannot enforce hard real-time deadlines when tasks starve the thread pool or timers are delayed."
+strongest_achievable_guarantee = "Conditional timeout and speculative-execution progress under explicit clock-advance and fair executor-poll premises."
+issues = [
+    "dkropachev/cpp-contracts#212",
+    "dkropachev/cpp-contracts#216",
+    "dkropachev/cpp-contracts#219",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "contracts/limits/cooperative-deadlines.md"
+generated = false
+scope = "whole-file"
+
+[[entries.sources]]
+path = "scylla/src/network/connection.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "tokio_timer_and_poll_fairness"
+category = "realtime_timing_bound"
+description = "Tokio timers advance monotonically and ready tasks receive bounded cooperative poll service."
+discharge_path = "Verify timeout/speculation temporal models with explicit timer and scheduler fairness premises."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Safety invariants never establish hard real-time deadline bounds."
+
+[[entries]]
+id = "unsafe/yoke-self-borrowed-metadata"
+category = "ffi"
+title = "Yokeable unsafe lifetime-transmute derives for ResultMetadataWrapper"
+boundary_kind = "external-trusted-component"
+target_patterns = [
+    "scylla_cql::*ResultMetadataWrapper*",
+]
+rationale = "ResultMetadataWrapper derives yoke::Yokeable (generating unsafe fn make and an unsafe block in transform_mut) backed by unsafe impl StableDeref/CloneableCart for BytesWrapper; safe-Rust exits verification refuses to discharge unsafe code."
+strongest_achievable_guarantee = "Audited unsafe boundary; cannot be promoted to unconditional proved."
+issues = [
+    "dkropachev/cpp-contracts#219",
+]
+allowed_verdicts = ["conditional", "unsupported"]
+forbidden_verdicts = ["proved"]
+
+[[entries.sources]]
+path = "scylla-cql/src/frame/response/result.rs"
+generated = false
+scope = "symbol-scoped"
+
+[[entries.required_assumptions]]
+id = "yoke_stable_deref_soundness"
+category = "external_ffi_abi"
+description = "yoke::Yokeable derive macro and bytes::Bytes StableDeref invariants preserve lifetime covariance without dangling borrows."
+discharge_path = "Keep unsafe Yokeable derives explicitly outside safe-Rust exits verification and audit any change to BytesWrapper."
+
+[entries.progress_policy]
+discharged_by_safety = false
+requires_separate_progress_premises = true
+note = "Lifetime covariance safety never establishes progress."

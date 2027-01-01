@@ -30,6 +30,7 @@ use std::env;
 /// statements could not be executed like this - each of them would still need
 /// its values, and those would all have to be of the same Rust type (or boxed
 /// behind a trait object) to live in one collection.
+#[cpp_contracts_macros::contract(ensures(true))]
 async fn execute_all(session: &Session, statements: &[BoundStatement]) -> Result<()> {
     for bound in statements {
         session.execute_bound_unpaged(bound).await?;
@@ -37,8 +38,13 @@ async fn execute_all(session: &Session, statements: &[BoundStatement]) -> Result
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[cpp_contracts_macros::contract(ensures(true))]
+fn main() -> anyhow::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+#[cpp_contracts_macros::contract(ensures(true))]
+async fn run() -> Result<()> {
     let uri = env::var("SCYLLA_URI").unwrap_or_else(|_| "172.42.0.2:9042".to_string());
 
     println!("Connecting to {uri} ...");

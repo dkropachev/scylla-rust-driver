@@ -197,7 +197,7 @@ async fn test_shutdown_with_unread_pager() {
     }
 
     let mut select = Statement::new(format!("SELECT ck FROM {ks}.t WHERE pk = 0"));
-    select.set_page_size(1);
+    select.set_page_size(1.try_into().unwrap());
     let mut rows = session
         .query_iter(select, ())
         .await
@@ -329,4 +329,23 @@ async fn test_public_methods_fail_after_shutdown() {
         Err(SchemaAgreementError::SessionShutDown(_))
     );
     drop_keyspace(&ks).await;
+}
+
+/// Constructing a future does not admit it. Poll it for the first time
+/// after a different handle has closed the session and released its Arc.
+#[tokio::test]
+async fn test_unpolled_query_observes_shutdown_on_another_handle() {
+    setup_tracing();
+    let original = Arc::new(create_new_session_builder().build().await.unwrap());
+    let other = Arc::clone(&original);
+    let delayed = original.query_unpaged("SELECT key FROM system.local", ());
+    tokio::time::timeout(SHUTDOWN_TIMEOUT, other.shutdown_forced())
+        .await
+        .unwrap();
+    drop(other);
+    assert!(original.is_shutdown());
+    assert_matches!(delayed.await, Err(ExecutionError::SessionShutDown(_)));
+    tokio::time::timeout(SHUTDOWN_TIMEOUT, original.shutdown())
+        .await
+        .unwrap();
 }
