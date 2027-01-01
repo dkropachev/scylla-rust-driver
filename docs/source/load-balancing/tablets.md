@@ -97,10 +97,11 @@ leader that coordinates the tablet's writes and its linearizable reads. A
 request that has to go through the leader but arrives elsewhere is forwarded
 there by the receiving node, which costs an extra network hop.
 
-On a `TABLETS_ROUTING_V2` connection, the driver knows which replica leads each
-tablet it has cached and sends such requests to the leader directly. Nothing
-needs to be configured; as with tablet awareness in general, a token-aware
-`DefaultPolicy` suffices.
+The driver can send these requests directly to the leader when the cached
+mapping came from `TABLETS_ROUTING_V2` and the driver can resolve the leader.
+If a `TABLETS_ROUTING_V1` update replaces that mapping, the driver uses the
+new replicas and shards without assuming any of them leads the tablet.
+A token-aware `DefaultPolicy` handles both cases automatically.
 
 Which requests are routed to the leader follows from how ScyllaDB serves each
 operation on a strongly-consistent table:

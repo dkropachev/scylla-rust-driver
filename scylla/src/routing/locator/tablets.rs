@@ -573,6 +573,9 @@ impl Tablet {
     /// Precondition: the tablet is strongly-consistent.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn known_leader(&self) -> Option<(&Arc<Node>, Shard)> {
+        // Only V2 promises leader-first order. A V1 update can replace a
+        // versioned mapping when connections negotiate different extensions.
+        self.tablet_version?;
         let leader = self.replicas.all.first()?;
 
         // `failed` holds the *original* replica list, so its first entry is the
