@@ -77,6 +77,14 @@ the concurrent protocol, timer triggers, callback behavior, complete
 feature inventory and executable correspondence open. A generic temporal
 composition theorem alone cannot certify these paths.
 
-The initial implementation drops the registered waker while cancelling
-under the slot lock. It can also read an unbounded sequence of ready
-frames in one poll. The following fixes address these obligations separately.
+## Regression checks
+
+The [cancellation test](../../scylla/src/network/connection/stream_slots/tests/runtime_trust.rs)
+drops the last waker reference during cancellation. Its destructor uses
+`try_lock` to observe the orphan and its tracker entry without blocking,
+then delivers a late reply. In the initial implementation it could not
+acquire the slot lock. The caller now drops the old slot contents after
+publishing the transition and releasing both locks.
+
+The initial reader can consume an unbounded sequence of ready frames
+in one poll.

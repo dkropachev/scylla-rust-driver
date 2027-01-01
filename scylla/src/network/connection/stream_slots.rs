@@ -643,7 +643,10 @@ impl Drop for AllocatedStream<'_> {
             return;
         }
         let mut state = lock_state(self.slot);
-        if needs_orphan_tracking(&state) {
+        // A discarded waker can reenter this connection on its last drop.
+        // Finish the transition and unlock before dropping the old contents.
+        let previous = std::mem::take(&mut *state);
+        if needs_orphan_tracking(&previous) {
             // The reader releases the stream id when the response arrives.
             *state = SlotState::Orphaned;
             lock_state(&self.streams.orphans).insert(self.id);
@@ -651,10 +654,10 @@ impl Drop for AllocatedStream<'_> {
             drop(state);
             self.streams.notify_orphan();
         } else {
-            *state = SlotState::Free;
             drop(state);
             self.streams.release(self.id);
         }
+        drop(previous);
     }
 }
 
