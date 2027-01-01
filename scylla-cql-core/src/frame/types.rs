@@ -904,3 +904,7 @@ fn value_length_errors_and_sentinels_consume_only_the_header() {
         assert!(std::ptr::eq(input, &bytes[consumed..]));
     }
 }
+
+#[cfg(test)]
+#[path = "vint_tests.rs"]
+mod vint_tests;
