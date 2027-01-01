@@ -71,11 +71,15 @@ const VOID: &[u8] = &[0, 0, 0, 1];
 const SPEC: &[u8] = b"\x00\x02ks\x00\x01t\x00\x01v\x00\x09"; // ks.t.v int
 
 fn prepared(id: u8) -> Vec<u8> {
+    prepared_with_spec(id, SPEC)
+}
+
+fn prepared_with_spec(id: u8, spec: &[u8]) -> Vec<u8> {
     let mut data = vec![0, 0, 0, 4, 0, 1, id];
     data.put_i32(1); // global table
     data.put_i32(1); // bind markers
     data.put_i32(0); // partition key indices
-    data.extend(SPEC);
+    data.extend(spec);
     data.extend([0; 8]); // no result columns
     data
 }
@@ -467,5 +471,84 @@ async fn out_of_order_pages_keep_their_rows_and_continuations() {
             .into_rows_result()
             .unwrap();
         assert_eq!(final_page.single_row::<(i32,)>().unwrap(), (value + 1,));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn batch_reprepare_checks_every_occurrence_of_a_prepared_id() {
+    use crate::value::CqlValue;
+
+    let (conn, mut peer) = connection().await;
+    let query = Statement::new("INSERT INTO ks.t (v) VALUES (?)");
+    let prepare = text(&query.contents);
+    let current = exchange(
+        &mut peer,
+        conn.prepare(&query),
+        (9, 0, &prepare),
+        Some((8, 0, &prepared(11))),
+    )
+    .await
+    .unwrap();
+
+    // Separate handles can span a schema change. Float and int occupy
+    // the same number of bytes but interpret those bytes differently.
+    let float_spec = b"\0\x02ks\0\x01t\0\x01v\0\x08";
+    for (spec, second, bytes) in [
+        (SPEC, CqlValue::Int(23), 23),
+        (float_spec, CqlValue::Float(23.0), 23_f32.to_bits()),
+    ] {
+        let other = exchange(
+            &mut peer,
+            conn.prepare(&query),
+            (9, 0, &prepare),
+            Some((8, 0, &prepared_with_spec(11, spec))),
+        )
+        .await
+        .unwrap();
+        let mut batch = Batch::default();
+        batch.append_statement(current.clone());
+        batch.append_statement(other);
+        let mut expected = vec![0, 0, 2];
+        for value in [17, bytes] {
+            expected.extend([1, 0, 1, 11, 0, 1]);
+            expected.put_i32(4);
+            expected.put_u32(value);
+        }
+        expected.extend([0, 1, 0]);
+        let server = async {
+            answer(&mut peer, (13, 0, &expected), Some((0, 0, UNPREPARED_11))).await;
+            answer(&mut peer, (9, 0, &prepare), Some((8, 0, &prepared(11)))).await;
+            let stream = read_request(&mut peer, (13, 0, &expected)).await;
+            assert_eq!(spec, SPEC, "batch retried with incompatible bindings");
+            respond(&mut peer, stream, 8, 0, VOID).await;
+        };
+        let client = conn.batch_with_consistency(
+            &batch,
+            ((17_i32,), (second,)),
+            Consistency::One,
+            None,
+            batch::BatchRoutingHint::without_routing_statement(),
+            Default::default(),
+        );
+        let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::pin!(client);
+            tokio::select! {
+                result = &mut client => result,
+                () = server => client.await,
+            }
+        })
+        .await
+        .unwrap();
+        if spec == SPEC {
+            assert!(matches!(
+                outcome.unwrap().response,
+                Response::Result(result::Result::Void)
+            ));
+        } else {
+            assert!(matches!(
+                outcome,
+                Err(RequestAttemptError::RepreparedMetadataChanged)
+            ));
+        }
     }
 }

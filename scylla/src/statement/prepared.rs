@@ -180,8 +180,10 @@ impl RawPreparedStatement<'_> {
 /// to insert a value containing this new field, driver will return an error. You will need to drop
 /// the statement and prepare it again. If repreparation detects a different bind layout, it
 /// returns [RepreparedMetadataChanged](crate::errors::RequestAttemptError::RepreparedMetadataChanged)
-/// without resending the old values. Another client can reprepare first without notifying this
-/// driver, so discard old handles and caches when changing bind types.
+/// without resending the old values. If a batch contains multiple handles for the same
+/// prepared ID, each handle must match the new bind layout before the batch can be retried.
+/// Another client can reprepare first without notifying this driver, so discard old
+/// handles and caches when changing bind types.
 /// More obscure way to make prepared metadata stale is to drop a column (that is one of bind markers)
 /// and re-add it with a different type.
 /// This is not allowed by Cassandra, but is by Scylla.
