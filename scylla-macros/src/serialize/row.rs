@@ -155,7 +155,7 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
     };
 
     let serialize_item = generator.generate_serialize();
-    let is_empty_item = generator.generate_is_empty();
+    let is_empty_item = ctx.generate_is_empty();
 
     let (impl_generics, ty_generics, where_clause) = ctx.generics.split_for_impl();
     let res = parse_quote! {
@@ -169,6 +169,30 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
 }
 
 impl Context {
+    #[cpp_contracts_macros::contract(ensures(true))]
+    fn generate_is_empty(&self) -> syn::TraitItemFn {
+        let crate_path = self.attributes.crate_path();
+        if !self.fields.is_empty() && self.fields.iter().all(|f| f.attrs.flatten) {
+            let fields = self.fields.iter().map(|f| &f.ident);
+            let types = self.fields.iter().map(|f| &f.typ);
+            return parse_quote! {
+                #[inline]
+                #[#crate_path::contract(ensures(true))]
+                fn is_empty(&self) -> bool {
+                    #(<#types as #crate_path::SerializeRow>::is_empty(&self.#fields))&&*
+                }
+            };
+        }
+        let is_empty = self.fields.is_empty();
+        parse_quote! {
+            #[inline]
+            #[#crate_path::contract(ensures(result == #is_empty))]
+            fn is_empty(&self) -> bool {
+                #is_empty
+            }
+        }
+    }
+
     #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
     fn validate(&self, struct_ident: &syn::Ident) -> Result<(), syn::Error> {
         let mut errors = darling::Error::accumulator();
@@ -232,8 +256,6 @@ impl Context {
 trait Generator {
     #[cpp_contracts_macros::contract(ensures(true))]
     fn generate_serialize(&self) -> syn::TraitItemFn;
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn generate_is_empty(&self) -> syn::TraitItemFn;
 }
 
 // Generates an implementation of the trait which sorts the columns according
@@ -416,9 +438,10 @@ impl Generator for ColumnSortingGenerator<'_> {
                         }))
                     })*
 
-                    // if what is missing is a flattened field then report that error
+                    // An empty nested row can succeed without visiting any columns.
+                    // Continue checking the remaining flattened fields.
                     #(if !self.#flattened_visited_flag_names {
-                        return <<#flattened_types as #crate_path::SerializeRowByName>::Partial<#partial_lt> as #crate_path::PartialSerializeRowByName>::check_missing(self.#flattened_fields)
+                        <<#flattened_types as #crate_path::SerializeRowByName>::Partial<#partial_lt> as #crate_path::PartialSerializeRowByName>::check_missing(self.#flattened_fields)?;
                     })*
 
                     ::std::result::Result::Ok(())
@@ -470,18 +493,6 @@ impl Generator for ColumnSortingGenerator<'_> {
                 #serialize_by_name
 
                 #crate_path::ser::row::ByName::<Self>::serialize(#crate_path::ser::row::ByName::<Self>(self), ctx, writer)
-            }
-        }
-    }
-
-    fn generate_is_empty(&self) -> syn::TraitItemFn {
-        let crate_path = self.ctx.attributes.crate_path();
-        let is_empty = self.ctx.fields.is_empty();
-        parse_quote! {
-            #[inline]
-            #[#crate_path::contract(ensures(result == #is_empty))]
-            fn is_empty(&self) -> bool {
-                #is_empty
             }
         }
     }
@@ -558,18 +569,6 @@ impl Generator for ColumnOrderedGenerator<'_> {
                 }
 
                 #crate_path::ser::row::InOrder::<Self>::serialize(#crate_path::ser::row::InOrder::<Self>(self), ctx, writer)
-            }
-        }
-    }
-
-    fn generate_is_empty(&self) -> syn::TraitItemFn {
-        let crate_path = self.ctx.attributes.crate_path();
-        let is_empty = self.ctx.fields.is_empty();
-        parse_quote! {
-            #[inline]
-            #[#crate_path::contract(ensures(result == #is_empty))]
-            fn is_empty(&self) -> bool {
-                #is_empty
             }
         }
     }

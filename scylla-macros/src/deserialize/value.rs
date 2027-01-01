@@ -259,21 +259,15 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         let default_when_missing = field.default_when_missing;
         let skip_name_checks = self.0.attrs.skip_name_checks;
 
-        // Action performed in case of field name mismatch.
-        let name_mismatch: syn::Expr = if default_when_missing {
+        // A missing optional field leaves the current column for the next
+        // Rust field. A field found later is out of order, even if optional.
+        let name_verification: Option<syn::Expr> = (!skip_name_checks).then(|| {
             parse_quote! {
-                {
-                    // If the Rust struct's field is marked as `default_when_missing`, then let's assume
-                    // optimistically that the remaining UDT fields match required Rust struct fields.
-                    // For that, store the read UDT field to be fit against the next Rust struct field.
-                    saved_cql_field = ::std::option::Option::Some(next_cql_field);
-                    break 'verifications; // Skip type verification, because the UDT field is absent.
-                }
-            }
-        } else {
-            parse_quote! {
-                {
-                    // Error - required value for field not present among the CQL fields.
+                if #rust_field_name != cql_field_name {
+                    if #default_when_missing && !#macro_internal::udt_field_follows(::std::clone::Clone::clone(&cql_field_iter), #rust_field_name) {
+                        saved_cql_field = ::std::option::Option::Some(next_cql_field);
+                        break 'verifications;
+                    }
                     return ::std::result::Result::Err(
                         #macro_internal::mk_value_typck_err::<Self>(
                             typ,
@@ -284,16 +278,6 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                             }
                         )
                     );
-                }
-            }
-        };
-
-        // Optional name verification.
-        let name_verification: Option<syn::Expr> = (!skip_name_checks).then(|| {
-            parse_quote! {
-                if #rust_field_name != cql_field_name {
-                    // The read UDT field is not the one expected by the Rust struct.
-                    #name_mismatch
                 }
             }
         });
@@ -350,7 +334,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
         let required_field_count_lit =
             syn::LitInt::new(&required_field_count.to_string(), Span::call_site());
 
-        let required_fields_names = required_fields_iter().map(|field| &field.ident);
+        let required_fields_names = required_fields_iter().map(Field::cql_name_literal);
 
         let nonskipped_fields_iter = || {
             self.0
@@ -394,7 +378,7 @@ impl TypeCheckAssumeOrderGenerator<'_> {
                     typ,
                     #macro_internal::DeserUdtTypeCheckErrorKind::TooFewFields {
                         required_fields: ::std::convert::From::from([
-                            #(::std::stringify!(#required_fields_names),)*
+                            #(#required_fields_names,)*
                         ]),
                         present_fields: ::std::iter::Iterator::collect(::std::iter::Iterator::map(fields.iter(), |(name, _typ)| ::std::clone::Clone::clone(name).into_owned())),
                     }
@@ -473,9 +457,10 @@ impl DeserializeAssumeOrderGenerator<'_> {
         let name_mismatch: syn::Expr = if default_when_missing {
             parse_quote! {
                 {
-                    // If the Rust struct's field is marked as `default_when_missing`, then let's assume
-                    // optimistically that the remaining UDT fields match required Rust struct fields.
-                    // For that, store the read UDT field to be fit against the next Rust struct field.
+                    if #macro_internal::udt_field_follows(cql_field_iter.fields().iter(), #cql_name_literal) {
+                        return ::std::result::Result::Err(#macro_internal::invalid_udt_metadata::<Self>(typ, #cql_name_literal, "is out of order"));
+                    }
+                    // The current field belongs to the next Rust field.
                     saved_cql_field = ::std::option::Option::Some(next_cql_field);
 
                     #default_value
@@ -519,17 +504,18 @@ impl DeserializeAssumeOrderGenerator<'_> {
                     .or_else(|| {
                         ::std::option::Option::map(
                             ::std::iter::Iterator::next(&mut cql_field_iter),
-                            |(specs, value_res)| value_res.map(|value| (specs, value)))
+                            |(specs, value_res)| value_res
+                                .map(|value| (specs, value))
+                                .map_err(|err| #macro_internal::mk_value_deser_err::<Self>(
+                                    typ,
+                                    #macro_internal::UdtDeserializationErrorKind::FieldDeserializationFailed {
+                                        field_name: ::std::clone::Clone::clone(&specs.0).into_owned(),
+                                        err,
+                                    }
+                                ))
+                        )
                     })
-                    .transpose()
-                    // Propagate deserialization errors.
-                    .map_err(|err| #macro_internal::mk_value_deser_err::<Self>(
-                        typ,
-                        #macro_internal::UdtDeserializationErrorKind::FieldDeserializationFailed {
-                            field_name: <_ as ::std::borrow::ToOwned>::to_owned(#cql_name_literal),
-                            err,
-                        }
-                    ))?;
+                    .transpose()?;
 
                 if let ::std::option::Option::Some(next_cql_field) = maybe_next_cql_field {
                     let ((cql_field_name, cql_field_typ), value) = next_cql_field;

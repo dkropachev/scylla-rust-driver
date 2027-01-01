@@ -58,6 +58,20 @@ fn configure(
 
 ## Protocol and test utilities
 
+* With `enforce_order` and name checks, an `allow_missing` UDT field can
+  be absent. A field that appears later in the schema is out of order.
+  Serialization reports `NoSuchFieldInUdt` for a missing database field
+  and `ValueMissingForUdtField` for a missing Rust value.
+* A derived row with only empty flattened fields now reports that it
+  is empty. An empty field no longer hides missing columns in later
+  flattened fields.
+
+* Typed tuples and `CqlValue::Tuple` now reject extra bytes after the last
+  declared field. Omitted trailing fields can still decode as null.
+* On truncated input, `VectorIterator::nth` consumes the same complete
+  elements as repeated calls to `next`. A truncated row reports the same
+  failing column for every remaining item in `RawRowIterator`.
+
 * Replace `FrameSlice::split_at` with `split_at_checked`. Advance the frame
   through checked reads or keep the returned suffix. The mutable slice
   accessor is removed because it could detach bytes from the owning frame.

@@ -321,7 +321,7 @@ impl Generator for FieldSortingGenerator<'_> {
             if self.ctx.attributes.forbid_excess_udt_fields {
                 parse_quote! {
                     return ::std::result::Result::Err(mk_typck_err(
-                        #crate_path::UdtTypeCheckErrorKind::NoSuchFieldInUdt {
+                        #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
                             field_name: <_ as ::std::clone::Clone>::clone(field_name).into_owned(),
                         }
                     ))
@@ -439,7 +439,7 @@ impl Generator for FieldSortingGenerator<'_> {
             #(
                 if !#nonignorable_visited_flag_names {
                     return ::std::result::Result::Err(mk_typck_err(
-                        #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
+                        #crate_path::UdtTypeCheckErrorKind::NoSuchFieldInUdt {
                             field_name: <_ as ::std::string::ToString>::to_string(#nonignorable_rust_field_names),
                         }
                     ));
@@ -530,7 +530,8 @@ impl Generator for FieldOrderedGenerator<'_> {
                                     ));
                                 }
                             }
-                        } else if !#field_can_be_ignored {
+                        } else if !#field_can_be_ignored || #crate_path::udt_field_follows(rest.iter(), #rust_field_name) {
+                            // An optional field present later is out of order.
                             return ::std::result::Result::Err(mk_typck_err(
                                 #crate_path::UdtTypeCheckErrorKind::FieldNameMismatch {
                                     rust_field_name: <_ as ::std::string::ToString>::to_string(#rust_field_name),
@@ -543,7 +544,7 @@ impl Generator for FieldOrderedGenerator<'_> {
                     ::std::option::Option::None => {
                         if !#field_can_be_ignored {
                             return ::std::result::Result::Err(mk_typck_err(
-                                #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
+                                #crate_path::UdtTypeCheckErrorKind::NoSuchFieldInUdt {
                                     field_name: <_ as ::std::string::ToString>::to_string(#rust_field_name),
                                 }
                             ));
@@ -559,7 +560,7 @@ impl Generator for FieldOrderedGenerator<'_> {
             statements.push(parse_quote! {
                 if let ::std::option::Option::Some((field_name, _)) = remaining_fields.first() {
                     return ::std::result::Result::Err(mk_typck_err(
-                        #crate_path::UdtTypeCheckErrorKind::NoSuchFieldInUdt {
+                        #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
                             field_name: <_ as ::std::clone::Clone>::clone(field_name).into_owned(),
                         }
                     ));

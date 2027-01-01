@@ -9,6 +9,9 @@ use crate::frame::response::result::ColumnSpec;
 use std::marker::PhantomData;
 
 /// Iterates over the whole result, returning raw rows.
+///
+/// If a row is truncated, each remaining item reports the same column
+/// error. The iterator counts down the declared number of rows.
 #[derive(Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 pub struct RawRowIterator<'frame, 'metadata> {
@@ -51,32 +54,43 @@ impl<'frame, 'metadata> RawRowIterator<'frame, 'metadata> {
     pub fn rows_remaining(&self) -> usize {
         self.remaining
     }
+
+    #[inline]
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.slice == old(self.slice)),
+        decreases(iter.len)
+    )]
+    fn read_row(&mut self) -> Result<ColumnIterator<'frame, 'metadata>, DeserializationError> {
+        let iter = ColumnIterator::new(self.specs, self.slice);
+
+        // Commit the cursor only after every column has been read. A truncated
+        // row must report the same column for each remaining item.
+        let mut rest = self.slice;
+        for (column_index, spec) in (0..self.specs.len()).zip(self.specs.iter()) {
+            if let Err(err) = rest.read_cql_bytes() {
+                return Err(mk_deser_err::<Self>(
+                    BuiltinDeserializationErrorKind::RawColumnDeserializationFailed {
+                        column_index,
+                        column_name: spec.name().to_owned(),
+                        err: DeserializationError::new(err),
+                    },
+                ));
+            }
+        }
+
+        self.slice = rest;
+        Ok(iter)
+    }
 }
 
 impl<'frame, 'metadata> Iterator for RawRowIterator<'frame, 'metadata> {
     type Item = Result<ColumnIterator<'frame, 'metadata>, DeserializationError>;
 
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true), decreases(iter.len))]
+    #[cpp_contracts_macros::contract(ensures(true))]
     fn next(&mut self) -> Option<Self::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
-
-        let iter = ColumnIterator::new(self.specs, self.slice);
-
-        // Skip the row here, manually
-        for (column_index, spec) in (0..self.specs.len()).zip(self.specs.iter()) {
-            if let Err(err) = self.slice.read_cql_bytes() {
-                return Some(Err(mk_deser_err::<Self>(
-                    BuiltinDeserializationErrorKind::RawColumnDeserializationFailed {
-                        column_index,
-                        column_name: spec.name().to_owned(),
-                        err: DeserializationError::new(err),
-                    },
-                )));
-            }
-        }
-
-        Some(Ok(iter))
+        Some(self.read_row())
     }
 
     #[inline]

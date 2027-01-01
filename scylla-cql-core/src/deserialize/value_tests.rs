@@ -3695,3 +3695,61 @@ fn ascii_validation_checks_each_word_and_tail_byte() {
         }
     }
 }
+
+#[test]
+fn truncated_vector_skip_matches_sequential_consumption() {
+    let typ = ColumnType::Vector {
+        typ: Box::new(ColumnType::Native(NativeType::Int)),
+        dimensions: 5,
+    };
+    let data: Vec<u8> = (1..=5i32).flat_map(i32::to_be_bytes).collect();
+    for end in 0..=data.len() {
+        let bytes = make_bytes(&data[..end]);
+        for skip in 1..=5 {
+            let mut fast = deserialize::<VectorIterator<i32>>(&typ, &bytes).unwrap();
+            let mut slow = deserialize::<VectorIterator<i32>>(&typ, &bytes).unwrap();
+            for _ in 0..skip {
+                let _ = slow.next();
+            }
+            let outcome = |item: Option<Result<i32, DeserializationError>>| {
+                item.map(|r| r.map_err(|e| e.to_string()))
+            };
+            assert_eq!(
+                outcome(fast.nth(skip)),
+                outcome(slow.next()),
+                "{end} {skip}"
+            );
+            assert_eq!(fast.len(), slow.len());
+            assert_eq!(
+                fast.map(|r| r.ok()).collect::<Vec<_>>(),
+                slow.map(|r| r.ok()).collect::<Vec<_>>(),
+                "{end} {skip}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tuple_consumes_all_bytes_but_allows_omitted_nulls() {
+    let int = ColumnType::Native(NativeType::Int);
+    let typ = ColumnType::Tuple(vec![int.clone()]);
+    let field = make_bytes(&42i32.to_be_bytes());
+    let longer = ColumnType::Tuple(vec![int.clone(), int]);
+    let bytes = make_bytes(&field);
+    assert_eq!(
+        deserialize::<(i32, Option<i32>)>(&longer, &bytes).unwrap(),
+        (42, None)
+    );
+    assert_eq!(
+        deserialize::<CqlValue>(&longer, &bytes).unwrap(),
+        CqlValue::Tuple(vec![Some(CqlValue::Int(42)), None])
+    );
+    for extra in [&[1][..], &[0xff; 4], &field[..]] {
+        let bytes = make_bytes(&[&field[..], extra].concat());
+        assert!(deserialize::<(i32,)>(&typ, &bytes).is_err());
+        assert!(deserialize::<CqlValue>(&typ, &bytes).is_err());
+        let empty = ColumnType::Tuple(vec![]);
+        assert!(deserialize::<()>(&empty, &bytes).is_err());
+        assert!(deserialize::<CqlValue>(&empty, &bytes).is_err());
+    }
+}
