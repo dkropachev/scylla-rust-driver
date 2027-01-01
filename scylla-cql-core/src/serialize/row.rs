@@ -688,7 +688,9 @@ impl SerializedValues {
     }
 
     /// Serializes value and appends it to the list
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.element_count == old(self.element_count))
+    )]
     pub fn add_value<T: SerializeValue>(
         &mut self,
         val: &T,

@@ -124,7 +124,9 @@ impl<'frame> FrameSlice<'frame> {
     }
 
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(result.is_err() ==> self.frame_subslice == old(self.frame_subslice))
+    )]
     pub(super) fn read_unsigned_vint(&mut self) -> Result<u64, std::io::Error> {
         types::unsigned_vint_decode(&mut self.frame_subslice)
     }

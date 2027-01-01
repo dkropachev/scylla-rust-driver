@@ -972,6 +972,54 @@ fn test_cql_value() {
 }
 
 #[test]
+fn incomplete_list_items_keep_the_raw_cursor_at_the_first_missing_boundary() {
+    let typ = ColumnType::Collection {
+        frozen: true,
+        typ: CollectionType::List(Box::new(ColumnType::Native(TinyInt))),
+    };
+    // Two items with a four-byte length each. The enclosing cell is complete
+    // even when the inner list is truncated.
+    let payload = [0, 0, 0, 2, 0, 0, 0, 1, 255, 0, 0, 0, 1, 1];
+    for end in 0..=payload.len() {
+        let cell = make_bytes(&payload[..end]);
+        let parsed = deserialize::<ListlikeIterator<i8>>(&typ, &cell);
+        if end < 4 {
+            assert_matches!(
+                get_deser_err(&parsed.unwrap_err()).kind,
+                BuiltinDeserializationErrorKind::SetOrListError(
+                    SetOrListDeserializationErrorKind::LengthDeserializationFailed(_)
+                )
+            );
+            continue;
+        }
+        let mut items = parsed.unwrap();
+        let mut offset = 4;
+        for expected in [-1, 1] {
+            let result = items.next().unwrap();
+            if end >= offset + 5 {
+                assert_eq!(result.unwrap(), expected);
+                offset += 5;
+            } else {
+                assert_matches!(
+                    get_deser_err_inner(&result.unwrap_err()).kind,
+                    BuiltinDeserializationErrorKind::RawCqlBytesReadError(_)
+                );
+            }
+            assert!(std::ptr::eq(
+                items.raw_iter.slice.as_slice(),
+                &cell[4 + offset..]
+            ));
+        }
+        assert_eq!(items.len(), 0);
+        assert_matches!(items.next(), None);
+        assert_eq!(
+            deserialize::<Vec<i8>>(&typ, &cell).is_ok(),
+            end == payload.len()
+        );
+    }
+}
+
+#[test]
 fn test_list_and_set() {
     let mut collection_contents = BytesMut::new();
     collection_contents.put_i32(3);
