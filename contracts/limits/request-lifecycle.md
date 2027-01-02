@@ -64,6 +64,20 @@ I/O polls finish. Writer admission and any blocked event delivery need
 queue service or closure. The reader must yield between bounded bursts
 of ready frames so the writer and monitors can run.
 
+When the writer uses a millisecond coalescing delay, an admitted request
+can still be in the local buffer. Each armed delay needs timer service
+before the writer can check the queue again. A peer cannot reply to bytes
+it has yet to receive. The scheduler, wake and peer premises on
+`RouterHandle::send_request` leave this step open.
+
+The [coalescing test](../../scylla/src/network/connection/stream_slots/termination.rs)
+sets a four-millisecond delay. Stream 1 joins the queue while the writer
+buffers stream 0. The first expiry lets the writer dequeue 1 and start
+another delay. Both slots stay reserved and the peer sees no bytes at
+three and seven milliseconds. After the second expiry the peer receives
+both OPTIONS frames and replies in reverse order. Each waiter releases
+its own slot. This trace covers one batch with a paused clock.
+
 Each due orphan-count check needs a running clock and timer service.
 With a finite lifetime, a recorded orphan must retire or cause expiry
 while the monitor remains live. These obligations start at a scheduled
