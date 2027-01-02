@@ -63,6 +63,12 @@ holding the page mutex, retain a pending metadata reply after receiver
 drop and repeatedly favor a replenished client routes fetch. The tests in
 the corresponding fixes reproduce each failure on the initial runtime.
 
+The [pool tests](../../scylla/src/network/connection_pool/tests/generations.rs)
+exercise `Duration::MAX` after a failed connection attempt and during a
+keyspace switch. Both previously unwound on clock addition. The pool now
+uses Tokio's timer deadlines, stays responsive to shutdown during backoff
+and releases the switch reply sender on cancellation.
+
 The page receiver constructor checks both field transfers. The async
 annotations declare response assumptions. Local transfer and exit proofs
 cannot certify service order, cross-task cancellation or resource drain.

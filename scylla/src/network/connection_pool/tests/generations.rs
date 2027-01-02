@@ -78,6 +78,78 @@ async fn refiller_drop_wakes_every_live_initialization_waiter() {
 }
 
 #[tokio::test]
+async fn maximum_reconnect_delay_keeps_the_broken_pool_cancellable() {
+    timeout(Duration::from_secs(10), async {
+        let (mut peer, address) = start_simulated_node(layout(0, 1)).await;
+        // Fail the first OPTIONS exchange so the worker must schedule a refill.
+        peer.running_nodes[0].change_request_rules(Some(vec![RequestRule(
+            Condition::RequestOpcode(RequestOpcode::Options),
+            RequestReaction::forge_response(Arc::new(|frame: RequestFrame| {
+                ResponseFrame::forged_ready(frame.params)
+            })),
+        )]));
+        let config = ConnectionConfig::default();
+        let reconnect = ExponentialReconnectPolicy::new()
+            .with_backoff_limits(Duration::MAX, Duration::MAX)
+            .unwrap()
+            .with_jitter_range(1.0..=1.0)
+            .unwrap();
+        let pool = NodeConnectionPool::new(
+            address,
+            &config,
+            &PoolConfig {
+                reconnect_policy: Arc::new(reconnect),
+                ..Default::default()
+            },
+            None,
+            None,
+            mpsc::channel(1).0,
+            Metrics::new().unwrap(),
+        );
+        pool.wait_until_initialized().await;
+        // A keyspace change on an empty pool completes without a wire request.
+        // It can only succeed if the worker remains responsive during backoff.
+        pool.use_keyspace(VerifiedKeyspaceName::new("ks".to_owned(), false).unwrap())
+            .await
+            .unwrap();
+        assert_matches!(
+            pool.random_connection().err(),
+            Some(ConnectionPoolError::Broken { .. })
+        );
+        config.background_tasks.stop_all().await;
+        assert_matches!(
+            pool.random_connection().err(),
+            Some(ConnectionPoolError::Closed(_))
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn maximum_keyspace_timeout_allows_a_pending_switch_to_be_cancelled() {
+    let (_peer, address) = start_simulated_node(layout(0, 1)).await;
+    let mut worker = mock_pool_refiller_for(address);
+    timeout(Duration::from_secs(10), admit(&mut worker))
+        .await
+        .unwrap();
+    worker.pool_config.connection_config.connect_timeout = Duration::MAX;
+    let (reply, mut result) = tokio::sync::oneshot::channel();
+    worker.use_keyspace(
+        VerifiedKeyspaceName::new("ks".to_owned(), false).unwrap(),
+        reply,
+    );
+    let switch = worker.pending_keyspace_switch.as_ref().unwrap();
+    assert_eq!(switch.outstanding.len(), 1);
+    assert!(switch.deadline > tokio::time::Instant::now() + Duration::from_secs(3600));
+    drop(worker);
+    assert_matches!(
+        result.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
+}
+
+#[tokio::test]
 async fn late_open_and_disconnect_cannot_evict_a_replacement() {
     timeout(Duration::from_secs(15), async {
         let (old_peer, old_address) = start_simulated_node(layout(0, 4)).await;

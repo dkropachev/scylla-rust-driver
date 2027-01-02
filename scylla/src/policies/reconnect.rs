@@ -52,6 +52,7 @@ fn jittered(delay: Duration, range: &RangeInclusive<f64>) -> Duration {
 /// [`on_successful_fill()`](Self::on_successful_fill) is called if all connection attempts in the batch succeeded.
 pub trait ReconnectPolicySession: Send + std::fmt::Debug {
     /// Tells the pool how long to wait before attempting to fill connections to the host.
+    /// The pool uses Tokio's timer limit for delays that exceed its range.
     fn get_delay(&self) -> Duration;
     /// Called when all connection attempts in the batch succeeded.
     fn on_successful_fill(&mut self);
