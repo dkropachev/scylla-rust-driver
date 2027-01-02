@@ -1,14 +1,24 @@
 name: Driver contracts
+run-name: ${{ (github.ref_type == 'tag' || inputs.strict_release) && 'Strict verification' || 'Regression checks' }} for ${{ github.sha }}
 
 on:
   pull_request:
     branches: [main, experiments/cpp-contracts]
   schedule:
     - cron: "35 3 * * 0"
+  workflow_call:
+    inputs:
+      strict_release:
+        required: true
+        type: boolean
+    outputs:
+      verified_sha:
+        description: Commit that passed every strict verification job
+        value: ${{ jobs.summary.outputs.verified_sha }}
   workflow_dispatch:
     inputs:
       strict_release:
-        description: Require complete release evidence and independent approvals
+        description: Require complete release evidence and independent approvals (always enabled on tags)
         type: boolean
         default: false
 
@@ -20,6 +30,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  STRICT_RELEASE: ${{ github.ref_type == 'tag' || inputs.strict_release }}
   ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
   CARGO_BUILD_JOBS: "4"
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -34,9 +45,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
+      driver: ${{ steps.driver.outputs.commit }}
       verifier: ${{ steps.verifier.outputs.commit }}
     steps:
       - &checkout-driver
+        id: driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: driver
@@ -155,6 +168,11 @@ jobs:
             -e PATH=/workspace/rust/target/release:/host-cargo/bin:/usr/local/bin:/usr/bin:/bin \
             -e CARGO_BUILD_JOBS -e CARGO_PROFILE_DEV_DEBUG -e CARGO_PROFILE_RELEASE_DEBUG \
             -e CARGO_INCREMENTAL --workdir /driver "$PROOF_IMAGE" sleep infinity
+      - name: Record the requirements and evidence digests for independent review
+        if: matrix.id == 'inventory'
+        run: |
+          docker exec proof contracts --container never expectations inventory --all-profiles \
+            > driver/build/verify/requirements.json
       - name: Check the live inventory and the behavior of each candidate requirement
         if: matrix.id == 'inventory'
         run: |
@@ -338,7 +356,7 @@ jobs:
             --report build/reports/s1/run/verification-report.json \
             --report build/reports/s2/run/verification-report.json \
             --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json \
-            ${{ inputs.strict_release && '--require-complete' || '' }} --format json \
+            ${{ env.STRICT_RELEASE == 'true' && '--require-complete' || '' }} --format json \
             > driver/build/verify/reconciled-dev.json
       - name: Reconcile release requests with the original ordered shards
         if: matrix.id == 'release'
@@ -349,7 +367,7 @@ jobs:
             --report build/reports/s3/run/verification-report.json \
             --report build/reports/s4/run/verification-report.json \
             --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json \
-            ${{ inputs.strict_release && '--require-complete' || '' }} --format json \
+            ${{ env.STRICT_RELEASE == 'true' && '--require-complete' || '' }} --format json \
             > driver/build/verify/reconciled-release.json
       - name: Replay all source, dependency and artifact evidence and compare clean and warm proofs
         if: matrix.id == 'scorecard'
@@ -364,7 +382,7 @@ jobs:
             --rust-target-dir /driver/build/cargo-target --rust-cache-report build/verify/cache-replay.json \
             --rust-limits contracts/source-limits.json --require-rust-budgets \
             --baseline contracts/scorecard-baseline.json --fail-on-regression \
-            ${{ inputs.strict_release && '--require-rust-complete' || '' }} \
+            ${{ env.STRICT_RELEASE == 'true' && '--require-rust-complete' || '' }} \
             --format json --output build/verify/scorecard.json > /dev/null
       - name: Summarize checked receipts
         if: always() && matrix.id == 'scorecard'
@@ -379,16 +397,18 @@ jobs:
       - name: Replay candidate requirements against the joint inventory
         if: matrix.id == 'requirements'
         run: |
+          docker exec proof contracts --container never expectations inventory --all-profiles \
+            --replay build/reports/requirements.json > driver/build/verify/replayed-requirements.json
           docker exec -e RAYON_NUM_THREADS=2 -e MALLOC_ARENA_MAX=2 proof contracts --container never expectations mutate --all-profiles \
             --rust-coverage build/reports/coverage.json --replay build/reports/expectations.json \
             > driver/build/verify/replayed-expectations.json
       - name: Require independently approved requirements for release
-        if: matrix.id == 'requirements' && inputs.strict_release
+        if: matrix.id == 'requirements' && env.STRICT_RELEASE == 'true'
         run: |
           docker exec -e RAYON_NUM_THREADS=2 -e MALLOC_ARENA_MAX=2 proof contracts --container never expectations verify --all-profiles \
             --rust-coverage build/reports/coverage.json > driver/build/verify/approved-expectations.json
       - name: Require complete library evidence for release
-        if: always() && matrix.id == 'requirements' && inputs.strict_release
+        if: always() && matrix.id == 'requirements' && env.STRICT_RELEASE == 'true'
         run: |
           docker exec proof contracts --container never gate --rust-coverage build/reports/coverage.json \
             --rust-library-proofs build/verify/proofs --deny-unwind-in-public-api \
@@ -407,7 +427,16 @@ jobs:
     if: always() && github.repository == 'dkropachev/scylla-rust-driver'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      verified_sha: >-
+        ${{ env.STRICT_RELEASE == 'true' && github.sha && needs.build.outputs.driver == github.sha &&
+            needs.build.result == 'success' && needs.verify.result == 'success' &&
+            needs.runtime.result == 'success' && needs.replay.result == 'success' &&
+            needs.build.outputs.driver || '' }}
     steps:
+      - name: Require the release checkout to match the event commit
+        if: env.STRICT_RELEASE == 'true' && (!github.sha || needs.build.outputs.driver != github.sha)
+        run: exit 1
       - name: Require all verification jobs to succeed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: exit 1

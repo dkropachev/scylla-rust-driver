@@ -14,7 +14,23 @@ on:
   workflow_dispatch:
 
 jobs:
+  verify-tag:
+    if: github.repository == 'dkropachev/scylla-rust-driver' && github.ref_type == 'tag'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/contracts.yml
+    with:
+      strict_release: true
+
   release:
+    needs: verify-tag
+    # Only branch builds and other repositories may skip tag verification.
+    if: >-
+      ${{ !cancelled() &&
+          ((needs.verify-tag.result == 'success' && github.sha &&
+            needs.verify-tag.outputs.verified_sha == github.sha) ||
+           (needs.verify-tag.result == 'skipped' &&
+            (github.repository != 'dkropachev/scylla-rust-driver' || github.ref_type == 'branch'))) }}
     permissions:
       contents: write
     # This job holds a write token, so it must not restore caches: unprivileged

@@ -7,16 +7,24 @@ complicated.
 
 ## Crates and versions
 
-This workspace consists of 5 crates:
-- `scylla`: main driver crate to be used by users;
-  the only one expected to be added as a dependency and have items imported from (i.e. the only "public" crate).
-  Depends on `scylla-cql` and `scylla-macros`.
-- `scylla-macros`: provides derive macros for users to be able to use their structs as UDTs / query parameters.
-- `scylla-cql`: low-level implementation of CQL binary protocol. Depends on `scylla-macros` and `scylla-cql-core`. It is a fully private dependency of `scylla`.
-- `scylla-cql-core`: Parts of the CQL binary protocol implementation that are present in `scylla` public API.
-- `scylla-proxy`: mostly internal crate that aids testing. Depends on `scylla-cql`.
+The [workspace](Cargo.toml) has eleven members. Five are intended for
+[crates.io](https://crates.io/crates/scylla). Publish changed crates in
+the order below, after their required dependency versions are available.
 
-We publish all 4 crates on [crates.io](https://crates.io/crates/scylla).
+| Crate | Version | Other driver crates required for a normal build |
+| --- | --- | --- |
+| [`scylla-macros`](scylla-macros/Cargo.toml) | 1.10.0 | None |
+| [`scylla-cql-core`](scylla-cql-core/Cargo.toml) | 1.10.0 | `scylla-macros =1.10.0` |
+| [`scylla-cql`](scylla-cql/Cargo.toml) | 3.0.0 | `scylla-cql-core ^1.10.0` |
+| [`scylla-proxy`](scylla-proxy/Cargo.toml) | 0.0.9 | `scylla-cql ^3.0.0` |
+| [`scylla`](scylla/Cargo.toml) | 1.10.0 | `scylla-cql =3.0.0`, `scylla-cql-core =1.10.0` |
+
+The table uses Cargo's version requirement syntax. An `=` pins the
+exact version and `^` permits compatible versions. Check the candidate
+branch with `cargo metadata --locked --offline --no-deps --format-version 1`
+after preparing the [locked dependencies](contracts/README.md#running-generic-source-linked-verification).
+Use the constraints on that branch for a backport. Development dependencies
+such as the macro tests' use of `scylla` do not set the publication order.
 
 Versions of the crates are decided with strict accordance to semver.
 For sources on semver and semver in rust see:
@@ -25,34 +33,18 @@ For sources on semver and semver in rust see:
 - https://semver.org/
 - https://rust-lang.github.io/api-guidelines/necessities.html#public-dependencies-of-a-stable-crate-are-stable-c-stable (and some other parts of this book).
 
-What needs to be considered for releasing:
-- Versions of `scylla-cql` and `scylla-macros` MUST always be the same. `scylla-cql` MUST depend on EXACT version of `scylla-macros` (e.g. `version = "=1.0.0"` in `Cargo.toml`). This ensures that we can change the `_macro_internal` module in minor releases, and generally simplifies reasoning about those 2 crates. If Rust allowed it, they would be one crate.
-- For simplicity of maintenance, and to avoid potential problems with mixed versioning, we decided to always release all 3 crates together, with the same version numbers. Important: it does not allow us to make breaking changes in `scylla-cql`! Older versions of `scylla` will pick up newer versions of `scylla-cql`, e.g. after we release `scylla-cql 1.2`, `scylla 1.0` may start using it.
-
 ### `scylla-cql` API considerations
 
-`scylla-cql` is purposefully available on [crates.io](https://crates.io/). This is mainly because some other crates, including ours (e.g., https://github.com/scylladb/scylla-rust-udf), use `scylla-cql` only and we don't want force them to pay in needless overhead introduced by depending on the whole `scylla` crate.
-As `scylla-cql` is publicly available, it must comply to semver.
+`scylla-cql-core` pins the derive macros because generated code depends on
+its hidden interfaces. The two CQL crates have distinct versions. Review
+public API compatibility whenever changing their requirements.
 
-`scylla-cql` has some `pub` APIs that are not `pub`-re-exported in `scylla`. One might think this allows us bumping `scylla-cql` major number while  bumping only minor number of `scylla` **if only** the breaking changes introduced in `scylla-cql` aren't visible in `scylla` API. **This is, unfortunately, not true!** The following bad scenario is a possible result of such action:
-
-Imagine if some crate `X` has both `scylla = "1.x"` and `scylla-cql = "1.x"` in dependencies, which is legal. It's even more likely if we take into account dependency transitivity, so the whole dependency tree must be considered. `X` can then use `scylla_cql` paths to operate on items that come from it, instead of using `scylla` re-exports. This is also legal.
-If we now update `scylla` to `1.(x+1)`, and use `scylla-cql = 2.0` there (in `scylla 1.(x+1)`), then the user will suddenly get errors about incompatible types (because they come from different major versions of the crate).
-
-To illustrate on a specific case, consider the following definition present in `X`:
-`impl scylla_cql::serialize::row::SerializeRow for SomeStructDefinedInX { ... }`
-Now, even if we introduced no breaking changes to `SerializeRow` between `scylla-cql` 1.0 and 2.0, we end up with two different trait named `SerializeRow`, so the compiler refuses to accept (pseudonotation) `scylla-cql<1.x>::SerializeRow` as `scylla-cql<2.0>::SerializeRow`.
-
-Does this mean that we are stuck with the current (sadly, still far from perfect) `scylla-cql` API for the whole `scylla = 1.x`? **Fortunately, no!** Imagine we are dissatisfied with the API of a struct `A` defined in `scylla-cql`:
-```rust
-pub struct A {
-  pub field: Typ,
-}
-```
-Assuming `A` is **not** part of `scylla`'s public API (it does not matter if it's re-exported there or not), we can:
-1. introduce `A2` in `scylla-cql`, which has a better new API compared to `A` - this is a non-breaking change, because it's adding something new to the API;
-2. alter `scylla` code to use `A2` instead of `A` - this is non-breaking, because we've assumed `A` is not present in any `scylla` public API;
-3. keep `A` in `scylla-cql`, as well as possible `A` re-exports in `scylla`. Even though it's now legacy, it doesn't hurt. If suitable, we can mark `A` as `#[deprecated]` and remove it in the next major release.
+For example, [`scylla`](scylla/src/lib.rs) and
+[`scylla-cql`](scylla-cql/src/serialize/mod.rs) both expose the
+`SerializeRow` trait from `scylla-cql-core`. If a downstream application
+implements it through one path, the driver must recognize that implementation
+through the other. Two incompatible versions of the core crate define
+distinct traits even if their methods look identical.
 
 ## Documentation
 
@@ -129,14 +121,15 @@ In reality we bump each crate version in a separate commit.
 
 For an example, see four last commits of this PR: https://github.com/scylladb/scylla-rust-driver/pull/1040/commits
 
-Commits that update `scylla-proxy` / `scylla-macros` / `scylla-cql` change:
-- `version` field in relevant `Cargo.toml`
-- Version number in crates that depend on given crate (so a commit bumping `scylla-macros` will also change version of
-`scylla-macros` in `scylla` and `scylla-cql` crates).
+In each commit, update the crate's `version` and the dependency requirements
+of affected workspace members. For example, a new `scylla-macros` version
+requires updating the exact pin in `scylla-cql-core`. Check the resulting
+[dependency graph](#crates-and-versions) and refresh the lockfile for the
+release candidate.
 
-Additionally the last commit (which bumps `scylla` crate version) changes:
-- `docs/pyproject.toml` and `docs/source/conf.py`, as described in "Documentation" section.
-- Version number in `docs/source/quickstart/create-project.md`.
+When bumping `scylla`, update the version in
+`docs/source/quickstart/create-project.md`. Update the book configuration
+on `main` as described in [Documentation](#documentation) and step 9 below.
 
 ## Backporting
 
@@ -162,8 +155,40 @@ IMPORTANT: Read this whole document before attempting to do a release.
 Prerequisites:
 - Have write access to GitHub repo (so that you are able to push to main and create a new branch).
 - Have access to our crates on [crates.io](https://crates.io).
-- Decide what the new version should be. Take into consideration that we want to keep versions of all 3 main crates (`scylla-macros`, `scylla-cql`, `scylla`) in sync.
+- Choose the next version of each affected crate and check its [dependency constraints](#crates-and-versions).
 
+### Verification before publication
+
+In `dkropachev/scylla-rust-driver`, apply these checks to both new versions
+and backports. The [release requirements](https://github.com/dkropachev/scylla-rust-driver/issues/123)
+remain open. Hold the release while any evidence is missing.
+
+1. Before creating a tag, push the proposed commit to a candidate branch.
+   Run [Driver contracts](.github/workflows/contracts.yml) on that branch
+   with `strict_release` enabled. For example, for a branch called `candidate`,
+   run `gh workflow run contracts.yml -R dkropachev/scylla-rust-driver --ref candidate -F strict_release=true`.
+   Require the **Strict verification** run to succeed for the exact commit
+   from step 6 below. Repeat after any change, including a rebase. Pull
+   requests and the weekly regression check cannot authorize publication.
+2. Check that packaging preserves the verified inputs. With the
+   [locked dependencies](contracts/README.md#running-generic-source-linked-verification),
+   run `cargo package --locked --offline -p <crate>`, repeating `-p` for
+   each updated crate. This currently fails for all five crates because
+   `cpp-contracts-macros` has a Git revision and no registry version.
+   Cargo removes the Git source during packaging. Until a registry
+   dependency can be verified against the reviewed source, keep
+   publication blocked.
+3. When a `v*.*.*` tag is pushed, [Docs / Publish](.github/workflows/docs-pages.yaml)
+   calls the read-only verification workflow on the tag. The deployment job
+   requires a successful strict result for the same commit. The book still
+   builds multiple versions using configuration from the default branch.
+   The check covers the tagged driver code only.
+4. Before publishing **each** crate or creating the GitHub release, confirm
+   that the tag still resolves to the checked commit. Use a clean checkout
+   of that commit, separate from the documentation update in step 9.
+   Keep the successful tag run and its [review and proof records](contracts/limits/release-checks.md)
+   with the release. Cargo and GitHub publication are manual steps. The
+   workflow cannot prevent someone from running them separately.
 
 ### Releasing a new version
 
@@ -171,16 +196,19 @@ Prerequisites:
 2. Create some new branch (which you'll later push to your fork).
 3. Create commits that bump version numbers of the crates (see `Version bump commits` section in this document).
 4. Prepare release notes (see the template at the bottom of this document).
-5. (Optional, but recommended) Push the branch to your fork and create the PR to `main` so that another maintainer can review your work.
-Description of this PR should consist of just release notes. **NOTE: Preferably merge this PR with CLI as described in next step. If you really want to use GitHub UI only use REBASE merge.** This is to make all commits appear on the version branch, without any merge commits / squash commits.
+5. A version bump PR to `main` is optional and recommended. Use the release
+   notes as its description. Preserve the individual commits by using the
+   CLI in step 6 or a rebase merge in the GitHub UI. Changes to behavioral
+   requirements still need [independent review](contracts/limits/release-checks.md#independent-review)
+   before the release checks can pass.
 6. Checkout `main` and fast-forward merge your changes (`git merge --ff-only your_branch`).
-7. Create a new tag (e.g. `git tag -a v1.2.0 -m "Release 1.2.0"`).
+7. Complete the [candidate checks](#verification-before-publication) for this commit before creating a tag (e.g. `git tag -a v1.2.0 -m "Release 1.2.0"`).
 8. Push `main` and the new tag, preferably using atomic push (e.g. `git push --atomic origin main v1.2.0`).
-9. Create a new commit on `main` that updates documentation version - see "Documentation" section in this document. This should build book documentation and publish it on [Documentation book](https://rust-driver.docs.scylladb.com/stable/).
+9. Wait for the [tag checks](#verification-before-publication) to pass before updating the documentation version on `main`. This should build the book and publish it on the [documentation site](https://rust-driver.docs.scylladb.com/stable/).
 10. Verify that documentation book was published at [Documentation book](https://rust-driver.docs.scylladb.com/stable/).
-11. Publish all updated crates to crates.io. Make sure you are using newest stable version of Rust. In the main folder of the repository run `cargo publish -p <crate>` for each crate that is being updated, in correct order (`scylla-macros`, `scylla-cql`, `scylla-proxy`, `scylla`).
+11. After the [tag checks](#verification-before-publication) pass, use the latest stable Rust toolchain from a clean checkout of the verified tag. Run `cargo publish -p <crate>` from the workspace root for each updated crate in [dependency order](#crates-and-versions). Publish `scylla-macros` before `scylla-cql-core`, followed by `scylla-cql`, `scylla-proxy` and `scylla`.
 12. Verify that new versions are visible on crates.io and their docs on docs.rs.
-13. Go to https://github.com/scylladb/scylla-rust-driver/releases , click the `Draft new release` button and follow the procedure to create a new release on GitHub. Use the release notes as its description.
+13. In the repository containing the verified tag, open **Releases**, select **Draft a new release** and choose that tag. Confirm the commit still matches the successful check. Use the release notes as the description.
 14. (Mandatory for major / minor release, optional for patch release) Publish a post on the forum:
     - Go to [Release notes](https://forum.scylladb.com/c/scylladb-release-notes/18) section.
     - Click "New Topic".
@@ -199,6 +227,8 @@ This is for releasing e.g. 1.13.2 after 2.0 is released.
 Steps are the same as for releasing a normal version.
 The difference is that instead of `main` you need to use a version branch, which you may need to create (e.g. `branch-1.x`).
 Backport the necessary changes to this branch before making version bump commits.
+Run the same [candidate and tag checks](#verification-before-publication)
+on the backport commit with its own lockfile and dependency constraints.
 Please note that in step 9 you still need to use `main`, as described in the section about documentation.
 
 ### Updating workflows
