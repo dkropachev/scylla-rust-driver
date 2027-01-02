@@ -610,20 +610,20 @@ impl RunningNode {
     /// Injects a CQL EVENT frame into all registered control connections.
     ///
     /// Builds an EVENT frame (stream = −1, flags = 0, opcode = Event) with the
-    /// supplied `body` and sends it to every driver that has sent REGISTER on
-    /// this node. Dead senders (closed connections) are pruned automatically.
+    /// supplied `body`. Each call snapshots the registered connections before
+    /// sending. New registrations take effect on the next call. Closing a
+    /// connection during delivery can still cause the send to fail.
     ///
     /// Returns `true` if the frame was successfully enqueued to at least one
     /// control connection, `false` if no control connections are currently
     /// registered or all sends failed.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inject_event_to_cc(&self, body: Bytes) -> bool {
-        let mut guard = lock_state(&self.cc_event_sender);
-        if guard.is_empty() {
-            return false;
-        }
+        // Sending can wake a receiver immediately. It must be able to
+        // register or retire a connection while this call is in progress.
+        let senders = lock_state(&self.cc_event_sender).clone();
         let mut any_sent = false;
-        guard.retain(|_conn_no, tx| {
+        for (connection, tx) in senders {
             let frame = ResponseFrame::new(
                 FrameParams {
                     version: 4,
@@ -634,12 +634,19 @@ impl RunningNode {
                 ResponseOpcode::Event,
                 body.clone(),
             );
-            let ok = tx.send(frame).is_ok();
-            any_sent |= ok;
-            // Remove dead senders (connection already closed on the
-            // receiving end).
-            ok
-        });
+            if tx.send(frame).is_ok() {
+                any_sent = true;
+            } else {
+                // Another registration may already own the same number.
+                let mut current = lock_state(&self.cc_event_sender);
+                if current
+                    .get(&connection)
+                    .is_some_and(|registered| registered.same_channel(&tx))
+                {
+                    current.remove(&connection);
+                }
+            }
+        }
         any_sent
     }
 }
