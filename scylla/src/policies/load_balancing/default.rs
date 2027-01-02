@@ -44,6 +44,7 @@ impl<'a> NodeLocationCriteria<'a> {
 /// An ordering requirement for replicas.
 #[derive(Clone, Copy)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 enum ReplicaOrder {
     /// No requirement. Replicas can be returned in arbitrary order.
     Arbitrary,
@@ -60,6 +61,7 @@ enum ReplicaOrder {
 /// are routed to random replicas to balance the load.
 #[derive(Clone, Copy)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 enum StatementType {
     /// The statement is a confirmed LWT. It's to be routed specifically.
     Lwt,

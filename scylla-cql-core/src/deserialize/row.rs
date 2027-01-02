@@ -53,7 +53,7 @@ impl<'frame, 'metadata> ColumnIterator<'frame, 'metadata> {
     /// Returns the remaining number of columns that this iterator is expected
     /// to return.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == self.specs.len))]
     pub fn columns_remaining(&self) -> usize {
         self.specs.len()
     }

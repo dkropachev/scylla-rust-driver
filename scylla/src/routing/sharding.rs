@@ -62,6 +62,10 @@ pub type ShardCount = NonZeroU16;
 #[derive(PartialEq, Eq, Clone, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[cpp_contracts_macros::contract_invariant(self.msb_ignore < 64)]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.shard == other.shard && self.nr_shards == other.nr_shards && self.msb_ignore == other.msb_ignore))
+)]
 pub(crate) struct ShardInfo {
     pub(crate) shard: u16,
     pub(crate) nr_shards: ShardCount,
@@ -76,6 +80,10 @@ pub(crate) struct ShardInfo {
 #[derive(PartialEq, Eq, Clone, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[cpp_contracts_macros::contract_invariant(self.msb_ignore < 64)]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.nr_shards == other.nr_shards && self.msb_ignore == other.msb_ignore))
+)]
 pub struct Sharder {
     /// Number of shards in the node.
     pub nr_shards: ShardCount,
@@ -317,10 +325,34 @@ impl Sharder {
             u16::try_from(first.checked_add(offset)?).ok()
         }))
     }
+
+    // Guard only the methods. A separate conditional impl renumbers derived methods.
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        requires(self.msb_ignore < 64),
+        ensures(result < self.nr_shards &&
+            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
+                * self.nr_shards / 18446744073709551616)
+    )]
+    fn wrong_shift(&self, token: Token) -> Shard {
+        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
+        scale_token(shifted, self.nr_shards.get())
+    }
+
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
+    )]
+    fn wrong_source_port(&self, source_port: u16) -> Shard {
+        route_port(source_port, self.nr_shards.get()) as Shard + 1
+    }
 }
 
 #[derive(Clone, Error, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ParseIntError)]
 pub(crate) enum ShardingError {
     /// This indicates that we are most likely connected to a Cassandra cluster.
     /// Unless, there is some serious bug in Scylla.
@@ -391,29 +423,6 @@ impl<'a> TryFrom<&'a HashMap<String, Vec<String>>> for ShardInfo {
         let nr_shards = ShardCount::new(nr_shards).ok_or(ShardingError::ZeroShards)?;
         let msb_ignore = msb_ignore_entry.parse::<u8>()?;
         ShardInfo::new(shard, nr_shards, msb_ignore)
-    }
-}
-
-// Keep mutation impls after production impls so rustc assigns stable definition paths.
-#[cfg(scylla_contract_mutations)]
-#[allow(dead_code)]
-impl Sharder {
-    #[cpp_contracts_macros::contract(
-        requires(self.msb_ignore < 64),
-        ensures(result < self.nr_shards &&
-            result == (token.value.cast_unsigned().wrapping_add(9223372036854775808u64) << self.msb_ignore)
-                * self.nr_shards / 18446744073709551616)
-    )]
-    fn wrong_shift(&self, token: Token) -> Shard {
-        let shifted = bias_token(token.value as u64) << (self.msb_ignore + 1);
-        scale_token(shifted, self.nr_shards.get())
-    }
-
-    #[cpp_contracts_macros::contract(
-        ensures(result == source_port % self.nr_shards && result < self.nr_shards)
-    )]
-    fn wrong_source_port(&self, source_port: u16) -> Shard {
-        route_port(source_port, self.nr_shards.get()) as Shard + 1
     }
 }
 

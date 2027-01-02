@@ -30,6 +30,8 @@ pub struct Unset;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct Counter(pub i64);
 
 /// Enum providing a way to represent a value that might be unset
@@ -761,6 +763,8 @@ impl TryFrom<bigdecimal_04::BigDecimal> for CqlDecimal {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct CqlDate(pub u32);
 
 /// Native CQL timestamp representation that allows full supported timestamp range.
@@ -769,6 +773,8 @@ pub struct CqlDate(pub u32);
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct CqlTimestamp(pub i64);
 
 /// Native CQL time representation.
@@ -777,6 +783,8 @@ pub struct CqlTimestamp(pub i64);
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct CqlTime(pub i64);
 
 impl CqlDate {
@@ -1082,6 +1090,7 @@ impl TryInto<time_03::Time> for CqlTime {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.months == other.months && self.days == other.days && self.nanoseconds == other.nanoseconds)))]
 pub struct CqlDuration {
     /// Number of months.
     pub months: i32,

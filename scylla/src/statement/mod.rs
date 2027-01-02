@@ -60,12 +60,15 @@ impl StatementConfig {
 #[error("Invalid page size provided: {0}; valid values are [1, i32::MAX]")]
 /// Invalid page size was provided.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
 pub struct InvalidPageSize(i32);
 
 /// Size of a single page when performing paged queries to the DB.
 /// Configurable on statements, used in `Session::{query,execute}_{iter,single_page}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct PageSize(i32);
 
 impl PageSize {

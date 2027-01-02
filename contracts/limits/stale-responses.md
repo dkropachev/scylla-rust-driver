@@ -94,11 +94,10 @@ a protocol obligation. A local counter alone leaves R unchanged.
 
 ## Replay
 
-In a fresh experimental checkout with the pinned dependency set, run
+In a fresh driver checkout with the pinned dependency set, run
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +stable test --locked -p scylla --lib stream_slots::tests
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib stale_responses
 ```

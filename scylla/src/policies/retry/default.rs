@@ -232,6 +232,18 @@ impl DefaultRetrySession {
             _ => RetryTarget::None,
         }
     }
+
+    // Guard only the method. A separate conditional impl renumbers derived methods.
+    #[cfg(scylla_contract_mutations)]
+    #[allow(dead_code)]
+    #[cpp_contracts_macros::contract(
+        modifies(self),
+        ensures(!self.was_unavailable_retry && !self.was_read_timeout_retry && !self.was_write_timeout_retry)
+    )]
+    fn partial_reset(&mut self) {
+        self.was_unavailable_retry = false;
+        self.was_read_timeout_retry = false;
+    }
 }
 
 #[cpp_contracts_macros::contract(ensures(result == (received >= required && !data_present)))]
@@ -363,19 +375,6 @@ impl RetrySession for DefaultRetrySession {
         self.was_unavailable_retry = false;
         self.was_read_timeout_retry = false;
         self.was_write_timeout_retry = false;
-    }
-}
-
-#[cfg(scylla_contract_mutations)]
-impl DefaultRetrySession {
-    #[allow(dead_code)]
-    #[cpp_contracts_macros::contract(
-        modifies(self),
-        ensures(!self.was_unavailable_retry && !self.was_read_timeout_retry && !self.was_write_timeout_retry)
-    )]
-    fn partial_reset(&mut self) {
-        self.was_unavailable_retry = false;
-        self.was_read_timeout_retry = false;
     }
 }
 

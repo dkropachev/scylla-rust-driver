@@ -7,6 +7,7 @@ pub mod query;
 #[derive(Debug, Copy, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 pub enum CqlRequestKind {
     /// Initialize the connection. The server will respond by either a READY message
     /// (in which case the connection is ready for queries) or an AUTHENTICATE message

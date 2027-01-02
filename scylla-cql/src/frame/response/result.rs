@@ -1030,6 +1030,7 @@ impl Result {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(Length)]
 pub enum MetadataSerializationError {
     /// A string, byte sequence or count does not fit its wire field.
     #[error("Metadata field is too long")]

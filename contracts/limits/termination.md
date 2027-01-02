@@ -87,11 +87,10 @@ of every copy or permanent denial of every resource.
 ## Reproduce the boundaries
 
 Run the [fault tests](../../scylla/src/network/connection/stream_slots/termination.rs)
-from a fresh experimental checkout on Linux.
+from a fresh driver checkout on Linux.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +1.98.1 test --locked -p scylla --lib stream_slots::termination
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib termination::write_failure
 ```

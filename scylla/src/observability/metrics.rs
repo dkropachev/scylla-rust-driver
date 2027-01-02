@@ -11,6 +11,7 @@ const ORDER_TYPE: Ordering = Ordering::Relaxed;
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Error, Debug)]
+#[cpp_contracts_macros::contract_derive_from(HistogramError)]
 pub enum MetricsError {
     /// Computing histogram statistics failed.
     #[error("Histogram error: {0}")]

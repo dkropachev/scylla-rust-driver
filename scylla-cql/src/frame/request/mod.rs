@@ -38,6 +38,8 @@ pub use scylla_cql_core::frame::request::CqlRequestKind;
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum RequestOpcode {
     /// See [CqlRequestKind::Startup].
     Startup = 0x01,
@@ -133,6 +135,7 @@ pub trait DeserializableRequest: SerializableRequest + Sized {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(LowLevelDeserialization, IoError, BatchTypeParse)]
 pub enum RequestDeserializationError {
     #[error("Low level deser error: {0}")]
     LowLevelDeserialization(#[from] LowLevelDeserializationError),

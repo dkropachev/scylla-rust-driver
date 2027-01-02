@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 syn = { version = "3", features = ["full", "visit"] }
 
 [dependencies]
-cpp-contracts-macros = { path = "../../contracts/vendor/cpp-contracts-macros" }
+cpp-contracts-macros.workspace = true
 scylla = { path = "../../scylla" }
 
 [package.metadata.cargo-semver-checks.lints]

@@ -943,6 +943,11 @@ pub enum TokenCalculationError {
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    PartitionKeyExtraction,
+    TokenCalculation,
+    Serialization
+)]
 pub enum PartitionKeyError {
     /// Failed to extract partition key.
     #[error(transparent)]

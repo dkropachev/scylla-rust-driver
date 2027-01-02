@@ -70,11 +70,10 @@ answer, for example a durable server record keyed by operation ID.
 
 ## Replay the finite prefixes
 
-From a fresh experiment checkout on Linux with Rust 1.98.1, run
+From a fresh driver checkout on Linux with Rust 1.98.1, run
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +1.98.1 test --locked -p scylla --lib deadline_tests::silent_peer_and_late_success
 ```
 

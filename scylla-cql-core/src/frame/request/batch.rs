@@ -4,6 +4,8 @@ use thiserror::Error;
 /// The type of a batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum BatchType {
     /// By default, all operations in the batch are performed as logged, to ensure all mutations
     /// eventually complete (or none will). See the notes on [UNLOGGED](BatchType::Unlogged) batches for more details.
@@ -33,13 +35,36 @@ pub struct BatchTypeParseError {
 impl TryFrom<u8> for BatchType {
     type Error = BatchTypeParseError;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(
+            (value == 0 && result.tag == 0 && result.Ok == 0)
+            || (value == 1 && result.tag == 0 && result.Ok == 1)
+            || (value == 2 && result.tag == 0 && result.Ok == 2)
+            || (value > 2 && result.tag == 1 && result.Err == value)
+        )
+    )]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::Logged),
             1 => Ok(Self::Unlogged),
             2 => Ok(Self::Counter),
             _ => Err(BatchTypeParseError { value }),
+        }
+    }
+}
+
+#[test]
+fn batch_type_preserves_the_wire_byte() {
+    for byte in u8::MIN..=u8::MAX {
+        match BatchType::try_from(byte) {
+            Ok(kind) => {
+                assert!(byte <= 2);
+                assert_eq!(kind as u8, byte);
+            }
+            Err(error) => {
+                assert!(byte > 2);
+                assert_eq!(error.value, byte);
+            }
         }
     }
 }

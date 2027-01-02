@@ -103,7 +103,7 @@ impl<'frame> FrameSlice<'frame> {
 
     /// Returns `true` if the slice has length of 0.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == (self.frame_subslice.len == 0)))]
     pub fn is_empty(&self) -> bool {
         self.frame_subslice.is_empty()
     }

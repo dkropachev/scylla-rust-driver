@@ -52,7 +52,7 @@ expires. In B the counter is already one when the caller receives
 These statements concern the default policy with speculation disabled
 and a correct classification of the failure. Custom policies, overlapping
 attempts and caller resubmissions need separate accounting. The
-[verification summary](../README.md#honest-verification-status),
+[verification checks](../README.md#migration-of-the-checks),
 [boundary registry](../boundaries.toml), and [cooperative deadlines note](cooperative-deadlines.md)
 establish driver properties within their respective assumptions. Server
 execution remains outside their observation boundary.
@@ -76,11 +76,10 @@ times. The current witness assumes no such protocol extension.
 
 ## Reproduce the witness
 
-Run from a clean experiment checkout with the pinned dependency resolution.
+Run from a clean driver checkout with the pinned dependency resolution.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +stable test --locked -p scylla --lib deadline_tests::ambiguous_writes
 ```
 

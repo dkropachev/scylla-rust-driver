@@ -16,6 +16,11 @@ use rand::Rng;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub enum InvalidReconnectPolicy {
     /// Doubling zero cannot increase the delay.
     #[error("minimum backoff must be positive and no greater than maximum backoff")]

@@ -429,6 +429,7 @@ impl<C> QueryRowsResult<C> {
 /// which otherwise would be consumed and lost.
 #[derive(Debug, Error, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ResultMetadataLazyDeserializationError)]
 pub enum IntoRowsResultError<C = Coordinator> {
     /// Result is not of Rows kind
     #[error("Result is not of Rows kind")]
@@ -444,6 +445,7 @@ pub enum IntoRowsResultError<C = Coordinator> {
 /// An error returned by [`QueryRowsResult::rows`].
 #[derive(Debug, Error)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(TypeCheckFailed)]
 pub enum RowsError {
     /// Type check failed
     #[error("Type check failed: {0}")]
@@ -453,6 +455,7 @@ pub enum RowsError {
 /// An error returned by [`QueryRowsResult::maybe_first_row`].
 #[derive(Debug, Error)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(TypeCheckFailed, DeserializationFailed)]
 pub enum MaybeFirstRowError {
     /// Type check failed
     #[error("Type check failed: {0}")]
@@ -466,6 +469,7 @@ pub enum MaybeFirstRowError {
 /// An error returned by [`QueryRowsResult::first_row`].
 #[derive(Debug, Error)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(TypeCheckFailed, DeserializationFailed)]
 pub enum FirstRowError {
     /// The request response was of Rows type, but no rows were returned
     #[error("The request response was of Rows type, but no rows were returned")]
@@ -483,6 +487,7 @@ pub enum FirstRowError {
 /// An error returned by [`QueryRowsResult::single_row`].
 #[derive(Debug, Error, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(TypeCheckFailed, DeserializationFailed)]
 pub enum SingleRowError {
     /// Expected one row, but got a different count
     #[error("Expected a single row, but got {0} rows")]

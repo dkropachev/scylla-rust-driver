@@ -12,4 +12,4 @@ workspace = true
 workspace = true
 
 [dependencies]
-cpp-contracts-macros = { path = "../../contracts/vendor/cpp-contracts-macros" }
+cpp-contracts-macros.workspace = true

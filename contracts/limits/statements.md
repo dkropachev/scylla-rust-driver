@@ -38,9 +38,10 @@ with the new PREPARE response. An `int` and a `float` both use four bytes.
 Replaying one as the other changes the meaning of those bytes. Check
 every occurrence of the reported ID before retrying.
 
-Run the wire checks from the workspace root with the reconstructed lockfile.
+Run the wire checks from the workspace root with the [pinned lockfile](../baseline.lock).
 
 ```sh
+cp contracts/baseline.lock Cargo.lock
 RUSTFLAGS="--cfg scylla_unstable" cargo test --locked -p scylla --all-features --lib network::connection::query_tests
 ```
 

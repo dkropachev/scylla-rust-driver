@@ -93,6 +93,14 @@ pub(crate) enum Tls {
 #[error(transparent)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cfg_attr(
+    feature = "openssl-010",
+    cpp_contracts_macros::contract_derive_from(OpenSsl010)
+)]
+#[cfg_attr(
+    feature = "rustls-023",
+    cpp_contracts_macros::contract_derive_from(InvalidName, PemParse, Rustls023)
+)]
 pub enum TlsError {
     /// Collection of errors coming from OpenSSL 0.10.
     #[cfg(feature = "openssl-010")]

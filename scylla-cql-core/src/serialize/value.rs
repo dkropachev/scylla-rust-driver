@@ -1392,28 +1392,28 @@ pub enum BuiltinTypeCheckErrorKind {
 }
 
 impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(SetOrListError, arg0)))]
     fn from(value: SetOrListTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::SetOrListError(value)
     }
 }
 
 impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(MapError, arg0)))]
     fn from(value: MapTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::MapError(value)
     }
 }
 
 impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(TupleError, arg0)))]
     fn from(value: TupleTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::TupleError(value)
     }
 }
 
 impl From<UdtTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(UdtError, arg0)))]
     fn from(value: UdtTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::UdtError(value)
     }
@@ -1466,35 +1466,35 @@ pub enum BuiltinSerializationErrorKind {
 }
 
 impl From<SetOrListSerializationErrorKind> for BuiltinSerializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(SetOrListError, arg0)))]
     fn from(value: SetOrListSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::SetOrListError(value)
     }
 }
 
 impl From<VectorSerializationErrorKind> for BuiltinSerializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(VectorError, arg0)))]
     fn from(value: VectorSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::VectorError(value)
     }
 }
 
 impl From<MapSerializationErrorKind> for BuiltinSerializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(MapError, arg0)))]
     fn from(value: MapSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::MapError(value)
     }
 }
 
 impl From<TupleSerializationErrorKind> for BuiltinSerializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(TupleError, arg0)))]
     fn from(value: TupleSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::TupleError(value)
     }
 }
 
 impl From<UdtSerializationErrorKind> for BuiltinSerializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(UdtError, arg0)))]
     fn from(value: UdtSerializationErrorKind) -> Self {
         BuiltinSerializationErrorKind::UdtError(value)
     }
@@ -1523,6 +1523,7 @@ impl Display for BuiltinSerializationErrorKind {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 pub enum MapTypeCheckErrorKind {
     /// The CQL type is not a map.
     NotMap,
@@ -1575,6 +1576,7 @@ impl Display for MapSerializationErrorKind {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 pub enum SetOrListTypeCheckErrorKind {
     /// The CQL type is neither a set, nor a list, nor a vector.
     NotSetOrList,

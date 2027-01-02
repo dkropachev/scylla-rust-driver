@@ -101,11 +101,10 @@ write and that storage survives the stated failures.
 ## Replay
 
 Run the [duplex test](../../scylla/src/network/connection/durability_tests.rs)
-in a fresh experiment checkout. No cluster is required.
+in a fresh driver checkout. No cluster is required.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +1.98.1 test --locked -p scylla --lib durability_tests
 ```
 

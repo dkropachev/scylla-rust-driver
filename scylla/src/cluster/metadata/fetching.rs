@@ -303,6 +303,7 @@ struct LocalNodeInfoRow {
 
 #[derive(Clone, Copy)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 enum NodeInfoSource {
     Local,
     Peer,

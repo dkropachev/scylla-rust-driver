@@ -297,7 +297,9 @@ macro_rules! impl_batch_values_for_tuple {
             }
 
             #[inline]
-            #[cpp_contracts_macros::contract(ensures(true))]
+            #[cpp_contracts_macros::contract(ensures(
+                result == if self.idx < $TupleSize { $TupleSize - self.idx } else { 0 }
+            ))]
             fn count(self) -> usize {
                 ($TupleSize as usize).saturating_sub(self.idx)
             }
