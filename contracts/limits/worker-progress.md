@@ -79,7 +79,10 @@ Previously an idle metadata publisher could keep the queued response
 senders alive after the cluster worker had stopped. The [merge channel](../../scylla/src/cluster/metadata/merge_channel.rs)
 now releases the update on receiver drop or when a concurrent merge
 finishes. Two queued refreshes and a receiver dropped from inside the
-merge callback exercise both paths.
+merge callback exercise both paths. The channel takes ownership of the
+pending update while merging outside the slot mutex. A receive polled
+inside the callback must wait for the finished update. Receiver drop and
+publication check the same closed flag under the same lock.
 
 In the [partial fetch test](../../scylla/src/cluster/metadata/worker.rs),
 a fresh client routes fetch can start before the next poll. The fixed

@@ -1598,7 +1598,9 @@ mod tests {
                 Err(tokio::sync::oneshot::error::TryRecvError::Closed)
             ));
         }
-        assert!(tx.modify(|_| panic!("receiver is gone")).is_err());
+        let mut called = false;
+        assert!(tx.modify(|_| called = true).is_err());
+        assert!(!called);
     }
 
     #[test]
