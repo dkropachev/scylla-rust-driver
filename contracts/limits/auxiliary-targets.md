@@ -56,7 +56,7 @@ interactions open.
 | [Benchmark decoding](../../benchmarks/src/deserialization.rs) | Store exactly four big-endian bytes, decode twice, then reject truncation on the first attempted decode. Zero iterations skip the error. | This covers a CQL integer. Other types, the measured loop and database operations need separate checks. |
 | [TLS examples](../../examples/ci/tls_cluster.rs) | On Unix, preserve the path including spaces and reject a non-UTF-8 path before passing it to CCM. | Both examples use this helper. Certificates, TLS negotiation and cluster startup remain external. |
 | [Size printer](../../utils/analyze-errors-size/tests/output.rs) | Print all generated entries by descending byte size in declaration order for ties. | The generated list must be complete for the build. |
-| [Stale keyspaces](../../utils/find-stale-test-keyspaces/tests/output.rs) | An invalid port fails the command before any successful scan. | A successful scan assumes reachable nodes, fresh metadata and successful schema queries. |
+| [Stale keyspaces](../../utils/find-stale-test-keyspaces/tests/output.rs) | An invalid port or [rejected event registration](session-linkage.md) fails the command before a successful scan. | A successful scan assumes reachable nodes, fresh metadata and successful schema queries. |
 | [Book tests](../../utils/generate-book-tests/tests/check.rs) | Generate a chapter include, accept matching content and reject stale output without rewriting it. | Requires an accessible documentation tree. Compiling the resulting doctests is separate. |
 
 At the [original revision](https://github.com/dkropachev/scylla-rust-driver/commit/4f96aa0ee8841f99a3fddd8ce9c1bd69deadf8be),
