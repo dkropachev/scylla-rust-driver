@@ -81,29 +81,75 @@ contracts --container never --output build/verify/workspace-rust-release.json ve
   --cache-dir /driver/build/contracts-cache/release --budget-report build/verify/budget-release.json --json > /dev/null
 ```
 
-Both profiles set `scylla_unstable`. The workflow lists the commands for
-the four dependency groups, five libraries and six feature shards. Use
-each matrix entry exactly once. Keep the Cargo target path unchanged for
-replay because it can affect provider identities. The first dev shard and
-the dev replay use these commands.
+### Retain and replay the feature shards
+
+Both profiles set `scylla_unstable`. Keep the Cargo target path unchanged
+for replay because it can affect provider identities. For each shard use a
+fresh output directory under `build/`. Giving `verify` a directory also
+records the command, exit status and digest of the raw verification report
+in a sealed `run.json`. A JSON file alone omits that record.
+
+Start with dev shard `1/2`. Repeat with `2/2`, replacing every `dev-s1`
+with `dev-s2`. For `rust-release` use `1/4` through `4/4` and `rel-s1`
+through `rel-s4`.
 
 ```sh
-contracts --container never --output build/verify/dev-s1.json verify \
+contracts --container never --output build/verify/dev-s1 verify \
   --manifest-path /driver/Cargo.toml --profile rust-dev --feature-plan --shard 1/2 \
   --cargo-check --check-error-sources --target-dir /driver/build/cargo-target \
-  --cache-dir /driver/build/contracts-cache/dev-s1 --budget-report build/verify/budget-dev-s1.json --json > /dev/null
-contracts --container never features reconcile --profile rust-dev \
-  --report build/verify/dev-s1.json --report build/verify/dev-s2.json \
-  --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json --format json
+  --cache-dir /driver/build/contracts-cache/dev-s1 --cache-trace build/verify/cache-dev-s1.json \
+  --budget-report build/verify/budget-dev-s1.json --json > /dev/null
 ```
 
-Use `2/2` for the other dev shard. In `rust-release`, use `1/4`, `2/4`,
-`3/4` and `4/4` in that order for `rel-s1` through `rel-s4`. Reconciliation
-checks the actual compiler builds for each retained request. It distinguishes
-reused invocations and supplemental flags for targets with required features.
-A passing selection leaves every unplanned request open until its
-equivalence is proved. An omitted, repeated or substituted shard must fail
-replay.
+Check each run before replay. Pass the raw reports to the verifier in
+shard order. Repeat with `release`, `rust-release` and all four release
+reports.
+
+```sh
+contracts features analyze --profile dev --format json > build/verify/interactions-dev.json
+contracts report --require-success --run build/verify/dev-s1
+contracts report --require-success --run build/verify/dev-s2
+contracts --container never features reconcile --profile rust-dev \
+  --report build/verify/dev-s1/verification-report.json \
+  --report build/verify/dev-s2/verification-report.json \
+  --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json \
+  --format json > build/verify/reconciled-dev.json
+```
+
+CI requests 14 days of retention for each archive. Use a single workflow
+run and attempt for every download. Replace `<attempt>` with
+`<run ID>-<attempt number>`.
+
+| Archive | Evidence |
+| --- | --- |
+| `evidence-inventory-<attempt>` | Cargo plans for both profiles |
+| `evidence-<shard>-<attempt>` | `run/run.json`, `run/verification-report.json`, the per-target cache trace and the budget measurement |
+| `replay-dev-<attempt>` and `replay-release-<attempt>` | Cargo feature interactions and the reconciliation result for that profile |
+
+Extract each shard separately. CI places its `run` directory under
+`build/reports/s1`, `s2`, and so on, in a separate job for each profile.
+The run seal covers the raw report. The cache trace refers to its
+`receipt_sha256`. The budget and cache trace are diagnostics.
+
+In a disposable copy, remove a raw report while keeping its manifest,
+cache trace and budget. Then replace the missing file with another shard's
+report. Each change must make `report` exit 2. A sealed run with exit code
+1 must fail `--require-success` even if its proof payload matches a
+successful run. Repeat a shard or supply a complete archive from a build
+with different compiler inputs. In either case `features reconcile` must
+fail when it regenerates the Cargo plan and compares each compiler
+inventory and proof with fresh extraction.
+
+The reconciliation lists the source build for each projected request
+and flags added to enable otherwise disabled targets. Its per-request
+counts are separate from the workspace scorecard. The current verifier
+applies [safety limits](source-limits.json) to each request. Per-request
+regression comparisons against a trusted baseline remain open in
+[#122](https://github.com/dkropachev/scylla-rust-driver/issues/122).
+Passing the selected builds
+leaves every unplanned request open until its equivalence is proved.
+Run the same reconciliation with `--require-complete` to check that an
+`unproved` equivalence still blocks release.
 
 ## Migration of the checks
 
