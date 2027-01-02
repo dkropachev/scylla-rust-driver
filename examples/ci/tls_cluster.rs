@@ -131,3 +131,16 @@ fn path_arg(path: &Path) -> Result<&str> {
     path.to_str()
         .with_context(|| format!("path is not valid UTF-8: {}", path.display()))
 }
+
+#[cfg(all(test, unix))]
+#[test]
+fn rejects_non_utf8_certificate_paths_before_invoking_ccm() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = Path::new("tls files/ca.pem");
+    assert_eq!(path_arg(path).unwrap(), "tls files/ca.pem");
+    let invalid = Path::new(OsStr::from_bytes(b"tls/\xff.pem"));
+    let error = path_arg(invalid).unwrap_err();
+    assert!(error.to_string().contains("path is not valid UTF-8"));
+}

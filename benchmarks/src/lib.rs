@@ -87,7 +87,13 @@ pub struct ScenarioConfig {
 }
 
 impl Default for ScenarioConfig {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(
+        result.prefilled_partitions == 100usize
+            && result.prefilled_rows_per_partition == 10usize
+            && result.batch_size == 8usize
+            && result.page_size == 20i32
+            && result.warm_up_tablets == true
+    ))]
     fn default() -> Self {
         Self {
             prefilled_partitions: 100,

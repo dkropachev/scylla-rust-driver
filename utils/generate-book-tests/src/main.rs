@@ -9,6 +9,9 @@
 //! Usage:
 //!     make regenerate-book-tests           # (re)generate the file
 //!     make check-book-tests # exit 1 if file is stale
+//!
+//! With no arguments the binary writes the generated file. A single
+//! `--check` compares without writing. Invalid arguments exit with status 2.
 
 use std::collections::HashSet;
 use std::fs;
@@ -235,7 +238,15 @@ fn generate(summary_paths: &[String], source_dir: &Path) -> io::Result<String> {
 
 #[cpp_contracts_macros::contract(ensures(true))]
 fn main() -> io::Result<()> {
-    let check_mode = std::env::args_os().any(|a| a == "--check");
+    let mut args = std::env::args_os().skip(1);
+    let check_mode = match args.next() {
+        None => false,
+        Some(flag) if flag == "--check" && args.next().is_none() => true,
+        _ => {
+            eprintln!("Usage: generate-book-tests [--check]");
+            process::exit(2);
+        }
+    };
 
     let repo_root = find_repo_root()?;
     let summary_path = repo_root.join("docs/source/SUMMARY.md");

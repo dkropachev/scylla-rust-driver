@@ -36,7 +36,11 @@ pub struct NodeStartOptions {
 ///
 /// The `--no-wait` option is not enabled.
 impl Default for NodeStartOptions {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(
+        result.no_wait == false
+            && result.wait_other_notice == true
+            && result.wait_for_binary_proto == true
+    ))]
     fn default() -> Self {
         Self {
             no_wait: false,
@@ -100,7 +104,7 @@ impl NodeStopOptions {
 
     /// Create a new `NodeStopOptions` with default values.
     /// All ccm options are disabled by default.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result.no_wait == false && result.not_gently == false))]
     pub fn new() -> Self {
         NodeStopOptions {
             no_wait: false,

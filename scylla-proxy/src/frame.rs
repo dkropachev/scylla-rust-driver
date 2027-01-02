@@ -45,14 +45,22 @@ pub struct FrameParams {
 }
 
 impl FrameParams {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(
+        result.version == (self.version & 127u8)
+            && result.flags == self.flags
+            && result.stream == self.stream
+    ))]
     pub const fn for_request(&self) -> FrameParams {
         Self {
             version: self.version & 0x7F,
             ..*self
         }
     }
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(
+        result.version == (128u8 | (self.version & 127u8))
+            && result.flags == self.flags
+            && result.stream == self.stream
+    ))]
     pub const fn for_response(&self) -> FrameParams {
         Self {
             version: 0x80 | (self.version & 0x7F),
@@ -65,7 +73,7 @@ impl FrameParams {
     /// Note that frames handed out by the proxy always expose a *decompressed*
     /// body, so this flag (together with [`RequestFrame::wire_body_len`]) is the
     /// only way to tell that compression was in play.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == ((self.flags & 1u8) != 0u8)))]
     pub const fn is_compressed(&self) -> bool {
         self.flags & flag::COMPRESSION != 0
     }
@@ -604,6 +612,38 @@ pub(crate) async fn read_response_frame(
 mod tests {
     use super::*;
     use crate::proxy::no_compression;
+
+    #[tokio::test]
+    async fn forwards_one_complete_frame_in_each_direction() {
+        // PREPARE "abc" with tracing requested, then an unrelated byte.
+        let request = [
+            0x04, 0x02, 0x12, 0x34, 0x09, 0, 0, 0, 7, 0, 0, 0, 3, b'a', b'b', b'c', 0xff,
+        ];
+        let compression = no_compression();
+        let mut input = request.as_slice();
+        let frame = read_request_frame(&mut input, &compression).await.unwrap();
+        assert_eq!(input, [0xff]);
+        assert_eq!(frame.params.stream, 0x1234);
+        assert_eq!(frame.opcode, RequestOpcode::Prepare);
+        assert_eq!(frame.wire_body_len, 7);
+        assert_eq!(frame.body.as_ref(), b"\0\0\0\x03abc");
+        let mut output = Vec::new();
+        frame.write(&mut output, &compression).await.unwrap();
+        assert_eq!(output, request[..request.len() - 1]);
+
+        // A separate RESULT::Void response.
+        let response = [0x84, 0, 0x7f, 0xff, 0x08, 0, 0, 0, 4, 0, 0, 0, 1];
+        let frame = read_response_frame(&mut response.as_slice(), &compression)
+            .await
+            .unwrap();
+        assert_eq!(frame.params.stream, i16::MAX);
+        assert_eq!(frame.opcode, ResponseOpcode::Result);
+        assert_eq!(frame.wire_body_len, 4);
+        assert_eq!(frame.body.as_ref(), [0, 0, 0, 1]);
+        output.clear();
+        frame.write(&mut output, &compression).await.unwrap();
+        assert_eq!(output, response);
+    }
 
     #[tokio::test]
     async fn rejects_oversized_frame_before_reading_body() {
