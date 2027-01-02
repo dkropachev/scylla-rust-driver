@@ -117,6 +117,7 @@ fn event_delivery_preserves_a_replacement_registration() {
         Arc::new(Mutex::new(rx))
     });
     let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+    let replaced = Arc::new(AtomicBool::new(false));
 
     // Whichever send comes first retires the other receiver and reuses
     // its connection number. The failed send belongs to the old channel.
@@ -125,7 +126,13 @@ fn event_delivery_preserves_a_replacement_registration() {
         let retiring = Arc::downgrade(&receivers[other]);
         let registry = Arc::downgrade(&node.cc_event_sender);
         let replacement = new_tx.clone();
+        let replaced = replaced.clone();
         let waker = Waker::from(Arc::new(Replace(move || {
+            // Dropping the last sender can wake the retired receiver.
+            // Only the first wake should replace a registration.
+            if replaced.swap(true, Ordering::Relaxed) {
+                return;
+            }
             lock_state(&retiring.upgrade().unwrap()).close();
             registry
                 .upgrade()
@@ -141,6 +148,7 @@ fn event_delivery_preserves_a_replacement_registration() {
         );
     }
     assert!(node.inject_event_to_cc(Bytes::from_static(b"first")));
+    assert_eq!(lock_state(&node.cc_event_sender).len(), 2);
     assert!(matches!(new_rx.try_recv(), Err(TryRecvError::Empty)));
     assert!(node.inject_event_to_cc(Bytes::from_static(b"second")));
     assert_eq!(new_rx.try_recv().unwrap().body, b"second"[..]);
