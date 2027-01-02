@@ -81,6 +81,12 @@ now releases the update on receiver drop or when a concurrent merge
 finishes. Two queued refreshes and a receiver dropped from inside the
 merge callback exercise both paths.
 
+In the [partial fetch test](../../scylla/src/cluster/metadata/worker.rs),
+a fresh client routes fetch can start before the next poll. The fixed
+scan order previously returned three client routes results, leaving both
+other ready fetches untouched. The worker now resumes at the next slot
+and returns one result of each kind over the same three polls.
+
 The page receiver constructor checks both field transfers. The async
 annotations declare response assumptions. Local transfer and exit proofs
 cannot certify service order, cross-task cancellation or resource drain.

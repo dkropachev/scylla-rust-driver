@@ -362,6 +362,13 @@ type ClientRoutesFetch<'cc> =
 type SchemaFetch<'cc> =
     Pin<Box<dyn Future<Output = Result<Option<SchemaUpdate>, MetadataError>> + Send + 'cc>>;
 
+/// Next slot to poll when several partial fetches can make progress.
+enum NextFetch {
+    ClientRoutes,
+    Topology,
+    Schema,
+}
+
 /// The fetches of [`MetadataWorker::work_on_cc`] currently in flight, owning
 /// their futures - which borrow the control connection, hence the lifetime.
 ///
@@ -388,6 +395,7 @@ enum PendingFetches<'cc> {
     /// empty; with all of them empty (see [`empty`](Self::empty)) nothing is in
     /// flight at all.
     Partial {
+        next: NextFetch,
         client_routes_fetch: Option<ClientRoutesFetch<'cc>>,
         topology_fetch: Option<TopologyFetch<'cc>>,
         schema_fetch: Option<SchemaFetch<'cc>>,
@@ -452,6 +460,7 @@ impl<'cc> PendingFetches<'cc> {
             client_routes_fetch,
             topology_fetch,
             schema_fetch,
+            ..
         } = self
             && let FetchPlan::Partial {
                 client_routes,
@@ -490,6 +499,7 @@ impl<'cc> PendingFetches<'cc> {
     #[cpp_contracts_macros::contract(ensures(true))]
     const fn empty() -> Self {
         Self::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: None,
             topology_fetch: None,
             schema_fetch: None,
@@ -508,8 +518,7 @@ enum FetchOutcome {
 
 /// Polls one partial fetch slot, emptying it if the fetch completed.
 ///
-/// Generic over the future type so that both slots of
-/// [`PendingFetches::Partial`] can use it; both are heap-pinned, hence `Unpin`.
+/// All three slots use heap-pinned futures, so their handles are `Unpin`.
 #[cpp_contracts_macros::contract(ensures(true))]
 fn poll_slot<F: Future + Unpin>(slot: &mut Option<F>, cx: &mut Context<'_>) -> Option<F::Output> {
     let fetch = slot.as_mut()?;
@@ -538,26 +547,32 @@ impl Future for PendingFetches<'_> {
                 }
             }
             PendingFetches::Partial {
+                next,
                 client_routes_fetch,
                 topology_fetch,
                 schema_fetch,
             } => {
-                // Only one outcome can be reported per poll, so the slots are
-                // polled until one completes; the rest stay in flight and are
-                // polled again right away, because `work_on_cc` re-polls this
-                // value on the loop iteration that each outcome triggers.
-                if let Some(outcome) =
-                    poll_slot(client_routes_fetch, cx).map(FetchOutcome::ClientRoutes)
-                {
-                    return Poll::Ready(outcome);
-                }
-
-                if let Some(outcome) = poll_slot(topology_fetch, cx).map(FetchOutcome::Topology) {
-                    return Poll::Ready(outcome);
-                }
-
-                if let Some(outcome) = poll_slot(schema_fetch, cx).map(FetchOutcome::Schema) {
-                    return Poll::Ready(outcome);
+                // The starter can refill a completed slot before the next
+                // poll. Resume after it so it cannot monopolize the worker.
+                // One full scan leaves the starting slot unchanged.
+                for _ in 0..3 {
+                    let outcome = match next {
+                        NextFetch::ClientRoutes => {
+                            *next = NextFetch::Topology;
+                            poll_slot(client_routes_fetch, cx).map(FetchOutcome::ClientRoutes)
+                        }
+                        NextFetch::Topology => {
+                            *next = NextFetch::Schema;
+                            poll_slot(topology_fetch, cx).map(FetchOutcome::Topology)
+                        }
+                        NextFetch::Schema => {
+                            *next = NextFetch::ClientRoutes;
+                            poll_slot(schema_fetch, cx).map(FetchOutcome::Schema)
+                        }
+                    };
+                    if let Some(outcome) = outcome {
+                        return Poll::Ready(outcome);
+                    }
                 }
             }
         };
@@ -1507,8 +1522,8 @@ mod tests {
     use crate::cluster::metadata::Metadata;
 
     use super::{
-        ClientRoutesFetchRequest, FetchOutcome, FetchPlan, LastKeyspaceChange, PendingFetches,
-        SchemaFetchRequest, TopologyUpdateGuard, deadline_after,
+        ClientRoutesFetchRequest, FetchOutcome, FetchPlan, LastKeyspaceChange, NextFetch,
+        PendingFetches, SchemaFetchRequest, TopologyUpdateGuard, deadline_after,
     };
 
     fn poll_once(pending_fetches: &mut PendingFetches<'_>) -> Poll<FetchOutcome> {
@@ -1533,6 +1548,7 @@ mod tests {
                 client_routes_fetch: None,
                 topology_fetch: None,
                 schema_fetch: None,
+                ..
             }
         ));
     }
@@ -1647,6 +1663,7 @@ mod tests {
         assert!(poll_once(&mut pending_fetches).is_pending());
 
         let mut pending_fetches = PendingFetches::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: Some(Box::pin(async { Ok(None) })),
             topology_fetch: None,
             schema_fetch: None,
@@ -1658,6 +1675,7 @@ mod tests {
         assert_nothing_in_flight(&pending_fetches);
 
         let mut pending_fetches = PendingFetches::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: None,
             topology_fetch: Some(Box::pin(async { Ok(TopologyUpdateGuard::new(Vec::new())) })),
             schema_fetch: None,
@@ -1669,6 +1687,7 @@ mod tests {
         assert_nothing_in_flight(&pending_fetches);
 
         let mut pending_fetches = PendingFetches::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: None,
             topology_fetch: None,
             schema_fetch: Some(Box::pin(async { Ok(None) })),
@@ -1686,6 +1705,7 @@ mod tests {
     #[test]
     fn completed_partial_fetch_keeps_the_others_in_flight() {
         let mut pending_fetches = PendingFetches::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: Some(Box::pin(async { Ok(None) })),
             topology_fetch: Some(Box::pin(async { Ok(TopologyUpdateGuard::new(Vec::new())) })),
             schema_fetch: Some(Box::pin(async { Ok(None) })),
@@ -1701,6 +1721,7 @@ mod tests {
                 client_routes_fetch: None,
                 topology_fetch: Some(_),
                 schema_fetch: Some(_),
+                ..
             }
         ));
 
@@ -1715,11 +1736,48 @@ mod tests {
         assert_nothing_in_flight(&pending_fetches);
     }
 
+    #[test]
+    fn replenished_routes_cannot_starve_ready_topology_or_schema() {
+        let mut active = PendingFetches::empty();
+        let PendingFetches::Partial {
+            topology_fetch,
+            schema_fetch,
+            ..
+        } = &mut active
+        else {
+            unreachable!()
+        };
+        *topology_fetch = Some(Box::pin(async { Ok(TopologyUpdateGuard::new(Vec::new())) }));
+        *schema_fetch = Some(Box::pin(async { Ok(None) }));
+        let mut counts = [0; 3];
+        for _ in 0..3 {
+            // More client routes work became due during the previous fetch.
+            let PendingFetches::Partial {
+                client_routes_fetch,
+                ..
+            } = &mut active
+            else {
+                unreachable!()
+            };
+            if client_routes_fetch.is_none() {
+                *client_routes_fetch = Some(Box::pin(async { Ok(None) }));
+            }
+            match poll_once(&mut active) {
+                Poll::Ready(FetchOutcome::ClientRoutes(Ok(None))) => counts[0] += 1,
+                Poll::Ready(FetchOutcome::Topology(Ok(_))) => counts[1] += 1,
+                Poll::Ready(FetchOutcome::Schema(Ok(None))) => counts[2] += 1,
+                _ => panic!("expected a ready partial fetch"),
+            }
+        }
+        assert_eq!(counts, [1, 1, 1]);
+    }
+
     /// A partial fetch that is still in flight must not block reporting the
     /// outcome of one that completed.
     #[test]
     fn pending_partial_fetch_does_not_hide_a_completed_one() {
         let mut pending_fetches = PendingFetches::Partial {
+            next: NextFetch::ClientRoutes,
             client_routes_fetch: Some(Box::pin(pending())),
             topology_fetch: Some(Box::pin(async { Ok(TopologyUpdateGuard::new(Vec::new())) })),
             schema_fetch: None,
@@ -1735,6 +1793,7 @@ mod tests {
                 client_routes_fetch: Some(_),
                 topology_fetch: None,
                 schema_fetch: None,
+                ..
             }
         ));
         assert!(poll_once(&mut pending_fetches).is_pending());
