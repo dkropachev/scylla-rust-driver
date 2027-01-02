@@ -9,6 +9,7 @@ pub mod result;
 #[derive(Debug, Copy, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 pub enum CqlResponseKind {
     /// Indicates an error processing a request.
     Error,

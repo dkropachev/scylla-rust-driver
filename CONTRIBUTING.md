@@ -33,6 +33,34 @@ Before submitting a PR with your patch for review, make sure it will satisfy the
 
 In case any of those requirements can't be met, please include the reason for this in your PR's description. A maintainer can make an exception and merge the PR if the reason is justified.
 
+## Verification commit order
+
+Reviewers need to run the new checks against the original driver behavior.
+For verification PRs, keep the following order even when squashing or rebasing.
+
+1. Put all contracts and driver-side verification infrastructure in the first
+   commit. Include inline annotations, declarative proof inputs, configuration,
+   verifier pins and CI calls to the generic CLI. Keep runtime behavior unchanged.
+2. Put the production code changes needed to pass validation in subsequent
+   commits. Group each fix with its regression tests and any required caller
+   or documentation updates.
+
+If the new checks expose a failure on the first commit, include the command,
+the failure and the commit that fixes it in the PR description. Run the same
+checks again after the fixes. Keep the contracts intact when fixing the code.
+
+### Contract handling belongs in `cpp-contracts`
+
+Keep contract parsing, proof generation, validation and reporting in
+[`cpp-contracts`](https://github.com/dkropachev/cpp-contracts). Driver verification
+PRs must contain no Python, Rust, shell or jq code that implements these
+operations, including in CI. Supply declarative inputs and invoke the generic
+CLI directly. Inline annotations, production fixes and regression tests of
+driver behavior are allowed.
+
+If a requirement cannot be handled generically, stop and discuss the limitation
+and available options with the requester before implementing any workaround.
+
 ## Review and merging
 
 After submitting a PR which meets all criteria from the previous section, it will be reviewed by one or more maintainers. When the maintainers become satisfied with your contribution, one of them will merge it.

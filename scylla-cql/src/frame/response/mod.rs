@@ -23,6 +23,8 @@ use super::frame_errors::CqlResponseParseError;
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum ResponseOpcode {
     /// See [CqlResponseKind::Error].
     Error = 0x00,

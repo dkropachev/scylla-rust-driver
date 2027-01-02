@@ -89,7 +89,7 @@ unstable-strong-consistency = []
 
 
 [dependencies]
-cpp-contracts-macros = { path = "../contracts/vendor/cpp-contracts-macros" }
+cpp-contracts-macros.workspace = true
 ###########################
 # Main, public dependencies
 ###########################

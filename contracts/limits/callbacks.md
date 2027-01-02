@@ -145,9 +145,8 @@ counterexample in block zero in each profile. The observed tag was 3
 and the required tag was 2. Repeating the mutation and restoring the
 source reproduced the respective reports byte for byte.
 
-The regular check still uses the original annotation. The stronger
-check needs updated verifier and macro pins and fresh compiler identities.
-It starts after dispatch to this implementation. Behavior of arbitrary
+The regular check now uses the explicit variant contract. The proof
+starts after dispatch to this implementation. Behavior of arbitrary
 trait objects, third-party code and the executor remains open.
 
 ## Proxy notifications

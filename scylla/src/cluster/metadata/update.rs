@@ -21,6 +21,10 @@ pub(in super::super) struct RefreshRequest {
 
 #[derive(PartialEq, Eq)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub(in super::super) enum StatusHint {
     Up,
     Down,

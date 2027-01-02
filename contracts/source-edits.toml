@@ -1,0 +1,185 @@
+schema_version = 1
+profile = "rust-dev"
+package = "scylla-cql-core"
+
+[[edit]]
+id = "vint-width"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::frame::types::unsigned_vint_encode"
+target_id = "rustc:9718f4adc384148cf26b339777b7af72455577ce02af200bfd4f491302c50c2e"
+expect = "precondition"
+before = "requires(zeros <= 64)"
+after = "requires(zeros <= 63)"
+diagnostic_contains = "zeros <= 63"
+
+[[edit]]
+id = "row-iterator-progress"
+file = "scylla-cql-core/src/deserialize/result.rs"
+definition = "scylla_cql_core::deserialize::result::TypedRowIterator::<'frame, 'metadata, R>::rows_remaining"
+target_id = "rustc:9320e832be05081049e0904d687ae4442c64efbd308ab2c26b5fee17525f9e59"
+expect = "progress"
+recursive_callee = "rustc:a5a9128f7cf3f4be103d9f5f45903786b037eb330b1da70a87bf7f9aad4987b7"
+before = "pub fn rows_remaining(&self) -> usize {\n        self.remaining\n"
+after = "pub fn rows_remaining(&self) -> usize {\n        if self.remaining == 0 { 0 } else { self.rows_remaining() }\n"
+
+[[edit]]
+id = "counter-clone"
+file = "scylla-cql-core/src/value.rs"
+definition = "scylla_cql_core::<value::Counter as std::clone::Clone>::clone"
+target_id = "rustc:9be92bc43eca64077974ac42b498a83f6c95682b2119fec66e5d3a52bf19ef97"
+expect = "source"
+before = "Clone, ensures(result == self.0))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]\npub struct Counter"
+after = "Clone, ensures(result != self.0))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]\npub struct Counter"
+
+[[edit]]
+id = "duration-equality"
+file = "scylla-cql-core/src/value.rs"
+definition = "scylla_cql_core::<value::CqlDuration as std::cmp::PartialEq>::eq"
+target_id = "rustc:58ee71c58f7557b9ec1d67d587ae0ab7fe6ad16d3982b38a220add65e8884f63"
+expect = "source"
+before = " && self.nanoseconds == other.nanoseconds"
+after = ""
+
+[[edit]]
+id = "keyspace-error"
+file = "scylla-cql-core/src/frame/frame_errors.rs"
+definition = "scylla_cql_core::<frame::frame_errors::CqlResultParseError as std::convert::From<frame::frame_errors::SetKeyspaceParseError>>::from"
+target_id = "rustc:d13f91ec237132dcb2c95de609df8636df299d7b36355855f4190fb21bef6586"
+expect = "payload"
+before = "SetKeyspaceParseError(#[from] SetKeyspaceParseError),"
+after = "SetKeyspaceParseError(SetKeyspaceParseError),\n    #[error(\"Different conversion: {0}\")]\n    OtherKeyspace(#[from] SetKeyspaceParseError),"
+
+[[edit]]
+id = "vector-error"
+file = "scylla-cql-core/src/deserialize/value.rs"
+definition = "scylla_cql_core::<deserialize::value::BuiltinTypeCheckErrorKind as std::convert::From<deserialize::value::VectorTypeCheckErrorKind>>::from"
+target_id = "rustc:0ae219ba1d3d6df9c93d405fffd73751cc429ae09751278f222c6cfd71cdb944"
+expect = "payload"
+before = "variant(VectorError, arg0)))]\n    fn from(value: VectorTypeCheckErrorKind)"
+after = "variant(MapError, arg0)))]\n    fn from(value: VectorTypeCheckErrorKind)"
+
+[[edit]]
+id = "batch-tag"
+file = "scylla-cql-core/src/frame/request/batch.rs"
+definition = "scylla_cql_core::<frame::request::batch::BatchType as std::convert::TryFrom<u8>>::try_from"
+target_id = "rustc:c477ad2bf6d6298c156e4c5430fdf925c4ab0a0863e0efaa7892c1fa76d4c3b6"
+expect = "source"
+before = "1 => Ok(Self::Unlogged),"
+after = "1 => Ok(Self::Counter),"
+
+[[edit]]
+id = "batch-payload"
+file = "scylla-cql-core/src/frame/request/batch.rs"
+definition = "scylla_cql_core::<frame::request::batch::BatchType as std::convert::TryFrom<u8>>::try_from"
+target_id = "rustc:c477ad2bf6d6298c156e4c5430fdf925c4ab0a0863e0efaa7892c1fa76d4c3b6"
+expect = "source"
+before = "Err(BatchTypeParseError { value }),"
+after = "Err(BatchTypeParseError { value: 0 }),"
+
+[[edit]]
+id = "serial-tag"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::<frame::types::SerialConsistency as std::convert::TryFrom<frame::types::Consistency>>::try_from"
+target_id = "rustc:984ae00598c526bf84108c30af41680313619a89fa6e21bf631b7e272a653341"
+expect = "source"
+before = "Consistency::Serial => Ok(SerialConsistency::Serial),"
+after = "Consistency::Serial => Ok(SerialConsistency::LocalSerial),"
+
+[[edit]]
+id = "serial-payload"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::<frame::types::SerialConsistency as std::convert::TryFrom<frame::types::Consistency>>::try_from"
+target_id = "rustc:984ae00598c526bf84108c30af41680313619a89fa6e21bf631b7e272a653341"
+expect = "source"
+before = "Err(NonSerialConsistencyError(c)),"
+after = "Err(NonSerialConsistencyError(Consistency::Any)),"
+
+[[edit]]
+id = "tuple-exhausted"
+file = "scylla-cql-core/src/serialize/batch.rs"
+definition = "scylla_cql_core::<serialize::batch::TupleValuesIter<'bv, (T0, T1)> as serialize::batch::BatchValuesIterator<'bv>>::count"
+target_id = "rustc:274bf2e80cbcb856ca161704119cab0a171fa3dc9c100d58bbf470368cc1cb65"
+expect = "source"
+before = "($TupleSize as usize).saturating_sub(self.idx)"
+after = "if self.idx >= $TupleSize { 1 } else { $TupleSize - self.idx }"
+
+[[edit]]
+id = "tuple-partial"
+file = "scylla-cql-core/src/serialize/batch.rs"
+definition = "scylla_cql_core::<serialize::batch::TupleValuesIter<'bv, (T0, T1)> as serialize::batch::BatchValuesIterator<'bv>>::count"
+target_id = "rustc:274bf2e80cbcb856ca161704119cab0a171fa3dc9c100d58bbf470368cc1cb65"
+expect = "source"
+before = "($TupleSize as usize).saturating_sub(self.idx)"
+after = "if self.idx >= $TupleSize { 0 } else { $TupleSize }"
+
+[[edit]]
+id = "empty-row"
+file = "scylla-cql-core/src/serialize/row.rs"
+definition = "scylla_cql_core::<() as serialize::row::SerializeRow>::is_empty"
+target_id = "rustc:87c5823db7d62b56a3d2d25d6908dd53bf17b805c7481737013ddcc60b728e91"
+expect = "source"
+before = "ensures(result == true)"
+after = "ensures(result == false)"
+
+[[edit]]
+id = "tuple-row"
+file = "scylla-cql-core/src/serialize/row.rs"
+definition = "scylla_cql_core::<(T15,) as serialize::row::SerializeRow>::is_empty"
+target_id = "rustc:ee6d929ef6ab2d3665d2761a47bf8af4deb6857d1d361a8e6e25cc3fba5c3147"
+expect = "source"
+before = "ensures(result == false)"
+after = "ensures(result == true)"
+
+[[edit]]
+id = "serialized-row"
+file = "scylla-cql-core/src/serialize/row.rs"
+definition = "scylla_cql_core::serialize::row::SerializedValues::is_empty"
+target_id = "rustc:1282902412fc51cd0e25730714eecaaa6c3fe5de676bac9e29ac49219ed3c9e3"
+expect = "source"
+before = "self.element_count() == 0\n"
+after = "self.element_count() != 0\n"
+
+[[edit]]
+id = "columns-remaining"
+file = "scylla-cql-core/src/deserialize/row.rs"
+definition = "scylla_cql_core::deserialize::row::ColumnIterator::<'frame, 'metadata>::columns_remaining"
+target_id = "rustc:8249aeb38d409677c37775caf5243248bfe4be250c8997e0a32ba8a70ca797d3"
+expect = "source"
+before = "ensures(result == self.specs.len)"
+after = "ensures(result != self.specs.len)"
+
+[[edit]]
+id = "slice-empty"
+file = "scylla-cql-core/src/deserialize/frame_slice.rs"
+definition = "scylla_cql_core::deserialize::frame_slice::FrameSlice::<'frame>::is_empty"
+target_id = "rustc:ba191f3620d6e6944236cc36b62705d979bd6c73ae7c17f4dcb3a159113ba9c5"
+expect = "source"
+before = "self.frame_subslice.is_empty()\n"
+after = "!self.frame_subslice.is_empty()\n"
+
+[[edit]]
+id = "consistency-clone"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::<frame::types::Consistency as std::clone::Clone>::clone"
+target_id = "rustc:5c90ce902545ceba831adaa5810528a509630c0ebfe2bab4cc38299d16dbf0b4"
+expect = "source"
+before = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]\npub enum Consistency {"
+after = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result != self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]\npub enum Consistency {"
+
+[[edit]]
+id = "consistency-eq"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::<frame::types::Consistency as std::cmp::PartialEq>::eq"
+target_id = "rustc:9cb70336869e2ee356ae529c445a8e6b9163a60df59b871ef26910eb18c03109"
+expect = "source"
+before = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]\npub enum Consistency {"
+after = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag != other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]\npub enum Consistency {"
+
+[[edit]]
+id = "consistency-default"
+file = "scylla-cql-core/src/frame/types.rs"
+definition = "scylla_cql_core::<frame::types::Consistency as std::default::Default>::default"
+target_id = "rustc:b8bcd663368ef3684eb3eee56965dfda90a74d4bbc11e84ce884921cd914be52"
+expect = "source"
+before = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]\npub enum Consistency {"
+after = "#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]\n#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]\n#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 5))]\npub enum Consistency {"

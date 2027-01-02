@@ -30,6 +30,8 @@ pub(crate) use sharding::{ShardInfo, ShardingError};
 /// This struct is a wrapper over i64 that performs this normalization
 /// when initialized using `new()` method.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.value))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.value == other.value)))]
 pub struct Token {
     value: i64,
 }

@@ -2033,6 +2033,7 @@ impl Session {
 #[derive(Debug, Error)]
 /// Errors that can occur during automatic awaiting of schema agreement after a schema change.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(SchemaAgreement, MetadataRefresh)]
 pub(crate) enum AutoSchemaAwaitingError {
     /// Schema agreement could not be reached.
     #[error("Schema agreement could not be reached: {0}")]

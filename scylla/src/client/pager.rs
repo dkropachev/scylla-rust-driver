@@ -2008,6 +2008,13 @@ fn spawn_page_worker(
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    PartitionKeyError,
+    RequestFailure,
+    ResultMetadataParseError,
+    TypeCheckError,
+    SessionShutDown
+)]
 pub enum NextPageError {
     /// PK extraction and/or token calculation error. Applies only for prepared statements.
     #[error("Failed to extract PK and compute token required for routing: {0}")]
@@ -2043,6 +2050,7 @@ pub enum NextPageError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(NextPageError, RowDeserializationError)]
 pub enum NextRowError {
     /// Failed to fetch next page of result.
     #[error("Failed to fetch next page of result: {0}")]

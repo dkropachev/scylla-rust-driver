@@ -34,9 +34,11 @@ establish the number of distinct valid builds.
 
 ## Compare the schedules
 
-Use the [workflow](../../.github/workflows/contracts.yml) toolchain and
-reconstruct the lockfile in a clean checkout. Run from the workspace
-root. Repeat the three planner commands with `--profile release`.
+To reproduce the table, use the [workflow at 4f9e5918](https://github.com/dkropachev/scylla-rust-driver/blob/4f9e59184cde427bcf0651e2fa9dbb67e633220d/.github/workflows/contracts.yml)
+and run from the root of a clean checkout of that revision. Only that
+historical procedure needs the lockfile patch. On a current checkout
+use the [generic verification instructions](../README.md#running-generic-source-linked-verification).
+Repeat the three planner commands with `--profile release`.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock

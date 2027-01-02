@@ -292,6 +292,11 @@ impl Cluster {
 /// before notifying [HostListener] about node status changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 enum NodeConnectivityStatus {
     Connected,
     Unreachable,

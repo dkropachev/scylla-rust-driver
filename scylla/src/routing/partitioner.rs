@@ -19,6 +19,12 @@ use crate::statement::prepared::TokenCalculationError;
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
+#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 0))]
 pub enum PartitionerName {
     /// See [Murmur3Partitioner].
     #[default]

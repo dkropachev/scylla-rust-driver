@@ -48,7 +48,6 @@ Run with the [verification lockfile](../README.md) from the repository root.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 RUSTFLAGS="--cfg scylla_unstable" cargo test --locked --all-features -p scylla --lib network::connection::
 ```
 

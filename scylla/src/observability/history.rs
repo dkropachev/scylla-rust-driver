@@ -16,11 +16,15 @@ use tracing::warn;
 /// Id of a single request, i.e. a single call to Session::{query,execute}_{unpaged,single_page}/etc.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct RequestId(pub usize);
 
 /// Id of a single attempt within a request run - a single request sent on some connection.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct AttemptId(pub usize);
 
 /// Id of a speculative execution fiber.
@@ -28,6 +32,8 @@ pub struct AttemptId(pub usize);
 /// speculative threads, each of them performing sequential attempts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.0))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.0 == other.0)))]
 pub struct SpeculativeId(pub usize);
 
 /// Any type implementing this trait can be passed to Session

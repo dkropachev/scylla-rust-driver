@@ -25,6 +25,7 @@ pub enum NodeBuildError {
 /// Failure to build a CQL error response.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Clone, Debug, Error)]
+#[cpp_contracts_macros::contract_derive_from(FieldTooLong)]
 pub enum ForgeError {
     #[error("The error requires a negotiated protocol extension")]
     UnnegotiatedCode,
@@ -35,6 +36,7 @@ pub enum ForgeError {
 /// Error of [`ResponseFrame::forged_rows`](crate::ResponseFrame::forged_rows).
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
+#[cpp_contracts_macros::contract_derive_from(Metadata, Row)]
 pub enum ForgedRowsError {
     #[error("Failed to encode result metadata: {0}")]
     Metadata(#[from] scylla_cql::frame::response::result::MetadataSerializationError),
@@ -46,6 +48,7 @@ pub enum ForgedRowsError {
 
 #[cpp_contracts_macros::contract_derives(ensures(true))]
 #[derive(Debug, Error)]
+#[cpp_contracts_macros::contract_derive_from(Header, Compression)]
 pub enum ReadFrameError {
     #[error("Unrecognized frame opcode {0:#x}")]
     InvalidOpcode(u8),

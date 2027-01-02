@@ -91,18 +91,12 @@ cannot force a return in a task that never runs.
 
 ## Replay
 
-From a clean experimental checkout, use the verifier at
-[`contracts/verifier.rev`](../verifier.rev) and the
-[generic verification setup](../README.md#running-generic-source-linked-verification).
+Run the tests from a clean driver checkout with the pinned lockfile.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
 cargo +stable test --locked -p scylla --lib stream_slots::tests
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib starvation
-mkdir -p build
-"$CONTRACTS_SCYLLA" scylla collect build/stalls --rustc-wrapper "$VERIFIER/rust/driver/target/debug/cpp-contracts-rustc-driver"
-python3 "$ADAPTERS/test_request_refinement.py" build/stalls/scylla/inventory.json --cql build/stalls/scylla-cql/inventory.json
 ```
 
 The [Rust tests](../../scylla/src/network/connection/stream_slots/tests/starvation.rs)
@@ -112,7 +106,7 @@ service to check ID assignment, response consumption and release. A
 paused-clock test also cancels the queue wait without draining the
 channel and checks that the next permit is available once drained.
 
-The [replay test](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_request_refinement.py) checks two omitted
+The [historical replay test](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_request_refinement.py) checks two omitted
 premises for the waker, three for capacity, five for response and three
 for repoll. For each trace it follows actual graph edges from the
 initial state through the trigger, checks that the outcome never occurs

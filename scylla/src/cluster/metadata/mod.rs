@@ -45,6 +45,7 @@ pub(crate) enum SchemaMetadataFetchMode {
 
 #[derive(Clone, Copy, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 pub(crate) enum SchemaMetadataFetchLevel {
     Minimal,
     Full,
@@ -59,6 +60,11 @@ pub(crate) enum SchemaMetadataFetchLevel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub enum PeriodicFetchMode {
     /// The schema of the keyspaces that `SCHEMA_CHANGE` events named since the
     /// previous refresh, and nothing else. The default.
@@ -213,6 +219,11 @@ impl Peer {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg(all(scylla_unstable, feature = "unstable-strong-consistency"))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub enum ConsistencyMode {
     /// Eventual consistency. Covers every non-tablet keyspace and every keyspace
     /// on a server that does not report a consistency mode.
@@ -232,6 +243,11 @@ pub enum ConsistencyMode {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg(not(all(scylla_unstable, feature = "unstable-strong-consistency")))]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub(crate) enum ConsistencyMode {
     /// Eventual consistency. Covers every non-tablet keyspace and every keyspace
     /// on a server that does not report a consistency mode.
@@ -337,6 +353,11 @@ pub(crate) struct MissingUserDefinedType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub enum ColumnKind {
     /// Just a regular column.
     Regular,

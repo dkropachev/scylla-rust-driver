@@ -24,6 +24,12 @@ use crate::utils::parse::ParseErrorCause;
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    TryFromIntError,
+    TryFromSliceError,
+    UnknownConsistency,
+    UTF8DeserializationError
+)]
 pub enum LowLevelDeserializationError {
     #[error("Parser did not leave a suffix of its input")]
     InvalidPrefixRemainder,
@@ -174,6 +180,7 @@ pub enum QuerySerializationError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(BadPagingState)]
 pub enum QueryParametersSerializationError {
     /// Failed to serialize paging state.
     #[error("Malformed paging state: {0}")]
@@ -257,6 +264,7 @@ pub enum FrameBodyExtensionsParseError {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(UnknownResponseOpcode)]
 pub enum FrameHeaderParseError {
     /// The response body exceeds the 256 MiB limit.
     #[error("Frame body too large ({0} bytes)")]
@@ -298,6 +306,16 @@ pub enum FrameHeaderParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    StartupSerialization,
+    RegisterSerialization,
+    AuthResponseSerialization,
+    BatchSerialization,
+    PrepareSerialization,
+    ExecuteSerialization,
+    QuerySerialization,
+    CompressionBuffer
+)]
 pub enum CqlRequestSerializationError {
     /// The request serializer removed the space reserved for the frame header.
     #[error("Request serializer removed the frame header")]
@@ -363,6 +381,15 @@ pub enum CqlRequestSerializationError {
 // TODO(2.0): Remove the "Cql" prefix from variants.
 #[expect(clippy::enum_variant_names)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    CqlErrorParseError,
+    CqlAuthChallengeParseError,
+    CqlAuthSuccessParseError,
+    CqlAuthenticateParseError,
+    CqlSupportedParseError,
+    CqlEventParseError,
+    CqlResultParseError
+)]
 pub enum CqlResponseParseError {
     #[error("Failed to deserialize ERROR response: {0}")]
     CqlErrorParseError(#[from] CqlErrorParseError),
@@ -466,6 +493,13 @@ pub enum CqlSupportedParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    SetKeyspaceParseError,
+    SchemaChangeParseError,
+    PreparedParseError,
+    RawRowsParseError,
+    ResultMetadataParseError
+)]
 pub enum CqlResultParseError {
     #[error("Malformed RESULT response id: {0}")]
     ResultIdParseError(LowLevelDeserializationError),
@@ -489,6 +523,7 @@ pub enum CqlResultParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(MalformedKeyspaceName)]
 pub enum SetKeyspaceParseError {
     #[error("Malformed keyspace name: {0}")]
     MalformedKeyspaceName(#[from] LowLevelDeserializationError),
@@ -499,6 +534,7 @@ pub enum SetKeyspaceParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(SchemaChangeEventParseError)]
 pub enum CqlEventParseError {
     #[error("Malformed event type string: {0}")]
     EventTypeParseError(LowLevelDeserializationError),
@@ -631,6 +667,7 @@ pub enum RawRowsAndPagingStateResponseParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(GlobalTableSpecParseError, ColumnSpecParseError)]
 pub enum PreparedMetadataParseError {
     /// Partition key entries must be representable and refer to distinct bind markers.
     #[error("Invalid partition key count or bind marker index")]
@@ -666,6 +703,7 @@ pub enum PreparedMetadataParseError {
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ResultMetadataParseError)]
 pub enum ResultMetadataAndRowsCountParseError {
     /// Failed to deserialize result metadata.
     #[error("Failed to lazily deserialize result metadata: {0}")]
@@ -682,6 +720,11 @@ pub enum ResultMetadataAndRowsCountParseError {
 #[derive(Error, Debug, Clone)]
 // TODO(2.0): Remove the "ParseError" postfix from variants.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    InvalidPrefix,
+    GlobalTableSpecParseError,
+    ColumnSpecParseError
+)]
 pub enum ResultMetadataParseError {
     /// A metadata parser returned a cursor outside the input.
     #[error("Invalid metadata prefix: {0}")]
@@ -755,6 +798,11 @@ impl ColumnSpecParseError {
 // TODO(2.0): Remove the "ParseError" postfix from variants.
 #[expect(clippy::enum_variant_names)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    TableSpecParseError,
+    ColumnNameParseError,
+    ColumnTypeParseError
+)]
 pub enum ColumnSpecParseErrorKind {
     #[error("Invalid table spec: {0}")]
     TableSpecParseError(#[from] TableSpecParseError),

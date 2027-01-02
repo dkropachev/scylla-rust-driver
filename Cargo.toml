@@ -1,5 +1,4 @@
 [workspace]
-exclude = ["contracts/vendor/cpp-contracts-macros"]
 members = [
     "benchmarks",
     "examples",
@@ -14,6 +13,9 @@ members = [
     "utils/generate-book-tests",
 ]
 resolver = "3"
+
+[workspace.dependencies]
+cpp-contracts-macros = { git = "https://github.com/dkropachev/cpp-contracts", rev = "9dcbf882a0e4ccfc3cd5c969dcf4f98d09dfeb28" }
 
 [workspace.package]
 rust-version = "1.96"

@@ -7,8 +7,8 @@ the new source obligations from tests that exercise larger operations.
 
 ## Cargo inventory
 
-Run `cargo metadata --locked --no-deps --format-version 1` after applying
-the [experiment lock patch](../experiment.patch). The seven packages
+Copy [baseline.lock](../baseline.lock) to `Cargo.lock` at the workspace root.
+Run `cargo metadata --locked --no-deps --format-version 1`. The seven packages
 have 40 library, example, benchmark and binary targets. Cargo also reports
 one build script and four integration tests, including the three utility
 tests added here.

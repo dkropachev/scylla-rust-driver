@@ -83,7 +83,7 @@ whether the server applied a request.
 
 ## Replay the witnesses
 
-Use the [locked experimental dependencies](../README.md#files-in-this-repository)
+Use the [locked dependencies](../README.md#running-generic-source-linked-verification)
 and run `cargo +stable test --locked -p scylla --lib deadline_tests`.
 The [runner tests](../../scylla/src/network/connection/deadline_tests.rs)
 use an in-memory connection. The [additional cases](../../scylla/src/network/connection/deadline_tests/cooperative.rs)

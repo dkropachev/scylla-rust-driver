@@ -85,6 +85,7 @@ pub struct CellWriter<'buf> {
 /// How the size of a value is written before its contents.
 #[derive(Clone, Copy)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
 enum SizePrefix {
     /// An `[int]`, as for values of a row or elements of a collection.
     Int,

@@ -35,6 +35,8 @@ impl<T: Copy + std::fmt::Debug> TryFromPrimitiveError<T> {
 // TODO(2.0): Remove the "Authenticator" postfix from variants.
 #[expect(clippy::enum_variant_names)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum Authenticator {
     AllowAllAuthenticator,
     PasswordAuthenticator,
@@ -46,6 +48,8 @@ pub enum Authenticator {
 /// The wire protocol compression algorithm.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum Compression {
     /// LZ4 compression algorithm.
     Lz4,

@@ -36,7 +36,7 @@ impl RetryPolicy for FallthroughRetryPolicy {
 }
 
 impl RetrySession for FallthroughRetrySession {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(DontRetry)))]
     fn decide_should_retry(&mut self, _query_info: RequestInfo) -> RetryDecision {
         RetryDecision::DontRetry
     }

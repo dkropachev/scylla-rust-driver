@@ -134,3 +134,123 @@ field_attrs = [
     '#[scylla(rename = "first", default_when_null)]',
     '#[scylla(allow_missing, rename = "first", default_when_null)]',
 ]
+
+[rust_checks]
+deny_cleanup_only = true
+deny_unwind = true
+min_annotations = 555
+min_protocol_claims = 127
+min_proved_protocols = 127
+# The previous scorecard measured 1,079 per profile, above the old 891 floor.
+min_proved_progress = 1079
+feature_shards = { rust-dev = 2, rust-release = 4 }
+
+[rust_checks.expectations.default-write-timeout-eligibility]
+rows = 4
+integer_rank_parameters = []
+zero_anchored = false
+
+[rust_checks.expectations.default-read-timeout-eligibility]
+rows = 6
+integer_rank_parameters = ["received", "required"]
+zero_anchored = false
+
+[rust_checks.expectations.downgrading-reply-shortfall]
+rows = 3
+integer_rank_parameters = ["received", "required"]
+zero_anchored = false
+
+[rust_checks.expectations.downgrading-write-acknowledged]
+rows = 3
+integer_rank_parameters = ["received"]
+zero_anchored = true
+
+[rust_checks.expectations.shard-id-bounds]
+rows = 3
+integer_rank_parameters = ["shard", "nr_shards"]
+zero_anchored = false
+
+[rust_dependencies.scylla-cql]
+package = "scylla-cql"
+profile = "rust-dev"
+dependencies = ["lz4_flex", "zerofrom"]
+
+[rust_dependencies.scylla-core]
+compiled_only = ["base64", "bitflags"]
+package = "scylla"
+profile = "rust-dev"
+dependencies = ["rand_pcg", "rand_core", "thiserror", "futures-io", "base64", "bitflags"]
+
+[rust_dependencies.rustls]
+package = "scylla"
+profile = "rust-dev"
+features = ["rustls-023"]
+dependencies = ["tokio-rustls", "untrusted"]
+
+[rust_dependencies.cql-opt]
+package = "scylla-cql-core"
+profile = "rust-dev"
+features = ["secrecy-10", "time-03"]
+dependencies = ["secrecy", "num-conv", "time-core"]
+
+[rust_artifacts.scylla-cql-core]
+min_object_proofs.rust-dev = 1
+
+[rust_artifacts.scylla-cql]
+[rust_artifacts.scylla]
+[rust_artifacts.scylla-proxy]
+[rust_artifacts.scylla-ccm-bridge]
+
+[rust_mutations.driver]
+package = "scylla"
+profile = "rust-dev"
+cfg = "scylla_contract_mutations"
+functional = [
+    "rustc:339a581e618c8814b92e77e9ff9c1ea7604a669eeb3e85ef85254c8acec16230", # wrong_bias
+    "rustc:46c17f460c5651c967d085a6229b1884bab87cea658e3a53d8f8402e3ec8cc9f", # missing_floor
+    "rustc:8e3203b03c558d92979c11787423c40791e89d93d615efcb6f008ee8b7dcb86a", # wrong_port
+    "rustc:fd39369aa9b7479cd64be2c23a47f57bb44b0021b7aa65a45695e1deff985e50", # wrong_scale
+    "rustc:f3958e1326099db20580399c0b6dab7d656668dcb74d9890cfd61c2ed5abf3d8", # narrow_product
+    "rustc:04d0bb836e5c4fec3edd0684ebdbd9e6b583cc5048f340fc3d12fb4b25e0d472", # missing_reply
+    "rustc:5198180d46c7a6fa7d7ea31ac88ff53163433a76011e5f8bf0321ad11820ea24", # missing_idempotency
+    "rustc:d1de8886929c3998f92a44248b5fc57faa30eff32e984fe04c709312c5a1c223", # wrong_candidate
+    "rustc:dc64d3beed493c9fc2af0205176bc78ea4fd8efc5b4681dc8dc023fa5e3cfcec", # wrong_range
+    "rustc:35a004481fb7b0741072a7312e0b191306f81a8d2befee425c0b9e1363aefca0", # relaxed_claim
+    "rustc:0afc1a5dc65ba79a62d5d6066dd8f22ea0608d7fe87b0e6508a09dbc362746a1", # duplicate_claim
+    "rustc:9abca48c3ab25027cded46cd97bb2220e938c74f17bb46403c2338e5e27c1f16", # wrong_clear
+    "rustc:549611c31c3a7b934bb8a9b72fef2500e549da90e67d44dad810068308a7def4", # free_retry
+    "rustc:5dfb146bdc5050d34d75a2577573a8eddd52be74a9824f85d84517a18be72327", # overlapping_blocks
+    "rustc:50bee796299f35a68fb13c5687883a2fa2b26a4c2bfd0154e79fb2c814dd4e37", # wrong_stream_mask
+    "rustc:6aa8c905d6e160dc4ba13b307bc978c100b5f0bdcb28f486868fa2bc3d78e170", # wrong_tablet_version_block
+    "rustc:62bc7d7b56e8f9a6c927e3788f714ac3cfdebf1a84c8ff81341586c56056bc2c", # wrong_segment_size
+    "rustc:5d34163146276bba60b201f4009796add0697740c14fffd2c55a034ecd1840d6", # wrong_policy_as_any_none
+    "rustc:fcf690e6228eea6735bdb44c7ca90d8692db18d5300061acc555604c5e28f28b", # wrong_policy_as_any_some
+    "rustc:e41b10402710159d0a7b2c54c64806ca21307c2200ebc02e8b8ffada2d597d26", # wrong_valid_shard_id
+    "rustc:9155eb2fa9ada24c20de0e946b31993bdf982a2d4d92f37db1ede9178fe98416", # wrong_mask_words
+    "rustc:bee96d075d8f08b6a9e29f40493ba0b9cc1f54a6c4aaa47f9ac9c93eb632a903", # wrong_tagged_ok_returns_err
+    "rustc:ad7d1aa5e52a987bc3d587725996bf604f58b3453282a8294739fac01cc0b09d", # wrong_tagged_err_returns_ok
+    "rustc:8a1c797ecc056a9a30c607941d93a45d023a7a1f51ac9f039ff50ebe05a44791", # wrong_constructor_field_binding
+    "rustc:5f46d3a99e5384e36eefbb06e2b5cf0028855ce8e89dbde6cd1da4a5814a3473", # wrong_getter_field
+    "rustc:a208c326571691538735d9adff9835c67b8acb864d824f8f32bf8aefbdb27b24", # premature_release
+    "rustc:54447ad5349b33e9f169c20a18500f3c912d537361a6f59e2337a107fef698e1", # second_retry
+    "rustc:0aab59e8093e01b2bd75659ad4c9f62b3ee028d5dba817f0bfe8cfcef6b5926d", # wrong_flag
+    "rustc:32fcac0c9b4592acddbecd49f807ed36109d4dc68777c6a7c8c355b6c0a4b3f9", # missing_serial_guard
+    "rustc:07543088725e056efb76b5276b2c43721f5f651149434fbbd4e60baf8665a50f", # partial_reset
+    "rustc:c8eb196254c1274898263a72fe1864756f8de84f3773bf053bf839e1b72f8066", # enough_is_short
+    "rustc:93d88c93d29e7f6c4b4e3c65f43654b35bb20d017570d4235682e1029f463dd2", # ignore_zero
+    "rustc:cd4cdec7a05f18b7c7eaa932044757b6c45478225a28505edee83ccc244bbb99", # forget_each_quorum
+    "rustc:ed773bc5519615c65bc40b80cee1a0a9979f38b42822f0bc134d2a3912ab747b", # wrong_shift
+    "rustc:466bc5a483657b9e6ebaafcce3eace148325c56765fa054b9285410ef16e62d6", # wrong_source_port
+]
+progress = [
+    "rustc:0099f0ce237af767b36c2c80a6137a254163a0f7454c3b666897f7bf3c3ab022", # non_decreasing_loop
+]
+
+[rust_mutations.compression]
+package = "scylla-cql"
+profile = "rust-dev"
+cfg = "scylla_contract_mutations"
+undeclared = [
+    "rustc:62ed3d1cc1bb5e12004514c4e72196b4415c608de70dcbd6adee6a719b320a0f", # compress_append
+    "rustc:ccd66c07e54203b0ea30239b77594446a74505d58babea0ec1c5d887f63b4ce3", # decompress
+]

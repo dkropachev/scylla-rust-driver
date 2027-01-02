@@ -2448,7 +2448,7 @@ pub enum BuiltinTypeCheckErrorKind {
 
 impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(SetOrListError, arg0)))]
     fn from(value: SetOrListTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::SetOrListError(value)
     }
@@ -2456,7 +2456,7 @@ impl From<SetOrListTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<VectorTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(VectorError, arg0)))]
     fn from(value: VectorTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::VectorError(value)
     }
@@ -2464,7 +2464,7 @@ impl From<VectorTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(MapError, arg0)))]
     fn from(value: MapTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::MapError(value)
     }
@@ -2472,7 +2472,7 @@ impl From<MapTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(TupleError, arg0)))]
     fn from(value: TupleTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::TupleError(value)
     }
@@ -2480,7 +2480,7 @@ impl From<TupleTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
 
 impl From<UdtTypeCheckErrorKind> for BuiltinTypeCheckErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(UdtError, arg0)))]
     fn from(value: UdtTypeCheckErrorKind) -> Self {
         BuiltinTypeCheckErrorKind::UdtError(value)
     }
@@ -2914,7 +2914,7 @@ impl Display for SetOrListDeserializationErrorKind {
 
 impl From<SetOrListDeserializationErrorKind> for BuiltinDeserializationErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(SetOrListError, arg0)))]
     fn from(err: SetOrListDeserializationErrorKind) -> Self {
         Self::SetOrListError(err)
     }
@@ -2932,7 +2932,7 @@ pub enum VectorDeserializationErrorKind {
 
 impl From<VectorDeserializationErrorKind> for BuiltinDeserializationErrorKind {
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(VectorError, arg0)))]
     fn from(err: VectorDeserializationErrorKind) -> Self {
         Self::VectorError(err)
     }
@@ -2974,7 +2974,7 @@ impl Display for MapDeserializationErrorKind {
 }
 
 impl From<MapDeserializationErrorKind> for BuiltinDeserializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(MapError, arg0)))]
     fn from(err: MapDeserializationErrorKind) -> Self {
         Self::MapError(err)
     }
@@ -3010,7 +3010,7 @@ impl Display for TupleDeserializationErrorKind {
 }
 
 impl From<TupleDeserializationErrorKind> for BuiltinDeserializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(TupleError, arg0)))]
     fn from(err: TupleDeserializationErrorKind) -> Self {
         Self::TupleError(err)
     }
@@ -3046,7 +3046,7 @@ impl Display for UdtDeserializationErrorKind {
 }
 
 impl From<UdtDeserializationErrorKind> for BuiltinDeserializationErrorKind {
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == variant(UdtError, arg0)))]
     fn from(err: UdtDeserializationErrorKind) -> Self {
         Self::UdtError(err)
     }

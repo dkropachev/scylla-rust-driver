@@ -713,6 +713,11 @@ fn order_peers_for_cc(peers: &mut Vec<UntranslatedEndpoint>, preference: &NodeLo
 /// from the most to the least preferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(
+    PartialEq,
+    ensures(result == (self.tag == other.tag))
+)]
 pub(super) enum Locality {
     /// Matches the preference fully.
     Local,

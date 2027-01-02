@@ -74,9 +74,12 @@ additional retry predicates and the shard check belong to the
 Keep one active binding per requirement and profile. A change to the
 macro dependency can change compiler IDs, even for unmodified functions.
 
-## Reproducing the evidence
+## Reproducing the historical evidence
 
-The production source and dependencies match [42c7b85e][manifest].
+For a current checkout use the [generic verification instructions](../README.md#running-generic-source-linked-verification).
+The steps below apply to the recorded revision.
+
+The recorded production source and dependencies match [42c7b85e][manifest].
 The test additions leave runtime behavior unchanged. The historical citations at
 `8d283441` precede the first driver contracts. They establish where the
 claims came from, without attesting to independent review.

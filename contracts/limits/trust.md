@@ -113,10 +113,9 @@ digests. Compare the actual run's receipts.
   `f7d782a3be46d6bb4b9792fe69a61db389ba1769`, LLVM 23.1.0 and
   `mir_drops_elaborated_and_const_checked`. The extractor binary SHA-256
   was `72ff551f020846b4886e3c5d736315679ed20c261aba0982d1cf492fc175f301`.
-  The [vendored annotation macro](../vendor/cpp-contracts-macros/REVISION)
-  records its own revision.
-* [baseline.lock](../baseline.lock) plus [experiment.patch](../experiment.patch)
-  gives Cargo.lock SHA-256
+  The historical checkout recorded the macro revision next to its source.
+  Current builds pin it in [Cargo.toml](../../Cargo.toml).
+* Reconstructing the lockfile **at that historical revision** gave Cargo.lock SHA-256
   `be1b53a97ad82e5c859ebeba9be463cd0257008cc17a3d383f52c8496877268a`.
   It selects scylla 1.10.0, scylla-cql 3.0.0, Tokio 1.55.0, futures
   and futures-util 0.3.34, bytes 1.12.2, arc-swap 1.9.5 and tracing
@@ -146,7 +145,7 @@ provider and environment assumption.
 
 | Current trust | Evidence that could reduce it |
 | --- | --- |
-| Cargo selection, macro expansion, rustc, MIR extraction, Python adapters and correspondence checks | Independently check the selected definitions and prove the source-to-model relation. Prove preservation through [source to MIR](https://github.com/dkropachev/cpp-contracts/issues/193), [MIR optimization](https://github.com/dkropachev/cpp-contracts/issues/197), [LLVM](https://github.com/dkropachev/cpp-contracts/issues/201), [machine code](https://github.com/dkropachev/cpp-contracts/issues/203) and [memory order, suspension and drop](https://github.com/dkropachev/cpp-contracts/issues/205). |
+| Cargo selection, macro expansion, rustc, MIR extraction, lowering and correspondence checks | Independently check the selected definitions and prove the source-to-model relation. Prove preservation through [source to MIR](https://github.com/dkropachev/cpp-contracts/issues/193), [MIR optimization](https://github.com/dkropachev/cpp-contracts/issues/197), [LLVM](https://github.com/dkropachev/cpp-contracts/issues/201), [machine code](https://github.com/dkropachev/cpp-contracts/issues/203) and [memory order, suspension and drop](https://github.com/dkropachev/cpp-contracts/issues/205). |
 | External Rust and native libraries, allocator, runtime and policies | Verify each provider against the exact contract used above. Include unsafe boundaries, wake delivery, timer service, cleanup and explicit scheduler premises. Otherwise retain the contract as a condition. |
 | Linker, startup, loader and replacements | [#209](https://github.com/dkropachev/cpp-contracts/issues/209) needs a checked map from every reachable call and relocation to its loaded implementation, ABI and provider proof, including possible dynamic and indirect targets. Reject changes outside the checked set. |
 | Extrapolation from a single build | [#210](https://github.com/dkropachev/cpp-contracts/issues/210) needs the complete chain for each operation, profile, feature selection and artifact, or a checked equivalence preserving all premises. |
@@ -158,23 +157,20 @@ fundamental limit is quantifying over implementations allowed to violate
 the premises themselves. Until the chain exists, report the last checked
 source boundary and leave executable preservation open.
 
-## Replay both counterexamples
+## Reproduce the runtime counterexample
 
-From a clean experiment checkout, set `VERIFIER` to a checkout of
-[the pinned revision](../verifier.rev) with the extractor's nightly,
-rustc-dev, llvm-tools-preview and rust-src installed.
+Run from a clean driver checkout with Rust 1.98.1 and the nightly Miri
+and Rust source components installed.
 
 ```sh
 cp contracts/baseline.lock Cargo.lock
-git apply contracts/experiment.patch
-python3 "$ADAPTERS/test_trust.py" -v
 cargo +1.98.1 test --locked -p scylla --lib runtime_trust
 cargo +nightly-2026-08-20 miri test --locked -p scylla --lib runtime_trust
 ```
 
-The [Python tests](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_trust.py) compile an unchanged consumer twice
-in a temporary checkout and check the selected CQL implementation each
-time. They also extract the ordinary driver and replay the repoll graph
+The [historical tests](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/test_trust.py) compiled an unchanged consumer twice
+in a temporary checkout and checked the selected CQL implementation each
+time. They also extracted the ordinary driver and replayed the repoll graph
 with and without delivery. The [Rust test](../../scylla/src/network/connection/stream_slots/tests/runtime_trust.rs)
 exercises the real stream reservation, registration, response publication
 and repoll with a one-task executor. These finite runs support the

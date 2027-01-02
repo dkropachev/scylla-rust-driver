@@ -85,6 +85,7 @@ use std::sync::{Arc, LazyLock};
 
 #[derive(Error, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(Deserialization, TypeCheck)]
 pub(crate) enum TabletParsingError {
     #[error(transparent)]
     Deserialization(#[from] DeserializationError),

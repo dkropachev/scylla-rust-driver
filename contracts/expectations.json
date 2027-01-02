@@ -16,8 +16,92 @@
         "qualified_name": "scylla::policies::retry::default::retry_write",
         "parameters": ["idempotent", "batch_log"],
         "targets": {
-          "rust-dev": "rustc:744a1377209fd3145f78a3e099829003b80855ecd2ed919df9740fafe200aa09",
-          "rust-release": "rustc:eb2633e0bcca6c0227580d52198b0d8c943d6591498bdb9e877fd3a1a1c63782"
+          "rust-dev": "rustc:2f36dd334f0206cbddb16c3bb0d1cdea87add0a74dc532d81f3a330f2e0f387d",
+          "rust-release": "rustc:df2280cd4331224c01630c4308b3799b80669da0cbd6652d3ab3f3865fcd00c3"
+        }
+      },
+      "require_executable": false
+    },
+    {
+      "id": "default-read-timeout-eligibility",
+      "behavior": "A read timeout is eligible exactly when enough replicas replied but no data was present.",
+      "profiles": ["rust-dev", "rust-release"],
+      "evidence": ["contracts/limits/read-timeout-policy.md"],
+      "assumptions": [],
+      "trigger": "true",
+      "property": "result == (!data_present && required <= received)",
+      "exclusions": ["Consistency, retry budget, target selection and the outcome of another attempt are separate decisions."],
+      "binding": {
+        "kind": "rust-boolean",
+        "source": "scylla/src/policies/retry/default.rs",
+        "qualified_name": "scylla::policies::retry::default::retry_read",
+        "parameters": ["received", "required", "data_present"],
+        "targets": {
+          "rust-dev": "rustc:d0a27c05de5adf1979fbdb6400706b1ebf9e4e916e4c5f4eca38f5de837bf820",
+          "rust-release": "rustc:934273d0bfc8a723e0f78ae3e74bad7dc29ffdba30d655a69b801fe279faef39"
+        }
+      },
+      "require_executable": false
+    },
+    {
+      "id": "downgrading-reply-shortfall",
+      "behavior": "The shortfall test succeeds exactly when fewer replicas replied than required.",
+      "profiles": ["rust-dev", "rust-release"],
+      "evidence": ["contracts/limits/reply-counts.md"],
+      "assumptions": [],
+      "trigger": "true",
+      "property": "result == (required > received)",
+      "exclusions": ["The predicate alone does not determine the replacement consistency level or whether to retry."],
+      "binding": {
+        "kind": "rust-boolean",
+        "source": "scylla/src/policies/retry/downgrading_consistency.rs",
+        "qualified_name": "scylla::policies::retry::downgrading_consistency::insufficient",
+        "parameters": ["received", "required"],
+        "targets": {
+          "rust-dev": "rustc:ed39d99810f3678e9aab70a7341337c2d5cd407c541b7ad1a010ee6956d5d3f9",
+          "rust-release": "rustc:b6201721f67ede11bb3fa9df7ea405854ac4d0f5ab0d7284601a24673f2203e8"
+        }
+      },
+      "require_executable": false
+    },
+    {
+      "id": "downgrading-write-acknowledged",
+      "behavior": "At least one acknowledgement requires a strictly positive reply count.",
+      "profiles": ["rust-dev", "rust-release"],
+      "evidence": ["contracts/limits/reply-counts.md"],
+      "assumptions": [],
+      "trigger": "true",
+      "property": "result == !(received <= 0)",
+      "exclusions": ["Handling a particular write type or suppressing a timeout requires separate evidence."],
+      "binding": {
+        "kind": "rust-boolean",
+        "source": "scylla/src/policies/retry/downgrading_consistency.rs",
+        "qualified_name": "scylla::policies::retry::downgrading_consistency::acknowledged",
+        "parameters": ["received"],
+        "targets": {
+          "rust-dev": "rustc:b808b5cb16af10200ff681ecbbf5051f37501b56df1f186d65540b948aef3fb1",
+          "rust-release": "rustc:2a2f837fcb6de249e650a316c852103faa3ec67039048a4ef9bb2e8f8385546b"
+        }
+      },
+      "require_executable": false
+    },
+    {
+      "id": "shard-id-bounds",
+      "behavior": "The zero-based shard identifier must lie below the number of shards.",
+      "profiles": ["rust-dev", "rust-release"],
+      "evidence": ["contracts/limits/shard-id.md"],
+      "assumptions": [],
+      "trigger": "true",
+      "property": "result == !(shard >= nr_shards)",
+      "exclusions": ["Token routing, port selection and validation of the server response are separate obligations."],
+      "binding": {
+        "kind": "rust-boolean",
+        "source": "scylla/src/routing/sharding.rs",
+        "qualified_name": "scylla::routing::sharding::is_valid_shard_id",
+        "parameters": ["shard", "nr_shards"],
+        "targets": {
+          "rust-dev": "rustc:72b88343a7ae3937014a8f2932f0fd782ab96489caec6ed8ad726a494b219abc",
+          "rust-release": "rustc:476611c5a5a033cdb0071f8733d85f929d44d6faa449fbd4e74846bd07051256"
         }
       },
       "require_executable": false

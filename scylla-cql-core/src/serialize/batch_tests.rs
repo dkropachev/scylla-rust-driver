@@ -124,6 +124,23 @@ fn vec_batch_values() {
 }
 
 #[test]
+fn tuple_count_excludes_consumed_rows_and_stays_zero_after_exhaustion() {
+    let rows = ((), (), ());
+    for skipped in 0..=4 {
+        let mut iter = make_batch_value_iter(&rows);
+        for index in 0..skipped {
+            assert_eq!(iter.skip_next().is_some(), index < 3);
+        }
+        assert_eq!(iter.count(), 3usize.saturating_sub(skipped));
+    }
+    let exhausted = super::TupleValuesIter {
+        tuple: &rows,
+        idx: usize::MAX,
+    };
+    assert_eq!(exhausted.count(), 0);
+}
+
+#[test]
 fn tuple_batch_values() {
     fn check_twoi32_tuple(tuple: impl BatchValues, size: usize) {
         let mut iter = make_batch_value_iter(&tuple);

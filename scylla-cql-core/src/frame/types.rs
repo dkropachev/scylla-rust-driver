@@ -18,6 +18,9 @@ use thiserror::Error;
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 #[repr(u16)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
+#[cpp_contracts_macros::contract_derive_method(Default, ensures(result == 6))]
 pub enum Consistency {
     /// **Write-only**. Closest replica, as determined by the
     /// [Snitch](https://docs.scylladb.com/manual/stable/reference/glossary.html#term-Snitch),
@@ -83,6 +86,8 @@ impl TryFrom<u16> for Consistency {
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 #[repr(i16)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_method(Clone, ensures(result == self.tag))]
+#[cpp_contracts_macros::contract_derive_method(PartialEq, ensures(result == (self.tag == other.tag)))]
 pub enum SerialConsistency {
     /// Guarantees linearizable semantics across the whole cluster.
     Serial = 0x0008,
@@ -125,10 +130,20 @@ fn serial_guard_matches_the_wire_codes() {
     for code in 0..=10 {
         let level = Consistency::try_from(code).unwrap();
         assert_eq!(level.is_serial(), matches!(code, 8 | 9));
+        match SerialConsistency::try_from(level) {
+            Ok(serial) => {
+                assert!(matches!(code, 8 | 9));
+                assert_eq!(serial as u16, code);
+            }
+            Err(NonSerialConsistencyError(rejected)) => {
+                assert!(!matches!(code, 8 | 9));
+                assert_eq!(rejected, level);
+            }
+        }
     }
 }
 
-/// Error returned when a serial consistency what expected, yet got another kind of consistency.
+/// The requested consistency level is neither Serial nor LocalSerial.
 #[derive(Debug, Error)]
 #[error("Expected Consistency Serial or LocalSerial, got: {0}")]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
@@ -137,7 +152,14 @@ pub struct NonSerialConsistencyError(Consistency);
 impl TryFrom<Consistency> for SerialConsistency {
     type Error = NonSerialConsistencyError;
 
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(
+            ((result.tag == 0) == (c.tag == 8 || c.tag == 9))
+            && (c.tag != 8 || result.Ok == 8)
+            && (c.tag != 9 || result.Ok == 9)
+            && (result.tag == 0 || (result.tag == 1 && result.Err == c.tag))
+        )
+    )]
     fn try_from(c: Consistency) -> Result<Self, Self::Error> {
         match c {
             Consistency::Any

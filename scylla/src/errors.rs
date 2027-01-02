@@ -50,6 +50,16 @@ pub struct SessionShutDownError;
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    BadQuery,
+    PrepareError,
+    ConnectionPoolError,
+    LastAttemptError,
+    UseKeyspaceError,
+    SchemaAgreementError,
+    MetadataError,
+    SessionShutDown
+)]
 pub enum ExecutionError {
     /// Caller passed an invalid statement.
     #[error(transparent)]
@@ -112,6 +122,7 @@ impl From<SerializationError> for ExecutionError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ConnectionPoolError, SessionShutDown)]
 pub enum PrepareError {
     /// The session's outer request duration expired while preparing.
     #[error("Preparation exceeded a client timeout of {0:?}")]
@@ -151,6 +162,15 @@ pub enum PrepareError {
 #[non_exhaustive]
 // TODO(2.0): Remove the "Error" postfix from variants.
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    PrepareError,
+    SerializationError,
+    NextPageError,
+    UseKeyspaceError,
+    SchemaAgreementError,
+    MetadataError,
+    SessionShutDown
+)]
 pub enum PagerExecutionError {
     /// Failed to prepare the statement.
     #[error("Failed to prepare the statement to be used by the pager: {0}")]
@@ -185,6 +205,7 @@ pub enum PagerExecutionError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(MetadataError, UseKeyspaceError)]
 pub enum NewSessionError {
     /// Initialization of the latency histogram failed.
     #[cfg(feature = "metrics")]
@@ -217,6 +238,7 @@ pub enum NewSessionError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(BadKeyspaceName, RequestError, SessionShutDown)]
 pub enum UseKeyspaceError {
     /// No connection was available to perform the switch.
     #[error("No working connections available for the keyspace switch")]
@@ -257,6 +279,12 @@ pub enum UseKeyspaceError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    ConnectionPoolError,
+    PrepareError,
+    RequestError,
+    SessionShutDown
+)]
 pub enum SchemaAgreementError {
     /// Failed to find a node with working connection pool.
     #[error("Failed to find a node with working connection pool: {0}")]
@@ -304,6 +332,7 @@ pub enum SchemaAgreementError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ExecutionError, PrepareError, SessionShutDown)]
 pub enum TracingError {
     /// Failed to execute query to either "system_traces.sessions" or "system_traces.events".
     #[error(
@@ -371,6 +400,16 @@ pub enum TracingError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    ConnectionPoolError,
+    FetchError,
+    Peers,
+    Keyspaces,
+    Udts,
+    Tables,
+    ClientRoutes,
+    SessionShutDown
+)]
 pub enum MetadataError {
     /// The background task building the replica locator failed or was cancelled.
     #[error("Replica locator task failed: {0}")]
@@ -431,6 +470,12 @@ pub struct MetadataFetchError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    InvalidColumnType,
+    PrepareError,
+    SerializationError,
+    NextRowError
+)]
 pub enum MetadataFetchErrorKind {
     /// Queried table has invalid column type.
     #[error("The table has invalid column type: {0}")]
@@ -586,6 +631,7 @@ pub enum ClientRoutesMetadataError {
 #[error("Invalid statement passed to Session")]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(SerializationError)]
 pub enum BadQuery {
     /// Unable extract a partition key based on prepared statement's metadata.
     #[error("Unable extract a partition key based on prepared statement's metadata")]
@@ -667,6 +713,12 @@ pub enum ConnectionPoolError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    TranslationError,
+    BrokenConnection,
+    ConnectionSetupRequestError,
+    UseKeyspaceError
+)]
 pub enum ConnectionError {
     /// The connection already negotiated a compression algorithm.
     #[error("Compression has already been selected for this connection")]
@@ -754,6 +806,7 @@ impl CustomTranslationError {
 #[non_exhaustive]
 #[derive(Debug, Clone, Error)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(Custom)]
 pub enum TranslationError {
     /// Driver failed to find a translation rule for a provided address.
     #[error("No rule for address {0}")]
@@ -839,6 +892,16 @@ pub struct ConnectionSetupRequestError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    CqlRequestSerialization,
+    BodyExtensionsParseError,
+    BrokenConnection,
+    CqlSupportedParseError,
+    CqlAuthenticateParseError,
+    CqlAuthSuccessParseError,
+    CqlAuthChallengeParseError,
+    CqlErrorParseError
+)]
 pub enum ConnectionSetupRequestErrorKind {
     /// Failed to serialize CQL request.
     #[error("Failed to serialize CQL request: {0}")]
@@ -950,6 +1013,7 @@ impl BrokenConnectionError {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(CqlEventHandlingError)]
 pub enum BrokenConnectionErrorKind {
     /// A keepalive timer cannot run with a zero period.
     #[error("Keepalive interval must be positive")]
@@ -1017,6 +1081,7 @@ impl From<BrokenConnectionErrorKind> for BrokenConnectionError {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(CqlEventParseError, BodyExtensionParseError)]
 pub enum CqlEventHandlingError {
     /// Received an EVENT server response, but failed to deserialize it.
     #[error("Failed to deserialize EVENT response: {0}")]
@@ -1050,6 +1115,7 @@ pub enum CqlEventHandlingError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(ConnectionPoolError, LastAttemptError)]
 pub enum RequestError {
     /// Load balancing policy returned an empty plan.
     #[error(
@@ -1100,6 +1166,15 @@ impl RequestError {
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    SerializationError,
+    CqlRequestSerialization,
+    BrokenConnectionError,
+    BodyExtensionsParseError,
+    CqlResultParseError,
+    CqlErrorParseError,
+    Timestamp
+)]
 pub enum RequestAttemptError {
     /// Failed to serialize query parameters. This error occurs, when user executes
     /// a CQL `QUERY` request with non-empty parameter's value list and the serialization
@@ -1217,6 +1292,12 @@ impl From<InternalRequestError> for RequestAttemptError {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(
+    CqlRequestSerialization,
+    BodyExtensionsParseError,
+    CqlResponseParseError,
+    BrokenConnection
+)]
 pub(crate) enum InternalRequestError {
     /// Failed to serialize CQL request.
     #[error("Failed to serialize CQL request: {0}")]
@@ -1253,6 +1334,7 @@ impl From<ResponseParseError> for InternalRequestError {
 /// This is driver's internal type.
 #[derive(Error, Debug)]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(BodyExtensionsParseError, CqlResponseParseError)]
 pub(crate) enum ResponseParseError {
     #[error(transparent)]
     BodyExtensionsParseError(#[from] FrameBodyExtensionsParseError),
@@ -1264,6 +1346,7 @@ pub(crate) enum ResponseParseError {
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
 #[cpp_contracts_macros::contract_derives(ensures(true))]
+#[cpp_contracts_macros::contract_derive_from(TokenCalculation, Serialization)]
 pub enum ClusterStateTokenError {
     /// Failed to calculate token.
     #[error(transparent)]

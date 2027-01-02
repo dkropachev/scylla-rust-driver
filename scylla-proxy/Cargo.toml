@@ -17,7 +17,7 @@ all-features = true
 defaults = []
 
 [dependencies]
-cpp-contracts-macros = { path = "../contracts/vendor/cpp-contracts-macros" }
+cpp-contracts-macros.workspace = true
 scylla-cql = { version = "3.0.0", path = "../scylla-cql" }
 bytes = "1.10"
 futures = "0.3.6"

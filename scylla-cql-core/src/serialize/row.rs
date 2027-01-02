@@ -110,7 +110,7 @@ macro_rules! impl_serialize_row_for_unit {
         }
 
         #[inline]
-        #[cpp_contracts_macros::contract(ensures(true))]
+        #[cpp_contracts_macros::contract(ensures(result == true))]
         fn is_empty(&self) -> bool {
             true
         }
@@ -313,7 +313,7 @@ macro_rules! impl_tuple {
             }
 
             #[inline]
-            #[cpp_contracts_macros::contract(ensures(true))]
+            #[cpp_contracts_macros::contract(ensures(result == false))]
             fn is_empty(&self) -> bool {
                 $length == 0
             }
@@ -643,7 +643,7 @@ impl SerializedValues {
 
     /// Returns `true` if the row contains no elements.
     #[inline]
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(ensures(result == (self.element_count == 0)))]
     pub fn is_empty(&self) -> bool {
         self.element_count() == 0
     }
