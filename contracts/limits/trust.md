@@ -15,6 +15,46 @@ any of these methods. The `ordinary_optimizing_rust_executable` target under
 `compiler/ordinary-rust` still admits only `unsupported`. Source proofs
 and selected M2 checks cannot certify an entire linked executable.
 
+## Which caller can use a provider proof
+
+[Driver #119](https://github.com/dkropachev/scylla-rust-driver/issues/119)
+tracks the remaining obligations. A declaration in `extern_contract!`
+records a premise for a call that crosses a compilation unit. In particular,
+the [proxy](../../scylla-proxy/src/lib.rs), [driver](../../scylla/src/lib.rs)
+and [protocol](../../scylla-cql/src/lib.rs) treat the two CQL libraries
+as **workspace obligations**. The registry keeps
+`generated/workspace-sibling-crate-abi` for callers whose proof still
+depends on them. Only the selected implementation's proof can close a call.
+
+Check the callee definition, provider, arguments and reachable cleanup
+paths for each build. Follow instantiated drop glue through field drops
+to the selected destructor. A callback needs the selected implementation
+or a separate reviewed premise. Keep an unresolved site open if the
+dependency has only been compiled separately, is missing from the current
+build, or has different features, version, source or provider identity.
+Repeat extraction after a change to any premise. The old dependency totals
+do not certify the providers selected by the current build.
+
+The [proxy callback requirements](callbacks.md#proxy-notifications) are
+candidates for review. Neither those requirements nor the registry grants
+approval. Reconstruct the lockfile as described in the [verification
+instructions](../README.md). Run the generic CLI in the proof environment.
+
+```sh
+contracts boundaries validate --format json
+contracts verify --manifest-path Cargo.toml --package scylla-proxy \
+  --profile rust-dev --check-error-sources --json
+contracts verify --manifest-path Cargo.toml --package scylla-proxy \
+  --profile rust-release --check-error-sources --json
+```
+
+Inspect each target's `active_boundaries`, source and progress outcomes.
+For [cross-crate verification](https://github.com/dkropachev/cpp-contracts/issues/782)
+use the verifier with `--require-closed-calls` on a full workspace build.
+Check the call site and provider in `rust_builds[].delegations[].sites`.
+The package checks above cannot supply omitted sibling bodies. An open
+call, unresolved destructor or unchecked dispatch still blocks closure.
+
 ## Three ways to break the inference
 
 * **Compiler.** Take a valid frame and stream ID 1. A compiler that emits
@@ -39,7 +79,7 @@ and selected M2 checks cannot certify an entire linked executable.
 These examples refute the universal implication. They make no allegation
 about a particular compiler or runtime release.
 
-## What the existing proofs require
+## What the historical proofs require
 
 The [#136 baseline](https://github.com/dkropachev/cpp-contracts/issues/136)
 covers selected ordinary Linux x86-64 dev paths with default features.

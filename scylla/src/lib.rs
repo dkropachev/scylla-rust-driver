@@ -329,9 +329,9 @@ pub mod internal_testing {
 }
 
 cpp_contracts_macros::extern_contract! {
-    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql-core")]
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Require the selected CQL core implementation and its remaining premises")]
     extern crate scylla_cql_core;
-    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Verified sibling workspace crate scylla-cql")]
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Require the selected CQL protocol implementation and its remaining premises")]
     extern crate scylla_cql;
     #[boundary(
         id = "runtime/tokio-cooperative-deadlines",

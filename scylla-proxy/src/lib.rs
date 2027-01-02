@@ -55,3 +55,28 @@ pub(crate) fn setup_tracing() {
         .with(noop_layer)
         .try_init();
 }
+
+// These declarations record unchecked obligations. The CQL calls still need
+// matching workspace definitions and proofs for this exact build.
+cpp_contracts_macros::extern_contract! {
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Require the selected CQL protocol implementation and its remaining premises")]
+    extern crate scylla_cql;
+    #[boundary(id = "generated/workspace-sibling-crate-abi", safety = "Require the selected CQL core implementation and its remaining premises")]
+    extern crate scylla_cql_core;
+    #[boundary(id = "runtime/proxy-io-and-notifications", safety = "Tokio 1.55.0 may wake the receiver before send returns, and I/O and time depend on runtime service")]
+    extern crate tokio;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "Tracing subscribers may run synchronously and must return without unwinding")]
+    extern crate tracing;
+    #[boundary(id = "ffi/auxiliary-tooling-and-harness-crates", safety = "Tracing dispatch may invoke a subscriber before returning")]
+    extern crate tracing_core;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "Bytes retains its owner until the final view is dropped")]
+    extern crate bytes;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "Either preserves the selected variant and its payload")]
+    extern crate either;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "Future combinators poll and drop the selected branches without losing wakeups")]
+    extern crate futures_util;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "Random selection respects the checked probability or range")]
+    extern crate rand;
+    #[boundary(id = "ffi/third-party-cql-and-utility-crates", safety = "Error adapters preserve their source and formatting contracts")]
+    extern crate thiserror;
+}

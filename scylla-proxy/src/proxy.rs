@@ -2016,6 +2016,9 @@ fn nextest_address(slot: u16, last: &AtomicU8) -> std::io::Result<IpAddr> {
 }
 
 #[cfg(test)]
+mod callback_tests;
+
+#[cfg(test)]
 mod tests {
     use super::compression::no_compression;
     use super::*;
