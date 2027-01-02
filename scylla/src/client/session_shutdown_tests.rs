@@ -471,15 +471,48 @@ async fn force_interrupts_a_stalled_metadata_refresh() {
         frame = tokio::time::timeout(Duration::from_secs(5), frames.recv()) => { frame.unwrap().unwrap(); }
     }
     assert_eq!(session.in_flight.count(), 1);
-    assert!(futures::poll!(pin!(session.shutdown())).is_pending());
+    // Queue another burst behind the stalled fetch. Exercise both a full
+    // refresh channel and callers still waiting to send. Cancel one of each.
+    let mut waiting = Vec::new();
+    for _ in 0..34 {
+        let mut next = Box::pin(session.refresh_metadata());
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        waiting.push(next);
+    }
+    assert_eq!(session.in_flight.count(), 35);
+    drop(waiting.remove(0));
+    drop(waiting.pop());
+    assert_eq!(session.in_flight.count(), 33);
+    let mut drain = pin!(session.shutdown());
+    assert!(futures::poll!(drain.as_mut()).is_pending());
+    assert_matches!(
+        session.refresh_metadata().await,
+        Err(crate::errors::MetadataError::SessionShutDown(_))
+    );
     tokio::time::timeout(TEST_TIMEOUT, session.shutdown_forced())
         .await
         .unwrap();
     assert_closed(&session, &session.get_cluster_state());
+    // Stopping the workers closes response channels. Each caller keeps its
+    // own admission until it observes that closure or drops its future.
+    assert_eq!(session.in_flight.count(), 33);
     assert_matches!(
         tokio::time::timeout(TEST_TIMEOUT, refresh).await.unwrap(),
         Err(crate::errors::MetadataError::SessionShutDown(_))
     );
+    assert_eq!(session.in_flight.count(), 32);
+    assert!(futures::poll!(drain.as_mut()).is_pending());
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        for next in waiting {
+            assert_matches!(
+                next.await,
+                Err(crate::errors::MetadataError::SessionShutDown(_))
+            );
+        }
+        drain.await;
+    })
+    .await
+    .unwrap();
     assert_eq!(session.in_flight.count(), 0);
 }
 

@@ -950,7 +950,9 @@ impl PoolRefiller {
                 );
 
                 scheduled_refill = Some(ScheduledRefill {
-                    when: tokio::time::Instant::now() + delay,
+                    // Policy jitter can saturate at Duration::MAX. Use Tokio's
+                    // bounded delay instead of overflowing Instant addition.
+                    when: tokio::time::sleep(delay).deadline(),
                 });
             }
         }
@@ -1693,8 +1695,8 @@ impl PoolRefiller {
             results: Vec::new(),
             response_sender,
             // FIXME: We could probably make USE KEYSPACE request timeout configurable in the future.
-            deadline: tokio::time::Instant::now()
-                + self.pool_config.connection_config.connect_timeout,
+            deadline: tokio::time::sleep(self.pool_config.connection_config.connect_timeout)
+                .deadline(),
         });
     }
 
