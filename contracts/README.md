@@ -209,7 +209,7 @@ driver source code and live offline dual-kernel AnTT discharge (`antt check --no
 - **Honest strength & permanent impossibility boundaries**:
   - Verified MIR `exits(unwind)` targets across core crates (`scylla-cql-core` + `scylla-cql` + `scylla` + `scylla-macros`) reduced from **`290`** down to **`134`** (`45` + `8` + `55` + `26`) under both `rust-dev` and `rust-release`.
   - `#211`–`#219`: shared soundness, progress-premise, and boundary-non-promotion ceilings (`progress.discharged_by_safety = false`).
-  - `#339`: impossibility of exhaustive per-build verification across all `2^33` Cargo feature combinations.
+  - [#339](limits/feature-matrix.md) explains which Cargo feature requests the planner samples and why unexamined combinations remain unproved.
   - `#340`: impossibility of unconditional verification over unbounded third-party crates, FFI, stdlib, and open user generic/trait/proc-macro instantiations.
   - `#341`: impossibility of whole-program x86-64 machine-code preservation for dynamically linked async `Session` executables without a verified Rust compiler.
 
