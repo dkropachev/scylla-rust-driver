@@ -10,6 +10,9 @@ cpp-contracts-macros = { path = "../../contracts/vendor/cpp-contracts-macros" }
 scylla = { path = "../../scylla" }
 tokio = { version = "1.34", features = ["rt", "rt-multi-thread", "macros"] }
 
+[dev-dependencies]
+tokio = { version = "1.34", features = ["io-util", "net", "process", "time"] }
+
 [package.metadata.cargo-semver-checks.lints]
 workspace = true
 
