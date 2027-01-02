@@ -111,7 +111,7 @@ jobs:
           path: verifier
           persist-credentials: false
       - &download-tools
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: &download-artifact actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: tools-${{ env.ATTEMPT }}
           path: verifier/rust/target/release
@@ -188,10 +188,11 @@ jobs:
       - name: Verify the selected feature requests
         if: matrix.shard
         run: |
-          docker exec proof contracts --container never --output build/verify/${{ matrix.id }}.json \
+          docker exec proof contracts --container never --output build/verify/run \
             verify --manifest-path /driver/Cargo.toml --profile ${{ matrix.profile }} \
             --feature-plan --shard ${{ matrix.shard }} --cargo-check --check-error-sources \
             --target-dir /driver/build/cargo-target --cache-dir /driver/build/contracts-cache \
+            --cache-trace build/verify/cache-${{ matrix.id }}.json \
             --budget-report build/verify/budget-${{ matrix.id }}.json --json > /dev/null
       - name: Build and verify artifact evidence in both profiles
         if: matrix.package
@@ -271,23 +272,71 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        id: [dev, release, scorecard, requirements]
+        include:
+          - {id: dev, shard_prefix: dev}
+          - {id: release, shard_prefix: rel}
+          - {id: scorecard}
+          - {id: requirements}
     steps:
       - *checkout-driver
       - *checkout-verifier
       - *download-tools
       - *prepare
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - if: matrix.id == 'scorecard'
+        uses: *download-artifact
         with:
-          pattern: evidence-*-${{ env.ATTEMPT }}
+          pattern: evidence-{workspace,dep,exec}-*-${{ env.ATTEMPT }}
           path: driver/build/reports
           merge-multiple: true
+      - if: matrix.id == 'requirements'
+        uses: *download-artifact
+        with:
+          name: evidence-inventory-${{ env.ATTEMPT }}
+          path: driver/build/reports
+      # Each shard has the same run filenames. Download by exact name so a
+      # missing archive fails even when another job produced the same files.
+      - if: matrix.shard_prefix
+        uses: *download-artifact
+        with:
+          name: evidence-${{ matrix.shard_prefix }}-s1-${{ env.ATTEMPT }}
+          path: driver/build/reports/s1
+      - if: matrix.shard_prefix
+        uses: *download-artifact
+        with:
+          name: evidence-${{ matrix.shard_prefix }}-s2-${{ env.ATTEMPT }}
+          path: driver/build/reports/s2
+      - if: matrix.id == 'release'
+        uses: *download-artifact
+        with:
+          name: evidence-rel-s3-${{ env.ATTEMPT }}
+          path: driver/build/reports/s3
+      - if: matrix.id == 'release'
+        uses: *download-artifact
+        with:
+          name: evidence-rel-s4-${{ env.ATTEMPT }}
+          path: driver/build/reports/s4
       - *offline
+      - name: Record Cargo feature interactions
+        if: matrix.shard_prefix
+        run: |
+          docker exec proof contracts features analyze --profile ${{ matrix.id }} --format json \
+            > driver/build/verify/interactions-${{ matrix.id }}.json
+      - name: Check the first two shard seals
+        if: matrix.shard_prefix
+        run: |
+          docker exec proof contracts report --require-success --run build/reports/s1/run
+          docker exec proof contracts report --require-success --run build/reports/s2/run
+      - name: Check the remaining release shard seals
+        if: matrix.id == 'release'
+        run: |
+          docker exec proof contracts report --require-success --run build/reports/s3/run
+          docker exec proof contracts report --require-success --run build/reports/s4/run
       - name: Reconcile dev requests with the original ordered shards
         if: matrix.id == 'dev'
         run: |
           docker exec proof contracts --container never features reconcile --profile rust-dev \
-            --report build/reports/dev-s1.json --report build/reports/dev-s2.json \
+            --report build/reports/s1/run/verification-report.json \
+            --report build/reports/s2/run/verification-report.json \
             --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json \
             ${{ inputs.strict_release && '--require-complete' || '' }} --format json \
             > driver/build/verify/reconciled-dev.json
@@ -295,8 +344,10 @@ jobs:
         if: matrix.id == 'release'
         run: |
           docker exec proof contracts --container never features reconcile --profile rust-release \
-            --report build/reports/rel-s1.json --report build/reports/rel-s2.json \
-            --report build/reports/rel-s3.json --report build/reports/rel-s4.json \
+            --report build/reports/s1/run/verification-report.json \
+            --report build/reports/s2/run/verification-report.json \
+            --report build/reports/s3/run/verification-report.json \
+            --report build/reports/s4/run/verification-report.json \
             --replay --target-dir /driver/build/cargo-target --rust-limits contracts/source-limits.json \
             ${{ inputs.strict_release && '--require-complete' || '' }} --format json \
             > driver/build/verify/reconciled-release.json
