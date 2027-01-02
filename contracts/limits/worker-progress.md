@@ -69,6 +69,12 @@ keyspace switch. Both previously unwound on clock addition. The pool now
 uses Tokio's timer deadlines, stays responsive to shutdown during backoff
 and releases the switch reply sender on cancellation.
 
+The [page slot tests](../../scylla/src/client/pager.rs) replace a registered
+waker on each side. The last destructor previously observed a locked slot.
+Both endpoints now copy and discard registrations outside the mutex. A
+dropped receiver also releases the unread page without waiting for another
+worker poll. Dropping the sender still leaves a buffered page readable.
+
 The page receiver constructor checks both field transfers. The async
 annotations declare response assumptions. Local transfer and exit proofs
 cannot certify service order, cross-task cancellation or resource drain.

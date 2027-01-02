@@ -861,14 +861,6 @@ mod slot_channel {
         receiver_dropped: bool,
     }
 
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn register(waker: &mut Option<Waker>, cx: &Context<'_>) {
-        match waker {
-            Some(waker) => waker.clone_from(cx.waker()),
-            None => *waker = Some(cx.waker().clone()),
-        }
-    }
-
     /// The receiver was dropped, so no more items can be sent.
     #[derive(Debug)]
     #[cpp_contracts_macros::contract_derives(ensures(true))]
@@ -896,6 +888,9 @@ mod slot_channel {
             // `item` out. It takes it from the `Option` on the poll that succeeds.
             let mut item = Some(item);
             std::future::poll_fn(|cx| {
+                // Both cloning a waker and dropping its last reference can
+                // reenter this channel. Keep both outside the slot mutex.
+                let next = cx.waker().clone();
                 let receiver_waker = {
                     let mut state = self
                         .shared
@@ -905,7 +900,9 @@ mod slot_channel {
                         return Poll::Ready(Err(ReceiverDropped));
                     }
                     if state.item.is_some() {
-                        register(&mut state.sender_waker, cx);
+                        let previous = state.sender_waker.replace(next);
+                        drop(state);
+                        drop(previous);
                         return Poll::Pending;
                     }
                     state.item = item.take();
@@ -923,13 +920,13 @@ mod slot_channel {
     impl<T> Drop for SlotSender<T> {
         #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
-            let receiver_waker = {
+            let (receiver_waker, _cancelled_sender) = {
                 let mut state = self
                     .shared
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.sender_dropped = true;
-                state.receiver_waker.take()
+                (state.receiver_waker.take(), state.sender_waker.take())
             };
             if let Some(waker) = receiver_waker {
                 waker.wake();
@@ -946,6 +943,8 @@ mod slot_channel {
         /// and the slot is empty.
         #[cpp_contracts_macros::contract(ensures(true))]
         pub(super) fn poll_recv(&mut self, cx: &Context<'_>) -> Poll<Option<T>> {
+            // As in send, clone and discard registrations outside the lock.
+            let next = cx.waker().clone();
             let (item, sender_waker) = {
                 let mut state = self
                     .shared
@@ -955,7 +954,9 @@ mod slot_channel {
                     if state.sender_dropped {
                         return Poll::Ready(None);
                     }
-                    register(&mut state.receiver_waker, cx);
+                    let previous = state.receiver_waker.replace(next);
+                    drop(state);
+                    drop(previous);
                     return Poll::Pending;
                 };
                 (item, state.sender_waker.take())
@@ -970,13 +971,19 @@ mod slot_channel {
     impl<T> Drop for SlotReceiver<T> {
         #[cpp_contracts_macros::contract(ensures(true))]
         fn drop(&mut self) {
-            let sender_waker = {
+            // An unpolled worker can still own the sender. Release the
+            // buffered page and the cancelled waiter without relying on it.
+            let (sender_waker, _cancelled_receiver, _discarded_page) = {
                 let mut state = self
                     .shared
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.receiver_dropped = true;
-                state.sender_waker.take()
+                (
+                    state.sender_waker.take(),
+                    state.receiver_waker.take(),
+                    state.item.take(),
+                )
             };
             if let Some(waker) = sender_waker {
                 waker.wake();
@@ -1016,6 +1023,102 @@ mod slot_channel {
             fn wake(self: Arc<Self>) {
                 self.0.store(true, Ordering::Relaxed);
             }
+        }
+
+        #[tokio::test]
+        async fn replacing_page_wakers_releases_the_slot_before_the_last_drop() {
+            #[derive(Default)]
+            struct Observations {
+                locked: AtomicBool,
+                dropped: AtomicBool,
+            }
+
+            struct CheckLock {
+                slot: std::sync::Weak<std::sync::Mutex<super::SlotState<()>>>,
+                observations: Arc<Observations>,
+            }
+
+            impl CheckLock {
+                fn observe(&self) {
+                    if let Some(slot) = self.slot.upgrade()
+                        && slot.try_lock().is_err()
+                    {
+                        self.observations.locked.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+
+            impl Wake for CheckLock {
+                fn wake(self: Arc<Self>) {
+                    self.observe();
+                }
+            }
+
+            impl Drop for CheckLock {
+                fn drop(&mut self) {
+                    self.observe();
+                    self.observations.dropped.store(true, Ordering::Relaxed);
+                }
+            }
+
+            let (sender, mut receiver) = slot_channel();
+            let observations = Arc::<Observations>::default();
+            let make_waker = || {
+                Waker::from(Arc::new(CheckLock {
+                    slot: Arc::downgrade(&sender.shared),
+                    observations: observations.clone(),
+                }))
+            };
+            let noop = &mut Context::from_waker(Waker::noop());
+            assert!(
+                receiver
+                    .poll_recv(&Context::from_waker(&make_waker()))
+                    .is_pending()
+            );
+            assert!(receiver.poll_recv(noop).is_pending());
+            assert!(observations.dropped.swap(false, Ordering::Relaxed));
+            assert!(
+                !observations.locked.load(Ordering::Relaxed),
+                "receiver held lock"
+            );
+
+            sender.send(()).await.unwrap();
+            let mut second = std::pin::pin!(sender.send(()));
+            assert!(
+                second
+                    .as_mut()
+                    .poll(&mut Context::from_waker(&make_waker()))
+                    .is_pending()
+            );
+            assert!(second.as_mut().poll(noop).is_pending());
+            assert!(observations.dropped.load(Ordering::Relaxed));
+            assert!(
+                !observations.locked.load(Ordering::Relaxed),
+                "sender held lock"
+            );
+        }
+
+        #[tokio::test]
+        async fn cancelling_a_pager_releases_the_buffered_page_and_waiter() {
+            let (sender, mut receiver) = slot_channel();
+            let flag = Arc::<WakeFlag>::default();
+            let waker = Waker::from(flag.clone());
+            assert!(
+                receiver
+                    .poll_recv(&Context::from_waker(&waker))
+                    .is_pending()
+            );
+            drop(waker);
+            drop(receiver);
+            assert_eq!(Arc::strong_count(&flag), 1);
+            assert!(sender.send(()).await.is_err());
+
+            let (sender, receiver) = slot_channel();
+            let page = Arc::new(());
+            sender.send(page.clone()).await.unwrap();
+            drop(receiver);
+            assert_eq!(Arc::strong_count(&page), 1);
+            assert!(sender.send(page).await.is_err());
         }
 
         #[tokio::test]
