@@ -1,6 +1,8 @@
 //! Fault boundaries for the request path. See contracts/limits/termination.md.
 
-use super::super::{Connection, HostConnectionConfig, RouterConfig, RouterGuard, RouterHandle};
+use super::super::{
+    Connection, HostConnectionConfig, RouterConfig, RouterGuard, RouterHandle, WriteCoalescingDelay,
+};
 use super::{MAX_IN_FLIGHT_REQUESTS, SlotState, StreamSlots};
 use crate::errors::{BrokenConnectionErrorKind, InternalRequestError};
 use crate::frame::{SerializedRequest, request::options::Options};
@@ -36,9 +38,10 @@ fn options() -> SerializedRequest {
 fn router(
     guard: RouterGuard,
     transport: impl AsyncRead + AsyncWrite + Send,
+    write_coalescing_delay: Option<WriteCoalescingDelay>,
 ) -> impl Future<Output = ()> {
     let config = HostConnectionConfig {
-        write_coalescing_delay: None,
+        write_coalescing_delay,
         ..Default::default()
     };
     Connection::router(
@@ -48,6 +51,77 @@ fn router(
         oneshot::channel().0,
         "127.0.0.1:9042".parse().unwrap(),
     )
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_requests_wait_for_the_coalescing_timer_before_flush() {
+    use futures::FutureExt;
+    use std::num::NonZeroU64;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::{Instant, sleep_until};
+
+    #[cfg(not(miri))]
+    setup_tracing();
+    let (handle, guard) = fixture();
+    let (stream, mut peer) = io::duplex(64);
+    let delay = WriteCoalescingDelay::Milliseconds(NonZeroU64::new(4).unwrap());
+    let mut worker = Box::pin(router(guard, stream, Some(delay)));
+    let used = || handle.streams.used[0].load(Ordering::Relaxed);
+
+    // Dequeue 0 into the writer's buffer. Submit 1 while the writer sleeps.
+    let start = Instant::now();
+    let mut first = Box::pin(handle.send_request(options()));
+    assert!(poll!(&mut first).is_pending());
+    assert!(poll!(&mut worker).is_pending());
+    assert_eq!(handle.submit_channel.capacity(), 1);
+    let mut second = Box::pin(handle.send_request(options()));
+    assert!(poll!(&mut second).is_pending());
+
+    // The first expiry admits the queued frame to the same batch. The
+    // writer then finds the queue empty and opens another window.
+    for (expiry_ms, capacity) in [(4, 0), (8, 1)] {
+        let before = start + Duration::from_millis(expiry_ms - 1);
+        sleep_until(before).await;
+        assert_eq!(Instant::now(), before);
+        assert!(poll!(&mut worker).is_pending());
+        assert_eq!(handle.submit_channel.capacity(), capacity);
+        assert_eq!(used(), 3);
+        assert!(poll!(&mut first).is_pending());
+        assert!(poll!(&mut second).is_pending());
+        assert!(peer.read(&mut [0; 1]).now_or_never().is_none());
+
+        let expiry = start + Duration::from_millis(expiry_ms);
+        sleep_until(expiry).await;
+        assert_eq!(Instant::now(), expiry);
+        assert!(poll!(&mut worker).is_pending());
+        assert_eq!(handle.submit_channel.capacity(), 1);
+    }
+    let mut frames = [0; 18];
+    peer.read_exact(&mut frames)
+        .now_or_never()
+        .unwrap()
+        .unwrap();
+    assert_eq!(&frames[..9], b"\x04\0\0\0\x05\0\0\0\0");
+    assert_eq!(&frames[9..], b"\x04\0\0\x01\x05\0\0\0\0");
+    assert!(peer.read(&mut [0; 1]).now_or_never().is_none());
+
+    // Deliver SUPPORTED in reverse order. Only the matching waiter completes.
+    peer.write_all(b"\x84\0\0\x01\x06\0\0\0\x02\0\0")
+        .await
+        .unwrap();
+    assert!(poll!(&mut worker).is_pending());
+    assert_eq!(used(), 3);
+    assert!(matches!(poll!(&mut second), Poll::Ready(Ok(reply)) if reply.params.stream == 1));
+    assert!(poll!(&mut first).is_pending());
+    assert_eq!(used(), 1);
+    peer.write_all(b"\x84\0\0\0\x06\0\0\0\x02\0\0")
+        .await
+        .unwrap();
+    assert!(poll!(&mut worker).is_pending());
+    assert_eq!(used(), 1);
+    assert!(matches!(poll!(&mut first), Poll::Ready(Ok(reply)) if reply.params.stream == 0));
+    assert_eq!(used(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -62,7 +136,7 @@ async fn timeout_late_reply_and_shutdown_preserve_slot_ownership() {
     setup_tracing();
     let (handle, guard) = fixture();
     let (stream, mut peer) = io::duplex(64);
-    let mut worker = Box::pin(router(guard, stream));
+    let mut worker = Box::pin(router(guard, stream, None));
     let used = || handle.streams.used[0].load(Ordering::Relaxed);
     let send = || Box::pin(handle.send_request(options()));
     let limit = Duration::from_secs(1);
@@ -173,7 +247,7 @@ async fn write_failure_reaches_the_waiter_and_releases_the_slot() {
     let (rx, _input) = io::duplex(16);
     let (tx, output) = io::duplex(16);
     drop(output);
-    let mut worker = Box::pin(router(guard, io::join(rx, tx)));
+    let mut worker = Box::pin(router(guard, io::join(rx, tx), None));
     assert!(poll!(&mut worker).is_ready());
     assert!(handle.submit_channel.is_closed());
     assert!(matches!(
@@ -249,7 +323,7 @@ async fn process_exit_truncates_request_cleanup() {
 
     let (handle, guard) = fixture();
     let (stream, mut peer) = io::duplex(32);
-    let mut worker = Box::pin(router(guard, stream));
+    let mut worker = Box::pin(router(guard, stream, None));
     let mut request = Box::pin(handle.send_request(options()));
     assert!(poll!(&mut request).is_pending());
     assert!(poll!(&mut worker).is_pending());
