@@ -78,6 +78,48 @@ limits can move this boundary. Isolation can bound the caller's wait under
 service assumptions. It still needs a protocol for outstanding effects and
 recovery if a worker dies.
 
+## Proxy notifications
+
+The [proxy workers](../../scylla-proxy/src/proxy.rs) select the first
+matching rule under a mutex. A stateful condition must consume a match
+exactly once. Snapshot the selected action before releasing the lock.
+The snapshot determines what happens to this frame even if a feedback
+receiver immediately replaces the rule. Sending feedback or logging a
+match can invoke an observer synchronously. Release the rules lock before
+either operation. A control connection's event receiver can likewise
+wake in the middle of a send. Publish events outside the registration
+lock and prune a failed sender only if the same channel is still registered.
+
+The [registry](../boundaries.toml) and [proxy declarations](../../scylla-proxy/src/lib.rs)
+record the following candidate premises under
+[driver #119](https://github.com/dkropachev/scylla-rust-driver/issues/119).
+Versions refer to the [locked inputs](../baseline.lock). Each version
+still requires the exact compiler-selected provider and independent review.
+
+| Provider | What the caller needs |
+| --- | --- |
+| Tokio 1.55.0 | Successful sends transfer ownership to the queue. A failed send returns the item. A receiver can wake immediately. Dropping the receiver releases its queued frames. |
+| bytes 1.12.2 | Every frame view retains the body owner. The final release drops it once. The owner's destructor must finish without unwinding. |
+| tracing 0.1.45 and tracing-core 0.1.37 | Dispatch can invoke application code synchronously. The subscriber must return without unwinding or waiting for the current operation to finish. |
+| futures-util 0.3.34 | Polling and dropping the joined actions must preserve registrations, release captures and observe cancellation. |
+| either 1.19.0, rand 0.9.5 and thiserror 2.0.24 | Preserve the selected branch, respect checked random ranges and keep the original error source, respectively. |
+| scylla-cql 3.0.0 and scylla-cql-core 1.10.0 | Resolve request decoding, frame encoding and error conversion against the workspace implementations. |
+
+On the original implementation both feedback workers can invoke a wake
+under the rules lock. Event injection can do the same under the registration
+lock. A reentrant observer can then wait on the very operation that invoked
+it. Test this with a nonblocking lock attempt inside the wake. The
+[ownership test](../../scylla-proxy/src/proxy/callback_tests.rs) checks
+the last body release across delivery, queued cancellation and failed sends.
+These observations leave arbitrary callback behavior and external provider
+internals open.
+
+To check the declaration coverage, remove just the Tokio declaration from
+the proxy in an isolated checkout and repeat the [package checks](trust.md#which-caller-can-use-a-provider-proof).
+Each worker must report the undeclared send. Restore the declaration and
+remove its registry entry separately. The verifier must reject the missing
+boundary. Restore both and replay with a clean and warm proof cache.
+
 ## Checked callback and negative controls
 
 The production [fallthrough decision](../../scylla/src/policies/retry/fallthrough.rs)

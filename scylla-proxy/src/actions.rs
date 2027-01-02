@@ -255,6 +255,10 @@ pub trait Reaction: Sized {
 
     /// Adds sending the matching frame as feedback using the provided channel.
     /// Modifies the existing `Reaction`.
+    ///
+    /// The proxy releases the rules lock before sending. If the receiver
+    /// changes the rules during notification, the current frame still uses
+    /// the reaction selected for it.
     fn with_feedback_when_performed(
         self,
         tx: mpsc::UnboundedSender<(Self::Incoming, Option<TargetShard>)>,

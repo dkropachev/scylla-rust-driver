@@ -610,20 +610,20 @@ impl RunningNode {
     /// Injects a CQL EVENT frame into all registered control connections.
     ///
     /// Builds an EVENT frame (stream = −1, flags = 0, opcode = Event) with the
-    /// supplied `body` and sends it to every driver that has sent REGISTER on
-    /// this node. Dead senders (closed connections) are pruned automatically.
+    /// supplied `body`. Each call snapshots the registered connections before
+    /// sending. New registrations take effect on the next call. Closing a
+    /// connection during delivery can still cause the send to fail.
     ///
     /// Returns `true` if the frame was successfully enqueued to at least one
     /// control connection, `false` if no control connections are currently
     /// registered or all sends failed.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub fn inject_event_to_cc(&self, body: Bytes) -> bool {
-        let mut guard = lock_state(&self.cc_event_sender);
-        if guard.is_empty() {
-            return false;
-        }
+        // Sending can wake a receiver immediately. It must be able to
+        // register or retire a connection while this call is in progress.
+        let senders = lock_state(&self.cc_event_sender).clone();
         let mut any_sent = false;
-        guard.retain(|_conn_no, tx| {
+        for (connection, tx) in senders {
             let frame = ResponseFrame::new(
                 FrameParams {
                     version: 4,
@@ -634,12 +634,19 @@ impl RunningNode {
                 ResponseOpcode::Event,
                 body.clone(),
             );
-            let ok = tx.send(frame).is_ok();
-            any_sent |= ok;
-            // Remove dead senders (connection already closed on the
-            // receiving end).
-            ok
-        });
+            if tx.send(frame).is_ok() {
+                any_sent = true;
+            } else {
+                // Another registration may already own the same number.
+                let mut current = lock_state(&self.cc_event_sender);
+                if current
+                    .get(&connection)
+                    .is_some_and(|registered| registered.same_channel(&tx))
+                {
+                    current.remove(&connection);
+                }
+            }
+        }
         any_sent
     }
 }
@@ -1692,6 +1699,10 @@ impl ProxyWorker {
                                 i = i.saturating_add(1);
                                 continue;
                             }
+                            // Both tracing and feedback can synchronously reenter
+                            // rule management. Keep this match across replacement.
+                            let request_rule = request_rule.clone();
+                            drop(guard);
                             debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", request_rule);
                             debug!("-> To request: {:?}", ctx.opcode);
@@ -1703,7 +1714,6 @@ impl ProxyWorker {
                                 );
                             }
 
-                            let request_rule = request_rule.clone();
                             let to_addressee_action = request_rule.1.to_addressee;
                             let to_sender_action = request_rule.1.to_sender;
                             let drop_connection_action = request_rule.1.drop_connection;
@@ -1774,6 +1784,7 @@ impl ProxyWorker {
 
                             continue 'mainloop; // only one rule can be applied to one frame
                         }
+                        drop(guard);
                         let _ = cluster_tx.send(request); // default action
                     }
                     None => return Ok(()),
@@ -1838,6 +1849,9 @@ impl ProxyWorker {
                                 i = i.saturating_add(1);
                                 continue;
                             }
+                            // Use the same lock boundary as the request worker.
+                            let response_rule = response_rule.clone();
+                            drop(guard);
                             debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", response_rule);
                             debug!("-> To response: {:?}", ctx.opcode);
@@ -1849,7 +1863,6 @@ impl ProxyWorker {
                                 ));
                             }
 
-                            let response_rule = response_rule.clone();
                             let to_addressee_action = response_rule.1.to_addressee;
                             let to_sender_action = response_rule.1.to_sender;
                             let drop_connection_action = response_rule.1.drop_connection;
@@ -1920,6 +1933,7 @@ impl ProxyWorker {
 
                             continue 'mainloop;
                         }
+                        drop(guard);
                         let _ = driver_tx.send(response); // default action
                     }
                     None => return Ok(()),
@@ -2014,6 +2028,9 @@ fn nextest_address(slot: u16, last: &AtomicU8) -> std::io::Result<IpAddr> {
         })?;
     Ok(IpAddr::V4(Ipv4Addr::new(127, a, b, c)))
 }
+
+#[cfg(test)]
+mod callback_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2873,6 +2890,13 @@ mod tests {
             )]),
         )]);
         let running_proxy = proxy.run().await.unwrap();
+        let node = &running_proxy.running_nodes[0];
+        let mut request_wake =
+            callback_tests::observe_wake(&node.request_rules, &mut request_feedback_rx);
+        let mut response_wake = callback_tests::observe_wake(
+            node.response_rules.as_ref().unwrap(),
+            &mut response_feedback_rx,
+        );
 
         let mock_node_listener = TcpListener::bind(node1_real_addr).await.unwrap();
 
@@ -2911,14 +2935,25 @@ mod tests {
         // we keep the connections open until proxy finishes to let it perform clean exit with no disconnects
         let (_node_conn, _driver_conn) = join(mock_node_action, send_frame_to_shard).await;
 
-        let (feedback_request, _shard) = request_feedback_rx.recv().await.unwrap();
+        let wake_results = tokio::time::timeout(
+            Duration::from_secs(5),
+            join(request_wake.recv(), response_wake.recv()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            wake_results,
+            (Some(true), Some(true)),
+            "rules lock held during wake"
+        );
+        let (feedback_request, _shard) = request_feedback_rx.try_recv().unwrap();
         assert_eq!(feedback_request.params, params);
         assert_eq!(
             FrameOpcode::Request(feedback_request.opcode),
             request_opcode
         );
         assert_eq!(feedback_request.body, body);
-        let (feedback_response, _shard) = response_feedback_rx.recv().await.unwrap();
+        let (feedback_response, _shard) = response_feedback_rx.try_recv().unwrap();
         assert_eq!(feedback_response.params, params.for_response());
         assert_eq!(
             FrameOpcode::Response(feedback_response.opcode),
