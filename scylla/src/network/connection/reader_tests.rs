@@ -34,6 +34,43 @@ const VOID: &[u8] = &[0, 0, 0, 1];
 const STATUS: &[u8] = b"\0\x0dSTATUS_CHANGE\0\x02UP\x04\x7f\x00\x00\x01\x00\x00\x23\x52";
 
 #[tokio::test]
+async fn ready_frames_yield_before_reading_another_burst() {
+    use crate::utils::poll_budget::QUANTUM;
+
+    let streams = StreamSlots::new();
+    let (id, mut waiter) = waiting(&streams);
+    let reply_wakes = register(&mut waiter);
+    // All reads complete immediately, including EOF. Neither ignored
+    // negative streams nor events without a subscriber can bypass the yield.
+    let mut wire = frame(-2, ResponseOpcode::Result, VOID).repeat(QUANTUM.into());
+    wire.extend(frame(-1, ResponseOpcode::Event, STATUS).repeat(QUANTUM.into()));
+    wire.extend(frame(id, ResponseOpcode::Result, VOID));
+    let mut reader = std::pin::pin!(Connection::reader(
+        wire.as_slice(),
+        &streams,
+        None,
+        &NO_COMPRESSION,
+    ));
+    let wakes = Arc::<WakeCount>::default();
+    let waker = Waker::from(wakes.clone());
+    let cx = &mut Context::from_waker(&waker);
+    for expected in 1..=2 {
+        assert!(reader.as_mut().poll(cx).is_pending());
+        assert_eq!(wakes.0.load(Relaxed), expected);
+        assert_eq!(reply_wakes.0.load(Relaxed), 0);
+    }
+    let error = reader.now_or_never().unwrap().unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<BrokenConnectionErrorKind>(),
+        Some(BrokenConnectionErrorKind::FrameHeaderParseError(
+            FrameHeaderParseError::HeaderIoError(_)
+        ))
+    ));
+    assert_eq!(reply_wakes.0.load(Relaxed), 1);
+    assert_eq!(waiter.now_or_never().unwrap().unwrap().body, VOID);
+}
+
+#[tokio::test]
 async fn fragmented_and_coalesced_frames_resolve_only_the_wire_id() {
     crate::test_utils::setup_tracing();
     let streams = StreamSlots::new();

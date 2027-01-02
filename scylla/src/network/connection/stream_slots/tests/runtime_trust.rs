@@ -56,3 +56,55 @@ fn repoll_requires_runtime_wake_delivery() {
         assert_eq!(reply.body, b"reply"[..]);
     }
 }
+
+#[test]
+fn cancellation_publishes_the_orphan_before_dropping_the_waker() {
+    use super::super::SlotState;
+    use std::sync::Weak;
+
+    // Dropping the last waker reference may run arbitrary executor code.
+    // Use try_lock so the old implementation fails instead of deadlocking.
+    struct OnDrop(Weak<StreamSlots>, Arc<AtomicBool>);
+    impl Wake for OnDrop {
+        fn wake(self: Arc<Self>) {
+            panic!("cancellation must not wake the discarded waiter");
+        }
+    }
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            let streams = self.0.upgrade().unwrap();
+            let orphaned = streams
+                .slot(0)
+                .unwrap()
+                .try_lock()
+                .is_ok_and(|state| matches!(*state, SlotState::Orphaned));
+            let tracked = streams
+                .orphans
+                .try_lock()
+                .is_ok_and(|tracker| tracker.orphans.contains_key(&0));
+            if orphaned && tracked {
+                let retired = streams.complete(0, task_response(Bytes::new()));
+                self.1.store(retired, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let streams = Arc::new(StreamSlots::new());
+    let mut queue = SubmitChannel::new();
+    let mut request = queue.submit(&streams, 0);
+    let retired = Arc::new(AtomicBool::new(false));
+    let waker = Waker::from(Arc::new(OnDrop(Arc::downgrade(&streams), retired.clone())));
+    assert!(
+        Pin::new(&mut request)
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    drop(waker);
+    drop(request);
+    assert!(
+        retired.load(Ordering::Relaxed),
+        "waker drop could not retire the orphan"
+    );
+    assert!(streams.orphans.lock().unwrap().orphans.is_empty());
+    let _replacement = queue.submit(&streams, 0);
+}
