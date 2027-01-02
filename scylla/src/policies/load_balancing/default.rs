@@ -2893,6 +2893,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v1_feedback_clears_leader_preference_but_keeps_replica_shards() {
+        use crate::routing::locator::tablets::RawTablet;
+        use crate::routing::locator::test::{A, F};
+        use std::sync::Arc;
+
+        setup_tracing();
+        let state = mock_cluster_state_for_leader_aware_tests(&[]).await;
+        let host_id = |port| {
+            state
+                .get_nodes_info()
+                .iter()
+                .find(|node| node.address.port() == port)
+                .unwrap()
+                .host_id
+        };
+        let feedback = |version| {
+            (
+                Arc::new(TABLE_NTS_RF_3.clone()),
+                RawTablet::new_for_test(1, 1000, vec![(host_id(F), 3), (host_id(A), 2)], version),
+            )
+        };
+        // Keep the replica list identical. Even a version with all bits
+        // clear identifies V2, where the first replica is the leader.
+        let v2 = state.with_updated_tablets(vec![feedback(Some(0))]).unwrap();
+        let v1 = v2.with_updated_tablets(vec![feedback(None)]).unwrap();
+
+        let query = RoutingInfo {
+            token: Some(Token::new(160)),
+            table: Some(TABLE_NTS_RF_3),
+            consistency: Consistency::Quorum,
+            ..Default::default()
+        };
+        let policy = DefaultPolicy::builder()
+            .prefer_datacenter("eu".into())
+            .permit_dc_failover(true)
+            .build();
+        let pick = |snapshot: &ClusterState| {
+            let (node, shard) = policy.pick(&query, snapshot).unwrap();
+            (node.address.port(), shard)
+        };
+        // F is remote. Only V2 supplies the information needed to prefer
+        // it over the one local replica A.
+        assert_eq!(pick(&v2), (F, Some(3)));
+        assert_eq!(pick(&v1), (A, Some(2)));
+        let restored = v1.with_updated_tablets(vec![feedback(Some(0))]).unwrap();
+        assert_eq!(pick(&restored), (F, Some(3)));
+    }
+
+    #[tokio::test]
     async fn test_default_policy_leader_aware_routing() {
         setup_tracing();
         use crate::frame::response::result::TableSpec;

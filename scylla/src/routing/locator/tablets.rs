@@ -214,6 +214,7 @@ pub(crate) struct TabletVersion([u8; 8]);
         } else {
             result == ((index << 4u8) | (byte >> 4u8))
         }) && (result >> 4u8) == index
+            && (result & 15u8) == ((byte >> ((index & 1u8) << 2u8)) & 15u8)
     )
 )]
 fn pack_tablet_version_block(index: u8, byte: u8) -> u8 {
@@ -464,7 +465,13 @@ impl TabletReplicas {
     /// At least one, so that an empty list still has a well-defined (and
     /// non-zero) stride for `chunks_exact`.
     #[cpp_contracts_macros::contract(
-        ensures(result >= 1 && if len == 0 { result == 1 } else { result == (len - 1) / 64 + 1 })
+        ensures(result >= 1 && if len == 0 {
+            result == 1
+        } else {
+            result == (len - 1) / 64 + 1
+                && (result - 1) * 64 < len
+                && len - 1 - (result - 1) * 64 < 64
+        })
     )]
     fn mask_words(len: usize) -> usize {
         if len == 0 {
@@ -566,6 +573,9 @@ impl Tablet {
     /// Precondition: the tablet is strongly-consistent.
     #[cpp_contracts_macros::contract(ensures(true))]
     pub(crate) fn known_leader(&self) -> Option<(&Arc<Node>, Shard)> {
+        // Only V2 promises leader-first order. A V1 update can replace a
+        // versioned mapping when connections negotiate different extensions.
+        self.tablet_version?;
         let leader = self.replicas.all.first()?;
 
         // `failed` holds the *original* replica list, so its first entry is the
@@ -1201,7 +1211,9 @@ mod tests {
     use crate::test_utils::setup_tracing;
     use crate::value::CqlValue;
 
-    use super::{KeyspaceMap, TableTablets, Tablet, TabletReplicas, TabletsInfo};
+    use super::{
+        KeyspaceMap, TableTablets, Tablet, TabletReplicas, TabletsInfo, pack_tablet_version_block,
+    };
 
     const DC1: &str = "dc1";
     const DC2: &str = "dc2";
@@ -1357,6 +1369,21 @@ mod tests {
                 tablet_version: None,
             }
         );
+    }
+
+    #[test]
+    fn version_block_round_trips_index_and_selected_digit() {
+        for index in 0..16 {
+            for byte in 0..=u8::MAX {
+                let block = pack_tablet_version_block(index, byte);
+                let digit = if index.is_multiple_of(2) {
+                    byte % 16
+                } else {
+                    byte / 16
+                };
+                assert_eq!((block / 16, block % 16), (index, digit));
+            }
+        }
     }
 
     #[test]
@@ -1619,6 +1646,13 @@ mod tests {
         assert_eq!(tablet.replicas.dc_mask(DC1), [0b00001]);
         assert_eq!(tablet.replicas.dc_mask(DC2), [0b10010]);
         assert_eq!(tablet.replicas.dc_mask(DC3), [0b01000]);
+    }
+
+    #[test]
+    fn mask_stride_covers_the_last_replica_without_overflowing() {
+        for len in [0, 1, 63, 64, 65, 127, 128, 129, usize::MAX] {
+            assert_eq!(TabletReplicas::mask_words(len), len.div_ceil(64).max(1));
+        }
     }
 
     // A tablet with more than 64 replicas gets multi-word masks, which must

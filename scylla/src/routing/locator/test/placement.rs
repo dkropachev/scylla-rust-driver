@@ -16,7 +16,11 @@ fn nts(eu: usize, us: usize) -> Strategy {
 
 fn ordered(locator: &ReplicaLocator, token: i64, strategy: &Strategy) -> Vec<u16> {
     let make = || locator.replicas_for_token(Token::new(token), strategy, None, TABLE_INVALID);
-    let as_set = |v: &[u16]| v.iter().copied().collect::<BTreeSet<_>>();
+    let sorted = |v: &[u16]| {
+        let mut ids = v.to_vec();
+        ids.sort_unstable();
+        ids
+    };
     let expected = make()
         .into_iter()
         .map(|(n, _)| n.address.port())
@@ -31,7 +35,7 @@ fn ordered(locator: &ReplicaLocator, token: i64, strategy: &Strategy) -> Vec<u16
         assert!(hi.is_none_or(|limit| limit >= expected.len() - result.len()));
     }
     assert!(iter.next().is_none());
-    assert_eq!(as_set(&result), as_set(&expected));
+    assert_eq!(sorted(&result), sorted(&expected));
     assert_eq!(result.len(), make().len());
     result
 }
@@ -85,6 +89,11 @@ async fn equal_endpoint_wrap_and_rack_budget_match_with_or_without_precomputatio
         }
         assert_eq!(ordered(locator, 51, &nts(2, 2)), [B, E, F, G]);
         assert_eq!(ordered(locator, 900, &nts(2, 2)), [B, E, F, G]);
+        // C owns both 650 and 700. Only the next distinct host counts.
+        let simple = Strategy::SimpleStrategy {
+            replication_factor: 2,
+        };
+        assert_eq!(ordered(locator, 650, &simple), [C, E]);
     }
 }
 
@@ -102,6 +111,74 @@ async fn connected_state(metadata: Metadata) -> ClusterState {
         node.use_enabled_as_connected();
     }
     state
+}
+
+#[tokio::test]
+async fn tablet_update_replaces_both_touching_ranges_and_leaves_gaps() {
+    setup_tracing();
+    let state = connected_state(mock_metadata_for_token_aware_tests()).await;
+    let tablet = |first, last, port, shard| {
+        let host = state
+            .get_nodes_info()
+            .iter()
+            .find(|node| node.address.port() == port)
+            .unwrap();
+        (
+            Arc::new(TABLE_NTS_RF_2.clone()),
+            RawTablet::new_for_test(first, last, vec![(host.host_id, shard)], Some(last)),
+        )
+    };
+    let before = state
+        .with_updated_tablets(vec![
+            tablet(100, 199, A, 1),
+            tablet(200, 299, E, 2),
+            tablet(300, 399, B, 3),
+        ])
+        .unwrap();
+    let after = before
+        .with_updated_tablets(vec![tablet(199, 200, G, 4)])
+        .unwrap();
+    let endpoints = |snapshot: &ClusterState, token| {
+        snapshot
+            .try_get_token_endpoints(KEYSPACE_NTS_RF_2, "table", Token::new(token))
+            .unwrap()
+            .into_iter()
+            .map(|(node, shard)| (node.address.port(), shard))
+            .collect::<Vec<_>>()
+    };
+
+    // Readers holding the earlier snapshot still see the original mappings.
+    for token in [198, 199, 200, 201] {
+        let old = if token < 200 { (A, 1) } else { (E, 2) };
+        assert_eq!(endpoints(&before, token), [old]);
+    }
+    for token in [199, 200] {
+        assert_eq!(endpoints(&after, token), [(G, 4)]);
+    }
+    assert_eq!(endpoints(&after, 300), [(B, 3)]);
+
+    let local = DefaultPolicy::builder()
+        .prefer_datacenter("eu".into())
+        .build();
+    for token in [198, 201] {
+        assert!(endpoints(&after, token).is_empty());
+        assert!(
+            after
+                .replica_locator()
+                .tablet_version_for_token(TABLE_NTS_RF_2, Token::new(token))
+                .is_none()
+        );
+        let info = RoutingInfo {
+            token: Some(Token::new(token)),
+            table: Some(TABLE_NTS_RF_2),
+            ..RoutingInfo::default()
+        };
+        let mut fallback = Plan::new(local.as_ref(), &info, &after)
+            .map(|(node, shard)| (node.address.port(), shard))
+            .collect::<Vec<_>>();
+        fallback.sort_unstable();
+        assert_eq!(fallback, [(A, 0), (B, 0), (C, 0), (G, 0)]);
+    }
 }
 
 #[tokio::test]
