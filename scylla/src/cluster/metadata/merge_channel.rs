@@ -23,15 +23,15 @@
 //!   both endpoints treat the poisoned slot as closed. This prevents a
 //!   partially merged update from reaching the cluster worker.
 //! - Wakeups go through [`tokio::sync::Notify`].
-//! - Endpoint liveness is tracked with explicit `AtomicBool` flags rather than
-//!   `Arc::strong_count`. `Arc`'s refcount is only decremented *after* our
-//!   `Drop` impl returns, so a receiver woken from `Drop for Sender` would
-//!   still observe a strong count of 2 and park again, losing the wakeup
-//!   forever. An explicit flag set *before* notifying has no such race.
+//! - The receiver owns the slot. The sender holds a strong reference only
+//!   during a merge or notification, so receiver shutdown releases queued
+//!   replies even if the sender remains idle.
+//! - The sender sets its closed flag before notifying. A receiver woken
+//!   during that notification must already be able to observe closure.
 
-use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use thiserror::Error;
 use tokio::sync::Notify;
@@ -44,13 +44,11 @@ struct Shared<T> {
     notify: Notify,
     /// Set by `Drop for Sender`, before notifying the receiver.
     sender_dropped: AtomicBool,
-    /// Set by `Drop for Receiver`.
-    receiver_dropped: AtomicBool,
 }
 
 /// The producing endpoint of a [`merge_channel`].
 pub(crate) struct Sender<T> {
-    shared: Arc<Shared<T>>,
+    shared: Weak<Shared<T>>,
 }
 
 /// The consuming endpoint of a [`merge_channel`].
@@ -71,11 +69,10 @@ pub(crate) fn merge_channel<T>() -> (Sender<T>, Receiver<T>) {
         slot: Mutex::new(None),
         notify: Notify::new(),
         sender_dropped: AtomicBool::new(false),
-        receiver_dropped: AtomicBool::new(false),
     });
     (
         Sender {
-            shared: Arc::clone(&shared),
+            shared: Arc::downgrade(&shared),
         },
         Receiver { shared },
     )
@@ -113,12 +110,11 @@ impl<T> Sender<T> {
     where
         F: FnOnce(&mut Option<T>),
     {
-        if self.shared.receiver_dropped.load(Ordering::Acquire) {
-            return Err(SendError);
-        }
-
-        let mut wake = NotifyOnExit(Some(&self.shared.notify));
-        let mut slot = self.shared.slot.lock().map_err(|_| SendError)?;
+        // The receiver can disappear during the callback, even on this
+        // thread. Keep the update alive until after releasing the slot.
+        let shared = self.shared.upgrade().ok_or(SendError)?;
+        let mut wake = NotifyOnExit(Some(&shared.notify));
+        let mut slot = shared.slot.lock().map_err(|_| SendError)?;
         f(&mut slot);
         if slot.is_none() {
             wake.0 = None;
@@ -132,8 +128,10 @@ impl<T> Drop for Sender<T> {
     fn drop(&mut self) {
         // The flag must be set before notifying, so that a receiver woken by
         // this notification is guaranteed to observe it.
-        self.shared.sender_dropped.store(true, Ordering::Release);
-        self.shared.notify.notify_one();
+        if let Some(shared) = self.shared.upgrade() {
+            shared.sender_dropped.store(true, Ordering::Release);
+            shared.notify.notify_one();
+        }
     }
 }
 
@@ -192,13 +190,6 @@ impl<T> Receiver<T> {
 
             notified.as_mut().await;
         }
-    }
-}
-
-impl<T> Drop for Receiver<T> {
-    #[cpp_contracts_macros::contract(ensures(true))]
-    fn drop(&mut self) {
-        self.shared.receiver_dropped.store(true, Ordering::Release);
     }
 }
 
@@ -289,6 +280,22 @@ mod tests {
         drop(rx);
 
         assert_eq!(tx.modify(|slot| *slot = Some(1)), Err(SendError));
+    }
+
+    #[tokio::test]
+    async fn dropping_receiver_inside_merge_releases_the_value_after_the_callback() {
+        let (mut tx, rx) = merge_channel();
+        let (sender, mut reply) = tokio::sync::oneshot::channel::<()>();
+        tx.modify(|slot| {
+            *slot = Some(sender);
+            drop(rx);
+        })
+        .unwrap();
+        assert!(matches!(
+            reply.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert_eq!(tx.modify(|_| panic!("receiver is gone")), Err(SendError));
     }
 
     #[tokio::test]

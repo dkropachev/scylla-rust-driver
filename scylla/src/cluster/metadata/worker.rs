@@ -1562,6 +1562,30 @@ mod tests {
     }
 
     #[test]
+    fn pending_refreshes_end_when_the_cluster_worker_drops_its_receiver() {
+        let (mut tx, rx) = super::merge_channel::merge_channel();
+        let mut replies = Vec::new();
+        for _ in 0..2 {
+            let (sender, reply) = tokio::sync::oneshot::channel();
+            replies.push(reply);
+            tx.modify(|slot| {
+                super::MetadataUpdate::merge_metadata(slot, Metadata::new_dummy(&[]), Some(sender))
+            })
+            .unwrap();
+        }
+        drop(rx);
+        // No further refresh or publisher shutdown may be needed to release
+        // the queued response senders.
+        for mut reply in replies {
+            assert!(matches!(
+                reply.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            ));
+        }
+        assert!(tx.modify(|_| panic!("receiver is gone")).is_err());
+    }
+
+    #[test]
     fn metadata_snapshot_coalesces_refreshes_without_losing_waiters() {
         use super::MetadataUpdate;
         use crate::cluster::metadata::update::MetadataChanges;

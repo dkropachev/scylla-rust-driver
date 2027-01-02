@@ -75,6 +75,12 @@ Both endpoints now copy and discard registrations outside the mutex. A
 dropped receiver also releases the unread page without waiting for another
 worker poll. Dropping the sender still leaves a buffered page readable.
 
+Previously an idle metadata publisher could keep the queued response
+senders alive after the cluster worker had stopped. The [merge channel](../../scylla/src/cluster/metadata/merge_channel.rs)
+now releases the update on receiver drop or when a concurrent merge
+finishes. Two queued refreshes and a receiver dropped from inside the
+merge callback exercise both paths.
+
 The page receiver constructor checks both field transfers. The async
 annotations declare response assumptions. Local transfer and exit proofs
 cannot certify service order, cross-task cancellation or resource drain.
