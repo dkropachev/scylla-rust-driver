@@ -1,7 +1,40 @@
 //! Exercise ownership across Tokio channels and callbacks using real proxy frames.
 
 use super::*;
+use std::sync::Weak;
 use std::sync::atomic::AtomicUsize;
+use std::task::{Context, Wake, Waker};
+
+// A feedback consumer can change rules from its waker. Probe the same
+// acquisition with try_lock so a regression fails instead of hanging.
+struct LockProbe<T> {
+    lock: Weak<Mutex<T>>,
+    observed: UnboundedSender<bool>,
+}
+
+impl<T: Send> Wake for LockProbe<T> {
+    fn wake(self: Arc<Self>) {
+        let unlocked = self.lock.upgrade().unwrap().try_lock().is_ok();
+        let _ = self.observed.send(unlocked);
+    }
+}
+
+pub(super) fn observe_wake<T: Send + 'static, M>(
+    lock: &Arc<Mutex<T>>,
+    receiver: &mut UnboundedReceiver<M>,
+) -> UnboundedReceiver<bool> {
+    let (observed, result) = mpsc::unbounded_channel();
+    let waker = Waker::from(Arc::new(LockProbe {
+        lock: Arc::downgrade(lock),
+        observed,
+    }));
+    assert!(
+        receiver
+            .poll_recv(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    result
+}
 
 struct EventBody(Arc<AtomicUsize>);
 

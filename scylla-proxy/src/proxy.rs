@@ -1692,6 +1692,10 @@ impl ProxyWorker {
                                 i = i.saturating_add(1);
                                 continue;
                             }
+                            // Both tracing and feedback can synchronously reenter
+                            // rule management. Keep this match across replacement.
+                            let request_rule = request_rule.clone();
+                            drop(guard);
                             debug!("Applying rule no={} to request ({} -> {} ({})).", i, driver_addr, DisplayableRealAddrOption(real_addr), DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", request_rule);
                             debug!("-> To request: {:?}", ctx.opcode);
@@ -1703,7 +1707,6 @@ impl ProxyWorker {
                                 );
                             }
 
-                            let request_rule = request_rule.clone();
                             let to_addressee_action = request_rule.1.to_addressee;
                             let to_sender_action = request_rule.1.to_sender;
                             let drop_connection_action = request_rule.1.drop_connection;
@@ -1774,6 +1777,7 @@ impl ProxyWorker {
 
                             continue 'mainloop; // only one rule can be applied to one frame
                         }
+                        drop(guard);
                         let _ = cluster_tx.send(request); // default action
                     }
                     None => return Ok(()),
@@ -1838,6 +1842,9 @@ impl ProxyWorker {
                                 i = i.saturating_add(1);
                                 continue;
                             }
+                            // Use the same lock boundary as the request worker.
+                            let response_rule = response_rule.clone();
+                            drop(guard);
                             debug!("Applying rule no={} to response ({} -> {} ({})).", i, DisplayableRealAddrOption(real_addr), driver_addr, DisplayableShard(shard));
                             debug!("-> Applied rule: {:?}", response_rule);
                             debug!("-> To response: {:?}", ctx.opcode);
@@ -1849,7 +1856,6 @@ impl ProxyWorker {
                                 ));
                             }
 
-                            let response_rule = response_rule.clone();
                             let to_addressee_action = response_rule.1.to_addressee;
                             let to_sender_action = response_rule.1.to_sender;
                             let drop_connection_action = response_rule.1.drop_connection;
@@ -1920,6 +1926,7 @@ impl ProxyWorker {
 
                             continue 'mainloop;
                         }
+                        drop(guard);
                         let _ = driver_tx.send(response); // default action
                     }
                     None => return Ok(()),
@@ -2876,6 +2883,13 @@ mod tests {
             )]),
         )]);
         let running_proxy = proxy.run().await.unwrap();
+        let node = &running_proxy.running_nodes[0];
+        let mut request_wake =
+            callback_tests::observe_wake(&node.request_rules, &mut request_feedback_rx);
+        let mut response_wake = callback_tests::observe_wake(
+            node.response_rules.as_ref().unwrap(),
+            &mut response_feedback_rx,
+        );
 
         let mock_node_listener = TcpListener::bind(node1_real_addr).await.unwrap();
 
@@ -2914,14 +2928,25 @@ mod tests {
         // we keep the connections open until proxy finishes to let it perform clean exit with no disconnects
         let (_node_conn, _driver_conn) = join(mock_node_action, send_frame_to_shard).await;
 
-        let (feedback_request, _shard) = request_feedback_rx.recv().await.unwrap();
+        let wake_results = tokio::time::timeout(
+            Duration::from_secs(5),
+            join(request_wake.recv(), response_wake.recv()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            wake_results,
+            (Some(true), Some(true)),
+            "rules lock held during wake"
+        );
+        let (feedback_request, _shard) = request_feedback_rx.try_recv().unwrap();
         assert_eq!(feedback_request.params, params);
         assert_eq!(
             FrameOpcode::Request(feedback_request.opcode),
             request_opcode
         );
         assert_eq!(feedback_request.body, body);
-        let (feedback_response, _shard) = response_feedback_rx.recv().await.unwrap();
+        let (feedback_response, _shard) = response_feedback_rx.try_recv().unwrap();
         assert_eq!(feedback_response.params, params.for_response());
         assert_eq!(
             FrameOpcode::Response(feedback_response.opcode),
