@@ -155,7 +155,17 @@ impl<T> Receiver<T> {
     /// it is actually returned, and the `Notified` future is enabled (i.e.
     /// registered in the wait list) before the slot is inspected, so no wakeup
     /// can be lost by dropping the returned future.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(UpdateOrClosed)
+        )
+    )]
     pub(crate) async fn recv(&mut self) -> Option<T> {
         // Borrow the shared state through a local `Arc` reference so that the
         // `Notified` future (which borrows `notify`) does not conflict with the

@@ -2676,7 +2676,18 @@ impl Session {
     /// Implements [`Session::refresh_metadata`].
     /// The driver calls this function directly, when a request that it
     /// executes needs fresh metadata.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_responds_or_closes,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(RefreshedOrFailed)
+        )
+    )]
     async fn do_refresh_metadata(
         &self,
         _request_token: &InFlightGuard,

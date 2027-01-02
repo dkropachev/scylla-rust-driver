@@ -32,6 +32,52 @@ async fn admit(worker: &mut PoolRefiller) {
 }
 
 #[tokio::test]
+async fn refiller_drop_wakes_every_live_initialization_waiter() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Wake, Waker};
+
+    #[derive(Default)]
+    struct WakeCount(AtomicUsize);
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let worker = mock_pool_refiller();
+    let pool = observe(&worker);
+    let mut waiters = Vec::new();
+    for _ in 0..3 {
+        let count = Arc::<WakeCount>::default();
+        let waker = Waker::from(count.clone());
+        let mut wait = Box::pin(pool.wait_until_initialized());
+        assert!(
+            wait.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        waiters.push((count, wait));
+    }
+    let (cancelled, wait) = waiters.remove(1);
+    drop(wait);
+    assert_matches!(
+        pool.random_connection().err(),
+        Some(ConnectionPoolError::Initializing)
+    );
+    drop(worker);
+    assert_eq!(cancelled.0.load(Ordering::Relaxed), 0);
+    for (count, wait) in waiters {
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+        assert!(wait.now_or_never().is_some());
+    }
+    assert!(pool.wait_until_initialized().now_or_never().is_some());
+    assert_matches!(
+        pool.random_connection().err(),
+        Some(ConnectionPoolError::Closed(_))
+    );
+}
+
+#[tokio::test]
 async fn late_open_and_disconnect_cannot_evict_a_replacement() {
     timeout(Duration::from_secs(15), async {
         let (old_peer, old_address) = start_simulated_node(layout(0, 4)).await;

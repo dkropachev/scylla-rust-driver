@@ -149,7 +149,17 @@ impl BackgroundTasks {
     /// [`spawn`](Self::spawn) does not spawn tasks.
     ///
     /// It is safe to call this more than once, also concurrently.
-    #[cpp_contracts_macros::contract(ensures(true))]
+    #[cpp_contracts_macros::contract(
+        ensures(true),
+        progress(
+            assumes(
+                runnable_eventually_polled,
+                wake_eventually_delivered,
+                peer_eventually_signals_or_drops
+            ),
+            eventually(Stopped)
+        )
+    )]
     pub(crate) async fn stop_all(&self) {
         self.stop_all_no_wait();
         self.tracker.wait().await;

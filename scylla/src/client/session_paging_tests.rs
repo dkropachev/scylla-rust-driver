@@ -206,6 +206,44 @@ async fn prefetched_failure_follows_buffered_rows_once() {
 }
 
 #[tokio::test]
+async fn blocked_page_delivery_holds_no_request_admission() {
+    let (session, _proxy, mut requests) = peer(vec![
+        page(&[1], Some(b"a")),
+        page(&[2], Some(b"b")),
+        page(&[3], Some(b"c")),
+    ])
+    .await;
+    let mut rows = session
+        .query_iter(SELECT, ())
+        .await
+        .unwrap()
+        .rows_stream::<(i32,)>()
+        .unwrap();
+    // Page 1 is still unread. Page 2 holds the only slot and page 3
+    // finishes fetching but cannot be published yet.
+    check(&mut requests, false, None).await;
+    check(&mut requests, false, Some(b"a")).await;
+    check(&mut requests, false, Some(b"b")).await;
+    timeout(LIMIT, session.shutdown()).await.unwrap();
+    assert_eq!(session.in_flight.count(), 0);
+    assert_eq!(session.background_tasks.len(), 0);
+    for value in 1..=3 {
+        assert_eq!(
+            timeout(LIMIT, rows.next()).await.unwrap().unwrap().unwrap(),
+            (value,)
+        );
+    }
+    assert!(matches!(
+        timeout(LIMIT, rows.next()).await.unwrap(),
+        Some(Err(NextRowError::NextPageError(
+            NextPageError::SessionShutDown(_)
+        )))
+    ));
+    assert!(timeout(LIMIT, rows.next()).await.unwrap().is_none());
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn dropping_unread_stream_aborts_pending_prefetch() {
     let (session, _proxy, mut requests) = peer(vec![
         page(&[5], Some(b"next")),
