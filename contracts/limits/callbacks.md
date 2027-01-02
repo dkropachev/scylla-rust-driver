@@ -1,9 +1,7 @@
 # What a driver can promise about user code
 
-Set the [verifier environment](../README.md#running-generic-source-linked-verification) before running the commands below.
-
-The boundary registry lists the public required trait items that can have
-downstream implementations. For each compilation the verifier checks the
+The [boundary registry](../boundaries.toml) lists required public trait
+items that can have downstream implementations. The verifier checks the
 actual rustc declaration, signature, visibility and HIR identity and tracks
 each local implementation by its compiler identity. A required method has
 no default body to verify. Its entry records which local implementations
@@ -12,8 +10,10 @@ rule applies to the request opcode supplied by an implementation.
 
 Adding a new public slot requires checking the caller obligations and
 listing the exact slot in the callback boundary. A wildcard does not cover
-that review. The premise leaves downstream code, caller-defined types and
-the scheduling of user futures outside the local proof.
+that review. As [issue #340](https://github.com/dkropachev/cpp-contracts/issues/340)
+explains, each build sees only a finite set of implementations. A downstream
+crate can add a policy, a new row type or a new derive expansion. Their
+behavior and the scheduling of user futures remain outside the local proof.
 
 [Issue #217](https://github.com/dkropachev/cpp-contracts/issues/217)
 asks whether *every* implementation of a callback or policy returns,
@@ -30,9 +30,10 @@ three of the following counterexamples.
 * Every call can return promptly while the sequence never ends. Choose
   `RetrySameTarget(None)` on every failure. With a single available target
   and immediately failing attempts, the [fiber loop](../../scylla/src/client/execution.rs)
-  can repeat the same choice without advancing the plan. The
-  [cooperative checkpoint](../../scylla/src/client/execution.rs) lets the timeout run after a
-  bounded burst of decisions. An untimed request can continue indefinitely.
+  can repeat the same choice without advancing the plan. Disable the statement
+  and profile timeouts and leave both `max_request_duration` and `max_retries`
+  at `None`. The [checkpoint](../../scylla/src/utils/poll_budget.rs) yields
+  after each burst of 32 iterations, but the next poll can resume the loop.
 
 A universal positive claim already fails on the first example. A complete
 decision procedure for arbitrary implementations is impossible in the usual
@@ -48,8 +49,10 @@ still prove individual cases or explicitly leave a case open.
 [Observer isolation and configuration](https://github.com/dkropachev/cpp-contracts/issues/181)
 must identify the callback actually selected at each call site. The request
 uses a statement retry override or falls back to the profile. The initial
-history callback precedes the timer, attempt callbacks can run during it,
-and final history callbacks can delay return after the timer has resolved.
+history callback precedes the runner timer, attempt callbacks can run during
+it, and final history callbacks can delay return after the timer has resolved.
+The optional outer session timeout starts before admission. Neither timer
+can interrupt a synchronous callback.
 
 [Extension verification](https://github.com/dkropachev/cpp-contracts/issues/182)
 can discharge each obligation for a checked implementation or require an
@@ -60,7 +63,7 @@ explicit contract from its provider.
 | Construction, invocation, reset and drop terminate normally under stated resource and lock premises | Finite synchronous work for these steps. Quantitative bounds need separate cost and scheduling guarantees. |
 | Effects respect the documented write set, lock order and reentrancy rules | A passive listener may record observations but must preserve request state and avoid wait cycles. State whether failure or panic is permitted and who contains it. |
 | Every decision respects the selected consistency, idempotence, replay and error rules | The next attempt or final result has only the authorized effects. A lost reply can still leave server execution uncertain. |
-| A finite plan and a well-founded measure for same-target retries, including any reset | A retrying fiber eventually advances or stops if attempts resolve. For instance, order remaining targets first and remaining retries for the current target second. |
+| A finite attempt budget or a finite plan with a decreasing measure for same-target retries, including any reset | A retrying fiber eventually advances or stops if plan selection, callbacks and attempts resolve. |
 
 The [runner guarantee](cooperative-deadlines.md) still needs its other premises.
 Untimed completion requires progress of attempts and finite retry work.
@@ -69,14 +72,83 @@ and timer service, wake delivery and scheduling progress. A checked retry
 callback cannot establish these facts for another callback or for the whole
 request. An absent contract leaves the corresponding claim open.
 
-The driver can independently count attempts, reject decisions outside a
-configured policy, or yield between attempts. A budget check before dispatch
-cannot interrupt an invocation already in progress. A restricted policy
-language with bounded iteration, a proof tied to the loaded implementation,
-or an isolated worker with independently serviced cancellation and resource
-limits can move this boundary. Isolation can bound the caller's wait under
-service assumptions. It still needs a protocol for outstanding effects and
-recovery if a worker dies.
+## Untimed requests with a retry limit
+
+With [`ExecutionLimits::max_retries = Some(n)`](../../scylla/src/client/limits.rs),
+one request admits at most `1 + n` attempts across its fibers. Connection
+selection failures and retries after `UNPREPARED` consume this allowance.
+Initial preparation is separate. Each page gets a fresh allowance.
+
+When a query fails, the [runner](../../scylla/src/client/execution.rs)
+consults the policy before checking whether it can start the next attempt.
+A final `RetrySameTarget` still increments the [retry metric](../../scylla/src/observability/metrics.rs)
+when enabled. If admission fails, the retrying fiber returns its last error.
+Another admitted fiber can still succeed. This limit cannot guarantee that
+any one callback or attempt finishes.
+
+The [downstream test](../../scylla/tests/retry_callback.rs) calls
+`Session::query_unpaged` without either driver timer. One local peer numbers
+each query failure. A statement override always requests the same target and
+changes consistency from `One` to `Two`. The test repeats the request with a
+fresh retry session, then clears the override to use the profile's fallthrough
+policy. It checks the last error against the peer's count on every request,
+and checks consistency on the wire and in each invocation of the override.
+
+| `max_retries` | Queries per request | Override calls per request | Cumulative retry metric, when enabled |
+| --- | --- | --- | --- |
+| `Some(0)` | 1, 1, 1 | 1, 1, 0 | 1, 2, 2 |
+| `Some(2)` | 3, 3, 1 | 3, 3, 0 | 3, 6, 6 |
+
+In five separate negative controls this test failed when the driver granted
+one extra attempt, skipped the override, discarded the consistency change,
+sent the original level despite reporting the change to the callback or
+returned `IgnoreWriteError` from the fallthrough policy.
+
+The [runner tests](../../scylla/src/network/connection/callback_tests.rs)
+use the real request runner, profile selection, retry session and one target.
+The attempt double immediately reports stream allocation failure. Fallthrough
+propagates the first error. A blocking callback holds the poll for at least
+10 ms despite a zero timeout. The always-retry policy survives 1 and 256
+failures. The longer prefix yields every 32 attempts and resumes with the
+same policy. Once the harness makes the next attempt pending, advancing
+the clock ends the wait. The finite prefixes keep the
+suite bounded. The repetition argument explains arbitrary extensions.
+
+Run both checks with the [locked dependencies](../README.md).
+
+```sh
+cargo +stable test --locked -p scylla --lib callback_tests
+RUSTFLAGS="--cfg scylla_unstable" cargo +stable test --locked --all-features -p scylla --test retry_callback
+```
+
+## What the verifier checks
+
+The [fallthrough decision](../../scylla/src/policies/retry/fallthrough.rs)
+returns `DontRetry`. A focused [generic verifier](../README.md#running-generic-source-linked-verification)
+run at `5d33ddc0` selected the Scylla library with `--target 'fallthrough::'`.
+Both dev and release MIR checks proved panic-free exits and separate progress
+for `FallthroughRetrySession::decide_should_retry`. Its `ensures(true)` leaves
+the result unconstrained. Substituting `IgnoreWriteError` passed the same
+proof checks in both profiles. The mutation required rechecking two of seven
+targets, above the 25% incremental budget for this small selection.
+
+A stronger `ensures(result.tag == 2)` trial on the original dev build reported
+an unsupported MIR rvalue for `RetryDecision::DontRetry`. The enum also has
+variants carrying `Option<Consistency>`.
+
+In a separate checkout the [generic verifier and macro at 7ad4e293](https://github.com/dkropachev/cpp-contracts/commit/7ad4e2938e5707d2eb3c08f50e412ab90b590400)
+checked `ensures(result == variant(DontRetry))` on the production method.
+The compiler supplied both the enum declaration and the actual return
+assignment. Both kernels checked the original return in dev and release.
+Changing only the implementation to `IgnoreWriteError` produced a
+counterexample in block zero in each profile. The observed tag was 3
+and the required tag was 2. Repeating the mutation and restoring the
+source reproduced the respective reports byte for byte.
+
+The regular check still uses the original annotation. The stronger
+check needs updated verifier and macro pins and fresh compiler identities.
+It starts after dispatch to this implementation. Behavior of arbitrary
+trait objects, third-party code and the executor remains open.
 
 ## Proxy notifications
 
@@ -119,49 +191,3 @@ the proxy in an isolated checkout and repeat the [package checks](trust.md#which
 Each worker must report the undeclared send. Restore the declaration and
 remove its registry entry separately. The verifier must reject the missing
 boundary. Restore both and replay with a clean and warm proof cache.
-
-## Checked callback and negative controls
-
-The production [fallthrough decision](../../scylla/src/policies/retry/fallthrough.rs)
-returns `DontRetry` for every `RequestInfo`. The [adapter](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/callbacks.py)
-selects that implementation in the ordinary dev build and compares its
-source slice with the compiler fingerprint and the complete supported
-expression. Its MIR must assign only the fieldless decision to the return
-place and immediately return. There are no calls or backedges. The adapter
-rejects a substituted `IgnoreWriteError` and a self-loop separately.
-
-Both AnTT kernels check the resulting assignment and return against a
-single observable return, with no progress premise for this method. This
-result trusts rustc, extraction and the adapter. It starts after dispatch
-to this implementation. It excludes session allocation, arbitrary trait
-objects, the surrounding runner and executable preservation.
-
-The [runner checks](https://github.com/dkropachev/cpp-contracts/blob/41ef4f5d83b1a04c7452207bf217bd48d70bc2f4/cpp_contracts/scylla/async_evidence.py) replay two separate withdrawals of
-assumptions. Dropping `cooperative` permits a repeating `non-yielding-poll`
-even with a timer. Dropping `plan` admits `unbounded-retries` without a
-timer. In both cases the remaining fairness premises admit a reachable
-execution that never returns. These are model counterexamples to stronger
-claims. They do not attribute a stall to the fallthrough implementation.
-
-The [Rust tests](../../scylla/src/network/connection/callback_tests.rs)
-use the real request runner, profile selection, retry session and one target.
-The attempt double immediately reports stream allocation failure. Fallthrough
-propagates the first error. A blocking callback holds the poll for at least
-10 ms despite a zero timeout. The always-retry policy survives 1 and 256
-failures. The longer prefix yields every 32 attempts and resumes with the
-same policy. Once the harness makes the next attempt pending, advancing
-the clock ends the wait. The finite prefixes keep the
-suite bounded. The repetition argument explains arbitrary extensions.
-
-From a clean experiment checkout with the [pinned dependencies and proof
-image](../README.md), run the following commands in their respective
-environments.
-
-```sh
-cargo +stable test --locked -p scylla --lib callback_tests
-python3 "$ADAPTERS/check.py" /driver/build/check --verifier /workspace
-```
-
-Inspect `summary.json` under `callback` and the source identities, transfer
-and kernel logs in `fallthrough/`. The timed and untimed omission traces
-are in `async/timeout/{timeout,untimed}/report.json`.
