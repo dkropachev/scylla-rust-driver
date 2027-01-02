@@ -45,9 +45,9 @@ RUSTFLAGS="--cfg scylla_unstable" cargo test --locked --all-features -p scylla -
   slot_channel::tests session::paging_tests session::shutdown_tests
 ```
 
-- Register three initialization waiters and cancel the middle one. Closing
-  the pool must wake the two survivors exactly once and the cancelled one
-  zero times. A new waiter must immediately observe closure.
+- Register three initialization waiters and cancel the middle one. The
+  cancelled waiter must release its registration. Closing the pool must
+  wake both survivors. A new waiter must immediately observe closure.
 - Stall a refresh and add 34 callers, exceeding the 32 queued entries.
   Cancelling one queued caller and one sender leaves 33 admissions. Force
   stops the tasks. Observing the first error leaves 32 admissions. The
